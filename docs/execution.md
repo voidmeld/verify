@@ -291,6 +291,20 @@ Faults, timeouts and unacknowledged cleanup are never a pass. The open place mus
 
 An attached run accepts `progressFile`, and `onProgress` through `Lute.platform.run`. Verify then injects `local progressToken` into the engine code exactly as a launched run does. It reads Logger history during the detached run's poll loop and once more when the run ends, and appends each new event to `progressFile` in order. Invalid contexts, sequence gaps and failed reads are counted in `<progressFile>.diagnostics` and added to the limitations of the first case, as for a launched run. A progress history read never fails the run. A run with no `progressFile` and no `onProgress` reads no progress history and injects no token. Each progress read is an execute_luau request in the run context; authorize receives its source in fields.code before it is sent. session.console() remains available for explicit console reads. Refusing a progress history read leaves the run verdict unchanged and records the refusal in progress diagnostics. A host other than the simulator or Studio refuses `progressFile`, as before. They share the Studio of the developer with no isolation, so the work can see and change the state of the open place. Use a launched run for isolation.
 
+## Checkpoint captures
+
+`Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
+
+`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes? }`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
+
+1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
+2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done? }`. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
+3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused.
+4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
+5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault or a timeout.
+
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset }`. `status` is `done`, `faulted` or `timed_out`. Each checkpoint is `{ name, at, image?, detail? }`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+
 ## Launched Studio session
 
 `Lute.studio.launch(options)` starts a disposable Studio on a copy of a binary or XML Roblox place and returns a session that you drive, `launched, problem`. Use it when one run needs several engine calls. Examples include several play sessions, server and client calls, or captures at several checkpoints. `Lute.studio.run` stays the choice for one report from one call.

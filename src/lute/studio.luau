@@ -6,6 +6,7 @@ local system = require "@std/system"
 local json = require "@std/json"
 local Core = require "../core"
 local Attach = require "./studio-attach"
+local Checkpoints = require "./studio-checkpoints"
 local Bounded = require "./bounded"
 local Detached = require "./studio-detached"
 local Files = require "./files"
@@ -363,6 +364,7 @@ return {
 	worker = worker,
 	host = host,
 	attach = Attach.attach,
+	checkpoints = Checkpoints.drive,
 	launch = Launch.launch,
 	processes = Processes.inventory,
 }
