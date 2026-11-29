@@ -115,6 +115,7 @@ local function drive(session: Session, options: Options): Outcome
 		end
 		playing = true
 		local state: State? = nil
+		local lastProblem: string? = nil
 		while os.clock() < deadline do
 			local polled = session.execute(context, options.poll)
 			if polled.sessionLost == true then
@@ -122,6 +123,9 @@ local function drive(session: Session, options: Options): Outcome
 				return
 			end
 			state = if polled.ok then decodeState(polled.text) else nil
+			if state == nil then
+				lastProblem = if polled.ok then "unreadable poll: " .. (polled.text or "") else describe("poll", polled)
+			end
 			local current = state
 			if current ~= nil and current.held and current.checkpoint ~= nil and not seen[current.checkpoint] then
 				local name = current.checkpoint
@@ -151,6 +155,7 @@ local function drive(session: Session, options: Options): Outcome
 		if state == nil or not state.done then
 			outcome.status = "timed_out"
 			outcome.detail = "the scenario did not finish before its deadline"
+				.. if lastProblem ~= nil then "; last " .. lastProblem else ""
 			return
 		end
 		if options.result ~= nil then

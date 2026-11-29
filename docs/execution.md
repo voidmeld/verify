@@ -298,7 +298,7 @@ An attached run accepts `progressFile`, and `onProgress` through `Lute.platform.
 `options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes? }`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
-2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done? }`. A failed poll counts as not ready, because the client can appear after Play starts. A lost session faults the run.
+2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done? }`. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
 3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused.
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault or a timeout.

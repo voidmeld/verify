@@ -157,11 +157,12 @@ describe("studio checkpoint drive", function()
 	end)
 
 	it("times out when the scenario never finishes and still stops Play", function()
-		local self = fake { "{}" }
+		local self = fake({ "{}" }, { poll = failed "scenario_hold_refused" })
 		local settings = options()
 		settings.deadlineSeconds = 0.05
 		local outcome = Checkpoints.drive(self.session, settings)
 		expect(outcome.status):toBe "timed_out"
+		expect(outcome.detail):toBe "the scenario did not finish before its deadline; last poll: scenario_hold_refused (answered)"
 		expect(outcome.stopped):toBe(true)
 		expect(outcome.reset):toBe(true)
 	end)
