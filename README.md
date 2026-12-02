@@ -25,7 +25,7 @@ First, run one case with the [quickstart](docs/quickstart.md).
 | Reports | One report shape, validation, combining reports, moving them between hosts | [Reports and transport](docs/api.md#reports-and-transport) |
 | Execution plans | Splitting cases across workers and hosts, with deadlines and capabilities | [Execution plans](docs/api.md#execution-plans) |
 | Simulated engine | Instances, properties, signals, datatypes, reflection, UI layout and style, input and spatial queries, with no Roblox process | [Simulated environment](docs/api.md#simulated-environment) |
-| Roblox hosts | Running cases in Studio and Open Cloud, and launching caller-prepared published Player tests | [Host adapters](docs/api.md#host-adapters) |
+| Roblox hosts | Running cases in Studio and Open Cloud, and launching published Player tests that answer through `Roblox.playerEntry` | [Host adapters](docs/api.md#host-adapters) |
 | Gates and evidence | Declarative gates with verdicts, and evidence that records its source, host and review | [Declarative gates](docs/api.md#declarative-gates), [Evidence provenance](docs/api.md#evidence-provenance) |
 | Benchmarks | Benchmark cases, samples and paired comparisons for time and retained memory | [Benchmarks](docs/api.md#benchmarks) |
 | Memory | Retained-heap measurement that is stable across garbage collector timing | [`Lute.memory`](docs/api.md#lutememory) |
