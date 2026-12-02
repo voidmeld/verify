@@ -22,6 +22,8 @@ local function factory(): CaseEntry.Factory
 				{ id = "arrives", name = "arrives", timeoutSeconds = 5, run = function() end },
 				{
 					id = "fails",
+					name = "fails",
+					timeoutSeconds = 5,
 					run = function()
 						error("no", 0)
 					end,
