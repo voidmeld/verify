@@ -67,16 +67,34 @@ local function command(argv: { string }, seconds: number): Bounded.Result
 	return result
 end
 
-local function pids(seconds: number): { number }
-	local result = command({ "/usr/bin/pgrep", "-x", "RobloxPlayer" }, seconds)
-	assert(result.ok or result.exitcode == 1, result.stderr)
+local function players(listing: string): ({ number }, { [number]: boolean })
 	local values: { number } = {}
-	for digits in string.gmatch(result.stdout, "%d+") do
-		local value = tonumber(digits)
-		assert(value ~= nil)
-		table.insert(values, value)
+	local trays: { [number]: boolean } = {}
+	for line in string.gmatch(listing, "[^\n]+") do
+		local digits, executable, rest = string.match(line, "^%s*(%d+)%s+(%S+)(.*)$")
+		if digits ~= nil and executable ~= nil and string.match(executable, "/RobloxPlayer$") ~= nil then
+			local value = assert(tonumber(digits))
+			if string.find(rest or "", " -launchToTray", 1, true) ~= nil then
+				trays[value] = true
+			else
+				table.insert(values, value)
+			end
+		end
 	end
-	return values
+	return values, trays
+end
+
+local function pids(seconds: number): ({ number }, { [number]: boolean })
+	local result = command({ "/bin/ps", "-axo", "pid=,args=" }, seconds)
+	assert(result.ok, result.stderr)
+	return players(result.stdout)
+end
+
+local TRAY_ADOPT_SECONDS = 5
+
+local function modified(path: string, seconds: number): number
+	local result = command({ "/usr/bin/stat", "-f", "%m", path }, seconds)
+	return if result.ok then tonumber((string.gsub(result.stdout, "%s", ""))) or 0 else 0
 end
 
 local function identity(pid: number, seconds: number): string
@@ -98,14 +116,29 @@ local function nativeLaunch(address: string, deadline: number): Session
 	local able, reason = supported()
 	assert(able, reason)
 	assert(fs.exists "/Applications/Roblox.app", "reference Player launcher requires Roblox.app on macOS")
-	assert(#pids(deadline - os.clock()) == 0, "close existing Roblox Player before launching an isolated test")
+	local before, trays = pids(deadline - os.clock())
+	assert(#before == 0, "close existing Roblox Player before launching an isolated test")
+	local launchedAt = os.time()
 	local opened = command({ "/usr/bin/open", address }, deadline - os.clock())
 	assert(opened.ok, opened.stderr)
+	local openedAt = os.clock()
 	local pid: number? = nil
 	while pid == nil do
-		local found = pids(deadline - os.clock())
+		local found, idle = pids(deadline - os.clock())
 		assert(#found <= 1, "multiple Players appeared; refusing ambiguous process ownership")
 		pid = found[1]
+		if pid == nil and os.clock() - openedAt >= TRAY_ADOPT_SECONDS then
+			local only: number? = nil
+			local count = 0
+			for tray in idle do
+				if trays[tray] then
+					only = tray
+					count += 1
+				end
+			end
+			assert(count <= 1, "multiple idle Players took the launch; refusing ambiguous process ownership")
+			pid = only
+		end
 		if pid == nil then
 			task.wait(math.min(0.1, math.max(0, deadline - os.clock())))
 		end
@@ -128,32 +161,32 @@ local function nativeLaunch(address: string, deadline: number): Session
 		end
 		closed = true
 	end
-	local log: string? = nil
 	return {
 		alive = same,
 		close = close,
 		read = function(seconds)
-			if log == nil then
-				local files = command({ "/usr/sbin/lsof", "-a", "-p", tostring(owned), "-Fn" }, seconds)
-				assert(files.ok, "cannot identify the owned Player log: " .. files.stderr)
-				local candidates: { [string]: boolean } = {}
-				for line in string.gmatch(files.stdout, "[^\n]+") do
-					local path = string.match(line, "^n(.+)$")
-					if
-						path ~= nil
-						and string.find(path, "/Logs/Roblox/", 1, true)
-						and string.find(path, "_Player_", 1, true)
-						and string.sub(path, -4) == ".log"
-					then
-						candidates[path] = true
-					end
-				end
-				for path in candidates do
-					assert(log == nil, "owned Player has multiple candidate logs")
-					log = path
+			local files = command({ "/usr/sbin/lsof", "-a", "-p", tostring(owned), "-Fn" }, seconds)
+			assert(files.ok, "cannot identify the owned Player log: " .. files.stderr)
+			local candidates: { string } = {}
+			for line in string.gmatch(files.stdout, "[^\n]+") do
+				local file = string.match(line, "^n(.+)$")
+				if
+					file ~= nil
+					and string.find(file, "/Logs/Roblox/", 1, true)
+					and string.find(file, "_Player_", 1, true)
+					and string.sub(file, -4) == ".log"
+					and not table.find(candidates, file)
+					and modified(file, seconds) >= launchedAt - 1
+				then
+					table.insert(candidates, file)
 				end
 			end
-			return if log ~= nil then fs.readFileToString(log) else ""
+			table.sort(candidates)
+			local bytes: { string } = {}
+			for _, file in candidates do
+				table.insert(bytes, fs.readFileToString(file))
+			end
+			return table.concat(bytes, "\n")
 		end,
 	}
 end
@@ -233,4 +266,4 @@ local function run(options: Options): Core.BatchOutcome
 	return { status = "returned", report = result }
 end
 
-return { run = run, url = url, supported = supported }
+return { run = run, url = url, supported = supported, players = players }

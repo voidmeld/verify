@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.2.2
+
+- The Player host works on a Mac where Roblox keeps its idle tray Player running. That process takes the deep link
+  itself, so no new process appeared and every launch was refused. The launcher now adopts the one idle Player
+  when no new process appears within five seconds, reads each Player log it opened since the launch, and closes it.
+
 ## 0.2.1
 
 - The command-line Player host no longer copies the Player's raw log into the run directory. A Player log can hold
