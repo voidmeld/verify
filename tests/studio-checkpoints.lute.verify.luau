@@ -167,6 +167,15 @@ describe("studio checkpoint drive", function()
 		expect(outcome.reset):toBe(true)
 	end)
 
+	it("stops at once and stops Play when the poll reports a refusal", function()
+		local self = fake { '{"refused":"hold destination refused"}' }
+		local outcome = Checkpoints.drive(self.session, options())
+		expect(outcome.status):toBe "refused"
+		expect(outcome.detail):toBe "the scenario refused: hold destination refused"
+		expect(outcome.stopped):toBe(true)
+		expect(outcome.reset):toBe(true)
+	end)
+
 	it("faults when a lost session interrupts polling", function()
 		local lost = failed("session_lost: studio_mcp_exited", "possibly_sent")
 		lost.sessionLost = true
