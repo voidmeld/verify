@@ -388,9 +388,9 @@ The consumer supplies and publishes a test place that authorizes the actual join
 
 `Lute.player.run { placeId, runId, entry?, caseIds?, logPath?, deadlineSeconds? }` is the lower-level call. It opens the documented Roblox deep link with the signed-in account.
 
-- The macOS reference backend requires Roblox.app and no existing Player process.
+- The macOS reference backend requires Roblox.app and no running Player. Roblox keeps an idle tray Player (`-launchToTray`) that takes deep links itself; when no new process appears within five seconds, the launcher adopts that one idle Player, and closes it afterwards.
 - On Windows the reference backend is unsupported. See [platform support](running.md#platform-support).
-- It reads the log that the new PID holds open, validates the ordinary framed report and the run identity, and stops that owned process.
+- It reads every Player log the owned process opened since the launch, validates the ordinary framed report and the run identity, and stops that owned process.
 - `logPath` saves the collected raw log before cleanup.
 - The default deadline is 90 seconds.
 - A missing, stale, invalid or incomplete report, an exit and a cleanup failure cannot pass.

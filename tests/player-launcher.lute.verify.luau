@@ -153,6 +153,22 @@ describe("Player launcher", function()
 		fs.remove(path)
 		fs.removeDirectory(directory)
 	end)
+	it("tells an idle tray Player apart from a running one", function()
+		local listing = table.concat({
+			"  101 /Applications/Roblox.app/Contents/MacOS/RobloxPlayer -launchToTray",
+			"  102 /Applications/Roblox.app/Contents/MacOS/RobloxCrashHandler --crashCounter Mac-ROBLOXPlayer-Crash",
+			"  103 /Applications/Roblox.app/Contents/MacOS/RobloxPlayer roblox://placeId=1",
+			"  104 /bin/zsh -c echo RobloxPlayer",
+		}, "\n")
+		local running, trays = Player.players(listing)
+		expect(#running):toBe(1)
+		expect(running[1]):toBe(103)
+		expect(trays[101]):toBe(true)
+		expect(trays[102]):toBe(nil)
+		local none, idle = Player.players "  101 /Applications/Roblox.app/Contents/MacOS/RobloxPlayer -launchToTray\n"
+		expect(#none):toBe(0)
+		expect(idle[101]):toBe(true)
+	end)
 	it("cleanup failure cannot turn into success", function()
 		local backend, state = fixture(reportBytes "new")
 		state.cleanupFails = true
