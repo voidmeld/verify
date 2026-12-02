@@ -1160,6 +1160,8 @@ Runtime defaults preserve methods configured before runtime creation. `environme
 
 `MemoryStoreService:GetHashMap()` gives cached handles with native structure when the game ID is positive. Reads, writes, expiry, contention and sharing across servers need explicit injected behavior. Handle creation proves none of these operations.
 
+`Players:GetPlayers()`, `GetPlayerByUserId(id)` and `GetPlayerFromCharacter(character)` are simulated by default over the Player children of the service, with no place runtime. A configured fake or method double for any of them replaces the default; the other two still call `GetPlayers`.
+
 `Workspace:GetServerTimeNow()` follows the virtual scheduler clock, starting at simulated epoch zero. `UserInputService:GetLastInputType()` starts at `None` and follows dispatched input events; close handlers disconnect its listeners. These are controlled simulation inputs, not OS input or wall-clock synchronization. The mesh-part double keeps URI-backed `Content` and refuses empty or object-backed content; it performs no asset load and proves no asset access or appearance.
 
 `bridge.placeEngine()` returns one cached engine for runtime and boot. The engine uses the bridge environment and reflection metadata. It owns a DataModel. Its service lookup creates only reflected services. Script construction restrictions still apply. The boot report keeps source diagnostics and observed roots. No separate diagnostic adapter is necessary.

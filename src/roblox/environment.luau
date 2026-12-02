@@ -16,6 +16,7 @@ local AttachmentFakes = require "./attachment-fakes"
 local AudioFakes = require "./audio-fakes"
 local MessagingFakes = require "./messaging-fakes"
 local TeleportFakes = require "./teleport-fakes"
+local PlayerFakes = require "./player-fakes"
 local InputActionFakes = require "./input-action-fakes"
 local HapticFakes = require "./haptic-fakes"
 local TweenFakes = require "./tween-fakes"
@@ -66,10 +67,16 @@ local objects: { [unknown]: Instance } = {}
 Names.weak(objects)
 Names.weak(instances)
 
+local function assertInstance(value: unknown): Instance
+	local instance = instances[value]
+	assert(instance ~= nil, "expected a simulated Instance")
+	return instance
+end
+
 local function create(options: Options?): Environment
 	local settings: Options = options or {}
 	local limits: Limits = settings.limits or {}
-	local fakes: { [string]: unknown } = {}
+	local fakes: { [string]: unknown } = PlayerFakes.defaults(assertInstance)
 	local initialFakes: { [string]: unknown } = settings.fakes or {}
 	for member, handler in initialFakes do
 		fakes[member] = handler
@@ -1322,12 +1329,6 @@ end
 
 local function isInstance(value: unknown): boolean
 	return Names.registered(value) == "Instance"
-end
-
-local function assertInstance(value: unknown): Instance
-	local instance = instances[value]
-	assert(instance ~= nil, "expected a simulated Instance")
-	return instance
 end
 
 local function assertObject(value: unknown): Object

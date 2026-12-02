@@ -74,6 +74,7 @@ return table.freeze {
 	"tests/plan.lute.verify.luau",
 	"tests/platform.lute.verify.luau",
 	"tests/player-entry.lute.verify.luau",
+	"tests/player-fakes.lute.verify.luau",
 	"tests/player-launcher.lute.verify.luau",
 	"tests/powershell.lute.verify.luau",
 	"tests/progress.lute.verify.luau",
