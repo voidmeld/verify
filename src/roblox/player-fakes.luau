@@ -1,12 +1,15 @@
 --!strict
 
 local Environment = require "./environment-types"
+local Vm = require "./value"
 
 type Instance = Environment.Instance
 
 local function defaults(assertInstance: (unknown) -> Instance): { [string]: unknown }
 	local function listed(service: Instance): { Instance }
-		local found = service:GetPlayers()
+		local method = Vm.value(service.GetPlayers)
+		assert(type(method) == "function", "GetPlayers must be a method")
+		local found = method(service)
 		assert(type(found) == "table", "GetPlayers must return a table")
 		local out: { Instance } = {}
 		for _, candidate in found do
