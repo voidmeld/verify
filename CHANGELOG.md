@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.3.2
+
+- A Studio checkpoint drive ends at once with status `refused` when its poll reports `refused`, instead of polling a
+  scenario that can never start until the deadline.
+
 ## 0.3.1
 
 - The base simulated environment answers `Players:GetPlayers`, `GetPlayerByUserId` and `GetPlayerFromCharacter` from the

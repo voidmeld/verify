@@ -29,7 +29,7 @@ export type Options = {
 export type Checkpoint = { name: string, at: number, image: Reply.Image?, detail: string? }
 
 export type Outcome = {
-	status: "done" | "faulted" | "timed_out",
+	status: "done" | "faulted" | "timed_out" | "refused",
 	detail: string?,
 	checkpoints: { Checkpoint },
 	missing: { string },
@@ -39,7 +39,7 @@ export type Outcome = {
 	reset: boolean,
 }
 
-type State = { checkpoint: string?, held: boolean, done: boolean }
+type State = { checkpoint: string?, held: boolean, done: boolean, refused: string? }
 
 local function describe(label: string, response: Attach.Response): string
 	return ("%s: %s (%s)"):format(label, response.detail or "failed", response.delivery)
@@ -52,10 +52,12 @@ local function decodeState(text: string?): State?
 	end
 	local fields = Wire.record(value)
 	local checkpoint = fields.checkpoint
+	local refused = fields.refused
 	return {
 		checkpoint = if type(checkpoint) == "string" and checkpoint ~= "" then checkpoint else nil,
 		held = fields.held == true,
 		done = fields.done == true,
+		refused = if type(refused) == "string" and refused ~= "" then refused else nil,
 	}
 end
 
@@ -127,6 +129,11 @@ local function drive(session: Session, options: Options): Outcome
 				lastProblem = if polled.ok then "unreadable poll: " .. (polled.text or "") else describe("poll", polled)
 			end
 			local current = state
+			if current ~= nil and current.refused ~= nil then
+				outcome.status = "refused"
+				outcome.detail = "the scenario refused: " .. current.refused
+				return
+			end
 			if current ~= nil and current.held and current.checkpoint ~= nil and not seen[current.checkpoint] then
 				local name = current.checkpoint
 				seen[name] = true
