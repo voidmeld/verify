@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.2.0
+
+- `Roblox.playerEntry` lets a published test place answer the Player host: `launch` reads the launch data the host
+  sent, and `run` runs the selected cases and emits the run-bound report. Each consumer wrote this parsing and
+  framing itself, so a place that missed one rule produced a report the host refused.
+
 ## 0.1.1
 
 - The package publishes the consumer skill (`.agents/skills/verify`).

@@ -21,6 +21,7 @@ local PathfindingHost = require "@self/pathfinding-host"
 local PromptHost = require "@self/prompt-host"
 local ProgressChannel = require "@self/progress-channel"
 local ReportChannel = require "@self/report-channel"
+local PlayerEntry = require "@self/player-entry"
 local InstanceHost = require "@self/instance-host"
 
 local ExperienceHost = require "@self/experience-host"
@@ -104,6 +105,7 @@ return {
 	pathfindingHost = PathfindingHost,
 	promptHost = PromptHost,
 	reportChannel = ReportChannel,
+	playerEntry = PlayerEntry,
 	progressChannel = ProgressChannel,
 	instanceHost = InstanceHost,
 	experienceHost = ExperienceHost,

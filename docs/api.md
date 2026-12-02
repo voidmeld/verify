@@ -2569,6 +2569,29 @@ local envelope = Roblox.reportChannel.envelope("run-1", report)
 local received = Roblox.reportChannel.receive(envelope, "run-1")
 ```
 
+### `Roblox.playerEntry`
+
+Source: [src/roblox/player-entry.luau](../src/roblox/player-entry.luau).
+
+`launch(raw, decode) -> Launch?`; `run(launch, factory, encode, emit) -> Report`
+
+Returns: The launch the [Player host](execution.md#published-player-execution) sent, or `nil` for a join without one; then the report of the selected cases, emitted as framed lines.
+
+Use it in the published test place: read `Player:GetJoinData().LaunchData`, pass it to `launch` with a JSON decoder, and when it returns a launch, `run` the entry factory with host `"player"` and emit through the output the log keeps, such as `print`. `Launch` is `{ runId, entry?, caseIds? }`. Authorize the joined player in the place before running; a launch grants nothing.
+
+Failures: `launch` returns `nil` for missing, oversized, malformed or duplicate selections. `run` raises what case selection raises.
+
+```luau
+local value = Roblox.playerEntry.launch(player:GetJoinData().LaunchData, function(raw)
+	return HttpService:JSONDecode(raw)
+end)
+if value ~= nil and authorized(player) then
+	Roblox.playerEntry.run(value, entry, function(report)
+		return HttpService:JSONEncode(report)
+	end, print)
+end
+```
+
 ### `Roblox.progressChannel`
 
 Source: [src/roblox/progress-channel.luau](../src/roblox/progress-channel.luau).
