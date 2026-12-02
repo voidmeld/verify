@@ -265,7 +265,6 @@ local function run(options: Options): Result
 				outcome = Player.run {
 					placeId = assert(options.placeId, "Player requires --place-id"),
 					runId = directory,
-					logPath = directory .. "/host.log",
 					entry = options.entry,
 					caseIds = options.caseIds,
 					deadlineSeconds = seconds,
