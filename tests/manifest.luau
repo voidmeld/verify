@@ -88,6 +88,7 @@ return table.freeze {
 	"tests/shape.verify.luau",
 	"tests/spatial-query-fakes.lute.verify.luau",
 	"tests/spatial-query-index.lute.verify.luau",
+	"tests/steps.verify.luau",
 	"tests/studio-attach.lute.verify.luau",
 	"tests/studio-checkpoints.lute.verify.luau",
 	"tests/studio-identity.lute.verify.luau",
