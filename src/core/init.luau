@@ -4,6 +4,7 @@ local Wait = require "@self/wait"
 local Operations = require "@self/operations"
 local Performance = require "@self/performance"
 local Shape = require "@self/shape"
+local Steps = require "@self/steps"
 
 local Execution = require "@self/execution"
 local Format = require "@self/format"
@@ -72,6 +73,8 @@ export type SessionProvidedOptions<S> = SessionModule.ProvidedOptions<S>
 export type Segment = Transport.Segment
 export type ProgressEvent = Progress.Event
 export type RunProgress = Progress.Progress
+export type StepRunner = Steps.Runner
+export type StepReport = Steps.Report
 
 return {
 	waitUntil = Wait.waitUntil,
@@ -92,6 +95,7 @@ return {
 	bindOperation = Operations.bind,
 	progress = Progress,
 	performance = Performance,
+	steps = Steps,
 	shape = {
 		finite = Shape.finite,
 		finiteNonnegative = Shape.finiteNonnegative,

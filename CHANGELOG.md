@@ -3,6 +3,13 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.3.0
+
+- `Core.steps` runs dependent steps on one subject. With collection on, a failed step is recorded,
+  later steps that need it are skipped with the blocker named, and a recovery callback chooses to
+  continue, continue on a replaced subject (each later row is marked unsafe), or stop. A consumer that
+  ran a long scripted session kept its own copy of this bookkeeping.
+
 ## 0.2.2
 
 - The Player host works on a Mac where Roblox keeps its idle tray Player running. That process takes the deep link

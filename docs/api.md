@@ -7,6 +7,7 @@ Use sessions, plans and host adapters to coordinate sources or collect observati
 | Task | Start here |
 | --- | --- |
 | Write and run a case | [Cases and sessions](#cases-and-sessions) |
+| Run dependent steps and keep every failure | [`Core.steps`](#coresteps) |
 | Compare values or record calls | [Assertions and spies](#assertions-and-spies) |
 | Read, validate or combine results | [Reports and transport](#reports-and-transport) |
 | Schedule work across hosts | [Execution plans](#execution-plans) |
@@ -354,6 +355,35 @@ Failures: Invalid bounds and probe failures raise.
 ```luau
 local value = Core.awaitValue(function() return false end, 1, 0.1, waitOps)
 assert(value == false)
+```
+
+### `Core.steps`
+
+Source: [src/core/steps.luau](../src/core/steps.luau).
+
+`new(options: Options) -> Runner`; `recovery(state: SubjectState) -> Recovery`
+
+Use it for a long run of dependent steps on one subject, such as a scripted session, where one failure should not hide the rest.
+`runner.step(name, needs?, run)` runs `run` and returns whether it passed. `runner.passed(name)`, `runner.report()` and `runner.failureSummary()` read the outcome.
+
+Returns: With `collect = false`, each step runs directly and its error propagates unchanged; the report stays empty and the summary is nil.
+With `collect = true`, a failure becomes a `failed` row and `options.recover(message, name)` chooses `continued`, `replaced` or `stop`.
+A step whose need did not pass is `skipped` with `blockedBy = "<need>:<status>"`; after `stop`, each later step is skipped with `stopped:<name>`.
+After `replaced`, each later row carries `unsafe = "replaced_after:<name>"` because it ran on a replacement subject.
+`report()` returns `{ collect, rows, failed, skipped, passed, stoppedAt?, unsafeSince? }` as a copy.
+`recovery` maps `{ deadlineExceeded, subjectAlive, sameSubject, replaced }` to the recovery that a `recover` callback can return.
+
+Failures: A repeated step name raises. A `recover` that raises or returns an unknown value stops the run with `recover_failed:` or `recover_unknown:` in `recoveryDetail`. Errors pass through `options.traceback` and are clipped to 600 characters.
+
+```luau
+local runner = Core.steps.new({
+    collect = true,
+    recover = function(message, name) return "continued", nil end,
+})
+runner.step("open", nil, function() error("door stuck", 0) end)
+runner.step("enter", { "open" }, function() end)
+runner.step("look", nil, function() end)
+print(runner.failureSummary())
 ```
 
 ### `Bdd.surface`
