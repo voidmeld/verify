@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.2.1
+
+- The command-line Player host no longer copies the Player's raw log into the run directory. A Player log can hold
+  account session details, and the report it needs is already extracted in memory. `Lute.player.run` still takes
+  `logPath` for a caller that asks for it.
+
 ## 0.2.0
 
 - `Roblox.playerEntry` lets a published test place answer the Player host: `launch` reads the launch data the host
