@@ -2,10 +2,11 @@
 
 local Core = require "../core"
 local Shape = require "../core/shape"
-local CaseEntry = require "./case-entry"
 local ReportChannel = require "./report-channel"
 
 export type Launch = { runId: string, entry: string?, caseIds: { string }? }
+export type Entry = { cases: { Core.NamedCase }, options: Core.RunOptions, now: () -> number }
+export type Factory = (host: "player", runId: string) -> Entry
 
 local LIMIT = 2048
 
@@ -44,13 +45,9 @@ local function launch(raw: unknown, decode: (string) -> unknown): Launch?
 	return { runId = runId, entry = if type(entry) == "string" then entry else nil, caseIds = caseIds }
 end
 
-local function run(
-	value: Launch,
-	factory: CaseEntry.Factory,
-	encode: (unknown) -> string,
-	emit: (string) -> ()
-): Core.Report
-	local report = CaseEntry.run(factory, "player", value.caseIds, nil, value.runId)
+local function run(value: Launch, factory: Factory, encode: (unknown) -> string, emit: (string) -> ()): Core.Report
+	local entry = factory("player", value.runId)
+	local report = Core.runCases(entry.cases, entry.options, entry.now, value.caseIds)
 	ReportChannel.publish(value.runId, report, encode, emit)
 	return report
 end

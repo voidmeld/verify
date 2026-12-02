@@ -2577,7 +2577,7 @@ Source: [src/roblox/player-entry.luau](../src/roblox/player-entry.luau).
 
 Returns: The launch the [Player host](execution.md#published-player-execution) sent, or `nil` for a join without one; then the report of the selected cases, emitted as framed lines.
 
-Use it in the published test place: read `Player:GetJoinData().LaunchData`, pass it to `launch` with a JSON decoder, and when it returns a launch, `run` the entry factory with host `"player"` and emit through the output the log keeps, such as `print`. `Launch` is `{ runId, entry?, caseIds? }`. Authorize the joined player in the place before running; a launch grants nothing.
+Use it in the published test place: read `Player:GetJoinData().LaunchData`, pass it to `launch` with a JSON decoder, and when it returns a launch, `run` a factory that takes host `"player"` and the run id and returns `{ cases, options, now }`. It depends only on the core and the report channel, so a place can ship it without the rest of the Roblox module. Emit through the output the log keeps, such as `print`. `Launch` is `{ runId, entry?, caseIds? }`. Authorize the joined player in the place before running; a launch grants nothing.
 
 Failures: `launch` returns `nil` for missing, oversized, malformed or duplicate selections. `run` raises what case selection raises.
 

@@ -8,14 +8,13 @@ local json = require "@std/json"
 
 local Entry = require "../src/roblox/player-entry"
 local Channel = require "../src/roblox/report-channel"
-local CaseEntry = require "../src/roblox/case-entry"
 
 local function decode(raw: string): unknown
 	return json.deserialize(raw)
 end
 
-local function factory(): CaseEntry.Factory
-	return function(host: CaseEntry.Host, runId: string?): CaseEntry.Entry
+local function factory(): Entry.Factory
+	return function(host: "player", runId: string): Entry.Entry
 		assert(host == "player" and runId == "run-7")
 		return {
 			cases = {
