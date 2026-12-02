@@ -71,11 +71,10 @@ local function players(listing: string): ({ number }, { [number]: boolean })
 	local values: { number } = {}
 	local trays: { [number]: boolean } = {}
 	for line in string.gmatch(listing, "[^\n]+") do
-		local digits, args = string.match(line, "^%s*(%d+)%s+(.+)$")
-		local executable = if args ~= nil then string.match(args, "^(%S+)") else nil
+		local digits, executable, rest = string.match(line, "^%s*(%d+)%s+(%S+)(.*)$")
 		if digits ~= nil and executable ~= nil and string.match(executable, "/RobloxPlayer$") ~= nil then
 			local value = assert(tonumber(digits))
-			if string.find(args, " -launchToTray", 1, true) ~= nil then
+			if string.find(rest or "", " -launchToTray", 1, true) ~= nil then
 				trays[value] = true
 			else
 				table.insert(values, value)

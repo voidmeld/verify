@@ -157,7 +157,7 @@ describe("Player launcher", function()
 		local listing = table.concat({
 			"  101 /Applications/Roblox.app/Contents/MacOS/RobloxPlayer -launchToTray",
 			"  102 /Applications/Roblox.app/Contents/MacOS/RobloxCrashHandler --crashCounter Mac-ROBLOXPlayer-Crash",
-			"  103 /Applications/Roblox.app/Contents/MacOS/RobloxPlayer roblox://placeId=1",
+			"  103 /Applications/Roblox.app/Contents/MacOS/RobloxPlayer --launched",
 			"  104 /bin/zsh -c echo RobloxPlayer",
 		}, "\n")
 		local running, trays = Player.players(listing)
