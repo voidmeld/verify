@@ -329,39 +329,6 @@ local function install<B>(
 				CharacterFakes.load(engine, player)
 			end,
 		}
-		overrides.Players = {
-			GetPlayers = function(service: Instance): { Instance }
-				local out: { Instance } = {}
-				for _, child in service:GetChildren() do
-					if child.ClassName == "Player" then
-						out[#out + 1] = child
-					end
-				end
-				return out
-			end,
-			GetPlayerFromCharacter = function(service: Instance, character: Instance): unknown
-				local players = environment.method(service, "GetPlayers")(service)
-				assert(type(players) == "table", "GetPlayers must return a table")
-				for _, candidate in players do
-					local player = environment.assertInstance(candidate)
-					if player.Character == character then
-						return player
-					end
-				end
-				return nil
-			end,
-			GetPlayerByUserId = function(service: Instance, userId: number): unknown
-				local players = environment.method(service, "GetPlayers")(service)
-				assert(type(players) == "table", "GetPlayers must return a table")
-				for _, candidate in players do
-					local player = environment.assertInstance(candidate)
-					if player.UserId == userId then
-						return player
-					end
-				end
-				return nil
-			end,
-		}
 		local function signalOn(object: Instance, name: string): Environment.Signal
 			return environment.event(object, name)
 		end

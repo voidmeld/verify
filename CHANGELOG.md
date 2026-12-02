@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.3.1
+
+- The base simulated environment answers `Players:GetPlayers`, `GetPlayerByUserId` and `GetPlayerFromCharacter` from the
+  service's Player children. Before, only a place runtime did, and a bare environment raised `unsupported_method`.
+  A configured fake or method double still wins. The place runtime now relies on the shared default.
+
 ## 0.3.0
 
 - `Core.steps` runs dependent steps on one subject. With collection on, a failed step is recorded,
