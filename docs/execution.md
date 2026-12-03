@@ -291,6 +291,10 @@ Faults, timeouts and unacknowledged cleanup are never a pass. The open place mus
 
 An attached run accepts `progressFile`, and `onProgress` through `Lute.platform.run`. Verify then injects `local progressToken` into the engine code exactly as a launched run does. It reads Logger history during the detached run's poll loop and once more when the run ends, and appends each new event to `progressFile` in order. Invalid contexts, sequence gaps and failed reads are counted in `<progressFile>.diagnostics` and added to the limitations of the first case, as for a launched run. A progress history read never fails the run. A run with no `progressFile` and no `onProgress` reads no progress history and injects no token. Each progress read is an execute_luau request in the run context; authorize receives its source in fields.code before it is sent. session.console() remains available for explicit console reads. Refusing a progress history read leaves the run verdict unchanged and records the refusal in progress diagnostics. A host other than the simulator or Studio refuses `progressFile`, as before. They share the Studio of the developer with no isolation, so the work can see and change the state of the open place. Use a launched run for isolation.
 
+## Scenario frame budgets
+
+An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall-clock interval includes time spent waiting between frames. Gate the frame budget on measured render work per frame. Report the wall-clock frame interval separately so readers can see the cadence. If render timing is unavailable, report the budget as unmeasured.
+
 ## Checkpoint captures
 
 `Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
