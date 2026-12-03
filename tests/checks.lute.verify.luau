@@ -9,6 +9,10 @@ local process = require "@std/process"
 local parser = require "@std/syntax/parser"
 local Checks = require "../src/checks"
 local Denylist = require "../src/checks/denylist"
+local BoundaryLint = require "../src/checks/boundary-lint"
+local SpecificationLint = require "../src/checks/specification-lint"
+local Consumer = require "../src/consumer"
+local path = require "@std/path"
 local Corpus = require "../src/lute/corpus"
 local Comments = require "../src/checks/comments"
 local Provenance = require "../src/checks/provenance"
@@ -37,6 +41,22 @@ local function git(root: string, args: { string })
 	assert(result.ok, result.stdout .. result.stderr)
 end
 
+it("lint distinguishes type escapes from ordinary identifiers and text", function()
+	local function count(source: string): number
+		return #Checks.lintRules.typeBoundaries.lint(parser.parse(source).root, nil)
+	end
+	expect(count "local any = 'any :: number' -- any"):toBe(0)
+	expect(count "local x: { any } = {}"):toBe(1)
+	expect(count "return (1 :: number) :: number"):toBe(2)
+end)
+
+it("lint checks strict directives and comments through the end of file", function()
+	expect(#Checks.lintRules.sourceDirectives.inspect("--!strict\nreturn '-- text'\n", nil)):toBe(0)
+	expect(#Checks.lintRules.sourceDirectives.inspect("--!strict\n--!native\nreturn 1\n-- trailing", nil)):toBe(1)
+	expect(#Checks.lintRules.sourceDirectives.inspect("--!strict\n--!nocheck\n", nil)):toBe(1)
+	expect(#Checks.lintRules.sourceDirectives.inspect("-- explanation", nil)):toBe(2)
+end)
+
 it("checks walk sorts files skips subtrees and reports lines", function()
 	fixture(function(root)
 		write(root, "b.luau", "b")
@@ -49,6 +69,37 @@ it("checks walk sorts files skips subtrees and reports lines", function()
 		end)):toBe(1)
 		expect(Checks.walk.lineOf("a\nb\nc", 5)):toBe(3)
 		expect(#Checks.walk.paths(root .. "/absent", { "" })):toBe(0)
+	end)
+end)
+
+it("lint identifies host calls and harness style at their source lines", function()
+	fixture(function(root)
+		local source = "--!strict\nlocal Test = {}\nTest.it(os.clock())"
+		local tree = parser.parse(source).root
+		local rule = SpecificationLint(Consumer.generic, true)
+		write(root, "portable.verify.luau", source)
+		write(root, "host.lute.verify.luau", source)
+		local found = rule.lint(tree, path.join(root, "portable.verify.luau"))
+		expect(#found):toBe(2)
+		expect(found[1].location.beginLine):toBe(3)
+		expect(#rule.lint(tree, path.join(root, "host.lute.verify.luau"))):toBe(1)
+		expect(#rule.lint(tree, path.join(root, "module.luau"))):toBe(0)
+	end)
+end)
+
+it("lint reports boundary matches only inside the configured source root", function()
+	fixture(function(root)
+		local source = "--!strict\nreturn os.clock()"
+		write(root, "core/case.luau", source)
+		local rule = BoundaryLint {
+			{ root = root .. "/core", rules = { { pattern = "os.clock", plain = true, why = "Inject the clock" } } },
+		}
+		local tree = parser.parse(source).root
+		local found = rule.lint(tree, path.join(root, "core", "case.luau"))
+		expect(#found):toBe(1)
+		expect(found[1].location.beginLine):toBe(2)
+		expect(found[1].message):toBe "Inject the clock"
+		expect(#rule.lint(tree, path.join(root, "core-extra", "case.luau"))):toBe(0)
 	end)
 end)
 
