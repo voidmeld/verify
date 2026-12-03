@@ -10,6 +10,8 @@ local parser = require "@std/syntax/parser"
 local Checks = require "../src/checks"
 local Denylist = require "../src/checks/denylist"
 local BoundaryLint = require "../src/checks/boundary-lint"
+local SpecificationLint = require "../src/checks/specification-lint"
+local Consumer = require "../src/consumer"
 local path = require "@std/path"
 local Corpus = require "../src/lute/corpus"
 local Comments = require "../src/checks/comments"
@@ -67,6 +69,21 @@ it("checks walk sorts files skips subtrees and reports lines", function()
 		end)):toBe(1)
 		expect(Checks.walk.lineOf("a\nb\nc", 5)):toBe(3)
 		expect(#Checks.walk.paths(root .. "/absent", { "" })):toBe(0)
+	end)
+end)
+
+it("lint identifies host calls and harness style at their source lines", function()
+	fixture(function(root)
+		local source = "--!strict\nlocal Test = {}\nTest.it(os.clock())"
+		local tree = parser.parse(source).root
+		local rule = SpecificationLint(Consumer.generic, true)
+		write(root, "portable.verify.luau", source)
+		write(root, "host.lute.verify.luau", source)
+		local found = rule.lint(tree, path.join(root, "portable.verify.luau"))
+		expect(#found):toBe(2)
+		expect(found[1].location.beginLine):toBe(3)
+		expect(#rule.lint(tree, path.join(root, "host.lute.verify.luau"))):toBe(1)
+		expect(#rule.lint(tree, path.join(root, "module.luau"))):toBe(0)
 	end)
 end)
 

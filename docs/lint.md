@@ -43,3 +43,16 @@ For host and dependency restrictions, put a repository-owned module in
 `src/checks/boundary-lint.luau`. It accepts the same root, excluded paths and
 denylist rules as the repository boundary check and reports matching lines.
 The standalone boundary check also verifies that required roots exist.
+
+A repository can return `create(Consumer.generic, true)` from a local rule
+module, with `create` imported from `src/checks/specification-lint.luau`.
+Select `Consumer.roblox` for engine-specific host and external mutation rules.
+It evaluates Verify's consumer policy on specification files and preserves host
+variant suffixes. The second argument enables compact harness calls. Use
+`false` where the raw harness itself is the subject. Production manifest and
+source graph checks still belong in the gate.
+
+Verify scopes the consumer specification rule out of three self-tests. The
+environment suite exercises the simulated scheduler directly. The consumer
+and checks suites quote forbidden directives as diagnostic fixtures. The
+other lint rules still run across these files.

@@ -19,10 +19,11 @@ return function()
 		local argv = { "lute", "lint", "--sequential", "--verbose", "-c", "lint.config.luau" }
 		table.move(files, start, finish, #argv + 1, argv)
 		local result = process.run(argv)
-		assert(
-			result.ok and result.stderr == "" and not result.stdout:find("Error linting file", 1, true),
-			result.stderr .. result.stdout
-		)
+		if not result.ok or result.stderr ~= "" or result.stdout:find("Error linting file", 1, true) then
+			print(result.stdout)
+			print(result.stderr)
+			error("Lint failed in batch starting at " .. files[start], 0)
+		end
 		local applied = 0
 		for _ in result.stdout:gmatch "\nApplying lint rules\n" do
 			applied += 1
