@@ -5,13 +5,14 @@ return {
 		lint = {
 			ignores = {
 				"build/**",
-				".lute/**",
 			},
 			globals = {},
 			rulepaths = {
 				"src/checks/lint-rules/global_table_usage.luau",
 				"src/checks/lint-rules/type_check_inside_call.luau",
 				"src/checks/lint-rules/bad_string_escape.luau",
+				"src/checks/lint-rules/type_boundaries.luau",
+				"src/checks/lint-rules/source_directives.luau",
 			},
 			ruleconfigs = {
 				global_table_usage = {

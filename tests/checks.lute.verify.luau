@@ -11,6 +11,8 @@ local Checks = require "../src/checks"
 local Denylist = require "../src/checks/denylist"
 local Corpus = require "../src/lute/corpus"
 local Comments = require "../src/checks/comments"
+local TypeBoundaries = require "../src/checks/lint-rules/type_boundaries"
+local Directives = require "../src/checks/lint-rules/source_directives"
 local Provenance = require "../src/checks/provenance"
 
 local function fixture(body: (string) -> ())
@@ -36,6 +38,22 @@ local function git(root: string, args: { string })
 	local result = process.run(argv, { cwd = root })
 	assert(result.ok, result.stdout .. result.stderr)
 end
+
+it("lint distinguishes type escapes from ordinary identifiers and text", function()
+	local function count(source: string): number
+		return #TypeBoundaries.lint(parser.parse(source).root, nil)
+	end
+	expect(count("local any = 'any :: number' -- any")):toBe(0)
+	expect(count("local x: { any } = {}")):toBe(1)
+	expect(count("return (1 :: number) :: number")):toBe(2)
+end)
+
+it("lint checks strict directives and comments through the end of file", function()
+	expect(#Directives.inspect("--!strict\nreturn '-- text'\n", nil)):toBe(0)
+	expect(#Directives.inspect("--!strict\n--!native\nreturn 1\n-- trailing", nil)):toBe(1)
+	expect(#Directives.inspect("--!strict\n--!nocheck\n", nil)):toBe(1)
+	expect(#Directives.inspect("-- explanation", nil)):toBe(2)
+end)
 
 it("checks walk sorts files skips subtrees and reports lines", function()
 	fixture(function(root)

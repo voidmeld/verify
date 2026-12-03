@@ -20,3 +20,20 @@ lute run tools/verify-check.luau --ruleset roblox path/to/specifications
 Both rulesets treat `*.verify.luau` as portable specifications. `*.lute.verify.luau` is an explicit host variant. The generic ruleset rejects ambient scheduling and clocks in portable specifications. It rejects unmeasured `--!native` annotations in all specifications. The Roblox ruleset also recognizes `*.roblox.verify.luau` as a host variant. It rejects `game` and `workspace` in portable specifications. It rejects these calls in all specifications: `PublishAsync`, `PostAsync`, `RequestAsync`, `CreateAssetAsync` and `SavePlaceAsync`. A general linter cannot determine these architectural requirements.
 
 The tool calls `Consumer.scanTree(root, { ruleset, listDir, readFile })` from the [consumer root](../src/consumer/init.luau). A `Ruleset` contains `{ name, hostVariantSuffixes, hostGlobals, externalMutationMembers }`. A call without a ruleset raises an error. `scanTree` traverses files, finds specifications and tracks exemptions. It also calls `scanProductionPaths` for all discovered paths, including files that are not specifications. This detects `.verify.luau` files and Verify imports in production source graphs. A consumer lint runner can call `Consumer.scan` and `scanProductionPaths` directly.
+
+Load `src/checks/lint-rules/type_boundaries.luau` in the Lute configuration's
+`rulepaths` to reject explicit `any` type references and expression type assertions.
+The rule reports each syntax node, including nested assertions and casts to concrete types.
+Names, string literals and comments containing the same text are permitted by this rule.
+Keep the strict-directive check enabled separately.
+
+For file-based lint, add `src/checks/lint-rules/source_directives.luau` to the
+same list. It checks the first line, rejects directives that weaken strict
+checking, and flags explanatory comments including trailing and comment-only
+files. It permits tool directives and MIT notices. Keep repository checks for
+additional directive restrictions, configuration files and provenance.
+
+Call the function exported by `src/checks/lint-repository.luau` from a
+repository-root gate step to lint all maintained Lua and Luau files selected
+by Git. It includes untracked source, checks coverage in bounded batches and
+fails on a skipped file, a diagnostic or a Lute error.

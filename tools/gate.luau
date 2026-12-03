@@ -58,11 +58,10 @@ local lsp: { string } = {
 	"--ignore=**/.lute/**",
 	"--ignore=**/build/**",
 }
-local lint: { string } = { "lute", "run", "tools/lint.luau", "-c", "lint.config.luau" }
+local lint: { string } = { "lute", "run", "tools/lint.luau" }
 local format: { string } = { "stylua", "--check" }
 for _, source in SOURCES do
 	table.insert(lsp, source)
-	table.insert(lint, source)
 	table.insert(format, source)
 end
 
