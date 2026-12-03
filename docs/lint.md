@@ -37,3 +37,9 @@ Call the function exported by `src/checks/lint-repository.luau` from a
 repository-root gate step to lint all maintained Lua and Luau files selected
 by Git. It includes untracked source, checks coverage in bounded batches and
 fails on a skipped file, a diagnostic or a Lute error.
+
+For host and dependency restrictions, put a repository-owned module in
+`rulepaths` that returns `create({ config.boundary })`, where `create` is
+`src/checks/boundary-lint.luau`. It accepts the same root, excluded paths and
+denylist rules as the repository boundary check and reports matching lines.
+The standalone boundary check also verifies that required roots exist.
