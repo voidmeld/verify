@@ -6,22 +6,21 @@ local syntax = require "@std/syntax"
 local parser = require "@std/syntax/parser"
 local visitor = require "@std/syntax/visitor"
 
+local ERROR: "error" = "error"
+
 type Finding = { lintname: string, location: syntax.Span, message: string, sourcepath: path.Path?, severity: "error" }
 
 local function inspect(source: string, file: path.Path?): { Finding }
 	local parsed = parser.parse(source)
 	local findings: { Finding } = {}
 	local function report(location: syntax.Span, message: string)
-		table.insert(
-			findings,
-			{
-				lintname = "source_directives",
-				location = location,
-				message = message,
-				sourcepath = file,
-				severity = "error",
-			}
-		)
+		table.insert(findings, {
+			lintname = "source_directives",
+			location = location,
+			message = message,
+			sourcepath = file,
+			severity = ERROR,
+		})
 	end
 	if not source:match "^%-%-!strict%s" and source ~= "--!strict" then
 		report(parsed.root.location, "Start maintained Luau with --!strict.")

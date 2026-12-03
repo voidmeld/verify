@@ -4,6 +4,8 @@ local path = require "@std/path"
 local syntax = require "@std/syntax"
 local visitor = require "@std/syntax/visitor"
 
+local ERROR: "error" = "error"
+
 type Finding = {
 	lintname: string,
 	location: syntax.Span,
@@ -15,16 +17,13 @@ type Finding = {
 local function lint(root: syntax.CstStatBlock, sourcepath: path.Path?): { Finding }
 	local findings: { Finding } = {}
 	local function report(location: syntax.Span, message: string)
-		table.insert(
-			findings,
-			{
-				lintname = "type_boundaries",
-				location = location,
-				message = message,
-				severity = "error",
-				sourcepath = sourcepath,
-			}
-		)
+		table.insert(findings, {
+			lintname = "type_boundaries",
+			location = location,
+			message = message,
+			severity = ERROR,
+			sourcepath = sourcepath,
+		})
 	end
 	local walk = visitor.create()
 	walk.visitExprTypeAssertion = function(node)

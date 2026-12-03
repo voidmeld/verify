@@ -7,6 +7,8 @@ local syntax = require "@std/syntax"
 local Denylist = require "./denylist"
 local Repository = require "./repository"
 
+local ERROR: "error" = "error"
+
 type Finding = { lintname: string, location: syntax.Span, message: string, sourcepath: path.Path?, severity: "error" }
 
 return function(boundaries: { Repository.Boundary })
@@ -34,7 +36,7 @@ return function(boundaries: { Repository.Boundary })
 					sourcepath = file,
 					location = syntax.span.create { beginLine = row, endLine = row, beginColumn = 1, endColumn = 2 },
 					message = assert(message),
-					severity = "error",
+					severity = ERROR,
 				})
 			end
 		end

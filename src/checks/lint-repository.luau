@@ -19,12 +19,15 @@ return function()
 		local argv = { "lute", "lint", "--sequential", "--verbose", "-c", "lint.config.luau" }
 		table.move(files, start, finish, #argv + 1, argv)
 		local result = process.run(argv)
-		assert(result.ok and result.stderr == "", result.stderr .. result.stdout)
-		local parsed = 0
-		for _ in result.stdout:gmatch "\nParsing input file '" do
-			parsed += 1
+		assert(
+			result.ok and result.stderr == "" and not result.stdout:find("Error linting file", 1, true),
+			result.stderr .. result.stdout
+		)
+		local applied = 0
+		for _ in result.stdout:gmatch "\nApplying lint rules\n" do
+			applied += 1
 		end
-		assert(parsed == finish - start + 1, "Lint skipped maintained files in batch starting at " .. files[start])
+		assert(applied == finish - start + 1, "Lint skipped maintained files in batch starting at " .. files[start])
 	end
 	print(("Linted %d maintained files"):format(#files))
 end
