@@ -19,5 +19,7 @@ return table.freeze {
 		globalTableUsage = require "@self/lint-rules/global_table_usage",
 		typeCheckInsideCall = require "@self/lint-rules/type_check_inside_call",
 		badStringEscape = require "@self/lint-rules/bad_string_escape",
+		typeBoundaries = require "@self/lint-rules/type_boundaries",
+		sourceDirectives = require "@self/lint-rules/source_directives",
 	},
 }

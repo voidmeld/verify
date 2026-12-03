@@ -3139,7 +3139,7 @@ local findings = Checks.cleanClone(cloneConfig)
 
 Source: [src/checks/init.luau](../src/checks/init.luau).
 
-`globalTableUsage: Rule`; `typeCheckInsideCall: Rule`; `badStringEscape: Rule`
+`globalTableUsage: Rule`; `typeCheckInsideCall: Rule`; `badStringEscape: Rule`; `typeBoundaries: Rule`; `sourceDirectives: Rule`
 
 Returns: Lute lint rules with `name` and `lint` fields. Configure their paths in a Lute lint configuration.
 
