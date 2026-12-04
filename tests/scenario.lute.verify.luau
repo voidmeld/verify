@@ -8,12 +8,52 @@ local Input = require "../src/scenario/input"
 local Arrival = require "../src/scenario/walk-arrival"
 local Traversal = require "../src/scenario/walk-traversal"
 local Aim = require "../src/scenario/camera-aim"
+local Contact = require "../src/scenario/contact"
+local Samples = require "../src/scenario/frame-samples"
 local Frame = require "../src/scenario/frame-timing"
 local Metrics = require "../src/scenario/metrics"
 local Readback = require "../src/scenario/readback"
 local Exhibit = require "../examples/scenario"
 
 Test.describe("scenario components", function()
+	Test.it("records genuine contacts and releases both subscriptions on failure", function()
+		local connected = 0
+		local function subscribe(emit: () -> ()): () -> ()
+			connected += 1
+			emit()
+			return function()
+				connected -= 1
+			end
+		end
+		local point, began, ended = Contact.observe(subscribe, subscribe, function()
+			return 3
+		end)
+		assert(point == 3 and began == 1 and ended == 1 and connected == 0)
+		assert(not pcall(function()
+			Contact.observe(subscribe, subscribe, function(): number
+				error "gone"
+			end)
+		end))
+		assert(connected == 0)
+	end)
+	Test.it("excludes held frames and the first resumed sample", function()
+		local channel = Samples.new("render", "setup")
+		local function sample(dt: number, held: boolean)
+			Samples.observe(channel, dt, held, "tour", 2, 1, function()
+				return 4
+			end, 0.03, 1)
+		end
+		sample(5, true)
+		channel.skipNext = true
+		sample(8, false)
+		sample(0.04, false)
+		sample(0.06, false)
+		assert(channel.heldSamples == 2 and #channel.samples == 2)
+		assert(
+			#channel.longFrames == 1 and channel.longFrameDropped == 1 and channel.longFrames[1].phaseElapsedSec == 2
+		)
+	end)
+
 	Test.it("matches only a channel's published place or local file", function()
 		local place = { placeId = "12", localFile = "gallery.rbxl" }
 		assert(Scenario.matches(place, "12", nil) and Scenario.matches(place, "0", "gallery.rbxl"))

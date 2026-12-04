@@ -261,6 +261,48 @@ local function tools(self: Fake): { string }
 end
 
 describe("attach to an open Studio", function()
+	it("runs checkpoints on the named local build and closes after a preparation error", function()
+		local runner = require "../src/lute/studio-scenario"
+		local self = fake(TWO)
+		self.engine = function(_: string, code: string): string
+			if code == "return tostring(game.PlaceId)" then
+				return "0"
+			end
+			if code == "return game.Name" then
+				return "gallery.rbxl"
+			end
+			if code == "poll" then
+				return '{"done":true}'
+			end
+			error("unexpected source: " .. code)
+		end
+		local options: Lute.StudioAttachOptions =
+			{ authorize = allow, studioId = "studio-b", transport = self.transport }
+		local place = { placeId = "12", localFile = "gallery.rbxl" }
+		local outcome, cleanup, metadata, id = runner.run(
+			options,
+			place,
+			function(): (Lute.StudioCheckpointOptions, string)
+				return {
+					directory = "frames",
+					poll = "poll",
+					release = function()
+						return "release"
+					end,
+				},
+					"tour"
+			end
+		)
+		assert(outcome.status == "done" and cleanup.acknowledged and metadata == "tour" and id == "studio-b")
+		local previous = self.closes
+		local ok = pcall(function()
+			runner.run(options, place, function(): (Lute.StudioCheckpointOptions, string)
+				error "prepare failed"
+			end)
+		end)
+		assert(not ok and self.closes > previous and not self.playing)
+	end)
+
 	it("selects by id or predicate and refuses absent, ambiguous and implicit targets", function()
 		local one = fake(ONE)
 		local byId = attached(one)
