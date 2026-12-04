@@ -3156,3 +3156,15 @@ Types are declared beside their implementation. Root packages expose selected al
 For example, `Lute` exports `PlatformOptions`; `src/lute/studio.luau` declares `Options` and `HostOptions`.
 Use a defining module only when its type is absent from the public root.
 See the [terms](README.md#terms) for shared technical names.
+
+### Review a single scenario report
+
+A scenario runner can check the selected case, retrieve actor observation counts and explain the first refusal before recording its own receipt. Pass required actors and an optional list of named steps.
+
+```luau
+local Scenario = require("@verify/src/core/scenario-result")
+local result, counts, stage, reason = Scenario.review(report, caseId, { "server", "client" }, steps)
+if stage then
+	print(stage, reason)
+end
+```
