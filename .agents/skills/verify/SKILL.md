@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Author, run and read workloads that consume Verify. Use it when a consumer needs the verification model, plans, capabilities or reports.
+description: Use when authoring, running or interpreting Verify workloads in a consumer.
 ---
 
 # Verify consumer guide
@@ -18,7 +18,7 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 3. Read the gate instructions of the consumer and the relevant [documentation entry](../../../README.md#documentation).
 4. Run `lute run tools/verify-check.luau --ruleset <generic|roblox> <source-root>` when the consumer provides that command.
 
-Follow these rules:
+## Never
 
 - Do not import internal modules.
 - Do not infer undocumented APIs.
