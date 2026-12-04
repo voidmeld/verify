@@ -56,8 +56,8 @@ its limits.
 
 - Open a pull request against `main`. Do not push to `main` directly.
 - The required `Gate` check must pass before a pull request can merge.
-- Describe what the change does, why, and the evidence: the specifications you
-  added and the gate result.
+- Follow the [pull request template](.github/pull_request_template.md).
+  A list of changed files is not a description.
 - Keep one change in one pull request.
 
 ## License
