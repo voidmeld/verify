@@ -81,7 +81,12 @@ local function summaryOf(raw: unknown): Summary?
 	if type(raw) ~= "table" then
 		return nil
 	end
-	local row = raw
+	local row: { [string]: unknown } = {}
+	for key, value in raw do
+		if type(key) == "string" then
+			row[key] = value
+		end
+	end
 	local count, mean, p90, max, over = row.count, row.mean, row.p90, row.max, row.over
 	if
 		type(count) ~= "number"

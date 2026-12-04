@@ -32,7 +32,7 @@ Test.describe("scenario components", function()
 			end,
 		}
 		local now = 0
-		local clock = {
+		local clock: Player.Clock = {
 			now = function()
 				return now
 			end,
@@ -51,8 +51,8 @@ Test.describe("scenario components", function()
 		assert(table.concat(events, ",") == "Etrue,Efalse,3true,3false,ButtonAtrue,ButtonAfalse")
 		assert(not pcall(Input.press, function(down)
 			event("key", down)
-		end, function()
-			error "interrupted"
+		end, function(_seconds: number): ()
+			error("interrupted", 0)
 		end, 0.1))
 		assert(events[#events] == "keyfalse")
 		local reached, index = Player.walk({ 1, 2 }, function()
@@ -115,19 +115,15 @@ Test.describe("scenario components", function()
 		}
 		Readback.write(sink, names, "a", "{}")
 		assert(table.concat(writes, ",") == "donefalse,ida,json{},donetrue")
-		local protocol = Sources.sources(
-			names,
-			"a",
-			{
-				STATE_ATTRIBUTE = "state",
-				HELD_STATE = "waiting",
-				CHECKPOINT_ATTRIBUTE = "checkpoint",
-				LAST_CHECKPOINT_ATTRIBUTE = "last",
-				ACK_ATTRIBUTE = "ack",
-			}
-		)
-		assert(protocol.release("display"):find("checkpoint_run_mismatch", 1, true))
-		assert(protocol.result(3, 5):find("3, 7", 1, true))
+		local protocol = Sources.sources(names, "a", {
+			STATE_ATTRIBUTE = "state",
+			HELD_STATE = "waiting",
+			CHECKPOINT_ATTRIBUTE = "checkpoint",
+			LAST_CHECKPOINT_ATTRIBUTE = "last",
+			ACK_ATTRIBUTE = "ack",
+		})
+		assert(protocol.release("display"):find("checkpoint_run_mismatch", 1, true) ~= nil)
+		assert(protocol.result(3, 5):find("3, 7", 1, true) ~= nil)
 	end)
 end)
 return nil

@@ -8,7 +8,7 @@ export type Device = {
 	touch: (number, number, boolean) -> (),
 	gamepad: (string, boolean) -> (),
 }
-export type Clock = { now: () -> number, sleep: (number) -> () }
+export type Clock = Wait.Ops
 
 local function keyboard(device: Device, code: string, clock: Clock, seconds: number)
 	Input.press(function(down)
