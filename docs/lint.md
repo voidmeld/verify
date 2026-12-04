@@ -21,6 +21,8 @@ Both rulesets treat `*.verify.luau` as portable specifications. `*.lute.verify.l
 
 The tool calls `Consumer.scanTree(root, { ruleset, listDir, readFile })` from the [consumer root](../src/consumer/init.luau). A `Ruleset` contains `{ name, hostVariantSuffixes, hostGlobals, externalMutationMembers }`. A call without a ruleset raises an error. `scanTree` traverses files, finds specifications and tracks exemptions. It also calls `scanProductionPaths` for all discovered paths, including files that are not specifications. This detects `.verify.luau` files and Verify imports in production source graphs. A consumer lint runner can call `Consumer.scan` and `scanProductionPaths` directly.
 
+The following Verify paths support existing configurations. For new adopters, see [source rule migration](#source-rule-migration).
+
 Load `src/checks/lint-rules/type_boundaries.luau` in the Lute configuration's
 `rulepaths` to reject explicit `any` type references and expression type assertions.
 The rule reports each syntax node, including nested assertions and casts to concrete types.
@@ -56,3 +58,18 @@ Verify scopes the consumer specification rule out of three self-tests. The
 environment suite exercises the simulated scheduler directly. The consumer
 and checks suites quote forbidden directives as diagnostic fixtures. The
 other lint rules still run across these files.
+
+## Source rule migration
+
+For new configurations, load `adapters/lute/lint-rules/type_boundaries.luau`
+and `adapters/lute/lint-rules/source_directives.luau` from
+[Execute](https://github.com/voidmeld/execute). Replace the two Verify paths in
+`rulepaths` together. The rule names, diagnostics and options stay the same.
+The Verify paths are deprecated and remain available to dependency-free adopters.
+
+Keep specification portability, prohibited host operations, source reads and
+compact harness calls in Verify. Execute's call scanner, register-limit check
+and silent-fallback check do not implement these policies. The repository lint
+runner and configurable module-boundary rule also have no independent Execute
+implementation. They are candidates for Execute's Luau tools. Keep using the
+Verify paths until equivalent replacements are available.
