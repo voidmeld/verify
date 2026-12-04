@@ -35,3 +35,5 @@ Configuration types live beside each implementation and are exported as Luau typ
 Rules also accept `allMatches = true` to report every occurrence and `exempt[path .. ":" .. matched]` to exempt only an exact matched literal in one file. A permitted first occurrence never hides a later forbidden occurrence. Without `allMatches`, scanning stops at the first nonexempt finding.
 
 `tests/checks.lute.verify.luau` runs the shared success/failure contracts with real temporary files, Git selection and disposable committed clone fixtures. Existing type-policy specifications cover additional dynamic-type syntax boundaries. The repository gate's existing check producers call this package through configured thin commands; the package itself has no CLI or policy defaults.
+
+Portable source checks are available at `src/checks/silent-fallbacks`, `src/checks/register-limit`, `src/checks/call-scanner` and `src/checks/source-scan`. Use `src/roblox/attribute-access` for Instance attribute policy. Adopters provide their own roots, policy and host operations.

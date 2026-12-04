@@ -26,7 +26,7 @@ return {
 				Codec = "src/codec",
 				Gate = "src/gate",
 				Evidence = "src/evidence",
-				Benchmark = "src/benchmark.luau",
+				Benchmark = "src/benchmark/init.luau",
 				Consumer = "src/consumer",
 				AgentEval = "src/agent-eval",
 				Checks = "src/checks",
