@@ -84,6 +84,7 @@ return table.freeze {
 	"tests/reflection.verify.luau",
 	"tests/requires.lute.verify.luau",
 	"tests/runtime.lute.verify.luau",
+	"tests/scenario.lute.verify.luau",
 	"tests/script-context.lute.verify.luau",
 	"tests/semantic-execution.lute.verify.luau",
 	"tests/shape.verify.luau",
