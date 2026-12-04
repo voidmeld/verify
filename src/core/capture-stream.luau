@@ -12,30 +12,24 @@ local function collect(
 )
 	local streams: { [string]: { segments: { unknown }, lines: { string } } } = {}
 	local order: { string } = {}
+	local singlePattern = marker:gsub("(%W)", "%%%1") .. "({.*})"
+	local streamPattern = streamMarker:gsub("(%W)", "%%%1") .. "([%w%-]+)|({.*})"
 	for line in (bytes .. "\n"):gmatch "([^\r\n]+)[\r\n]" do
-		local function suffix(prefix: string): string?
-			local _, last = line:find(prefix, 1, true)
-			return if last then line:sub(last + 1) else nil
-		end
-		local single = suffix(marker)
-		local payload = if single then single:match "^({.*})" else nil
+		local payload = line:match(singlePattern)
 		if payload then
 			capture(payload, line)
 		end
-		local framed = suffix(streamMarker)
-		if framed then
-			local streamId, encoded = framed:match "^([%w%-]+)|({.*})"
-			if streamId and encoded then
-				local stream = streams[streamId]
-				if not stream then
-					stream = { segments = {}, lines = {} }
-					streams[streamId] = stream
-					table.insert(order, streamId)
-				end
-				local ok, segment = pcall(decodeSegment, encoded)
-				table.insert(stream.segments, if ok then segment else false)
-				table.insert(stream.lines, line)
+		local streamId, encoded = line:match(streamPattern)
+		if streamId and encoded then
+			local stream = streams[streamId]
+			if not stream then
+				stream = { segments = {}, lines = {} }
+				streams[streamId] = stream
+				table.insert(order, streamId)
 			end
+			local ok, segment = pcall(decodeSegment, encoded)
+			table.insert(stream.segments, if ok then segment else false)
+			table.insert(stream.lines, line)
 		end
 		observeLine(line)
 	end

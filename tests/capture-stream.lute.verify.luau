@@ -9,7 +9,7 @@ describe("captured report streams", function()
 		local segments = Transport.segment("6162", 2)
 		local first = "stream|a|" .. "{one}"
 		local last = "stream|a|" .. "{two}"
-		local input = table.concat({ first, "raw={}", "stream|b|" .. "{two}", last }, "\r\n")
+		local input = table.concat({ first, "prefix raw= invalid raw={}", "stream|b|" .. "{two}", last }, "\r\n")
 		local captures: { string } = {}
 		local lines = 0
 		Stream.collect(input, "raw=", "stream|", function(encoded)
@@ -19,7 +19,7 @@ describe("captured report streams", function()
 		end, function()
 			lines += 1
 		end)
-		expect(captures):toEqual { "{}:raw={}", "ab:" .. first .. "\n" .. last }
+		expect(captures):toEqual { "{}:prefix raw= invalid raw={}", "ab:" .. first .. "\n" .. last }
 		expect(lines):toEqual(4)
 	end)
 end)
