@@ -655,6 +655,7 @@ service:EndTest(if ok then result else {error = tostring(result)})
 			)
 			local code = string.format(
 				[[
+%s
 local runner = Instance.new("Script")
 runner.Name = "VerifyServer"
 runner.Source = %q
@@ -663,9 +664,11 @@ local ok, result = pcall(function()
 	return game:GetService("StudioTestService"):ExecuteMultiplayerTestAsync(%d, {})
 end)
 runner:Destroy()
+for _, collector in created do collector:Destroy() end
 assert(ok, result)
 return result
 ]],
+				Logs.installTemporary,
 				source,
 				players
 			)
