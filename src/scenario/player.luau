@@ -10,19 +10,25 @@ export type Device = {
 }
 export type Clock = Wait.Ops
 
-local function keyboard(device: Device, code: string, clock: Clock, seconds: number)
+local function keyboard(device: { read key: (string, boolean) -> () }, code: string, clock: Clock, seconds: number)
 	Input.press(function(down)
 		device.key(code, down)
 	end, clock.sleep, seconds)
 end
 
-local function gamepad(device: Device, button: string, clock: Clock, seconds: number)
+local function gamepad(device: { read gamepad: (string, boolean) -> () }, button: string, clock: Clock, seconds: number)
 	Input.press(function(down)
 		device.gamepad(button, down)
 	end, clock.sleep, seconds)
 end
 
-local function tap(device: Device, x: number, y: number, clock: Clock, seconds: number)
+local function tap(
+	device: { read touch: (number, number, boolean) -> () },
+	x: number,
+	y: number,
+	clock: Clock,
+	seconds: number
+)
 	Input.press(function(down)
 		device.touch(x, y, down)
 	end, clock.sleep, seconds)

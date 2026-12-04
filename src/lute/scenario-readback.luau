@@ -1,11 +1,11 @@
 --!strict
 export type Names = { folder: string, run: string, results: string, done: string }
 export type Fields = {
-	STATE_ATTRIBUTE: string,
-	HELD_STATE: string,
-	CHECKPOINT_ATTRIBUTE: string,
-	LAST_CHECKPOINT_ATTRIBUTE: string,
-	ACK_ATTRIBUTE: string,
+	read STATE_ATTRIBUTE: string,
+	read HELD_STATE: string,
+	read CHECKPOINT_ATTRIBUTE: string,
+	read LAST_CHECKPOINT_ATTRIBUTE: string,
+	read ACK_ATTRIBUTE: string,
 }
 local function lines(rows: { string }): string
 	return table.concat(rows, "\n")
