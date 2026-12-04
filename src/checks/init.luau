@@ -13,6 +13,7 @@ return table.freeze {
 	boundary = Repository.boundary,
 	noAny = Repository.noAny,
 	specStyle = Repository.specStyle,
+	specSource = require "@self/spec-source",
 	comments = require "@self/comments",
 	provenance = require "@self/provenance",
 	lintRules = table.freeze {
