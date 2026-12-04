@@ -69,4 +69,52 @@ local function compare(counts: { [string]: number }, baseline: { [string]: numbe
 	return failures
 end
 
-return table.freeze { scan = scan, count = count, compare = compare }
+type Baseline = { read: (string) -> { [string]: number }, write: (string, { [string]: number }) -> () }
+local function check(
+	args: { string },
+	defaults: { string },
+	path: string,
+	store: Baseline,
+	report: (string) -> ()
+): number
+	local roots: { string } = {}
+	for index = 1, #args do
+		if args[index] ~= "--write-baseline" then
+			assert(fs.exists(args[index]), "spec-source: missing path " .. args[index])
+			table.insert(roots, args[index])
+		end
+	end
+	assert(args[1] ~= "--write-baseline" or #roots == 0, "baseline requires the complete spec corpus")
+	local counts, details = count(if #roots > 0 then roots else defaults)
+	local baseline = store.read(path)
+	if args[1] == "--write-baseline" then
+		local failures = compare(counts, baseline)
+		if #failures > 0 and fs.exists(path) then
+			report "spec-source: refusing to raise the allowance"
+			for _, failure in failures do
+				report("  " .. failure)
+			end
+			return 1
+		end
+		store.write(path, counts)
+		return 0
+	end
+	local failures = compare(counts, baseline)
+	if #failures > 0 then
+		report(("spec-source: %d specification(s) use a banned pattern"):format(#failures))
+		for _, failure in failures do
+			report("  " .. failure)
+		end
+		for path, hits in details do
+			if (baseline[path] or 0) < #hits then
+				for _, hit in hits do
+					report(("    %s [%s] %s"):format(path, hit.rule, hit.detail))
+				end
+			end
+		end
+		return 1
+	end
+	report "spec-source: clean"
+	return 0
+end
+return { scan = scan, count = count, compare = compare, check = check }
