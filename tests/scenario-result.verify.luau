@@ -6,7 +6,11 @@ local Scenario = require "../src/core/scenario-result"
 
 describe("single scenario result", function()
 	it("binds the result to its case and requires observations from each named actor", function()
-		local suite = Verify.createHarness {}
+		local suite = Verify.createHarness {
+			now = function()
+				return 0
+			end,
+		}
 		suite:case("arrival", function() end)
 		local report = suite:run { executor = "test", capabilities = {}, environment = {} }
 		local id = report.results[1].id

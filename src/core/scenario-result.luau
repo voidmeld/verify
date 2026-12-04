@@ -23,7 +23,12 @@ local function firstRefusal(result: Types.CaseResult, steps: { string }?): (stri
 	return nil, nil
 end
 
-local function review(report: Types.Report, caseId: string, requiredActors: { string }, steps: { string }?)
+local function review(
+	report: Types.Report,
+	caseId: string,
+	requiredActors: { string },
+	steps: { string }?
+): (Types.CaseResult?, { [string]: number }?, string?, string?)
 	local counts: { [string]: number } = {}
 	local result = report.results[1]
 	if report.total ~= 1 or result == nil or result.id ~= caseId then
