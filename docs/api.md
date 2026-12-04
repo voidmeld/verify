@@ -3176,6 +3176,8 @@ local Stream = require("@verify/src/core/capture-stream")
 Stream.collect(output, "OBS=", "FRAME|", decodeSegment, acceptCapture, observeLine)
 ```
 
+### `Checks.specSource`
+
 Use `Checks.specSource.count(roots)` to find specifications that read Luau
 source text. Pass files or directories. Compare the returned counts with
 your per-file allowances using `Checks.specSource.compare(counts, allowances)`.
