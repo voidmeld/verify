@@ -73,7 +73,7 @@ local packages = {
 	},
 	{
 		prefix = "Benchmark",
-		entry = "src/benchmark.luau",
+		entry = "src/benchmark/init.luau",
 		load = function(): unknown
 			return require "../src/benchmark"
 		end,

@@ -1,10 +1,10 @@
 --!strict
 
-local createCases = require "./benchmark-case"
+local createCases = require "@self/case"
 local Performance = require "./core/performance"
-local Check = require "./benchmark-check"
-local Store = require "./benchmark-store"
-local Types = require "./benchmark-types"
+local Check = require "@self/check"
+local Store = require "@self/store"
+local Types = require "@self/types"
 
 export type Stored = Store.Stored
 export type StoredMeasurement = Store.StoredMeasurement
