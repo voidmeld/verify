@@ -137,7 +137,7 @@ Explicit activation counts, cross-target releases, equal DisplayOrder across Scr
 
 ## Benchmarks
 
-`Benchmark.case(spec)` (`src/benchmark.luau`, host side) is an ordinary case. `Benchmark.run(spec)` returns the raw result.
+`Benchmark.case(spec)` (`src/benchmark/init.luau`, host side) is an ordinary case. `Benchmark.run(spec)` returns the raw result.
 
 A spec provides these fields:
 

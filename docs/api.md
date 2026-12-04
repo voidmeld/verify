@@ -40,7 +40,7 @@ Types not aliased by a root remain in their defining modules.
 | `Codec` | `src/codec` | Any |
 | `Gate` | `src/gate` | Host side |
 | `Evidence` | `src/evidence` | Host side |
-| `Benchmark` | `src/benchmark.luau` | Host side |
+| `Benchmark` | `src/benchmark/init.luau` | Host side |
 | `Consumer` | `src/consumer` | Any |
 | `AgentEval` | `src/agent-eval` | Lute |
 | `Checks` | `src/checks` | Lute |
@@ -950,7 +950,7 @@ Benchmark.checkCollection(benchmarkCollection)
 
 ### `Benchmark.run`
 
-Source: [src/benchmark.luau](../src/benchmark.luau).
+Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 
 `run(spec: Spec) -> Result`
 
@@ -964,7 +964,7 @@ local measured = Benchmark.run(benchmarkSpec)
 
 ### `Benchmark.case`
 
-Source: [src/benchmark.luau](../src/benchmark.luau).
+Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 
 `case(spec: Spec) -> CaseOptions`
 
@@ -978,7 +978,7 @@ harness:case("measures work", Benchmark.case(benchmarkSpec))
 
 ### `Benchmark.collect`
 
-Source: [src/benchmark.luau](../src/benchmark.luau).
+Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 
 `collect(collection: Collection) -> CollectionResult`
 
@@ -992,7 +992,7 @@ local collected = Benchmark.collect(benchmarkCollection)
 
 ### `Benchmark.collection`
 
-Source: [src/benchmark.luau](../src/benchmark.luau).
+Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 
 `collection(collection: Collection) -> CaseOptions`
 
@@ -1006,7 +1006,7 @@ harness:case("measures collection", Benchmark.collection(benchmarkCollection))
 
 ### `Benchmark.limits`
 
-Source: [src/benchmark.luau](../src/benchmark.luau).
+Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 
 `limits(spec: Spec) -> Performance.Limits`
 

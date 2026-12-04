@@ -67,7 +67,7 @@ in Studio through a Roblox host and produce the same report shape.
 | `Codec` | [`src/codec`](src/codec) | Any Luau | Base64, PNG metadata and XML parsing |
 | `Gate` | [`src/gate`](src/gate) | Host side | Declarative gates and verdicts |
 | `Evidence` | [`src/evidence`](src/evidence) | Host side | Evidence provenance, sinks and reviews |
-| `Benchmark` | [`src/benchmark.luau`](src/benchmark.luau) | Host side | Benchmark cases, samples and comparisons |
+| `Benchmark` | [`src/benchmark/init.luau`](src/benchmark/init.luau) | Host side | Benchmark cases, samples and comparisons |
 | `Consumer` | [`src/consumer`](src/consumer) | Any Luau | Diagnostics for a consumer's specifications |
 | `AgentEval` | [`src/agent-eval`](src/agent-eval) | Lute | Saved coding-agent runs, transcripts and judging |
 | `Checks` | [`src/checks`](src/checks) | Lute | Repository checks |
