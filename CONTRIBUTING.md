@@ -12,6 +12,9 @@ checkout, how to check a change and how to send it.
 
 ## Rules
 
+Consumers own discovery, authorization, host operations, destinations and release acceptance.
+For public contracts, read only the task area in the [API reference](docs/api.md).
+
 The repository owner sets the scope of each change. [Laws](docs/laws.md) own lifecycle and evidence. Each fact has one owning document.
 
 - Make the smallest useful change. Test real success and failure boundaries.
