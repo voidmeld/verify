@@ -11,7 +11,7 @@ Select a host that can observe the required behavior. A pass proves only the obs
 | Simulator | `--host simulator`, the default | Needs Lute. Checks the declared simulation. Proves no native rendering, physics, replication or input. |
 | Lute worker | `Lute.host` | Runs one process per batch. See [workers](execution.md#lute-workers). |
 | Launched Studio | `--host studio` | Needs installed, authenticated Studio and MCP tools. Uses a place copy. Supports 1 to 8 clients. |
-| Attached Studio | `Lute.platform.run` with `attach` | Needs an open Studio and `authorize`. Shares its state. Rejects `players`. The CLI cannot attach. |
+| Attached Studio | `Lute.platform.run` with `attach` | Needs an open Studio and `authorize`. Shares its state. Supports local clients from Edit. The CLI cannot attach. |
 | Player | `--host player` | Needs a published test place and a closed Player. The reference launcher supports macOS and one client per machine. |
 | Open Cloud | `--host open-cloud` | Needs caller functions for `request` and `authorize`. Runs server code on an exact published version. Has no input, physics, replication, rendering, audio or capture. |
 
@@ -144,7 +144,7 @@ The caller module owns credentials and policy. The example reads a process key a
 
 ## Launch or attach
 
-`--host studio` launches a disposable Studio on a place copy. Use `Lute.studio.launch` for several engine calls in one disposable Studio. Give `attach` to `Lute.platform.run({ host = "studio", ... })` to use an open Studio. Attach needs a `studioId` and `authorize` hook. The caller controls the open place and mounted entry. Attach has no isolation, builds no place and rejects `players`. It returns Studio to its previous mode and never closes it. The CLI does not attach. See [attached Studio](execution.md#attached-studio) and [launched sessions](execution.md#launched-studio-session).
+`--host studio` launches a disposable Studio on a place copy. Use `Lute.studio.launch` for several engine calls in one disposable Studio. Give `attach` to `Lute.platform.run({ host = "studio", ... })` to use an open Studio. Attach needs a `studioId` and `authorize` hook. The caller controls the open place and mounted entry. Attach has no isolation, builds no place and accepts `players` from Edit. It returns Studio to its previous mode and never closes it. The CLI does not attach. See [attached Studio](execution.md#attached-studio) and [launched sessions](execution.md#launched-studio-session).
 
 ## Mounting and custom hosts
 

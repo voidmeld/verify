@@ -1292,7 +1292,19 @@ describe("one authored case, launched or attached", function()
 		end,
 	})
 
-	it("an attached run fails when the consumer refuses or the Studio is absent or multiplayer is requested", function()
+	it("dispatches a two-client test through Edit and receives its server report", function()
+		local self = fake(ONE)
+		local result = Lute.studio.run {
+			code = "return 1",
+			players = 2,
+			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
+		}
+		expect(result.status):toEqual "returned"
+		expect(table.concat(self.calls_by_source, "\n")):toContain "ExecuteMultiplayerTestAsync(2, {})"
+		expect(self.playing):toEqual(false)
+	end)
+
+	it("an attached run fails when the consumer refuses or the Studio is absent or a player count is invalid", function()
 		local self = fake(ONE)
 		local refused = Lute.studio.run {
 			code = "return 1",
@@ -1310,7 +1322,7 @@ describe("one authored case, launched or attached", function()
 		expect(#self.calls):toEqual(0)
 		local players = Lute.studio.run {
 			code = "return 1",
-			players = 2,
+			players = 9,
 			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
 		}
 		expect(players.status):toEqual "faulted"
