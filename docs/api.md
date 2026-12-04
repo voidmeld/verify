@@ -3168,3 +3168,10 @@ if stage then
 	print(stage, reason)
 end
 ```
+
+For smoke results carried in console output, collect individual JSON objects and complete hex-encoded transport streams with their original source lines. Supply the two literal markers and a segment decoder. The line observer can retain application-specific witnesses.
+
+```luau
+local Stream = require("@verify/src/core/capture-stream")
+Stream.collect(output, "OBS=", "FRAME|", decodeSegment, acceptCapture, observeLine)
+```
