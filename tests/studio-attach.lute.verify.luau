@@ -1292,38 +1292,53 @@ describe("one authored case, launched or attached", function()
 		end,
 	})
 
-	it("an attached run fails when the consumer refuses or the Studio is absent or multiplayer is requested", function()
+	it("dispatches a two-client test through Edit and receives its server report", function()
 		local self = fake(ONE)
-		local refused = Lute.studio.run {
-			code = "return 1",
-			directory = Files.temporary "verify-attach-tests-refused",
-			attach = {
-				authorize = function(): Lute.StudioAuthorization
-					return { ok = false, reason = "no grant" }
-				end,
-				studioId = "studio-a",
-				transport = self.transport,
-			},
-		}
-		expect(refused.status):toEqual "faulted"
-		expect(refused.detail):toContain "no grant"
-		expect(#self.calls):toEqual(0)
-		local players = Lute.studio.run {
+		local result = Lute.studio.run {
 			code = "return 1",
 			players = 2,
 			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
 		}
-		expect(players.status):toEqual "faulted"
-		local absent = Lute.studio.run {
-			code = "return 1",
-			directory = Files.temporary "verify-attach-tests-refused",
-			attach = { authorize = allow, studioId = "gone", transport = self.transport },
-		}
-		expect(absent.detail):toContain "absent"
-		pcall(function()
-			fs.removeDirectory(Files.temporary "verify-attach-tests-refused", { recursive = true })
-		end)
+		expect(result.status):toEqual "returned"
+		expect(table.concat(self.calls_by_source, "\n")):toContain "ExecuteMultiplayerTestAsync(2, {})"
+		expect(self.playing):toEqual(false)
 	end)
+
+	it(
+		"an attached run fails when the consumer refuses or the Studio is absent or a player count is invalid",
+		function()
+			local self = fake(ONE)
+			local refused = Lute.studio.run {
+				code = "return 1",
+				directory = Files.temporary "verify-attach-tests-refused",
+				attach = {
+					authorize = function(): Lute.StudioAuthorization
+						return { ok = false, reason = "no grant" }
+					end,
+					studioId = "studio-a",
+					transport = self.transport,
+				},
+			}
+			expect(refused.status):toEqual "faulted"
+			expect(refused.detail):toContain "no grant"
+			expect(#self.calls):toEqual(0)
+			local players = Lute.studio.run {
+				code = "return 1",
+				players = 9,
+				attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
+			}
+			expect(players.status):toEqual "faulted"
+			local absent = Lute.studio.run {
+				code = "return 1",
+				directory = Files.temporary "verify-attach-tests-refused",
+				attach = { authorize = allow, studioId = "gone", transport = self.transport },
+			}
+			expect(absent.detail):toContain "absent"
+			pcall(function()
+				fs.removeDirectory(Files.temporary "verify-attach-tests-refused", { recursive = true })
+			end)
+		end
+	)
 
 	it("the Studio host attaches per batch with the same code builder", function(_, caseContext)
 		local root = temporary(caseContext, "verify-attach-tests")

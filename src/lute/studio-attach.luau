@@ -606,8 +606,20 @@ local function run(options: RunOptions): Core.BatchOutcome
 	if options.code == "" then
 		return { status = "faulted", detail = "attached run requires code" }
 	end
-	if options.players ~= nil then
-		return { status = "faulted", detail = "attached runs execute in the open Studio and do not support multiplayer" }
+	local players = options.players
+	if players ~= nil then
+		if not (players >= 1 and players <= 8 and players % 1 == 0) then
+			return { status = "faulted", detail = "Studio requires one to eight clients" }
+		end
+		if options.attach.mode == "play" or options.context == "Client" or options.finalCapture then
+			return {
+				status = "faulted",
+				detail = "attached multiplayer requires Edit mode, server code and no final capture",
+			}
+		end
+		if options.progressFile ~= nil and options.progressFile ~= "" then
+			return { status = "faulted", detail = "attached multiplayer cannot poll server progress from Edit" }
+		end
 	end
 	local seconds = options.deadlineSeconds or options.attach.runSeconds or 90
 	if not (seconds > 0 and seconds < math.huge) then
@@ -626,6 +638,43 @@ local function run(options: RunOptions): Core.BatchOutcome
 	local opened = session
 	local outcome: Core.BatchOutcome = { status = "faulted", detail = "attached run did not complete" }
 	local body, thrown: unknown = pcall(function()
+		if players ~= nil then
+			local source = string.format(
+				[[
+local runId = %q
+local service = game:GetService("StudioTestService")
+task.delay(%s, function() service:EndTest({error = "multiplayer server deadline expired"}) end)
+local ok, result = pcall(function()
+%s
+end)
+service:EndTest(if ok then result else {error = tostring(result)})
+]],
+				directory,
+				tostring(seconds),
+				options.code
+			)
+			local code = string.format(
+				[[
+%s
+local runner = Instance.new("Script")
+runner.Name = "VerifyServer"
+runner.Source = %q
+runner.Parent = game:GetService("ServerScriptService")
+local ok, result = pcall(function()
+	return game:GetService("StudioTestService"):ExecuteMultiplayerTestAsync(%d, {})
+end)
+runner:Destroy()
+for _, collector in created do collector:Destroy() end
+assert(ok, result)
+return result
+]],
+				Logs.installTemporary,
+				source,
+				players
+			)
+			outcome = runSession(opened, { code = code, context = "Edit" }, directory, directory)
+			return
+		end
 		if (options.attach.mode or "edit") ~= "play" then
 			local started = opened.play(true)
 			if not started.ok then
