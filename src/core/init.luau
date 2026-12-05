@@ -104,6 +104,7 @@ return {
 	},
 	memorySink = Provenance.memorySink,
 	decode = ReportModel.decode,
+	missingCaseIds = ReportModel.missingCaseIds,
 	merge = ReportModel.merge,
 	compose = ReportModel.compose,
 	observationParity = ReportModel.observationParity,

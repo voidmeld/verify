@@ -567,6 +567,21 @@ local decoded = Core.decode(report)
 assert(decoded.total == report.total)
 ```
 
+### `Core.missingCaseIds`
+
+Source: [src/core/report.luau](../src/core/report.luau).
+
+`missingCaseIds(selected, results) -> { string }`
+
+Returns: Absent IDs in selection order. Each result row supplies a string `id`. Case status is evaluated separately.
+
+Failures: Duplicate selections, repeated results and unexpected result IDs raise.
+
+```luau
+local missing = Core.missingCaseIds({ "alpha", "beta" }, { { id = "beta" } })
+assert(missing[1] == "alpha")
+```
+
 ### `Core.merge`
 
 Source: [src/core/report.luau](../src/core/report.luau).
