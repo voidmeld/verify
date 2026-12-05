@@ -856,8 +856,28 @@ local function observationParity(leftReport: Report, rightReport: Report): Opera
 	}
 end
 
+local function missingCaseIds(selected: { string }, results: { read{ read id: string } }): { string }
+	local expected: { [string]: boolean } = {}
+	for _, id in selected do
+		assert(expected[id] == nil, "duplicate selected case: " .. id)
+		expected[id] = true
+	end
+	for _, result in results do
+		assert(expected[result.id], "unexpected or repeated case: " .. result.id)
+		expected[result.id] = nil
+	end
+	local missing = {}
+	for _, id in selected do
+		if expected[id] then
+			table.insert(missing, id)
+		end
+	end
+	return missing
+end
+
 return {
 	SCHEMA_VERSION = SCHEMA_VERSION,
+	missingCaseIds = missingCaseIds,
 	counts = counts,
 	decode = decode,
 	merge = merge,

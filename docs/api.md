@@ -3181,3 +3181,7 @@ Stream.collect(output, "OBS=", "FRAME|", decodeSegment, acceptCapture, observeLi
 Use `Checks.specSource.count(roots)` to find specifications that read Luau
 source text. Pass files or directories. Compare the returned counts with
 your per-file allowances using `Checks.specSource.compare(counts, allowances)`.
+
+`Verify.missingCaseIds(selected, results)` compares selected IDs with result rows by their
+`id` field. It returns absent IDs in selection order and raises an error for duplicate
+selections, repeated results or unexpected results. Case status is assessed separately.

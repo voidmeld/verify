@@ -787,4 +787,18 @@ describe("owned resources", function()
 	end)
 end)
 
+describe("selected case results", function()
+	it("returns missing IDs in selection order and accepts reordered results", function()
+		local selected = { "c", "b", "a" }
+		expect(Verify.missingCaseIds(selected, { { id = "b" } })):toEqual { "c", "a" }
+		expect(Verify.missingCaseIds(selected, { { id = "a" }, { id = "c" }, { id = "b" } })):toEqual {}
+		expect(Verify.missingCaseIds({}, {})):toEqual {}
+	end)
+
+	it("rejects duplicate selections, unexpected IDs and repeated results", function()
+		expect(pcall(Verify.missingCaseIds, { "a", "a" }, {})):toEqual(false)
+		expect(pcall(Verify.missingCaseIds, { "a" }, { { id = "b" } })):toEqual(false)
+		expect(pcall(Verify.missingCaseIds, { "a" }, { { id = "a" }, { id = "a" } })):toEqual(false)
+	end)
+end)
 return nil
