@@ -567,6 +567,21 @@ local decoded = Core.decode(report)
 assert(decoded.total == report.total)
 ```
 
+### `Core.missingCaseIds`
+
+Source: [src/core/report.luau](../src/core/report.luau).
+
+`missingCaseIds(selected, results) -> { string }`
+
+Returns: Absent IDs in selection order. Each result row supplies a string `id`. Case status is evaluated separately.
+
+Failures: Duplicate selections, repeated results and unexpected result IDs raise.
+
+```luau
+local missing = Core.missingCaseIds({ "alpha", "beta" }, { { id = "beta" } })
+assert(missing[1] == "alpha")
+```
+
 ### `Core.merge`
 
 Source: [src/core/report.luau](../src/core/report.luau).
@@ -3181,7 +3196,3 @@ Stream.collect(output, "OBS=", "FRAME|", decodeSegment, acceptCapture, observeLi
 Use `Checks.specSource.count(roots)` to find specifications that read Luau
 source text. Pass files or directories. Compare the returned counts with
 your per-file allowances using `Checks.specSource.compare(counts, allowances)`.
-
-`Verify.missingCaseIds(selected, results)` compares selected IDs with result rows by their
-`id` field. It returns absent IDs in selection order and raises an error for duplicate
-selections, repeated results or unexpected results. Case status is assessed separately.
