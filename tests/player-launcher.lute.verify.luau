@@ -199,4 +199,179 @@ describe("Player launcher", function()
 	end)
 end)
 
+local function envelope(runId: string): unknown
+	local harness = Verify.createHarness {
+		now = function()
+			return 0
+		end,
+	}
+	harness:case("stored fixture", function() end)
+	return Channel.envelope(runId, harness:run { executor = "player", capabilities = {} })
+end
+
+type Store = { entries: { [string]: unknown }, reads: { string }, deadlines: { number }, readyAfter: number }
+
+local function store(): (Store, Player.ReadReport)
+	local self: Store = { entries = {}, reads = {}, deadlines = {}, readyAfter = 0 }
+	return self,
+		function(runId: string, deadline: number): unknown
+			table.insert(self.reads, runId)
+			table.insert(self.deadlines, deadline)
+			if #self.reads <= self.readyAfter then
+				return nil
+			end
+			return self.entries[runId]
+		end
+end
+
+local function logless(): (Player.Backend, { closed: boolean, alive: boolean, address: string })
+	local backend, state = fixture ""
+	local launch = backend.launch
+	backend.launch = function(address, deadline)
+		local session = launch(address, deadline)
+		session.read = function(_remaining: number): string
+			error("the Player log must not be read", 0)
+		end
+		return session
+	end
+	return backend, state
+end
+
+describe("Player report channel", function()
+	it("collects the report bound to this run id from the supplied channel without the Player log", function()
+		local backend, state = logless()
+		local entries, readReport = store()
+		entries.entries.new = Wire.encode(envelope "new")
+		entries.readyAfter = 3
+		local outcome = Player.run {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			readReport = readReport,
+			reportIntervalSeconds = 5,
+		}
+		expect(outcome.status):toBe "returned"
+		if outcome.status == "returned" then
+			expect(Verify.decode(outcome.report).passed):toBe(1)
+		end
+		expect(#entries.reads):toBe(4)
+		expect(entries.reads[1]):toBe "new"
+		expect(entries.deadlines[1]):toBe(90)
+		expect(backend.now()):toBe(15)
+		expect(state.address):toContain "verifyRun"
+		expect(state.closed):toBe(true)
+	end)
+	it("accepts a decoded envelope from the channel", function()
+		local backend, state = logless()
+		local entries, readReport = store()
+		entries.entries.new = envelope "new"
+		local outcome = Player.run { placeId = 123, runId = "new", backend = backend, readReport = readReport }
+		expect(outcome.status):toBe "returned"
+		expect(state.closed):toBe(true)
+	end)
+	it("rejects a report bound to another run id and still closes", function()
+		local backend, state = logless()
+		local _, readReport = store()
+		local outcome = Player.run {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			readReport = function(_runId: string, deadline: number): unknown
+				return readReport("old", deadline) or Wire.encode(envelope "old")
+			end,
+		}
+		expect(outcome.status):toBe "faulted"
+		expect(outcome.detail):toContain "run identity mismatch"
+		expect(state.closed):toBe(true)
+	end)
+	it("rejects malformed channel values", function()
+		local values: { unknown } = { "not json", "[]", { runId = "new", report = {} }, { report = {} }, 7 }
+		for _, value in values do
+			local backend, state = logless()
+			local outcome = Player.run {
+				placeId = 123,
+				runId = "new",
+				backend = backend,
+				readReport = function(): unknown
+					return value
+				end,
+			}
+			expect(outcome.status):toBe "faulted"
+			expect(state.closed):toBe(true)
+		end
+	end)
+	it("times out cleanly when the channel never holds the report", function()
+		local backend, state = logless()
+		local entries, readReport = store()
+		local outcome = Player.run {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			readReport = readReport,
+			reportIntervalSeconds = 2,
+			deadlineSeconds = 10,
+		}
+		expect(outcome.status):toBe "timed_out"
+		expect(outcome.detail):toContain "before its deadline"
+		expect(#entries.reads):toBe(5)
+		expect(backend.now()):toBe(10)
+		expect(state.closed):toBe(true)
+	end)
+	it("rejects a report that the channel returns after the deadline", function()
+		local backend, state = logless()
+		local outcome = Player.run {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			deadlineSeconds = 1,
+			readReport = function(): unknown
+				backend.sleep(2)
+				return Wire.encode(envelope "new")
+			end,
+		}
+		expect(outcome.status):toBe "timed_out"
+		expect(state.closed):toBe(true)
+	end)
+	it("faults when the channel raises or the Player exits before a report", function()
+		local backend, state = logless()
+		local raised = Player.run {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			readReport = function(): unknown
+				error("store unavailable", 0)
+			end,
+		}
+		expect(raised.status):toBe "faulted"
+		expect(raised.detail):toContain "store unavailable"
+		expect(state.closed):toBe(true)
+		local exited, gone = logless()
+		gone.alive = false
+		local _, empty = store()
+		local outcome = Player.run { placeId = 123, runId = "new", backend = exited, readReport = empty }
+		expect(outcome.status):toBe "faulted"
+		expect(outcome.detail):toContain "exited without a complete report"
+	end)
+	it("refuses a log path or a bad interval with a report channel", function()
+		local backend = logless()
+		local _, readReport = store()
+		local withLog: Player.Options = {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			readReport = readReport,
+			logPath = "unused.log",
+		}
+		expect((pcall(Player.run, withLog))):toBe(false)
+		local stalled: Player.Options = {
+			placeId = 123,
+			runId = "new",
+			backend = backend,
+			readReport = readReport,
+			reportIntervalSeconds = 0,
+		}
+		expect((pcall(Player.run, stalled))):toBe(false)
+	end)
+end)
+
 return nil

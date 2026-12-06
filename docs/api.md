@@ -1706,9 +1706,9 @@ assert(#Lute.model.descendants(roots) == 1)
 
 Source: [src/lute/open-cloud.luau](../src/lute/open-cloud.luau).
 
-`connect(options: OpenCloudOptions) -> OpenCloudSession`; `host(options: OpenCloudHostOptions) -> Host`; `describe(outcome) -> string`; `refusedCapabilities(required?) -> { string }`; `UNSUPPORTED: { string }`
+`connect(options: OpenCloudOptions) -> OpenCloudSession`; `host(options: OpenCloudHostOptions) -> Host`; `transport(options: OpenCloudTransportOptions) -> Transport`; `runTask(options: OpenCloudOptions, input: OpenCloudTaskInput) -> OpenCloudTaskOutcome`; `reconcileTask(options: OpenCloudOptions, handle: OpenCloudHandle) -> OpenCloudTaskOutcome`; `describe(outcome) -> string`; `refusedCapabilities(required?) -> { string }`; `UNSUPPORTED: { string }`
 
-Returns: An authorized execution session, a plan host, a readable outcome or unsupported capability names.
+Returns: An authorized execution session, a plan host, a request function, the raw and decoded results of a [published task](execution.md#published-task), a readable outcome or unsupported capability names.
 
 Failures: Invalid configuration raises. Refusal, ambiguous submission and polling timeout remain distinct outcomes. Reconcile a handle before another submission.
 
@@ -1751,9 +1751,9 @@ print(Core.format(result.report))
 
 Source: [src/lute/player.luau](../src/lute/player.luau).
 
-`run(options: Options) -> BatchOutcome`; `url(placeId: number, runId: string, selection: Selection?) -> string`; `supported() -> (boolean, string?)`
+`run(options: PlayerOptions) -> BatchOutcome`; `url(placeId: number, runId: string, selection: Selection?) -> string`; `supported() -> (boolean, string?)`
 
-Returns: A bounded Player outcome, launch URL, or reference-launcher availability and reason.
+Returns: A bounded Player outcome, launch URL, or reference-launcher availability and reason. `options.readReport: PlayerReadReport?` reads the report from a caller [report channel](execution.md#player-report-channel) instead of the Player log.
 
 Failures: Invalid options raise. Unsupported platforms and launch/report failures do not pass.
 

@@ -13,6 +13,7 @@ local Lute = require "../src/lute"
 local Platform = require "../src/lute/platform"
 local OpenCloud = require "../src/lute/open-cloud"
 local Wire = require "../src/lute/wire"
+local net = require "@std/net"
 
 local function asString(value: unknown): string
 	assert(type(value) == "string")
@@ -647,6 +648,127 @@ describe("Open Cloud execution", function()
 			placeId = "2",
 			versionId = "3",
 		}).ok):toEqual(false)
+	end)
+end)
+
+local SECRET = "test-header-value"
+
+local function call(body: string?): Lute.OpenCloudCall
+	return {
+		purpose = if body ~= nil then "submit" else "poll",
+		method = if body ~= nil then "POST" else "GET",
+		url = "https://apis.roblox.com/cloud/v2/" .. PATH,
+		body = body,
+		digest = "d",
+		universeId = "1",
+		placeId = "2",
+		versionId = "3",
+	}
+end
+
+describe("Open Cloud published task", function()
+	it("the transport adds caller headers to each call and returns the HTTP answer", function()
+		local seen: { { url: string, metadata: net.Metadata } } = {}
+		local asked: { Lute.OpenCloudCall } = {}
+		local request = OpenCloud.transport {
+			headers = function(sent: Lute.OpenCloudCall): { [string]: string }
+				table.insert(asked, sent)
+				return { ["x-api-key"] = SECRET }
+			end,
+			fetch = function(url: string, metadata: net.Metadata): net.Response
+				table.insert(seen, { url = url, metadata = metadata })
+				return { status = 200, body = "{}", headers = {}, ok = true }
+			end,
+		}
+		local posted = request(call '{"script":"return 1"}', 10)
+		expect(posted.status):toEqual "answered"
+		expect(posted.httpStatus):toEqual(200)
+		expect(posted.body):toEqual "{}"
+		local first = seen[1].metadata
+		expect(first.method):toEqual "POST"
+		expect(first.body):toEqual '{"script":"return 1"}'
+		local headers = assert(first.headers)
+		expect(headers["x-api-key"]):toEqual(SECRET)
+		expect(headers["Content-Type"]):toEqual "application/json"
+		expect(headers.Accept):toEqual "application/json"
+		local polled = request(call(nil), 10)
+		expect(polled.status):toEqual "answered"
+		expect((assert(seen[2].metadata.headers))["Content-Type"]):toBeNil()
+		expect(#asked):toEqual(2)
+		expect(asked[2].purpose):toEqual "poll"
+	end)
+
+	it("the transport keeps caller header values out of failure details", function()
+		local raising = OpenCloud.transport {
+			headers = function(): { [string]: string }
+				return { ["x-api-key"] = SECRET }
+			end,
+			fetch = function(_url: string, _metadata: net.Metadata): net.Response
+				error("connection reset while sending " .. SECRET, 0)
+			end,
+		}
+		local failed = raising(call(nil), 10)
+		expect(failed.status):toEqual "unanswered"
+		expect(string.find(failed.detail or "", SECRET, 1, true)):toBeNil()
+		local unsent = OpenCloud.transport {
+			headers = function(): { [string]: string }
+				error("the key is not configured", 0)
+			end,
+		}(call(nil), 10)
+		expect(unsent.status):toEqual "unsent"
+		expect(unsent.detail):toContain "the key is not configured"
+	end)
+
+	it("runs caller task code on the exact version and returns raw and decoded results", function()
+		local self = fake()
+		self.states = { complete { '{"booted":true,"placeVersion":3}', "plain text", 7 } }
+		local code = "return 'task'"
+		local outcome = OpenCloud.runTask(self.options, { code = code, runId = "boot-3" })
+		local sent = Wire.record(Wire.parse(self.calls[1].body or "{}")).script
+		expect(sent):toEqual(code)
+		expect(self.calls[1].url):toEqual "https://apis.roblox.com/cloud/v2/universes/1/places/2/versions/3/luau-execution-session-tasks"
+		expect(outcome.status):toEqual "returned"
+		expect(outcome.delivery):toEqual "answered"
+		expect(outcome.runId):toEqual "boot-3"
+		expect(outcome.state):toEqual "COMPLETE"
+		expect(#outcome.results):toEqual(3)
+		expect(outcome.results[1]):toEqual '{"booted":true,"placeVersion":3}'
+		local decoded = Wire.record(outcome.values[1])
+		expect(decoded.booted):toEqual(true)
+		expect(decoded.placeVersion):toEqual(3)
+		expect(outcome.values[2]):toEqual "plain text"
+		expect(outcome.values[3]):toEqual(7)
+		expect(outcome.logs):toEqual "boot ok\ncase done"
+		expect((assert(outcome.handle)).binding):toEqual "caller"
+	end)
+
+	it("a failed, refused or timed-out task carries no results and a timeout reconciles", function()
+		local failing = fake()
+		failing.states = {
+			answer(200, { path = PATH, state = "FAILED", error = { code = "SCRIPT_ERROR", message = "boom" } }),
+		}
+		local failed = OpenCloud.runTask(failing.options, { code = "error 'x'", runId = "boot-f" })
+		expect(failed.status):toEqual "faulted"
+		expect(failed.detail):toContain "SCRIPT_ERROR: boom"
+		expect(#failed.results):toEqual(0)
+		local refused = OpenCloud.runTask(fake().options, { code = "", runId = "boot-r" })
+		expect(refused.status):toEqual "refused"
+		expect(refused.delivery):toEqual "unsent"
+		local slow = fake()
+		slow.states = { answer(200, { path = PATH, state = "PROCESSING" }) }
+		local waiting = OpenCloud.runTask(slow.options, { code = "return 1", runId = "boot-t" })
+		expect(waiting.status):toEqual "timed_out"
+		expect(#waiting.values):toEqual(0)
+		local handle = assert(waiting.handle)
+		slow.states = { complete { '{"ok":true}' } }
+		local submits = count(slow, "submit")
+		local reconciled = OpenCloud.reconcileTask(slow.options, handle)
+		expect(reconciled.status):toEqual "returned"
+		expect(Wire.record(reconciled.values[1]).ok):toEqual(true)
+		expect(count(slow, "submit")):toEqual(submits)
+		local foreign = table.clone(handle)
+		foreign.placeId = "9"
+		expect(OpenCloud.reconcileTask(slow.options, foreign).status):toEqual "refused"
 	end)
 end)
 

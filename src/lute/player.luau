@@ -20,8 +20,11 @@ export type Backend = {
 	launch: (url: string, deadline: number) -> Session,
 }
 export type Selection = { caseIds: { string }?, entry: string? }
+export type ReadReport = (runId: string, deadline: number) -> unknown
 export type Options = {
 	logPath: string?,
+	readReport: ReadReport?,
+	reportIntervalSeconds: number?,
 	caseIds: { string }?,
 	entry: string?,
 	placeId: number,
@@ -199,10 +202,36 @@ local NATIVE: Backend = {
 	launch = nativeLaunch,
 }
 
+local function fromLog(bytes: string, runId: string): Core.Report?
+	local complete = string.match(bytes, "^(.*)\n") or ""
+	local payload, reason = Core.receipt(complete, "VERIFY_REPORT")
+	if payload ~= nil then
+		return Channel.receive(Wire.parse(payload), runId)
+	end
+	assert(reason == "no tagged record was emitted" or string.find(reason or "", " is missing", 1, true) ~= nil, reason)
+	return nil
+end
+
+local function fromStore(readReport: ReadReport, runId: string, deadline: number): Core.Report?
+	local value = readReport(runId, deadline)
+	if value == nil then
+		return nil
+	end
+	local envelope = if type(value) == "string" then Wire.parse(value) else value
+	return Channel.receive(envelope, runId)
+end
+
 local function run(options: Options): Core.BatchOutcome
 	local address = url(options.placeId, options.runId, { caseIds = options.caseIds, entry = options.entry })
 	local seconds = options.deadlineSeconds or 90
 	assert(seconds > 0 and seconds < math.huge, "Player deadline must be finite and positive")
+	local interval = options.reportIntervalSeconds or 0.1
+	assert(interval > 0 and interval < math.huge, "Player report interval must be finite and positive")
+	local readReport = options.readReport
+	assert(
+		readReport == nil or options.logPath == nil,
+		"logPath saves Player log bytes and does not apply to a readReport channel"
+	)
 	local backend = options.backend or NATIVE
 	local deadline = backend.now() + seconds
 	local session: Session? = nil
@@ -217,23 +246,23 @@ local function run(options: Options): Core.BatchOutcome
 				timedOut = true
 				error("Player did not emit a complete report before its deadline", 0)
 			end
-			local bytes = active.read(remaining)
-			lastBytes = bytes
+			local report: Core.Report? = nil
+			local reader = readReport
+			if reader ~= nil then
+				report = fromStore(reader, options.runId, deadline)
+			else
+				lastBytes = active.read(remaining)
+				report = fromLog(lastBytes, options.runId)
+			end
 			if backend.now() >= deadline then
 				timedOut = true
 				error("Player report arrived after its deadline", 0)
 			end
-			local complete = string.match(bytes, "^(.*)\n") or ""
-			local payload, reason = Core.receipt(complete, "VERIFY_REPORT")
-			if payload ~= nil then
-				return Channel.receive(Wire.parse(payload), options.runId)
+			if report ~= nil then
+				return report
 			end
-			assert(
-				reason == "no tagged record was emitted" or string.find(reason or "", " is missing", 1, true) ~= nil,
-				reason
-			)
 			assert(active.alive(math.max(0.001, deadline - backend.now())), "Player exited without a complete report")
-			backend.sleep(math.min(0.1, math.max(0, deadline - backend.now())))
+			backend.sleep(math.min(interval, math.max(0, deadline - backend.now())))
 		end
 	end)
 	local saved, saveError = pcall(function()

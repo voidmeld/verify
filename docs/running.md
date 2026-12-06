@@ -131,7 +131,7 @@ Run `lute run examples/multiplayer.luau simulator` or `lute run examples/multipl
 
 ## Published Player
 
-Prepare and publish an authorized test place in the consumer. It must run the requested entry and selection, then emit the framed report in the owning client. Launch it with `lute run tools/run.luau --entry examples/platform-entry.luau --host player --place-id YOUR_TEST_PLACE_ID`. Keep account authorization and published source in consumer configuration. Launch data grants no authority. See [Player execution](execution.md#published-player-execution).
+Prepare and publish an authorized test place in the consumer. It must run the requested entry and selection, then emit the framed report in the owning client. Launch it with `lute run tools/run.luau --entry examples/platform-entry.luau --host player --place-id YOUR_TEST_PLACE_ID`. Keep account authorization and published source in consumer configuration. Launch data grants no authority. See [Player execution](execution.md#published-player-execution). When the Player log is off limits, give `Lute.player.run` a `readReport` [report channel](execution.md#player-report-channel).
 
 ## Open Cloud
 
