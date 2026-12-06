@@ -386,16 +386,40 @@ The place must already contain the mounted framework and entry.
 
 Service limits that the caller faces: a task has a cap of five minutes, and a place can have at most ten incomplete tasks. The service rejects or ends a task that exceeds either limit. Verify enforces neither limit and does not cancel tasks. One measurement on a development place: a task that returns at once completes in about 5 seconds from submit to result. Your place and the service load change this number. Read the printed `timing` of your own run before you choose this host for a fast loop.
 
+### Published task
+
+`Lute.openCloud.runTask(options, { code, runId })` runs caller task code once on the exact published universe, place and version in `options`. It needs no Studio and no Player. Use it to check that a published version boots, with a script and verdict rules that the caller keeps.
+
+- It submits `code` unchanged with `binding = "caller"`, polls and fetches the logs, exactly as `session.run`.
+- The outcome is `{ status, delivery, runId, state?, handle?, results, values, detail?, logs, diagnostics, timing }`.
+- `results` holds the raw task output results. `values` holds the same results with each JSON string decoded. A string that is not JSON stays a string. A task that did not complete has empty `results` and `values`.
+- `status` and `delivery` keep the meanings above. `returned` means only that the task completed. The caller judges `values`.
+- After `timed_out`, `Lute.openCloud.reconcileTask(options, handle)` polls the same task again without a new submit.
+
+`Lute.openCloud.transport({ headers, fetch? })` builds the `request` function. `headers(call)` returns the authentication headers for one call. Verify adds `Accept` and, for a body, `Content-Type`, and sends the call through `fetch` (default `@std/net` `request`). Verify does not keep the headers after the call and does not put them or a raised request error into `detail`. A raising `headers` gives an `unsent` exchange with its message. The [example transport](../examples/open-cloud-transport.luau) reads a process key in `headers`.
+
+```luau
+local outcome = Lute.openCloud.runTask({
+	universeId = universeId,
+	placeId = placeId,
+	versionId = versionId,
+	request = Lute.openCloud.transport { headers = authenticationHeaders },
+	authorize = authorize,
+	pollSeconds = 330,
+}, { code = taskSource, runId = "boot-" .. versionId })
+```
+
 ## Published Player execution
 
 The consumer supplies and publishes a test place that authorizes the actual joined player, runs the selected entry and emits the run-bound report. Verify does not build published Player fixtures. [Run cases](running.md#published-player) describes launching that prepared place.
 
-`Lute.player.run { placeId, runId, entry?, caseIds?, logPath?, deadlineSeconds? }` is the lower-level call. It opens the documented Roblox deep link with the signed-in account.
+`Lute.player.run { placeId, runId, entry?, caseIds?, logPath?, deadlineSeconds?, readReport?, reportIntervalSeconds? }` is the lower-level call. It opens the documented Roblox deep link with the signed-in account.
 
 - The macOS reference backend requires Roblox.app and no running Player. Roblox keeps an idle tray Player (`-launchToTray`) that takes deep links itself; when no new process appears within five seconds, the launcher adopts that one idle Player, and closes it afterwards.
 - On Windows the reference backend is unsupported. See [platform support](running.md#platform-support).
 - It reads every Player log the owned process opened since the launch, validates the ordinary framed report and the run identity, and stops that owned process.
 - `logPath` saves the collected raw log before cleanup.
+- `readReport` replaces the log with a report channel that the caller supplies. See [report channel](#player-report-channel).
 - The default deadline is 90 seconds.
 - A missing, stale, invalid or incomplete report, an exit and a cleanup failure cannot pass.
 - Ambiguous process ownership faults.
@@ -406,6 +430,18 @@ The launcher neither publishes places nor installs scripts into existing experie
 `backend` can give the typed `now`, `sleep` and `launch` implementation of another platform. Its session provides `read(remainingSeconds)`, `alive(remainingSeconds)` and `close()`. Respect deadlines and release partial acquisitions on failure. [Launcher tests](../tests/player-launcher.lute.verify.luau) exercise this contract.
 
 Real published Player validation has exercised native character motion, generated fixture execution, selected cases, standard report collection and owned-process cleanup. It does not prove multiple authenticated Players or durable screenshots. The reference launcher drives one authenticated client per machine and has no durable screenshot export. Studio multiplayer is separate evidence.
+
+### Player report channel
+
+Some callers cannot read the Player log. `Lute.player.run { ..., readReport, reportIntervalSeconds? }` then reads the report from a store that the place writes, for example a data store entry that the caller reads back through Open Cloud. With `readReport`, the run never reads the Player log.
+
+- The place runs `Roblox.playerEntry.run` and stores `Roblox.reportChannel.envelope(runId, report)`, encoded as JSON, under a key that names the run ID.
+- `readReport(runId, deadline)` returns that stored value, a JSON string or a decoded envelope table, or `nil` while there is none yet. `deadline` is absolute on the backend clock. Return `nil` for a transient miss. A raise faults the run.
+- Verify calls it every `reportIntervalSeconds` (default 0.1) until the deadline. Choose an interval that the store's request limits allow.
+- The same rules as the log apply. The envelope must carry this run ID. Another run, a malformed value, a report after the deadline, a Player exit before the report and a cleanup failure cannot pass. No report before the deadline gives `timed_out`.
+- `logPath` saves log bytes, so it raises with `readReport`.
+
+Access to the store is the caller's authority. A run ID in a store is correlation, not authentication.
 
 ## Report transport
 

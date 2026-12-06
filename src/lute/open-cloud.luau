@@ -1,6 +1,7 @@
 --!strict
 
 local json = require "@std/json"
+local net = require "@std/net"
 local task = require "@std/task"
 local Core = require "../core"
 local Channel = require "../roblox/report-channel"
@@ -108,6 +109,29 @@ export type HostOptions = {
 	runId: ((Core.PlanBatch) -> string)?,
 	capabilities: { string }?,
 	onOutcome: ((batch: Core.PlanBatch, outcome: Outcome) -> ())?,
+}
+
+export type Fetch = (url: string, metadata: net.Metadata) -> net.Response
+
+export type TransportOptions = {
+	headers: (call: Call) -> { [string]: string },
+	fetch: Fetch?,
+}
+
+export type TaskInput = { code: string, runId: string }
+
+export type TaskOutcome = {
+	status: "returned" | "faulted" | "timed_out" | "refused",
+	delivery: Delivery,
+	runId: string,
+	state: string?,
+	handle: Handle?,
+	results: { unknown },
+	values: { unknown },
+	detail: string?,
+	logs: string,
+	diagnostics: { string },
+	timing: Timing,
 }
 
 local API_BASE = "https://apis.roblox.com"
@@ -830,9 +854,89 @@ local function host(options: HostOptions): Core.Host
 	}
 end
 
+local function transport(transportOptions: TransportOptions): Transport
+	if type(transportOptions) ~= "table" or type(transportOptions.headers) ~= "function" then
+		error("Open Cloud transport requires a caller-supplied headers function", 2)
+	end
+	local fetch: Fetch = transportOptions.fetch or net.request
+	return function(call: Call, _deadline: number): Exchange
+		local asked, supplied = pcall(transportOptions.headers, call)
+		if not asked then
+			return { status = "unsent", detail = "headers raised: " .. tostring(supplied) }
+		end
+		if type(supplied) ~= "table" then
+			return { status = "unsent", detail = "headers returned no header table" }
+		end
+		local headers: { [string]: string } = { Accept = "application/json" }
+		if call.body ~= nil then
+			headers["Content-Type"] = "application/json"
+		end
+		for name, value in supplied do
+			headers[name] = value
+		end
+		local metadata: net.Metadata = { method = call.method, headers = headers, body = call.body }
+		local sent, response = pcall(fetch, call.url, metadata)
+		if not sent then
+			return { status = "unanswered", detail = "the request raised before an answer" }
+		end
+		if type(response) ~= "table" or type(response.status) ~= "number" then
+			return { status = "unanswered", detail = "the request returned no HTTP status" }
+		end
+		return { status = "answered", httpStatus = response.status, body = response.body }
+	end
+end
+
+local function decodeResult(value: unknown): unknown
+	if type(value) ~= "string" then
+		return value
+	end
+	local parsed, decodedValue = pcall(Wire.parse, value)
+	return if parsed then decodedValue else value
+end
+
+local function taskOutcome(outcome: Outcome): TaskOutcome
+	local results: { unknown } = outcome.results or {}
+	local values: { unknown } = {}
+	for index, result in results do
+		values[index] = decodeResult(result)
+	end
+	return {
+		status = outcome.status,
+		delivery = outcome.delivery,
+		runId = outcome.runId,
+		state = outcome.state,
+		handle = outcome.handle,
+		results = results,
+		values = values,
+		detail = outcome.detail,
+		logs = outcome.logs,
+		diagnostics = outcome.diagnostics,
+		timing = outcome.timing,
+	}
+end
+
+local function runTask(options: Options, input: TaskInput): TaskOutcome
+	local session = connect(options)
+	local code = if type(input) == "table" then input.code else ""
+	local runId = if type(input) == "table" then input.runId else ""
+	return taskOutcome(session.run { code = code, runId = runId, binding = "caller" })
+end
+
+local function reconcileTask(options: Options, handle: Handle): TaskOutcome
+	local session = connect(options)
+	local owned: Handle = if type(handle) == "table" then table.clone(handle) else handle
+	if type(owned) == "table" then
+		owned.binding = "caller"
+	end
+	return taskOutcome(session.reconcile(owned))
+end
+
 return {
 	connect = connect,
 	host = host,
+	transport = transport,
+	runTask = runTask,
+	reconcileTask = reconcileTask,
 	describe = describe,
 	refusedCapabilities = refusedCapabilities,
 	UNSUPPORTED = UNSUPPORTED_NAMES,
