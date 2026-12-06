@@ -72,11 +72,14 @@ export type Response = {
 	result: unknown?,
 	text: string?,
 	artifact: Reply.Image?,
+	video: Reply.Video?,
 }
 
 export type ReportResponse = { response: Response, report: Core.Report?, problem: string? }
 
 export type CaptureOptions = { argumentsJson: string?, directory: string?, stem: string? }
+
+export type VideoSave = { directory: string, stem: string }
 
 export type Cleanup = { acknowledged: boolean, restored: boolean, mode: "edit" | "play", detail: string? }
 
@@ -88,6 +91,7 @@ export type Session = {
 	ready: (datamodel: string, seconds: number) -> Response,
 	play: (start: boolean) -> Response,
 	capture: (options: CaptureOptions?) -> Response,
+	video: (start: boolean, save: VideoSave?) -> Response,
 	console: () -> Response,
 	report: (datamodel: string, code: string, runId: string, onPoll: (() -> ())?, runner: boolean?) -> ReportResponse,
 	bridge: (context: string, text: string, deadlineSeconds: number?) -> Bridge.Outcome,
@@ -110,6 +114,7 @@ local EXECUTE = "execute_luau"
 local READY = "return 'verify-datamodel-ready'"
 local PLAY = "start_stop_play"
 local CAPTURE = "screen_capture"
+local VIDEO = "video_capture"
 local CONSOLE_READ = "get_console_output"
 local DATAMODELS: { [string]: boolean } = { Edit = true, Server = true, Client = true }
 
@@ -409,6 +414,22 @@ local function attach(options: Options): (Session?, Refusal?)
 		return response
 	end
 
+	local function video(start: boolean, save: VideoSave?): Response
+		local response =
+			dispatch(VIDEO, argumentsFor(',"datamodel_type":"Client","is_start":' .. tostring(start)), false)
+		if response.ok and not start and save ~= nil then
+			Files.ensureDirectory(save.directory)
+			local saved, clip = pcall(Reply.saveVideo, response.text or "", save.directory, save.stem)
+			if saved then
+				response.video = clip
+			else
+				response.ok = false
+				response.detail = tostring(clip)
+			end
+		end
+		return response
+	end
+
 	local function console(): Response
 		return dispatch(CONSOLE_READ, argumentsFor "", false)
 	end
@@ -512,6 +533,7 @@ local function attach(options: Options): (Session?, Refusal?)
 			return toggle(start, false)
 		end,
 		capture = capture,
+		video = video,
 		console = console,
 		report = report,
 		bridge = function(context: string, text: string, deadlineSeconds: number?): Bridge.Outcome

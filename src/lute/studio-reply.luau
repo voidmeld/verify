@@ -10,6 +10,14 @@ local Wire = require "./wire"
 
 export type Image = { reference: string, mediaType: string }
 
+export type Video = {
+	reference: string,
+	mediaType: string,
+	recordingId: string?,
+	status: "completed" | "partial",
+	warnings: { string },
+}
+
 local function texts(result: unknown): string
 	local content = Mcp.record(result).content
 	assert(type(content) == "table", "Studio MCP response has no content")
@@ -74,4 +82,63 @@ local function saveCapture(result: unknown, directory: string, stem: string): Im
 	error("Studio capture returned no image", 0)
 end
 
-return { texts = texts, report = report, saveCapture = saveCapture, decodeBase64 = decodeBase64 }
+local function videoPath(value: unknown): string?
+	if type(value) == "string" then
+		return if string.lower(string.sub(value, -4)) == ".mp4" then value else nil
+	elseif type(value) == "table" then
+		for _, child in value do
+			local found = videoPath(child)
+			if found ~= nil then
+				return found
+			end
+		end
+	end
+	return nil
+end
+
+local function videoWarnings(fields: { [string]: unknown }): { string }
+	local warnings: { string } = {}
+	for key, value in fields do
+		if string.find(string.lower(key), "warning", 1, true) ~= nil then
+			if type(value) == "string" then
+				table.insert(warnings, value)
+			elseif type(value) == "table" then
+				for _, item in value do
+					table.insert(warnings, if type(item) == "string" then item else Wire.encode(item))
+				end
+			end
+		end
+	end
+	table.sort(warnings)
+	return warnings
+end
+
+local function saveVideo(text: string, directory: string, stem: string): Video
+	local parsed, value = pcall(Wire.parse, text)
+	assert(parsed and type(value) == "table", "video capture returned no JSON record")
+	local fields = Wire.record(value)
+	local status = fields.status
+	assert(status == "completed" or status == "partial", "video capture returned status " .. tostring(status))
+	local source = videoPath(fields)
+	assert(source ~= nil, "video capture returned no .mp4 path")
+	assert(fs.exists(source), "video capture file is missing: " .. source)
+	local output = directory .. "/" .. stem .. ".mp4"
+	fs.copy(source, output)
+	assert(fs.exists(output) and fs.metadata(output).size > 0, "video capture copy is empty: " .. output)
+	local recording = fields.recording_id
+	return {
+		reference = output,
+		mediaType = "video/mp4",
+		recordingId = if type(recording) == "string" then recording else nil,
+		status = if status == "completed" then "completed" else "partial",
+		warnings = videoWarnings(fields),
+	}
+end
+
+return {
+	texts = texts,
+	report = report,
+	saveCapture = saveCapture,
+	saveVideo = saveVideo,
+	decodeBase64 = decodeBase64,
+}
