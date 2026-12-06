@@ -261,6 +261,7 @@ A session offers these members. `report` runs detached and fetches in segments. 
 - `execute(datamodel, code)` for `Edit`, `Server` or `Client`.
 - `play(start)`.
 - `capture({ argumentsJson?, directory?, stem? })`.
+- `video(start, save?)` starts or stops a `video_capture` recording of the `Client` view. When it stops with `save = { directory, stem }`, Verify copies the returned `.mp4` to `<directory>/<stem>.mp4` and sets `response.video` to `{ reference, mediaType, recordingId?, status, warnings }`. `status` is `completed` or `partial`. A stop without a readable `.mp4` is not `ok`.
 - `console()` for one `get_console_output` read, a request that `authorize` sees.
 - `report(datamodel, code, runId, onPoll?)` for the ordinary run-bound report channel. `onPoll` runs on each poll.
 - `close()`.
@@ -299,7 +300,7 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 
 `Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
 
-`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes? }`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
+`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, now?, wait? }`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
 2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused? }`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
@@ -307,7 +308,20 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault, a refusal or a timeout.
 
-The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset }`. `status` is `done`, `faulted` or `timed_out`. Each checkpoint is `{ name, at, image?, detail? }`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted` or `timed_out`. Each checkpoint is `{ name, at, image?, detail? }`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+
+### Checkpoint clips
+
+Set `clips` to record short videos around checkpoints with the session's `video` member. Motion, timing and contact then appear in every run without a manual recording. Without `clips`, Verify records nothing. Each request is `{ from, to?, name?, leadSeconds?, tailSeconds? }`.
+
+1. When `from` pauses, Verify saves its frame, starts a recording and keeps `from` held for `leadSeconds` (default 1).
+2. Verify releases the checkpoint. The scenario continues while the recording runs.
+3. Verify stops the recording `tailSeconds` (default 2) after it releases `to`. `to` defaults to `from`. Polls between the release and the stop wait no longer than the remaining tail.
+4. Verify copies the clip to `<directory>/clips/<name>.mp4`. `name` defaults to `from`, or `<from>-<to>` for a pair.
+
+One recording runs at a time. A clip whose start pauses during another recording is skipped. Two clips cannot share a `from` or a `name`. Invalid requests fault the run before `arm` and Play. If the scenario finishes during a tail, Verify waits out the tail, within the deadline. Verify stops a recording that is still running before it reads the console and stops Play. That clip is `partial`.
+
+Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeconds, status, path?, recordingId?, startedAt?, stoppedAt?, seconds?, warnings, detail? }`. `status` is `completed`, `partial`, `failed` or `skipped`. `seconds` is the time on the host clock from the answered start to the answered stop. `warnings` holds the capture warnings that Studio returned. A clip failure never changes the run `status`. It adds a line, prefixed with `clip <name>:`, to the outcome `warnings`. Failures include a start or stop that fails, a missing `.mp4`, a `partial` capture, a session without `video` and a checkpoint that never pauses. A start that may have been sent gets one stop request without a saved clip, unless the session was lost. Verify never repeats a start or stop. `partial` from Studio means only that the capture ended early, for example at its duration limit. It does not mean that play ended. `now` and `wait` replace the clock and the sleep in tests. They default to `os.clock` and `task.wait`.
 
 ## Launched Studio session
 

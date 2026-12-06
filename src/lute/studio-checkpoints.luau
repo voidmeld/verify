@@ -10,7 +10,10 @@ export type Session = {
 	play: (start: boolean) -> Attach.Response,
 	capture: (options: Attach.CaptureOptions?) -> Attach.Response,
 	console: () -> Attach.Response,
+	read video: ((start: boolean, save: Attach.VideoSave?) -> Attach.Response)?,
 }
+
+export type Clip = { from: string, to: string?, name: string?, leadSeconds: number?, tailSeconds: number? }
 
 export type Options = {
 	directory: string,
@@ -24,9 +27,28 @@ export type Options = {
 	deadlineSeconds: number?,
 	pollSeconds: number?,
 	pageBytes: number?,
+	clips: { Clip }?,
+	now: (() -> number)?,
+	wait: ((seconds: number) -> ())?,
 }
 
 export type Checkpoint = { name: string, at: number, image: Reply.Image?, detail: string? }
+
+export type ClipRecord = {
+	name: string,
+	from: string,
+	to: string,
+	leadSeconds: number,
+	tailSeconds: number,
+	status: "completed" | "partial" | "failed" | "skipped",
+	path: string?,
+	recordingId: string?,
+	startedAt: number?,
+	stoppedAt: number?,
+	seconds: number?,
+	warnings: { string },
+	detail: string?,
+}
 
 export type Outcome = {
 	status: "done" | "faulted" | "timed_out" | "refused",
@@ -37,7 +59,11 @@ export type Outcome = {
 	console: string?,
 	stopped: boolean,
 	reset: boolean,
+	clips: { ClipRecord },
+	warnings: { string },
 }
+
+type Active = { record: ClipRecord, stopAt: number? }
 
 type State = { checkpoint: string?, held: boolean, done: boolean, refused: string? }
 
@@ -61,8 +87,52 @@ local function decodeState(text: string?): State?
 	}
 end
 
+local DEFAULT_LEAD_SECONDS = 1
+local DEFAULT_TAIL_SECONDS = 2
+
+local function sanitize(name: string): string
+	return (string.gsub(name, "[^%w_.-]", "_"))
+end
+
 local function stem(index: number, name: string): string
-	return ("%02d-%s"):format(index, (string.gsub(name, "[^%w_.-]", "_")))
+	return ("%02d-%s"):format(index, sanitize(name))
+end
+
+local function planClips(requests: { Clip }?): ({ ClipRecord }?, string?)
+	local records: { ClipRecord } = {}
+	local names: { [string]: boolean } = {}
+	local starts: { [string]: boolean } = {}
+	for index, request in requests or {} do
+		local from = request.from
+		local to = request.to or from
+		if type(from) ~= "string" or from == "" or type(to) ~= "string" or to == "" then
+			return nil, ("clip %d needs non-empty from and to checkpoint names"):format(index)
+		end
+		local lead = request.leadSeconds or DEFAULT_LEAD_SECONDS
+		local tail = request.tailSeconds or DEFAULT_TAIL_SECONDS
+		if not (lead >= 0 and lead < math.huge and tail >= 0 and tail < math.huge) then
+			return nil, ("clip %d needs finite, non-negative leadSeconds and tailSeconds"):format(index)
+		end
+		local name = sanitize(request.name or (if to == from then from else from .. "-" .. to))
+		if names[name] then
+			return nil, ("clip name %s is used twice"):format(name)
+		end
+		if starts[from] then
+			return nil, ("two clips start at checkpoint %s"):format(from)
+		end
+		names[name], starts[from] = true, true
+		local record: ClipRecord = {
+			name = name,
+			from = from,
+			to = to,
+			leadSeconds = lead,
+			tailSeconds = tail,
+			status = "skipped",
+			warnings = {},
+		}
+		table.insert(records, record)
+	end
+	return records, nil
 end
 
 local function readResult(
@@ -89,7 +159,11 @@ end
 
 local function drive(session: Session, options: Options): Outcome
 	local context = options.context or "Client"
-	local deadline = os.clock() + (options.deadlineSeconds or 600)
+	local now = options.now or os.clock
+	local wait = options.wait or function(seconds: number)
+		task.wait(seconds)
+	end
+	local deadline = now() + (options.deadlineSeconds or 600)
 	local pollSeconds = options.pollSeconds or 0.5
 	local outcome: Outcome = {
 		status = "faulted",
@@ -97,11 +171,117 @@ local function drive(session: Session, options: Options): Outcome
 		missing = {},
 		stopped = false,
 		reset = false,
+		clips = {},
+		warnings = {},
 	}
 	local seen: { [string]: boolean } = {}
 	local playing = false
+	local starts: { [string]: ClipRecord } = {}
+	local active: Active? = nil
+	local clipDirectory = options.directory .. "/clips"
+
+	local function warn(record: ClipRecord, detail: string)
+		record.detail = record.detail or detail
+		table.insert(outcome.warnings, ("clip %s: %s"):format(record.name, detail))
+	end
+
+	local function stopClip(early: string?)
+		local current = active
+		if current == nil then
+			return
+		end
+		active = nil
+		local record = current.record
+		local video = session.video
+		if video == nil then
+			return
+		end
+		local stopped = video(false, { directory = clipDirectory, stem = record.name })
+		local stoppedAt = now()
+		record.stoppedAt = stoppedAt
+		record.seconds = stoppedAt - (record.startedAt or stoppedAt)
+		local saved = stopped.video
+		if not stopped.ok or saved == nil then
+			record.status = "failed"
+			warn(record, describe("stop recording", stopped))
+			return
+		end
+		record.path = saved.reference
+		record.recordingId = saved.recordingId
+		record.warnings = saved.warnings
+		for _, warning in saved.warnings do
+			table.insert(outcome.warnings, ("clip %s: %s"):format(record.name, warning))
+		end
+		record.status = saved.status
+		if saved.status ~= "completed" then
+			warn(record, "the capture ended early with status " .. saved.status)
+		end
+		if early ~= nil then
+			record.status = "partial"
+			warn(record, early)
+		end
+	end
+
+	local function startClip(name: string)
+		local record = starts[name]
+		if record == nil then
+			return
+		end
+		local current = active
+		if current ~= nil then
+			warn(record, "clip " .. current.record.name .. " was still recording")
+			return
+		end
+		local video = session.video
+		if video == nil then
+			record.status = "failed"
+			warn(record, "the session cannot record video")
+			return
+		end
+		local started = video(true, nil)
+		if not started.ok then
+			record.status = "failed"
+			warn(record, describe("start recording", started))
+			if started.delivery == "possibly_sent" and not started.sessionLost then
+				video(false, nil)
+			end
+			return
+		end
+		record.startedAt = now()
+		active = { record = record, stopAt = nil }
+		local lead = math.min(record.leadSeconds, deadline - now())
+		if lead > 0 then
+			wait(lead)
+		end
+	end
+
+	local function released(name: string)
+		local current = active
+		if current ~= nil and current.stopAt == nil and current.record.to == name then
+			current.stopAt = now() + current.record.tailSeconds
+			if current.record.tailSeconds <= 0 then
+				stopClip(nil)
+			end
+		end
+	end
+
+	local function stopIfDue()
+		local current = active
+		if current ~= nil and current.stopAt ~= nil and now() >= current.stopAt then
+			stopClip(nil)
+		end
+	end
 
 	local function body()
+		local planned, invalid = planClips(options.clips)
+		if planned == nil then
+			outcome.detail = invalid
+			return
+		end
+		outcome.clips = planned
+		for _, record in planned do
+			starts[record.from] = record
+		end
 		if options.arm ~= nil then
 			local armed = session.execute("Edit", options.arm)
 			if not armed.ok then
@@ -118,7 +298,8 @@ local function drive(session: Session, options: Options): Outcome
 		playing = true
 		local state: State? = nil
 		local lastProblem: string? = nil
-		while os.clock() < deadline do
+		while now() < deadline do
+			stopIfDue()
 			local polled = session.execute(context, options.poll)
 			if polled.sessionLost == true then
 				outcome.detail = describe("poll", polled)
@@ -137,7 +318,7 @@ local function drive(session: Session, options: Options): Outcome
 			if current ~= nil and current.held and current.checkpoint ~= nil and not seen[current.checkpoint] then
 				local name = current.checkpoint
 				seen[name] = true
-				local row: Checkpoint = { name = name, at = os.clock() }
+				local row: Checkpoint = { name = name, at = now() }
 				local image = session.capture {
 					directory = options.directory,
 					stem = stem(#outcome.checkpoints + 1, name),
@@ -148,15 +329,27 @@ local function drive(session: Session, options: Options): Outcome
 					row.detail = describe("capture", image)
 				end
 				table.insert(outcome.checkpoints, row)
-				local released = session.execute(context, options.release(name))
-				if not released.ok then
-					outcome.detail = describe("release " .. name, released)
+				startClip(name)
+				local release = session.execute(context, options.release(name))
+				if not release.ok then
+					outcome.detail = describe("release " .. name, release)
 					return
 				end
+				released(name)
 			elseif current ~= nil and current.done then
+				local pending = active
+				if pending ~= nil and pending.stopAt ~= nil then
+					local remaining = math.min(pending.stopAt, deadline) - now()
+					if remaining > 0 then
+						wait(remaining)
+					end
+					stopClip(nil)
+				end
 				break
 			else
-				task.wait(pollSeconds)
+				local pending = active
+				local stopAt = if pending ~= nil then pending.stopAt else nil
+				wait(if stopAt ~= nil then math.max(0, math.min(pollSeconds, stopAt - now())) else pollSeconds)
 			end
 		end
 		if state == nil or not state.done then
@@ -180,6 +373,22 @@ local function drive(session: Session, options: Options): Outcome
 	if not ran then
 		outcome.status = "faulted"
 		outcome.detail = "checkpoint drive raised: " .. tostring(thrown)
+	end
+	local unfinished = active
+	if unfinished ~= nil then
+		local early = if unfinished.stopAt == nil
+			then ("end checkpoint %s did not pause"):format(unfinished.record.to)
+			else "the run ended before the tail finished"
+		local stoppedClip, stopProblem: unknown = pcall(stopClip, early)
+		if not stoppedClip then
+			unfinished.record.status = "failed"
+			warn(unfinished.record, "stop recording raised: " .. tostring(stopProblem))
+		end
+	end
+	for _, record in outcome.clips do
+		if record.status == "skipped" and record.detail == nil then
+			warn(record, ("start checkpoint %s did not pause"):format(record.from))
+		end
 	end
 	local console = session.console()
 	outcome.console = if console.ok then console.text else nil

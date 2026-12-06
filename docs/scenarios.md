@@ -2,7 +2,7 @@
 
 Use a scenario when several inputs, measured phases and checkpoint images belong to one run. The host supplies the Studio id, authorization callback, published place id and exact local build filename. A local build must report place id zero. Both targets use the same checkpoint protocol.
 
-Call `src/lute/studio-scenario.run(attach, place, prepare)`. After matching the place, Verify invokes `prepare(session)` in Edit. Return checkpoint drive options and your receipt metadata. Verify starts and stops play, closes the attachment and returns the outcome, cleanup acknowledgment, metadata and selected Studio id. Inspect the checkpoint outcome and cleanup before accepting results.
+Call `src/lute/studio-scenario.run(attach, place, prepare)`. After matching the place, Verify invokes `prepare(session)` in Edit. Return checkpoint drive options and your receipt metadata. Verify starts and stops play, closes the attachment and returns the outcome, cleanup acknowledgment, metadata and selected Studio id. Inspect the checkpoint outcome and cleanup before accepting results. Add [checkpoint clips](execution.md#checkpoint-clips) to the drive options to save a short video around chosen checkpoints next to their frames. Clip failures appear as outcome warnings.
 
 Use `src/scenario/readback.write(sink, names, runId, nil)` to arm the server folder. Publish an encoded result with the same function and run id. It clears completion before changing identity or payload and sets completion last. The host owns instance creation, disposal and serialization. `src/lute/scenario-readback.sources` generates matching polling, release and paged result commands. Supply the folder and value names plus checkpoint, state, last checkpoint and acknowledgment attribute names.
 
