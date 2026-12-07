@@ -3,37 +3,108 @@ local fs = require "@std/fs"
 local process = require "@std/process"
 local Destination = require "./lib/markdown-destination"
 
+local script = process.args[1] or "tools/check-agentic.luau"
 local policy = process.args[2] or "tools/agentic.policy"
-local root: string? = nil
-local budget: number? = nil
-local docs: { [string]: string } = {}
-local targets: { string } = {}
-for line in fs.readFileToString(policy):gmatch "[^\r\n]+" do
-	local key, value = line:match "^(%w+)%s+(.+)$"
-	assert(value, "invalid policy line " .. line)
-	if key == "budget" then
-		budget = assert(tonumber(value))
-	elseif key == "target" then
-		table.insert(targets, value)
-	else
-		assert(key == "root" or key == "skill" or key == "cold" or key == "doc", "unknown policy field")
-		assert(not docs[value], "duplicate document " .. value)
-		docs[value] = key
-		if key == "root" then
-			assert(not root, "multiple roots")
-			root = value
-		end
-	end
-end
-assert(root and budget and budget > 0 and #targets > 0, "policy needs root, positive budget and targets")
-local findings: { string } = {}
-local function flag(path: string, line: number, rule: string)
-	table.insert(findings, ("%s:%d: %s"):format(path, line, rule))
+local standard = (script:match "^(.-)tools/check%-agentic%.luau$" or "") .. "docs/AGENTIC-STANDARD.md"
+local rerun = ("then rerun: lute run %s %s"):format(script, policy)
+local WORDS = 40
+local function refuse(line: number, fact: string): never
+	print(("%s:%d: %s. Fix the policy as %s describes, %s"):format(policy, line, fact, standard, rerun))
+	return process.exit(1)
 end
 local function lines(path: string): { string }
 	return string.split(fs.readFileToString(path):gsub("\r\n", "\n"), "\n")
 end
+if not fs.exists(policy) then
+	refuse(1, "missing policy file")
+end
+local root: string? = nil
+local budget: number? = nil
+local routesOnly = false
+local docs: { [string]: string } = {}
+local targets: { string } = {}
+for n, line in lines(policy) do
+	local key, value = line:match "^(%w+)%s+(.+)$"
+	if line:match "^%s*$" then
+		continue
+	elseif not key or not value then
+		refuse(n, "expected a field and a value")
+	elseif key == "checks" then
+		if value ~= "routes" or routesOnly then
+			refuse(n, "expected one checks routes line")
+		end
+		routesOnly = true
+	elseif key == "budget" then
+		budget = tonumber(value) or refuse(n, "budget must be a number of bytes")
+	elseif key == "target" then
+		table.insert(targets, value)
+	elseif key ~= "root" and key ~= "skill" and key ~= "cold" and key ~= "doc" then
+		refuse(n, "unknown field " .. key .. "; use root, cold, doc, skill, target, budget or checks")
+	elseif docs[value] then
+		refuse(n, "duplicate document " .. value)
+	else
+		docs[value] = key
+		if key == "root" then
+			if root then
+				refuse(n, "multiple roots")
+			end
+			root = value
+		end
+	end
+end
+local start = root or refuse(1, "policy needs one root")
+if #targets == 0 then
+	refuse(1, "policy needs at least one target")
+end
+local audit = if routesOnly then budget == nil else budget ~= nil and budget > 0
+if not audit then
+	refuse(1, "supply checks routes or a positive budget")
+end
+type Finding = { path: string, line: number, rule: string }
+local findings: { Finding } = {}
+local function flag(path: string, line: number, rule: string)
+	table.insert(findings, { path = path, line = line, rule = rule })
+end
+local cache: { [string]: { [string]: boolean } } = {}
+local scanned: { [string]: { string } } = {}
+local function scan(path: string): { string }
+	if scanned[path] then
+		return scanned[path]
+	end
+	local found: { string } = {}
+	scanned[path] = found
+	if not fs.exists(path) then
+		return found
+	end
+	local fenced = false
+	for n, line in lines(path) do
+		if line:match "^%s*```" or line:match "^%s*~~~" then
+			fenced = not fenced
+		elseif not fenced then
+			local raw: { string } = {}
+			for target in line:gmatch "%b[]%(([^%)]+)%)" do
+				table.insert(raw, target)
+			end
+			local reference = line:match "^%s*%[[^]]+%]:%s*(%S+)"
+			if reference then
+				table.insert(raw, reference)
+			end
+			for _, target in raw do
+				local ok, destination = pcall(Destination.check, path, target, cache, function()
+					return true
+				end)
+				if not ok then
+					flag(path, n, "broken-link " .. target)
+				elseif destination then
+					table.insert(found, destination)
+				end
+			end
+		end
+	end
+	return found
+end
 local bytes = 0
+local inventory: { string } = {}
 local seen: { [string]: string } = {}
 local paths: { string } = {}
 for path in docs do
@@ -42,52 +113,93 @@ end
 table.sort(paths)
 for _, path in paths do
 	if not fs.exists(path) then
-		flag(path, 1, "missing-document")
+		flag(path, 1, "missing-document listed in " .. policy)
 		continue
 	end
+	local kind = docs[path]
 	local source = fs.readFileToString(path)
 	local body = lines(path)
 	local first = 1
-	if docs[path] == "skill" then
+	if kind == "skill" then
+		local folder = path:match "([^/]+)/SKILL%.md$" or "<directory>"
 		local name = (body[2] or ""):match "^name: ([a-z0-9%-]+)$"
 		local desc = (body[3] or ""):match "^description: (%S.*)$" or ""
 		bytes += #desc
-		if body[1] ~= "---" or body[4] ~= "---" or not name or name ~= path:match "([^/]+)/SKILL%.md$" then
-			flag(path, 1, "skill-frontmatter")
+		table.insert(inventory, ("%s description %d"):format(path, #desc))
+		if body[1] ~= "---" or body[4] ~= "---" or desc == "" or name ~= folder then
+			flag(path, 1, "skill-frontmatter expects ---, name: " .. folder .. ", description: <one line>, ---")
 		end
-		local _, sentences = desc:gsub("[.!?]+%s", "")
-		if #desc > 240 or not desc:lower():find "%f[%a]when%f[%A]" or sentences > 1 or not desc:match "[.!?]$" then
-			flag(path, 3, "skill-trigger")
+		if routesOnly then
+			continue
+		end
+		local faults: { string } = {}
+		if #desc > 240 then
+			table.insert(faults, ("%d/240 bytes"):format(#desc))
+		end
+		if not desc:lower():find "%f[%a]when%f[%A]" then
+			table.insert(faults, "no when")
+		end
+		local _, breaks = desc:gsub("[.!?]+%s", "")
+		if breaks > 1 then
+			table.insert(faults, "over two sentences")
+		end
+		if not desc:match "[.!?]$" then
+			table.insert(faults, "no final punctuation")
+		end
+		if #faults > 0 then
+			flag(path, 3, "skill-trigger " .. table.concat(faults, ", "))
 		end
 		if #source > 4096 then
-			flag(path, 1, "skill-size")
+			flag(path, 1, ("skill-size %d/4096 bytes"):format(#source))
 		end
-		if
-			not table.concat(body, "\n"):match "\n1%. " or not table.concat(body, "\n"):match "\n## Never\n%s*[-*] %S"
-		then
-			flag(path, 5, "skill-procedure")
+		local text = table.concat(body, "\n")
+		if not text:match "\n1%. " or not text:match "\n## Never\n%s*[-*] %S" then
+			flag(path, 5, "skill-procedure needs a numbered step 1 and a ## Never list")
+		end
+		local references = path:gsub("SKILL%.md$", "references")
+		if fs.exists(references) and fs.type(references) == "dir" then
+			for _, entry in fs.listDirectory(references) do
+				local file = references .. "/" .. entry.name
+				if entry.type == "file" and not table.find(scan(path), file) then
+					flag(file, 1, "skill-reference not linked from " .. path)
+				end
+			end
 		end
 		first = 5
-	elseif docs[path] ~= "doc" then
+	elseif kind ~= "doc" then
 		bytes += #source
+		table.insert(inventory, ("%s %d"):format(path, #source))
 	end
+	if routesOnly then
+		continue
+	end
+	scan(path)
 	local pending = ""
-	local start = first
+	local from = first
 	local fenced = false
 	for n = first, #body do
 		local line = body[n]
 		if line:match "^%s*```" or line:match "^%s*~~~" then
 			fenced = not fenced
 			pending = ""
-		elseif fenced or line:match "^%s*$" or line:match "^[#|]" then
-			pending = ""
-		else
+		elseif not fenced then
+			local date = line:match "%f[%d]%d%d%d%d%-%d%d%-%d%d%f[%D]"
+			if date and not line:lower():find "%f[%a]owner" then
+				flag(path, n, "calendar-date " .. date .. " without the owner's attributed direction")
+			end
+			if (kind == "root" or kind == "cold") and line:match "^%s*%d+%. " then
+				flag(path, n, "cold-procedure numbered step loaded before task selection; move it to its owner")
+			end
+			if line:match "^%s*$" or line:match "^[#|]" then
+				pending = ""
+				continue
+			end
 			if line:match "^[-*] " or line:match "^%d+%. " then
 				pending = ""
 			end
 			line = line:gsub("^[-*] ", ""):gsub("^%d+%. ", "")
 			if pending == "" then
-				start = n
+				from = n
 			end
 			pending ..= line .. " "
 			while true do
@@ -95,67 +207,84 @@ for _, path in paths do
 				if not sentence or not rest then
 					break
 				end
+				local _, words = sentence:gsub("%S+", "")
+				if words > WORDS then
+					flag(path, from, ("long-sentence %d/%d words"):format(words, WORDS))
+				end
 				local key = sentence:lower():gsub("%s+", " "):match "^%s*(.-)%s*$" or ""
 				local previous = seen[key]
 				if previous and previous ~= path then
-					flag(path, start, "duplicate-sentence also in " .. previous .. " (" .. sentence .. ")")
+					flag(path, from, "duplicate-sentence also in " .. previous .. " (" .. sentence .. ")")
 				else
 					seen[key] = path
 				end
 				pending = rest
-				start = n
+				from = n
 			end
 		end
 	end
 end
 local reached: { [string]: boolean } = {}
-local cache: { [string]: { [string]: boolean } } = {}
-local function links(path: string, depth: number)
-	if not fs.exists(path) then
-		return
+for _, destination in scan(start) do
+	reached[destination] = true
+	if destination ~= start and destination:match "%.md$" then
+		for _, next in scan(destination) do
+			reached[next] = true
+		end
 	end
-	local fenced = false
-	for n, line in lines(path) do
-		if line:match "^%s*```" or line:match "^%s*~~~" then
-			fenced = not fenced
-		elseif not fenced then
-			local function inspect(target: string)
-				local ok, destination = pcall(Destination.check, path, target, cache, function()
-					return true
-				end)
-				if not ok then
-					flag(path, n, "broken-link " .. target)
-				elseif destination then
-					reached[destination] = true
-					if depth == 1 and destination ~= path and destination:match "%.md$" then
-						links(destination, 2)
-					end
+end
+for _, target in targets do
+	if not reached[target] then
+		flag(start, 1, "missing-route " .. target .. " is not linked from the root or a document it links")
+	end
+end
+if not routesOnly then
+	local rows = 0
+	local inside = false
+	for n, line in lines(start) do
+		if line:match "^#+%s" then
+			inside = line:lower():match "^#+%s+where things are%s*$" ~= nil
+		elseif inside and line:match "^|" then
+			rows += 1
+			if rows > 2 and not line:match "`[^`]+`" then
+				flag(start, n, "route-search row has no search or symbol in backticks")
+			end
+		end
+	end
+	if rows < 3 then
+		flag(start, 1, "route-search no Where things are table with a row per task")
+	end
+	local folders: { [string]: boolean } = {}
+	for path, kind in docs do
+		if kind == "skill" then
+			folders[path:match "^(.-)[^/]+/SKILL%.md$" or ""] = true
+		end
+	end
+	for folder in folders do
+		local directory = if folder == "" then "." else folder
+		if fs.exists(directory) then
+			for _, entry in fs.listDirectory(directory) do
+				local path = folder .. entry.name .. "/SKILL.md"
+				if entry.type == "dir" and fs.exists(path) and not docs[path] then
+					flag(path, 1, "unlisted-skill add it to the policy as skill so its description counts")
 				end
-			end
-			for target in line:gmatch "%b[]%(([^%)]+)%)" do
-				inspect(target)
-			end
-			local reference = line:match "^%s*%[[^]]+%]:%s*(%S+)"
-			if reference then
-				inspect(reference)
 			end
 		end
 	end
 end
-links(root, 1)
-for _, target in targets do
-	if not reached[target] then
-		flag(root, 1, "missing-route " .. target)
+if budget then
+	print(("cold-context %d/%d bytes"):format(bytes, budget))
+	if bytes > budget then
+		flag(start, 1, ("cold-budget %d/%d bytes from %s"):format(bytes, budget, table.concat(inventory, ", ")))
 	end
 end
-print(("cold-context %d/%d bytes"):format(bytes, budget))
-if bytes > budget then
-	flag(root, 1, "cold-budget")
-end
-table.sort(findings)
+table.sort(findings, function(a: Finding, b: Finding): boolean
+	return if a.path ~= b.path then a.path < b.path elseif a.line ~= b.line then a.line < b.line else a.rule < b.rule
+end)
 for _, finding in findings do
-	print(finding)
+	print(("%s:%d: %s"):format(finding.path, finding.line, finding.rule))
 end
 if #findings > 0 then
+	print(("%d findings. Fix each as %s describes for its rule, %s"):format(#findings, standard, rerun))
 	process.exit(1)
 end
