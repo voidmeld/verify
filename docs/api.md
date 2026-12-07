@@ -3136,6 +3136,32 @@ Failures: Unreadable required files and failed host operations cannot pass.
 local findings = Checks.provenance(provenanceConfig)
 ```
 
+### `Checks.agentic`
+
+Source: [src/checks/agentic.luau](../src/checks/agentic.luau).
+
+`agentic(config: { policy: string }) -> ({ string }, { bytes: number, budget: number }?)`
+
+Returns: Agentic standard findings for the instruction files the policy lists, and the cold-context bytes when the policy sets a budget. A policy refusal is the single finding. An empty array passes. The check does not exit the process.
+
+Failures: Unreadable listed files and failed host operations cannot pass.
+
+```luau
+local findings, cold = Checks.agentic { policy = "tools/agentic.policy" }
+```
+
+### `Checks.agenticCli`
+
+Source: [src/checks/agentic-cli.luau](../src/checks/agentic-cli.luau).
+
+`agenticCli(args: { string }, write: ((string) -> ())?) -> number`
+
+Returns: The exit code after writing the cold-context line, each finding and the rerun command. `args` is the script path and the policy path.
+
+```luau
+process.exit(Checks.agenticCli(process.args))
+```
+
 ### `Checks.cleanClone`
 
 Source: [src/checks/clean-clone.luau](../src/checks/clean-clone.luau).
