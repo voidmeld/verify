@@ -26,7 +26,7 @@ target docs/laws.md
 target docs/lint.md
 target docs/quickstart.md
 target docs/running.md
-target tools/check-agentic.luau
+target src/checks/agentic.luau
 target tools/gate.luau
 target src/core/init.luau
 target tests/adapters.lute.verify.luau
@@ -42,3 +42,5 @@ target src/roblox/init.luau
 target tests/ui-audit.verify.luau
 target src/checks/init.luau
 target tests/checks.lute.verify.luau
+doc .github/pull_request_template.md
+exclude CHANGELOG.md

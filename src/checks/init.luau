@@ -16,6 +16,8 @@ return table.freeze {
 	specSource = require "@self/spec-source",
 	comments = require "@self/comments",
 	provenance = require "@self/provenance",
+	agentic = require "@self/agentic",
+	agenticCli = require "@self/agentic-cli",
 	lintRules = table.freeze {
 		globalTableUsage = require "@self/lint-rules/global_table_usage",
 		typeCheckInsideCall = require "@self/lint-rules/type_check_inside_call",
