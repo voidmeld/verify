@@ -1,15 +1,17 @@
 ## Why
 
-What was missing or wrong in practice, and why does the fix belong in this library?
+What was missing or wrong in practice, and why should this repository fix it?
 
-## How it makes the library better
+## What changed
 
-Name the affected module paths, explain what improves in the library, and describe what adopters can now do.
+Name the affected paths and what a user of this repository can now do.
 
 ## Compatibility
 
-What breaks, what still works, and how should affected adopters migrate?
+What changes for an existing user, in their words? Name any removed surface and its replacement. Say whether every supported way to install or run this repository still works. Write "None" when nothing changes.
 
-## How it was checked
+## Evidence
 
-Name the specs and examples you ran, what they cover, and the Gate result.
+- Check run (affected, fast or full) and its result line:
+- [ ] A covering check failed before the change and passes after it, or this change needs none because:
+- [ ] Docs that describe the changed behaviour are updated, or none describe it.
