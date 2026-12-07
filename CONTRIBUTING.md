@@ -12,6 +12,8 @@ checkout, how to check a change and how to send it.
 
 ## Rules
 
+Apply the [agentic standard](https://github.com/voidmeld/execute/blob/main/docs/AGENTIC-STANDARD.md) to every instruction file, and run `lute run tools/check-agentic.luau` after editing one.
+
 Consumers own discovery, authorization, host operations, destinations and release acceptance.
 For public contracts, read only the task area in the [API reference](docs/api.md).
 

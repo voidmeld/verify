@@ -129,7 +129,7 @@ The [runnable example](../examples/multiplayer.luau) clicks UI in one client and
 
 The native backend uses real virtual input.
 
-`simulated(environment, { playerGui, inputService, layout, inset, library, read? })` returns the same backend interface over the existing simulated environment. It also binds `GetGuiObjectsAtPosition`, `CreateVirtualInput`, `GetMouseLocation` and `GetLastInputType` on the given instances. `layout` is the fixture's layout controller. `inset()` provides the current captured profile inset; there is no built-in top-bar constant. `library` provides the reflection-bound datatypes. `activationWindowSeconds` is a finite positive interval given by the caller. Repeated activation counts use release-to-release time and separate history for each target. A Windows Studio Client capture on 2026-10-22, version `0.744.0.7441077`, counted releases 0.495 seconds apart together and reset after 0.518 seconds. Its tests use a 0.5-second modeled interval. This capture does not establish a universal platform interval. Styled scenes require the same effective-property reader for layout and input.
+`simulated(environment, { playerGui, inputService, layout, inset, library, read? })` returns the same backend interface over the existing simulated environment. It also binds `GetGuiObjectsAtPosition`, `CreateVirtualInput`, `GetMouseLocation` and `GetLastInputType` on the given instances. `layout` is the fixture's layout controller. `inset()` provides the current captured profile inset; there is no built-in top-bar constant. `library` provides the reflection-bound datatypes. `activationWindowSeconds` is a finite positive interval given by the caller. Repeated activation counts use release-to-release time and separate history for each target. A Windows Studio Client capture, version `0.744.0.7441077`, counted releases 0.495 seconds apart together and reset after 0.518 seconds. Its tests use a 0.5-second modeled interval. This capture does not establish a universal platform interval. Styled scenes require the same effective-property reader for layout and input.
 
 The current modeled subset is rectangular ScreenGui geometry, left-button press/release, hover events and repeated activation. Global and Sibling ordering, clipping, hidden ancestry and non-interactable ancestry are modeled. InputObject and VirtualInput use engine-owned objects in the same environment. InputObject positions exclude the GUI inset; mouse event coordinates include it. Virtual mouse movement has zero Delta, including explicit moves to the same coordinates. Button Delta is the screen displacement since the previous button event. Held button objects keep their position until the next button event. This subset starts with a warmed MouseMovement Change state. It does not model the initial Begin state observed in a fresh Studio process. Closing cancels retained input without activating a target and releases owned input Objects. It also disconnects heartbeat reconciliation and disposes its scoped method overrides. Later method owners remain installed. This is modeled cleanup, not a native input cancellation claim.
 
@@ -146,7 +146,7 @@ A spec provides these fields:
 - `budget?` with `p50`, `p95`, `p99` and `maximum`.
   Without a budget, the case passes as measured only. It carries that limitation and the evaluation reason `measured`. Acceptance policy then decides.
 - `percentiles?`: more nearest-rank percentiles for every summary, for example `{ 75, 90 }`.
-- `environment = { observed, accepted? }`.
+- `environment = { observed, accepted?}`.
 - `maxSpread`, `yardstick` and `baseline`, all optional.
   A `baseline` is a `value` or recorded `samples`. It can include the `yardstick` that was recorded with it, which normalizes the comparison across machines.
   `yardstickStatistic` selects the current yardstick reading.
@@ -172,8 +172,8 @@ A spec provides these fields:
 - `setup` and `teardown`: run once, untimed.
 - `beforeSample`, `finalize` and `afterSample`: see [the sample lifecycle](#the-sample-lifecycle).
 - `warmupScope?`: `workload` (default) or `sample`.
-- `heap`: `{ probe, unit, maximumGrowth? }`.
-- `deadlineSeconds`.
+- `heap`: `{ probe, unit, maximumGrowth?}`.
+- `deadlineSeconds`: the deadline for all attempts together.
 - `clock`: an injectable clock. The default is `os.clock`. A gate provides its own.
 
 When a single timing has yardstick drift, Verify measures it again, up to three attempts in total. Each attempt repeats warmup, measures the yardstick before and after, and takes new workload samples. The drift threshold and budgets stay the same. The deadline applies to all attempts together. Setup and teardown run once. A workload failure or another invalid measurement stops retries. A yardstick spread rejection can retry only when drift is also present. Persistent drift remains unsupported. A valid run never triggers a retry.
@@ -213,7 +213,7 @@ One sample runs these steps in order:
 
 ### Phases
 
-`phases = { { name, run, budget?, maxSpread?, baseline?, judge? }, ... }` replaces `workload`. One sample runs the phases in order on the state from `beforeSample`. Each phase has its own timing. Declare the list with its type, `local phases: { Benchmark.Phase } = { ... }`. Then each `run` takes only the parameters that it uses.
+`phases = { { name, run, budget?, maxSpread?, baseline?, judge? }, ... }` replaces `workload`. One sample runs the phases in order on the state from `beforeSample`. Each phase has its own timing. Declare the list with its type, `local phases: { Benchmark.Phase } = { first, second }`. Then each `run` takes only the parameters that it uses.
 
 - Each phase has its own raw samples, summary, budget, baseline comparison, `maxSpread` and judge.
   The judge view names the phase in `phase`.
@@ -232,7 +232,7 @@ One sample runs these steps in order:
 
 `Benchmark.store(name, results)` returns a stored run: `{ schemaVersion, name, measurements }`. Each measurement is `{ name, unit, environment, samples }`. A phase is its own measurement. `Benchmark.storeReport(name, report)` returns the same stored run from a report. Use it for a benchmark that a gate ran. It reads the measurement evidence of every case, so phases are included. It stores the samples, the unit and the environment. It raises when the report has no measurement evidence. Write it with `Lute.encode`. Read it with `Benchmark.decode(Lute.parse(text))`, which validates it.
 
-`Benchmark.compare(baseline, candidate, { rule, rules?, minimumSamples?, executor?, now? })` returns an ordinary `Core.Report`. Each measurement of the baseline is one case. A rule is `{ ratio, floor, metric? }`. `metric` is `p50` (default), `p95`, `p99` or `maximum`. `rules[name]` replaces `rule` for one measurement.
+`Benchmark.compare(baseline, candidate, { rule, rules?, minimumSamples?, executor?, now? })` returns an ordinary `Core.Report`. Each measurement of the baseline is one case. A rule is `{ ratio, floor, metric?}`. `metric` is `p50` (default), `p95`, `p99` or `maximum`. `rules[name]` replaces `rule` for one measurement.
 
 - A case fails when the candidate metric is above both `baseline * ratio` and `baseline + floor`.
   `ratio` is at least 1. `floor` is in the unit of the measurement.

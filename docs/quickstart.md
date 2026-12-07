@@ -7,7 +7,7 @@ This guide runs one case on Lute and prints its report. It needs no Roblox host.
 1. Install [Rokit](https://github.com/rojo-rbx/rokit) and pin Lute `1.0.1-nightly.20261120` or newer.
 2. Add Verify to your `pkg.luau`, pinned to one exact commit:
    `verify = { sourceKind = "github", source = "https://github.com/voidmeld/verify", rev = "<commit>" }`.
-3. Run `lute pkg install --vendor`. Commit `pkg.lock.luau`; ignore `.lpm/`.
+3. Install the package with `lute pkg install --vendor`. Commit `pkg.lock.luau`; ignore `.lpm/`.
 4. Add `verify = "./.lpm/verify@<commit>"` to the `aliases` in your `.config.luau`.
 
 Require the public `src/core` package as `@verify/src/core`.
@@ -45,7 +45,7 @@ In an application file, write `require "@verify/src/core"` instead.
 
 `now` supplies the clock. The callback receives the case context.
 The context records assertions and releases case resources.
-`harness:run` returns a report. It does not set the process exit code.
+`harness:run` returns a report and leaves the process exit code to the caller.
 
 ## Read the report and test failure
 

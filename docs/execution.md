@@ -249,11 +249,11 @@ For single-client runs, `finalCapture = true` saves the final active Studio view
 
 ## Attached Studio
 
-`Lute.studio.attach(options)` uses a Studio that the developer already has open, through the official Studio MCP. It returns `session, refusal`. `options` is `{ authorize, studioId?, match?, transport?, mcpExecutable?, directory?, mode?, callSeconds?, runSeconds?, cleanupSeconds? }`.
+`Lute.studio.attach(options)` uses a Studio that the developer already has open, through the official Studio MCP. It returns `session, refusal`. `options` is `{ authorize, studioId?, match?, transport?, mcpExecutable?, directory?, mode?, callSeconds?, runSeconds?, cleanupSeconds?}`.
 
 Discovery lists the open Studios (`list_roblox_studios`). It selects the Studio with `studioId`, or the Studio for which `match({ id, name, file })` is true, or both. `name` is the place file name when Studio reports one in `file`, and the name that Studio reports when it does not. Some Studio builds put the DataModel name in `name` and the place file name in `file`. A missing selector, no match (`absent`) or several matches (`ambiguous`) is a refusal that names the candidates. Verify never picks implicitly.
 
-`authorize(request)` is required. It returns `{ ok, reason? }`. It receives each request before any bytes leave: `{ tool, argumentsJson, fields, studioId, bytes, digest }`. `bytes` is `{"name":...,"arguments":...}` exactly as Verify sends it. `digest` is its SHA-256 hex. A refusal, a raise or a request that targets another Studio sends nothing. Verify defines no policy. The caller owns the grants, which place is open and whether the run can change it.
+`authorize(request)` is required. It returns `{ ok, reason?}`. It receives each request before any bytes leave: `{ tool, argumentsJson, fields, studioId, bytes, digest }`. `bytes` is `{"name":...,"arguments":...}` exactly as Verify sends it. `digest` is its SHA-256 hex. A refusal, a raise or a request that targets another Studio sends nothing. Verify defines no policy. The caller owns the grants, which place is open and whether the run can change it.
 
 A session offers these members. `report` runs detached and fetches in segments. See [native Studio execution](#native-studio-execution). Each of its start, poll, fetch and clear requests passes through `authorize` as a separate `execute_luau` request.
 
@@ -276,7 +276,7 @@ Verify never retries a call that may have been sent. A caller must not repeat a 
 
 `callSeconds` (default 60) bounds each call. `runSeconds` (default 300) bounds the whole session. At a call deadline, Verify abandons the call and discards the MCP connection. The response is `possibly_sent`. The next call opens a new connection, so a Studio that stops responding for longer than `callSeconds` does not end a run that is still in progress. A custom transport without `reset` is closed instead. The session refuses later calls in an expired run as unsent.
 
-`close()` has its own `cleanupSeconds` (default 30). If the play mode changed or became unknown, `close()` sends a play toggle. This returns Studio to the declared previous `mode`. The default `mode` is `edit`. It is `play` if the Studio was already playing. `close()` then closes the transport and returns `{ acknowledged, restored, mode, detail? }`. It never closes or kills Studio and sends only that toggle. It reports an unacknowledged cleanup, for example when the consumer refused the stop. It does not hide it. Verify cannot query the mode of the Studio, so it trusts the declared `mode`.
+`close()` has its own `cleanupSeconds` (default 30). If the play mode changed or became unknown, `close()` sends a play toggle. This returns Studio to the declared previous `mode`. The default `mode` is `edit`. It is `play` if the Studio was already playing. `close()` then closes the transport and returns `{ acknowledged, restored, mode, detail?}`. It never closes or kills Studio and sends only that toggle. It reports an unacknowledged cleanup, for example when the consumer refused the stop. It does not hide it. Verify cannot query the mode of the Studio, so it trusts the declared `mode`.
 
 `transport` replaces the MCP process with `{ call(tool, argumentsJson, deadline) -> exchange, close() }`. An exchange is `answered`, `unsent` or `unanswered`. `close` must abort an in-flight call. A later `call` must work again. Tests use a simulated transport. The default starts Studio MCP and replaces it after process loss under the [native execution retry rules](#native-studio-execution). A call deadline does not repeat a mutation that might have been sent.
 
@@ -300,19 +300,19 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 
 `Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
 
-`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, now?, wait? }`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
+`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
-2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused? }`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
+2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused?}`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
 3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused.
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault, a refusal or a timeout.
 
-The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted` or `timed_out`. Each checkpoint is `{ name, at, image?, detail? }`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?}`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
 
 ### Checkpoint clips
 
-Set `clips` to record short videos around checkpoints with the session's `video` member. Motion, timing and contact then appear in every run without a manual recording. Without `clips`, Verify records nothing. Each request is `{ from, to?, name?, leadSeconds?, tailSeconds? }`.
+Set `clips` to record short videos around checkpoints with the session's `video` member. Motion, timing and contact then appear in every run without a manual recording. Without `clips`, Verify records nothing. Each request is `{ from, to?, name?, leadSeconds?, tailSeconds?}`.
 
 1. When `from` pauses, Verify saves its frame, starts a recording and keeps `from` held for `leadSeconds` (default 1).
 2. Verify releases the checkpoint. The scenario continues while the recording runs.
@@ -321,13 +321,13 @@ Set `clips` to record short videos around checkpoints with the session's `video`
 
 One recording runs at a time. A clip whose start pauses during another recording is skipped. Two clips cannot share a `from` or a `name`. Invalid requests fault the run before `arm` and Play. If the scenario finishes during a tail, Verify waits out the tail, within the deadline. Verify stops a recording that is still running before it reads the console and stops Play. That clip is `partial`.
 
-Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeconds, status, path?, recordingId?, startedAt?, stoppedAt?, seconds?, warnings, detail? }`. `status` is `completed`, `partial`, `failed` or `skipped`. `seconds` is the time on the host clock from the answered start to the answered stop. `warnings` holds the capture warnings that Studio returned. A clip failure never changes the run `status`. It adds a line, prefixed with `clip <name>:`, to the outcome `warnings`. Failures include a start or stop that fails, a missing `.mp4`, a `partial` capture, a session without `video` and a checkpoint that never pauses. A start that may have been sent gets one stop request without a saved clip, unless the session was lost. Verify never repeats a start or stop. `partial` from Studio means only that the capture ended early, for example at its duration limit. It does not mean that play ended. `now` and `wait` replace the clock and the sleep in tests. They default to `os.clock` and `task.wait`.
+Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeconds, status, path?, recordingId?, startedAt?, stoppedAt?, seconds?, warnings, detail?}`. `status` is `completed`, `partial`, `failed` or `skipped`. `seconds` is the time on the host clock from the answered start to the answered stop. `warnings` holds the capture warnings that Studio returned. A clip failure never changes the run `status`. It adds a line, prefixed with `clip <name>:`, to the outcome `warnings`. Failures include a start or stop that fails, a missing `.mp4`, a `partial` capture, a session without `video` and a checkpoint that never pauses. A start that may have been sent gets one stop request without a saved clip, unless the session was lost. Verify never repeats a start or stop. `partial` from Studio means only that the capture ended early, for example at its duration limit. It does not mean that play ended. `now` and `wait` replace the clock and the sleep in tests. They default to `os.clock` and `task.wait`.
 
 ## Launched Studio session
 
 `Lute.studio.launch(options)` starts a disposable Studio on a copy of a binary or XML Roblox place and returns a session that you drive, `launched, problem`. Use it when one run needs several engine calls. Examples include several play sessions, server and client calls, or captures at several checkpoints. `Lute.studio.run` stays the choice for one report from one call.
 
-`options` is `{ place, directory?, studioExecutable?, mcpExecutable?, launchSeconds?, callSeconds?, runSeconds?, cleanupSeconds?, authorize? }`.
+`options` is `{ place, directory?, studioExecutable?, mcpExecutable?, launchSeconds?, callSeconds?, runSeconds?, cleanupSeconds?, authorize?}`.
 
 1. It copies the place to `Verify-<pid>-<run>.rbxl` or `Verify-<pid>-<run>.rbxlx` in a new run directory. The file header selects the extension. The default parent is `verify-studio-launch` in the system temporary directory.
 2. Verify lists open Studios through MCP. It starts Studio on the copy. It waits up to `launchSeconds` for a new Studio with that file name. The default is 180 seconds.
@@ -349,9 +349,9 @@ Each Studio is `{ pid, ppid, command, executable, arguments, flags, place }`. `a
 
 Open Cloud is a first-class host beside the simulator, Studio and Player. `Lute.platform.run({ host = "open-cloud", cloud = ... })` and `tools/run.luau --host open-cloud` use the same entry, case IDs, selection, lifecycle and `Core.Report`. `Lute.openCloud.host({ connection, codeForBatch, runId?, capabilities?, onOutcome? })` is the `Core.Host` for `Core.execute`.
 
-Verify holds no credentials and reads no environment and no files for this host. The caller provides `request(call, deadline) -> exchange` and `authorize(call) -> { ok, reason? }`.
+Verify holds no credentials and reads no environment and no files for this host. The caller provides `request(call, deadline) -> exchange` and `authorize(call) -> { ok, reason?}`.
 
-- `call` is `{ purpose = "submit" | "poll" | "logs", method, url, body?, digest, universeId, placeId, versionId, taskPath? }`.
+- `call` is `{ purpose = "submit" | "poll" | "logs", method, url, body?, digest, universeId, placeId, versionId, taskPath?}`.
 - The request function adds authentication and performs the HTTP call.
 - An exchange is `answered` (`httpStatus`, `body`), `unsent` or `unanswered`.
 - `authorize` sees every call before Verify sends it.
@@ -378,7 +378,7 @@ Verify holds no credentials and reads no environment and no files for this host.
 
 Granular operations sit beside `run`:
 
-- `session.submit(input)` creates the task. It returns `{ status, delivery, handle?, state?, task?, detail? }`. The task path is available before any poll.
+- `session.submit(input)` creates the task. It returns `{ status, delivery, handle?, state?, task?, detail?}`. The task path is available before any poll.
 - `session.poll(handle)` polls until a terminal state or the deadline. It fetches no logs.
 - `session.logs(handle)` fetches the logs separately as `{ ok, text, delivery, diagnostics }`.
 - `reconcile` polls and fetches the logs.

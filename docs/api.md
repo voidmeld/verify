@@ -1942,7 +1942,7 @@ The result has these members:
 - `fake(member, handler)` and `fakeOn(object, name, handler)`.
 - `connectionsOf(signal)`, `firesOf(signal)` and `connectionsOfInstance(object)`.
 
-`createInstance` takes children in the array part: `createInstance("Model", {Name = "m", childA, childB, Parent = root})`. `Roblox.isInstance(value)` and `Roblox.typeName(value)` identify instances and datatypes. `Roblox.assertInstance(value: unknown)` returns the registered simulated `Instance`. It raises an error for other values. Use it when an unknown or native type contains a simulated instance. It keeps identity after destruction. It rejects lookalike tables, native instances and Object-only values. The weak registry does not keep instances. `isInstance` rejects Objects that do not inherit Instance. `typeName` returns `Object` for those Objects. A Studio Client capture on 2026-10-22, version `0.744.0.7441077`, confirmed this identity for VirtualInput, its distinct factory objects and its Object-only members.
+`createInstance` takes children in the array part: `createInstance("Model", {Name = "m", childA, childB, Parent = root})`. `Roblox.isInstance(value)` and `Roblox.typeName(value)` identify instances and datatypes. `Roblox.assertInstance(value: unknown)` returns the registered simulated `Instance`. It raises an error for other values. Use it when an unknown or native type contains a simulated instance. It keeps identity after destruction. It rejects lookalike tables, native instances and Object-only values. The weak registry does not keep instances. `isInstance` rejects Objects that do not inherit Instance. `typeName` returns `Object` for those Objects. A Studio Client capture, version `0.744.0.7441077`, confirmed this identity for VirtualInput, its distinct factory objects and its Object-only members.
 
 The package exports the types `Environment`, `EnvironmentOptions`, `EnvironmentDefineOptions`, `EnvironmentSnapshot`, `EnvironmentMethod`, `Signal`, `Connection`, `VirtualScheduler`, `VirtualTask` and `VirtualCallback`. Instance properties and per-class methods are dynamic schema boundaries. Their values still need the class contract of the consumer. Assigning a method dictionary does not prove its signatures.
 
@@ -2288,7 +2288,7 @@ Under Lute, a serialized reflection snapshot provides the reflection database at
 
 #### Use a snapshot
 
-- `Lute.fixture.load(path?)` reads a snapshot file. Without a path, it loads the bundled Studio 0.744.0.7441077 capture from 2026-10-22. This capture contains 933 classes and 652 enums from ReflectionService, with instance defaults and no place-specific service values.
+- `Lute.fixture.load(path?)` reads a snapshot file. Without a path, it loads the bundled Studio 0.744.0.7441077 capture. This capture contains 933 classes and 652 enums from ReflectionService, with instance defaults and no place-specific service values.
 - `Roblox.reflectionSnapshot.library(snapshot)` returns the [datatype library](#datatypes) bound to the enums, brick colors and fonts of the snapshot. It returns the same library for the same snapshot table.
 - `Roblox.reflectionSnapshot.database(snapshot)` returns `{ GetClassNames, GetClass }`, the database shape that `Roblox.fixtureBridge` and `Roblox.reflection.create` take. Its defaults are values of the bound library.
 - `Roblox.reflectionSnapshot.engineLibrary(library)` returns the `library` option of `Roblox.fixtureBridge`, so the engine seam constructs values of that library.
@@ -2624,7 +2624,7 @@ Source: [src/roblox/player-entry.luau](../src/roblox/player-entry.luau).
 
 Returns: The launch the [Player host](execution.md#published-player-execution) sent, or `nil` for a join without one; then the report of the selected cases, emitted as framed lines.
 
-Use it in the published test place: read `Player:GetJoinData().LaunchData`, pass it to `launch` with a JSON decoder, and when it returns a launch, `run` a factory that takes host `"player"` and the run id and returns `{ cases, options, now }`. It depends only on the core and the report channel, so a place can ship it without the rest of the Roblox module. Emit through the output the log keeps, such as `print`. `Launch` is `{ runId, entry?, caseIds? }`. Authorize the joined player in the place before running; a launch grants nothing.
+Use it in the published test place. Read `Player:GetJoinData().LaunchData` and pass it to `launch` with a JSON decoder. When it returns a launch, `run` a factory that takes host `"player"` and the run id and returns `{ cases, options, now }`. It depends only on the core and the report channel, so a place can ship it without the rest of the Roblox module. Emit through the output the log keeps, such as `print`. `Launch` is `{ runId, entry?, caseIds? }`. Authorize the joined player in the place before running; a launch grants nothing.
 
 Failures: `launch` returns `nil` for missing, oversized, malformed or duplicate selections. `run` raises what case selection raises.
 

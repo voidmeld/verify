@@ -15,7 +15,7 @@ Select a host that can observe the required behavior. A pass proves only the obs
 | Player | `--host player` | Needs a published test place and a closed Player. The reference launcher supports macOS and one client per machine. |
 | Open Cloud | `--host open-cloud` | Needs caller functions for `request` and `authorize`. Runs server code on an exact published version. Has no input, physics, replication, rendering, audio or capture. |
 
-A capability describes a host operation. It grants no permission. A missing required capability gives `unsupported`. See [host execution](execution.md#native-studio-execution) for Studio details.
+A capability describes a host operation and grants no permission. A missing required capability gives `unsupported`. See [host execution](execution.md#native-studio-execution) for Studio details.
 
 ## Run a case
 
@@ -81,7 +81,7 @@ The probe tests Server and Client scripts, plus Server and Client plugin command
 
 ## Watch a run
 
-For the simulator or Studio, give `Lute.platform.run` a `progressFile` or `onProgress`. With only `onProgress`, the file is `<output>/progress.jsonl`. Each line is `{ runId, sequence, actor, caseId, step, phase, status? }`. `phase` is `started` or `finished`. Sequence numbers increase in each run. The default actor is `case`. A started step without a finish identifies work still in progress. A file without new lines can indicate a stalled run.
+For the simulator or Studio, give `Lute.platform.run` a `progressFile` or `onProgress`. With only `onProgress`, the file is `<output>/progress.jsonl`. Each line is `{ runId, sequence, actor, caseId, step, phase, status?}`. `phase` is `started` or `finished`. Sequence numbers increase in each run. The default actor is `case`. A started step without a finish identifies work still in progress. A file without new lines can indicate a stalled run.
 
 Studio reads newer VerifyProgress Logger events for the run token during detached polling. It validates context and run identity, orders events and removes repeats. `Roblox.progressChannel.readPage(token, afterSequence)` creates a page read. A response must fit within 32 KiB. Larger events fail. Sequence gaps, invalid contexts and read failures add `<progressFile>.diagnostics` and a first-case limitation. The attached host also uses this process. See [native execution](execution.md#native-studio-execution) and [attach](execution.md#attached-studio). `onProgress` receives the events in order after the worker returns. The worker blocks the caller. Progress does not prove a pass. Without a listener or file, the report stays the same.
 

@@ -2,7 +2,7 @@
 
 Require `src/checks` from the installed package. This Lute-only package owns repository check mechanisms. The caller owns policy, discovery roots, public entry points, license requirements and exceptions. The package does not select a repository policy or terminate the process.
 
-Each check returns an array of diagnostic strings. An empty array passes. Infrastructure errors such as unreadable files, invalid discovery roots and failed Git enumeration throw; callers must fail the producer when a check throws. `cleanClone` reports subprocess failures as findings. Paths are relative to the working directory unless stated otherwise. No check changes cwd.
+Each check returns an array of diagnostic strings, and an empty array passes. Infrastructure errors such as unreadable files, invalid discovery roots and failed Git enumeration throw; callers must fail the producer when a check throws. `cleanClone` reports subprocess failures as findings. Paths are relative to the working directory unless stated otherwise. No check changes cwd.
 
 ```luau
 local Checks = require "@verify/src/checks"
