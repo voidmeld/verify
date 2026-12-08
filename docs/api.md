@@ -2083,7 +2083,7 @@ The simulated input host repeats held arrow-key selection after 0.5 seconds, the
 
 `InputAction:Fire(value)` and `GetState()` share state with simulated keyboard dispatch. The value must match the action type: boolean, number, Vector2 or Vector3. Repeated values emit no event. Boolean transitions emit `Pressed` or `Released` before `StateChanged`. Other types emit only `StateChanged`.
 `InputBinding:Fire(value)` on a Scriptable binding feeds its parent InputAction with the same type and enabled rules as `InputAction:Fire`. It raises for any other binding type.
-An enabled automatic `InputBinding` whose `UIButton` is a clicked GuiButton fires its Bool action true on the pointer press and false on release. A non-Bool action raises `unsupported_simulated_input`. Touch dispatch to UIButton bindings is not simulated.
+An enabled automatic `InputBinding` whose `UIButton` is a clicked GuiButton fires its Bool action true on the pointer press and false on release. A non-Bool action raises `unsupported_simulated_input`. Touch dispatch to UIButton bindings is not simulated. Pointer, wheel and touch bindings follow [Input actions from device input](#input-actions-from-device-input).
 
 An action must belong to a DataModel and be enabled. Its nearest InputContext must also be enabled. Disabling either resets the state. A parent change resets affected actions, and a type change publishes the new zero state. Clones start at zero. The shared Studio sequence checks these transitions, duplicate suppression and destruction. This model does not establish physical input delivery.
 
@@ -2551,7 +2551,7 @@ local point = Roblox.inputHost.screenCenter(guiTarget)
 ```
 
 
-When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input creates touch contacts. Each press creates one InputObject that persists through movement and release. The host emits GUI contact events, the general input events, and TouchStarted, TouchMoved and TouchEnded. It uses the device's `GetInsetArea(None)` origin for touch coordinates. Shared native cases check entry, movement, exit, release, button activation and UIDragDetector capture with TranslatePlane and CustomOffset. Long press begins after 0.5 virtual seconds; movement of five pixels or more before recognition cancels it. Recognized movement emits Change and release emits End. GUI long-press positions include the GUI inset; service positions match the InputObject. Other gestures, simultaneous contacts and native touch scrolling remain unmodeled.
+When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input creates touch contacts. Each press creates one InputObject that persists through movement and release. The host emits GUI contact events, the general input events, and TouchStarted, TouchMoved and TouchEnded. It uses the device's `GetInsetArea(None)` origin for touch coordinates. Shared native cases check entry, movement, exit, release, button activation and UIDragDetector capture with TranslatePlane and CustomOffset. Long press begins after 0.5 virtual seconds; movement of five pixels or more before recognition cancels it. Recognized movement emits Change and release emits End. GUI long-press positions include the GUI inset; service positions match the InputObject. Other gestures, GUI events for a second contact and native touch scrolling remain unmodeled.
 
 Pointer focus passes through Frames and TextLabels, stops at buttons, and can focus a read-only TextBox. ClearTextOnFocus clears before caret placement. Trailing caret placement supports alignment and physical padding; an existing edit also supports a leading click. Interior, wrapped and rotated placement remains unsupported. Cursor positions use byte offsets. Text input replaces the selection in either direction; Backspace removes the selection or one complete UTF-8 codepoint. IsMouseButtonPressed reports the modeled left button state.
 
@@ -2566,6 +2566,56 @@ Controller emulation sets `GamepadEnabled` and `PreferredInput` to gamepad. It p
 `connectGamepad()` starts controller emulation on an open host, as when a player connects a pad. It sets `GamepadEnabled`, fires `GamepadConnected` with `Gamepad1` and answers `GetConnectedGamepads` and `GetGamepadConnected`. It does not change `PreferredInput`. `disconnectGamepad()` stops emulation, restores the values from before the connection and fires `GamepadDisconnected`. Keys then reach the keyboard again. A second connection or a disconnection without a pad is unsupported. In either mode, gamepad input sets `PreferredInput` to gamepad. Keyboard and mouse input do not change `PreferredInput` back.
 
 Repeated thumbstick key presses accumulate axis values, including values outside -1 to 1. Each release subtracts one press. The system menu remains unsupported. The mode supports raw input and boolean action bindings. It does not model the character controller or its processed-input flags.
+
+#### Input actions from device input
+
+The host feeds enabled automatic InputBindings as Studio 0.749 delivered them. The [measured cases](../tests/input-measured-actions.lute.verify.luau) cover each rule. One rule governs presses and releases: only presses are consumed. An action whose press reached it always gets its release, whoever consumes the key-up. A consumed press never reaches an action in any form, including Direction2D composites and modifiers.
+
+Measured in Studio 0.749:
+
+- Every context above the first sinking priority receives an input, and contexts at equal priority all fire. A binding with `PrimaryModifier` fires together with a plain binding of the same key.
+- A key or pad button already held when its Bool action or that action's context becomes enabled is ignored until the next press. Disabling while held releases at once.
+- Keys pressed while a TextBox is focused never reach actions. A key held before focus stays pressed and releases on its key-up during focus.
+- Escape never reaches an action. Tab reaches one only after `StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)`; the place runtime's StarterGui keeps that state.
+- With a GuiObject selected, native selection consumes these presses: arrows, W, A, S and D (which move selection like the arrows), Return, the D-pad, the left stick, ButtonA and ButtonR2. A key or pad button held before the selection stays pressed and releases on its key-up. ButtonB, X, Y, L1, R1 and L2 still arrive.
+- ButtonR2 on a selected button gives the button `InputBegan` with a MouseButton1 InputObject at press. At release it gives `MouseButton1Click`, then `Activated` with that object and click count 0, then `InputEnded`.
+- `MousePosition` on a ViewportPosition action follows every mouse move in `GetMouseLocation()` coordinates, including drags that began on a button.
+- `MouseLeftButton` fires only for a press that begins outside a GuiButton, a TextBox and any GuiObject with Active true. The release follows the press, wherever it ends. A press that begins on the world and ends over a button does not activate it.
+- The right button on a button fires `MouseButton2Down` and `InputBegan`, then `MouseButton2Click`, `MouseButton2Up` and `InputEnded`, with no `Activated`. Service events report it game processed, and `MouseRightButton` actions do not fire. On the world they fire.
+- `MouseWheel` reaches only Direction1D actions, over the world and over GuiObjects that are not Active. It does not reach them over a button, over a button inside a ScrollingFrame, or over an Active GuiObject. Over an Active GuiObject the service `InputChanged` reports game processed; over the world or a non-Active GuiObject it does not. The value is the wheel delta divided by the frame time in the frame of the wheel event, then 0 the next frame.
+- In touch mode, `TouchPosition` reports full-device pixels: the InputObject position minus `GuiService:GetInsetArea(Enum.ScreenInsets.None).Min`. It reports (-1, -1) on lift and while a second finger is down. Its Bool action presses on contact, releases for a second finger and presses again when that finger lifts. `TouchDelta` and `TouchPinch` are rates: pixels divided by frame time. `TouchDelta` returns to 0 the frame after. Mouse bindings never fire for touches.
+- A touch that begins on an Active GuiObject, a button, a TextBox or anywhere in a ScrollingFrame does not reach actions.
+
+Known divergences from the measurements:
+
+- Rates (`MouseWheel`, `TouchDelta`, `TouchPinch`) arrive on the next `environment.heartbeat` after the input, divided by that heartbeat's time, then 0 on the following heartbeat. Measured: they arrive in the frame of the input, then 0 the next frame.
+- A direction key held before a GuiObject is selected does not move the selection. Measured: the held direction key also moves native selection; how soon and how often was not measured.
+- The first wheel notch over a GuiObject arrives as `InputChanged`. Measured: the first notch arrives as `InputBegan` and later notches as `InputChanged`.
+
+Modelling choices, not measured:
+
+- `TouchPinch` returning to 0 the frame after is modelled on `TouchDelta` and the wheel.
+- Direction2D composites and modifier checks count every key whose press reached actions, including a key held before the composite's context was enabled: hold W with the context disabled, enable it, press D, and the composite reads (0.707, 0.707). The ignore-while-held rule was measured for Bool actions only.
+- The ignore-while-held rule also applies to `MouseLeftButton`, `MouseRightButton` and `TouchPosition` presses.
+- A wheel anywhere in a ScrollingFrame delivers nothing. Over a TextBox that is not Active, a bound wheel action raises `unsupported_simulated_input`. Over a button, the service `InputChanged` reports game processed.
+- Actions fire after the service input events of the same input.
+- W, A, S and D under selection repeat like held arrows.
+- ButtonR2 with a selected GuiObject that is not a button is consumed without events. Whether `MouseButton1Down` fires at an R2 press is not measured, and the host does not fire it. If selection moves during an R2 press, the button that got `InputBegan` gets `InputEnded` at release, and neither button gets a click or `Activated`.
+- A right press released away from its button, including over a different button, fires no `MouseButton2Click` or `MouseButton2Up` anywhere, as for the left button.
+- Disconnecting the virtual gamepad while a pad button is held leaves its action pressed.
+- A StarterGui whose `GetCoreGuiEnabled` has no simulation counts as the PlayerList default (on), so Tab does not reach actions. Other errors from that call propagate.
+- Closing the host releases no InputActions held by keys, mouse buttons or touches, the same as for keys. It discards pending rates without delivering them.
+
+`secondFinger({ x, y, down })` drives a second touch while the first is down: the first call places it, later calls with `down = true` move it and `down = false` lifts it. It emits service `InputBegan`, `InputChanged`, `InputEnded` and the Touch events with its own InputObject, and no GuiObject events.
+
+These raise `unsupported_simulated_input` because they were not measured:
+
+- A right press on a GuiObject other than a button.
+- Lifting the first finger while the second is down.
+- A second finger while a `TouchDelta` action is bound.
+- A second finger with bound `TouchPosition` or `TouchPinch` actions when the first touch began on a consuming GuiObject or the second lands on a GuiObject.
+- A `TouchPosition`, `TouchDelta`, `TouchPinch`, `MousePosition`, `MouseLeftButton` or `MouseRightButton` binding on an action of the wrong Type.
+- `MouseDelta`, `MouseX`, `MouseY` and `MouseNoButton` bindings.
 
 ### `Roblox.experienceHost`
 

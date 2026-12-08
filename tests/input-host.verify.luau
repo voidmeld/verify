@@ -228,23 +228,21 @@ describe("semantic input adapter", function()
 		expect(clicks):toBe(8)
 		expect(f.env.errors):toEqual {}
 	end)
-	it("relevant automatic mouse bindings still refuse input before dispatch", function(own)
-		for _, bindingKind in { "MouseLeftButton", "MousePosition" } do
-			local f = pointerFixture(true)
-			own(f.cleanup)
-			local context = f.env.createInstance("InputContext", { Parent = f.gui })
-			local action = f.env.createInstance("InputAction", { Parent = context })
-			local binding = f.env.createInstance("InputBinding", { Parent = action })
-			binding.KeyCode = f.library.Enum.KeyCode[bindingKind]
-			local events = 0
-			(f.env.event(f.service, "InputBegan")):Connect(function()
-				events += 1
-			end)
-			expect(function()
-				f.backend.pointer { x = 200, y = 140, button = "left", down = true }
-			end):toThrow()
-			expect(events):toBe(0)
-		end
+	it("unmeasured automatic mouse movement bindings still refuse input before dispatch", function(own)
+		local f = pointerFixture(true)
+		own(f.cleanup)
+		local context = f.env.createInstance("InputContext", { Parent = f.gui })
+		local action = f.env.createInstance("InputAction", { Parent = context })
+		local binding = f.env.createInstance("InputBinding", { Parent = action })
+		binding.KeyCode = f.library.Enum.KeyCode.MouseDelta
+		local events = 0
+		(f.env.event(f.service, "InputBegan")):Connect(function()
+			events += 1
+		end)
+		expect(function()
+			f.backend.pointer { x = 200, y = 140, button = "left", down = true }
+		end):toThrow()
+		expect(events):toBe(0)
 	end)
 	it("a pointer press on a UIButton binding drives its Bool action", function(own)
 		local f = pointerFixture(true)
@@ -266,7 +264,7 @@ describe("semantic input adapter", function()
 		f.backend.pointer { x = 200, y = 140, button = "left", down = false }
 		expect(#fired):toBe(2)
 	end)
-	it("mouse binding validation follows source and enabled hardware participation", function(own)
+	it("a MouseLeftButton binding fires only for presses that begin outside a button", function(own)
 		local f = pointerFixture(true)
 		own(f.cleanup)
 		local context = f.env.createInstance("InputContext", { Parent = f.gui })
@@ -275,22 +273,26 @@ describe("semantic input adapter", function()
 			Parent = action,
 			KeyCode = f.library.Enum.KeyCode.MouseLeftButton,
 		})
-		local virtual = Environment.assertObject(f.env.method(f.service, "CreateVirtualInput")(f.service))
-		local move = f.env.method(virtual, "SendMousePosition")
-		move(virtual, f.library.Vector2.new(200, 140))
-		f.env.step(0.01)
-		expect(function()
-			f.backend.pointer { x = 200, y = 140, button = "left", down = true }
-		end):toThrow()
+		local fired: { boolean } = {}
+		f.env.fake("InputAction.Fire", function(_target: unknown, value: boolean)
+			table.insert(fired, value)
+		end)
+		f.backend.pointer { x = 200, y = 140, button = "left", down = true }
+		f.backend.pointer { x = 600, y = 400, button = "left", down = false }
+		expect(fired):toEqual {}
+		f.backend.pointer { x = 600, y = 400, button = "left", down = true }
+		f.backend.pointer { x = 200, y = 140, button = "left", down = false }
+		expect(fired):toEqual { true, false }
 		for _, inactive in { "context", "action", "scriptable" } do
 			context.Enabled = inactive ~= "context"
 			action.Enabled = inactive ~= "action"
 			binding.Type = if inactive == "scriptable"
 				then f.library.Enum.InputBindingType.Scriptable
 				else f.library.Enum.InputBindingType.Automatic
-			f.backend.pointer { x = 200, y = 140, button = "left", down = true }
-			f.backend.pointer { x = 200, y = 140, button = "left", down = false }
+			f.backend.pointer { x = 600, y = 400, button = "left", down = true }
+			f.backend.pointer { x = 600, y = 400, button = "left", down = false }
 		end
+		expect(fired):toEqual { true, false }
 		expect(f.env.errors):toEqual {}
 	end)
 	it("VirtualInput clicks the specified coordinates without a preceding mouse move", function(own)

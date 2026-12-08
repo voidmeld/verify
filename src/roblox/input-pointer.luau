@@ -20,6 +20,7 @@ export type Options = {
 	inset: () -> Point,
 	read: (Instance, string) -> unknown,
 	changed: () -> (),
+	wheel: (({ Instance }, number) -> ())?,
 }
 
 local function create(env: Environment.Environment, options: Options): Controller
@@ -136,7 +137,17 @@ local function create(env: Environment.Environment, options: Options): Controlle
 					break
 				end
 			end
-			env.fire(options.service, "InputChanged", object, consumed)
+			local active = consumed
+			for _, target in objects do
+				if read(target, "Active") == true then
+					active = true
+					break
+				end
+			end
+			env.fire(options.service, "InputChanged", object, active)
+			if wheel ~= 0 and options.wheel then
+				options.wheel(objects, wheel)
+			end
 			env.fire(
 				options.service,
 				"PointerAction",
