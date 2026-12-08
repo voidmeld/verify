@@ -575,10 +575,34 @@ local function install<B>(
 				return true
 			end,
 		}
+		local coreGui: { [string]: boolean } = {}
+		local function coreGuiName(kind: unknown): string
+			return tostring(kind):match "^Enum%.CoreGuiType%.(.+)$" or tostring(kind)
+		end
 		overrides.StarterGui = {
-			SetCoreGuiEnabled = function() end,
-			GetCoreGuiEnabled = function(): boolean
-				return true
+			SetCoreGuiEnabled = function(_service: Instance, kind: unknown, enabled: unknown)
+				assert(type(enabled) == "boolean", "SetCoreGuiEnabled requires a boolean")
+				local name = coreGuiName(kind)
+				if name == "All" then
+					table.clear(coreGui)
+				end
+				coreGui[name] = enabled
+			end,
+			GetCoreGuiEnabled = function(_service: Instance, kind: unknown): boolean
+				local name = coreGuiName(kind)
+				if name == "All" then
+					for _, enabled in coreGui do
+						if not enabled then
+							return false
+						end
+					end
+					return true
+				end
+				local enabled = coreGui[name]
+				if enabled == nil then
+					enabled = coreGui.All
+				end
+				return enabled ~= false
 			end,
 			SetCore = function() end,
 			GetCore = function(): unknown

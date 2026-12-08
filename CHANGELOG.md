@@ -3,6 +3,20 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- The simulated input host feeds InputActions from mouse, wheel, keyboard, gamepad and touch input as Studio 0.749
+  measured. `MousePosition`, `MouseLeftButton`, `MouseRightButton`, `MouseWheel`, `TouchPosition`, `TouchDelta` and
+  `TouchPinch` bindings no longer raise `unsupported_simulated_input`. The right mouse button is supported, with
+  MouseButton2 click events on buttons. `secondFinger` drives a second touch.
+- Only presses are consumed: an action whose press reached it is released when a focused TextBox or native selection
+  takes the key-up, and composites and modifiers ignore presses that did not reach actions.
+- Escape no longer reaches InputActions, and Tab reaches them only with the PlayerList CoreGui disabled. W, A, S and D
+  move native selection like the arrows. ButtonR2 is consumed while a GuiObject is selected and clicks the selected
+  button. The place runtime's `StarterGui` keeps `SetCoreGuiEnabled` state.
+- Unmeasured set-ups raise: a right press on GUI other than a button, two-finger touches involving GUI with touch
+  actions bound, and pointer or touch bindings on an action of the wrong Type.
+
 ## 0.3.2
 
 - A Studio checkpoint drive ends at once with status `refused` when its poll reports `refused`, instead of polling a

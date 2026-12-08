@@ -55,6 +55,7 @@ return table.freeze {
 	"tests/input-gui-state.lute.verify.luau",
 	"tests/input-host.verify.luau",
 	"tests/input-keyboard.lute.verify.luau",
+	"tests/input-measured-actions.lute.verify.luau",
 	"tests/input-selection-navigation.lute.verify.luau",
 	"tests/input-textbox-focus.lute.verify.luau",
 	"tests/input-touch.lute.verify.luau",
