@@ -25,7 +25,7 @@ return function()
 			error("Lint failed in batch starting at " .. files[start], 0)
 		end
 		local applied = 0
-		for _ in result.stdout:gmatch "\nApplying lint rules\n" do
+		for _ in result.stdout:gsub("\r\n", "\n"):gmatch "\nApplying lint rules\n" do
 			applied += 1
 		end
 		assert(applied == finish - start + 1, "Lint skipped maintained files in batch starting at " .. files[start])

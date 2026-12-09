@@ -1,6 +1,7 @@
 --!strict
 
 local Adapters = require "@self/adapters"
+local Agy = require "@self/agy"
 local Base64 = require "./codec/base64"
 local Codex = require "@self/codex"
 local Judge = require "@self/judge"
@@ -46,22 +47,31 @@ return {
 	decodeSuite = Model.decodeSuite,
 	plan = Model.plan,
 	load = Runner.load,
-	adapters = { parseStamped = Adapters.parseStamped },
+	adapters = {
+		parseStamped = Adapters.parseStamped,
+		agyPrepare = Agy.prepare,
+		agyUserMessage = Agy.userMessage,
+		codexArguments = Codex.arguments,
+	},
 	transcript = {
 		parseClaudeStream = Transcript.parseClaudeStream,
 		parseCodexStream = Codex.parse,
+		parseAgyStream = Agy.parse,
 		total = Transcript.total,
 	},
 	judge = {
 		DEFAULT_MODEL = Judge.DEFAULT_MODEL,
 		DEFAULT_CODEX_MODEL = Judge.DEFAULT_CODEX_MODEL,
 		DEFAULT_CODEX_EFFORT = Judge.DEFAULT_CODEX_EFFORT,
+		DEFAULT_AGY_MODEL = Judge.DEFAULT_AGY_MODEL,
+		DEFAULT_AGY_EFFORT = Judge.DEFAULT_AGY_EFFORT,
 		DEFAULT_RUBRIC = Judge.DEFAULT_RUBRIC,
 		compare = Judge.compare,
 		parseVerdict = Judge.parseVerdict,
 		anthropic = Judge.anthropic,
 		claudeCli = Judge.claudeCli,
 		codexCli = Judge.codexCli,
+		agyCli = Judge.agyCli,
 		comparisons = Judging.comparisons,
 		run = Judging.run,
 		load = Judging.load,

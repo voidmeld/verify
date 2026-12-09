@@ -2910,11 +2910,11 @@ local results = AgentEval.load(evidenceDirectory, evalFiles, Lute.parse)
 
 ### `AgentEval.adapters`
 
-Source: [src/agent-eval/adapters.luau](../src/agent-eval/adapters.luau).
+Source: [src/agent-eval/init.luau](../src/agent-eval/init.luau).
 
-`parseStamped(text: string) -> { Line }`
+`parseStamped(text: string) -> { Line }`; `codexArguments(request, mcp?, decode) -> { string }`; `agyPrepare(request, mcp?, files, encode, decode) -> { string }`; `agyUserMessage(prompt: string) -> string`
 
-Returns: Output lines with optional arrival timestamps. Plain lines keep an absent timestamp.
+Returns: Stamped output lines, Codex command arguments, or isolated Antigravity CLI workspace configuration and arguments.
 
 ```luau
 local lines = AgentEval.adapters.parseStamped("1.25\tready\nplain\n")
@@ -2925,7 +2925,7 @@ assert(lines[1].at == 1.25)
 
 Source: [src/agent-eval/init.luau](../src/agent-eval/init.luau).
 
-`parseClaudeStream(lines, decode) -> Transcript`; `parseCodexStream(lines, decode) -> Transcript`; `total(usage: Usage) -> number`
+`parseClaudeStream(lines, decode) -> Transcript`; `parseCodexStream(lines, decode) -> Transcript`; `parseAgyStream(lines, decode) -> Transcript`; `total(usage: Usage) -> number`
 
 Returns: Parsed events, usage, timings and failures, or the total token usage.
 
@@ -2997,11 +2997,11 @@ local result = AgentEval.result.decode(savedRun)
 
 Source: [src/agent-eval/init.luau](../src/agent-eval/init.luau).
 
-`compare(comparison, options) -> Judgment`; `parseVerdict(text, rubric, decode) -> (Verdict?, string?)`; `anthropic(options) -> Transport`; `claudeCli(options) -> Transport`; `codexCli(options) -> Transport`
+`compare(comparison, options) -> Judgment`; `parseVerdict(text, rubric, decode) -> (Verdict?, string?)`; `anthropic(options) -> Transport`; `claudeCli(options) -> Transport`; `codexCli(options) -> Transport`; `agyCli(options) -> Transport`
 
 `comparisons(suite, results) -> { Comparison }`; `run(options) -> { Judgment }`; `load(evidence, files, decode) -> { Judgment }`; `decodeLabels(value) -> { Label }`; `decodeRubric(value, label) -> Rubric?`; `calibrate(judgments, labels) -> Calibration`
 
-Returns: Blinded comparisons, bounded transport bindings, saved judgments or calibration. `DEFAULT_MODEL`, `DEFAULT_CODEX_MODEL`, `DEFAULT_CODEX_EFFORT` and `DEFAULT_RUBRIC` supply defaults.
+Returns: Blinded comparisons, bounded transport bindings, saved judgments or calibration. `DEFAULT_MODEL`, `DEFAULT_CODEX_MODEL`, `DEFAULT_CODEX_EFFORT`, `DEFAULT_AGY_MODEL`, `DEFAULT_AGY_EFFORT` and `DEFAULT_RUBRIC` supply defaults.
 
 Failures: Invalid rubric and label input raises. Invalid verdict text returns nil and a reason. Transport refusal cannot establish a judgment.
 

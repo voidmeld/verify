@@ -2,6 +2,7 @@
 
 return table.freeze {
 	"tests/adapters.lute.verify.luau",
+	"tests/agent-eval-agy.lute.verify.luau",
 	"tests/agent-eval-codex.lute.verify.luau",
 	"tests/agent-eval-judge.lute.verify.luau",
 	"tests/agent-eval-lute.lute.verify.luau",
