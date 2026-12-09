@@ -143,7 +143,6 @@ local function load(key: string): Metrics.Model?
 	if loaded then
 		return loaded
 	end
-	preload()
 	local family, weight, style = key:match "^rbxasset://fonts/families/(%w+)%.json/(%w+)/(%w+)$"
 	local source = if family and sources then sources[`{family}-{weight}-{style}`] else nil
 	if source == nil then
@@ -275,6 +274,7 @@ local function modelFor(parameters: Values.TextParameters): (Metrics.Model, numb
 end
 
 local function create(): (Values.TextParameters, number?) -> unknown
+	preload()
 	return function(parameters: Values.TextParameters, unwrappedWidth: number?): unknown
 		local model, size, text = modelFor(parameters)
 		local width, lines
@@ -288,6 +288,7 @@ local function create(): (Values.TextParameters, number?) -> unknown
 end
 
 local function truncator(): (Values.TextParameters, string, number, boolean) -> number?
+	preload()
 	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): number?
 		local model, size, text = modelFor(parameters)
 		return model.truncate(text, size, parameters.Width, lines, mode, wrapped)
@@ -295,6 +296,7 @@ local function truncator(): (Values.TextParameters, string, number, boolean) -> 
 end
 
 local function heights(): (Values.TextParameters, number, number) -> number
+	preload()
 	return function(parameters: Values.TextParameters, lines: number, spacing: number): number
 		local model, size, text = modelFor(parameters)
 		return model.height(size, lines, spacing, text)

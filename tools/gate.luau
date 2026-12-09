@@ -128,7 +128,7 @@ local producers: { Gate.ProducerDraft } = {
 }
 
 local deferrals: { [string]: string } = {}
-table.insert(producers, {
+local cleanClone: Gate.ProducerDraft = {
 	id = "clean-clone",
 	kind = "command",
 	argv = { "lute", "run", "tools/check-clean-clone.luau" },
@@ -136,7 +136,8 @@ table.insert(producers, {
 	tier = "slow",
 	deadlineSeconds = 1800,
 	why = "a fresh clone of HEAD passes the portable tiers without working-tree state",
-})
+}
+table.insert(producers, cleanClone)
 if process.env.CI == "true" then
 	deferrals["clean-clone"] = "CI already runs the gate in a fresh checkout of HEAD"
 end

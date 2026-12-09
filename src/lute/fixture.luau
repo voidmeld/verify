@@ -54,11 +54,8 @@ local function load(source: string?): Snapshot.Snapshot
 	if source ~= nil then
 		return decode(source)
 	end
-	local cached = defaultSnapshot
-	if cached == nil then
-		cached = decode(DEFAULT_PATH)
-		defaultSnapshot = cached
-	end
+	local cached = defaultSnapshot or decode(DEFAULT_PATH)
+	defaultSnapshot = cached
 	return cached
 end
 
