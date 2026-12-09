@@ -3194,6 +3194,8 @@ Source: [src/checks/agentic.luau](../src/checks/agentic.luau).
 
 Returns: Agentic standard findings for the instruction files the policy lists, and the cold-context bytes when the policy sets a budget. A policy refusal is the single finding. An empty array passes. The check does not exit the process.
 
+A `library <dir>` policy line names a folder of pinned packages. A listed `skill` file must point at each `<dir>/<package>/skills/<name>/SKILL.md` by naming the package (without any `@version` suffix) and `skills/<name>/SKILL.md`. Otherwise the check reports `library-skill not exposed`.
+
 Failures: Unreadable listed files and failed host operations cannot pass.
 
 ```luau
