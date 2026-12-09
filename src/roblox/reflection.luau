@@ -37,6 +37,7 @@ type Resolved = {
 }
 
 local resolvedDatabases: { [Database]: Resolved } = {}
+setmetatable(resolvedDatabases, { __mode = "ks" })
 
 local TERRAIN_PLACEMENT = { "CFrame", "Position", "Orientation", "Rotation", "PivotOffset" }
 
