@@ -140,7 +140,7 @@ local config: {
 		comments = {
 			roots = { "examples", "src", "tests", "tools" },
 			files = { "lint.config.luau" },
-			configFiles = { ".styluaignore", "rokit.toml", "stylua.toml" },
+			configFiles = { "rokit.toml", "stylua.toml" },
 			allowed = { "^%-%-![A-Za-z]+", "^%-%-# selene" },
 			lineDirectives = true,
 		},

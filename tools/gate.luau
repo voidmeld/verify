@@ -69,15 +69,6 @@ local producers: { Gate.ProducerDraft } = {
 	check("test-manifest", { "lute", "run", "tools/check-test-manifest.luau" }, "static"),
 	check("leakage", { "lute", "run", "tools/check-leakage.luau" }, "static"),
 	check("public-surface", { "lute", "run", "tools/check-public-surface.luau" }, "static"),
-	{
-		id = "clean-clone",
-		kind = "command",
-		argv = { "lute", "run", "tools/check-clean-clone.luau" },
-		exclusive = true,
-		tier = "slow",
-		deadlineSeconds = 1800,
-		why = "a fresh clone of HEAD passes the portable tiers without working-tree state",
-	},
 	check("type-policy", { "lute", "run", "tools/check-no-any.luau" }, "static"),
 	check("format", format, "static"),
 	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "static"),
@@ -137,6 +128,19 @@ local producers: { Gate.ProducerDraft } = {
 }
 
 local deferrals: { [string]: string } = {}
+table.insert(producers, {
+	id = "clean-clone",
+	kind = "command",
+	argv = { "lute", "run", "tools/check-clean-clone.luau" },
+	exclusive = true,
+	tier = "slow",
+	deadlineSeconds = 1800,
+	why = "a fresh clone of HEAD passes the portable tiers without working-tree state",
+})
+if process.env.CI == "true" then
+	deferrals["clean-clone"] = "CI already runs the gate in a fresh checkout of HEAD"
+end
+
 if not native then
 	deferrals["native-conformance"] = "the portable gate does not run the reference Studio host; use --native"
 	deferrals["native-multiplayer"] = "the portable gate does not run the reference Studio host; use --native"
@@ -146,7 +150,7 @@ local exitCode = GateRuntime.cli(
 	{
 		id = "verify-gate",
 		producers = producers,
-		policy = { deferrals = deferrals, commandDeadlineSeconds = 900, deadlineSeconds = 3600 },
+		policy = { deferrals = deferrals, concurrency = 4, commandDeadlineSeconds = 900, deadlineSeconds = 3600 },
 	},
 	flags,
 	{

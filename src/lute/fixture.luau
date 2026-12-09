@@ -42,11 +42,24 @@ local files: PlaceBoot.Files = {
 local DEFAULT_PATH =
 	Path.format(Path.join(Path.dirname(Path.resolve(debug.info(1, "s"))), "fixtures/roblox-0.744.0.7441077.json"))
 
-local function load(source: string?): Snapshot.Snapshot
-	local path = source or DEFAULT_PATH
+local defaultSnapshot: Snapshot.Snapshot? = nil
+
+local function decode(path: string): Snapshot.Snapshot
 	local decoded = Wire.parse(fs.readFileToString(path))
 	assert(type(decoded) == "table", "reflection snapshot is not a JSON object: " .. path)
 	return Snapshot.decode(decoded)
+end
+
+local function load(source: string?): Snapshot.Snapshot
+	if source ~= nil then
+		return decode(source)
+	end
+	local cached = defaultSnapshot
+	if cached == nil then
+		cached = decode(DEFAULT_PATH)
+		defaultSnapshot = cached
+	end
+	return cached
 end
 
 local function bridge(snapshot: (string | Snapshot.Snapshot)?, options: Options?): FixtureBridge.Bridge
