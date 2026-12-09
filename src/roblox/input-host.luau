@@ -544,22 +544,25 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			fireAll(entries, false)
 		end
 	end
+	env.fake("InputObject.IsModifierKeyDown", function(_input: Instance, modifier: unknown): boolean
+		local name = (tostring(modifier):match "([^%.]+)$" or tostring(modifier))
+		local keys = MODIFIER_KEYS[name]
+		if keys == nil then
+			unsupported("ModifierKey " .. name)
+		end
+		if closed then
+			return false
+		end
+		for _, key in assert(keys) do
+			if heldKeys[key] then
+				return true
+			end
+		end
+		return false
+	end)
 	local function input(kind: unknown): Instance
 		local object = env.createEngineInstance "InputObject"
 		table.insert(owned, object)
-		install(object, "IsModifierKeyDown", function(_self: Instance, modifier: unknown): boolean
-			local name = (tostring(modifier):match "([^%.]+)$" or tostring(modifier))
-			local keys = MODIFIER_KEYS[name]
-			if keys == nil then
-				unsupported("ModifierKey " .. name)
-			end
-			for _, key in assert(keys) do
-				if heldKeys[key] then
-					return true
-				end
-			end
-			return false
-		end)
 		env.poke(object, "UserInputType", kind)
 		env.poke(object, "UserInputState", states.Change)
 		env.poke(object, "KeyCode", none)
