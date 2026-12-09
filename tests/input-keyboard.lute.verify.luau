@@ -216,7 +216,7 @@ return log
 	}
 end)
 
-it("an InputObject built outside the host answers IsModifierKeyDown from the held keys", function(own)
+it("an InputObject built outside the host answers IsModifierKeyDown false without a host and from held keys with one", function(own)
 	local snapshot = Lute.fixture.load()
 	local bridge = Lute.fixture.bridge(snapshot, {
 		handlerErrors = "raise",
@@ -247,6 +247,10 @@ it("an InputObject built outside the host answers IsModifierKeyDown from the hel
 	end)
 	local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
 	local library = Roblox.reflectionSnapshot.library(snapshot)
+	local object = bridge.environment.createEngineInstance "InputObject"
+	local ask = bridge.environment.method(object, "IsModifierKeyDown")
+	local shift = library.Enum.ModifierKey.Shift
+	expect(ask(object, shift)):toBe(false)
 	local input = Roblox.inputHost.simulated(bridge.environment, {
 		playerGui = playerGui,
 		inputService = engine.service "UserInputService",
@@ -257,9 +261,6 @@ it("an InputObject built outside the host answers IsModifierKeyDown from the hel
 		library = library,
 		activationWindowSeconds = 0.5,
 	})
-	local object = bridge.environment.createEngineInstance "InputObject"
-	local ask = bridge.environment.method(object, "IsModifierKeyDown")
-	local shift = library.Enum.ModifierKey.Shift
 	expect(ask(object, shift)):toBe(false)
 	input.key { code = "LeftShift", down = true }
 	runtime.step(1 / 60)

@@ -1318,6 +1318,9 @@ local function create(options: Options?): Environment
 	MessagingFakes.attach(environment)
 	TeleportFakes.attach(environment)
 	inputActions = InputActionFakes.attach(environment)
+	environment.fake("InputObject.IsModifierKeyDown", function(): boolean
+		return false
+	end)
 	HapticFakes.attach(environment)
 	TweenFakes.attach(environment)
 	SpatialQueryFakes.attach(environment)
