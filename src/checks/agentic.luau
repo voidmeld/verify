@@ -34,6 +34,7 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 	local docs: { [string]: string } = {}
 	local targets: { string } = {}
 	local excludes: { string } = {}
+	local libraries: { string } = {}
 	for n, line in lines(policy) do
 		local key, value = line:match "^(%w+)%s+(.+)$"
 		if line:match "^%s*$" then
@@ -51,8 +52,13 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 			table.insert(targets, value)
 		elseif key == "exclude" then
 			table.insert(excludes, value)
+		elseif key == "library" then
+			table.insert(libraries, (value:gsub("/+$", "")))
 		elseif key ~= "root" and key ~= "skill" and key ~= "cold" and key ~= "doc" then
-			refuse(n, "unknown field " .. key .. "; use root, cold, doc, skill, target, exclude, budget or checks")
+			refuse(
+				n,
+				"unknown field " .. key .. "; use root, cold, doc, skill, target, exclude, library, budget or checks"
+			)
 		elseif docs[value] then
 			refuse(n, "duplicate document " .. value)
 		else
@@ -300,6 +306,41 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 					local path = folder .. entry.name .. "/SKILL.md"
 					if entry.type == "dir" and fs.exists(path) and not docs[path] then
 						flag(path, 1, "unlisted-skill add it to the policy as skill so its description counts")
+					end
+				end
+			end
+		end
+		local exposed: { string } = {}
+		for path, kind in docs do
+			if kind == "skill" and fs.exists(path) then
+				table.insert(exposed, fs.readFileToString(path))
+			end
+		end
+		for _, library in libraries do
+			if fs.exists(library) then
+				for _, package in fs.listDirectory(library) do
+					local skills = library .. "/" .. package.name .. "/skills"
+					if package.type == "dir" and fs.exists(skills) then
+						for _, skill in fs.listDirectory(skills) do
+							local packaged = skills .. "/" .. skill.name
+							if skill.type == "dir" and fs.exists(packaged .. "/SKILL.md") then
+								local found = false
+								for _, text in exposed do
+									if text:find(packaged, 1, true) then
+										found = true
+										break
+									end
+								end
+								if not found then
+									flag(
+										packaged .. "/SKILL.md",
+										1,
+										"library-skill not exposed; add a listed skill whose SKILL.md points at "
+											.. packaged
+									)
+								end
+							end
+						end
 					end
 				end
 			end

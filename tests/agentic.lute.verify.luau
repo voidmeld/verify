@@ -126,6 +126,38 @@ describe("agent instruction policy", function()
 			end)
 		end
 	)
+	it("refuses a skill shipped by a pinned library until a listed skill points at it", function()
+		local command = { "lute", "run", script, "policy" }
+		Temporary.run(tostring(process.cwd()) .. "/.lute/tmp", "library-skills", function(dir)
+			fs.createDirectory(dir .. "/vendor")
+			fs.createDirectory(dir .. "/vendor/widgets")
+			fs.createDirectory(dir .. "/vendor/widgets/skills")
+			fs.createDirectory(dir .. "/vendor/widgets/skills/use-widgets")
+			fs.writeStringToFile(dir .. "/vendor/widgets/skills/use-widgets/SKILL.md", "---\nname: use-widgets\n---\n")
+			fs.createDirectory(dir .. "/skills")
+			fs.createDirectory(dir .. "/skills/lane")
+			fs.writeStringToFile(dir .. "/skills/lane/SKILL.md", "---\nname: lane\ndescription: Work a lane.\n---\n")
+			fs.writeStringToFile(dir .. "/root.md", "Keep evidence.\n" .. routes)
+			fs.writeStringToFile(dir .. "/run.luau", "")
+			local policy = "root root.md\nbudget 4096\ntarget run.luau\nskill skills/lane/SKILL.md\nlibrary vendor/\n"
+			fs.writeStringToFile(dir .. "/policy", policy)
+			local fail = process.run(command, { cwd = dir })
+			expect(fail.ok):toBe(false)
+			expect(
+				fail.stdout:find("vendor/widgets/skills/use-widgets/SKILL.md:1: library-skill not exposed", 1, true)
+					~= nil
+			):toBe(true)
+			fs.createDirectory(dir .. "/skills/use-widgets")
+			fs.writeStringToFile(
+				dir .. "/skills/use-widgets/SKILL.md",
+				"---\nname: use-widgets\ndescription: Build widget screens.\n---\n\nRead vendor/widgets/skills/use-widgets/SKILL.md.\n"
+			)
+			fs.writeStringToFile(dir .. "/policy", policy .. "skill skills/use-widgets/SKILL.md\n")
+			local pass = process.run(command, { cwd = dir })
+			expect(pass.stdout:find("library-skill", 1, true) == nil):toBe(true)
+			return true
+		end)
+	end)
 	it("audits every reachable document unless excluded and reads inline code as one word", function()
 		local command = { "lute", "run", script, "policy" }
 		Temporary.run(tostring(process.cwd()) .. "/.lute/tmp", "reachable", function(dir)
