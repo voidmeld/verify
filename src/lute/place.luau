@@ -1,6 +1,7 @@
 --!strict
 
 local fs = require "@std/fs"
+local json = require "@std/json"
 
 local Paths = require "../core/path"
 local Xml = require "../codec/xml"
@@ -13,6 +14,7 @@ export type BundleOptions = {
 	modules: { string }?,
 	verbatim: { [string]: string }?,
 	rootName: string?,
+	aliases: { [string]: string }?,
 }
 export type Options = BundleOptions & {
 	output: string,
@@ -65,6 +67,90 @@ local function reference(file: string, target: string): string
 		return (if own == "" then "." else own) .. "/" .. target:sub(7)
 	end
 	return (own:match "^(.*)/[^/]+$" or ".") .. "/" .. target
+end
+local function readLuaurcAliases(directory: string): { [string]: string }
+	local path = Paths.join(directory, ".luaurc")
+	if not fs.exists(path) then
+		return {}
+	end
+	local ok, decoded = pcall(json.deserialize, fs.readFileToString(path))
+	if not ok then
+		return {}
+	end
+	local root = json.asObject(decoded)
+	local aliases = if root ~= nil then json.asObject(root.aliases) else nil
+	if aliases == nil then
+		return {}
+	end
+	local resolved: { [string]: string } = {}
+	for name, value in aliases do
+		if type(value) == "string" and value ~= "" and value:sub(1, 1) ~= "~" then
+			resolved[name] = normalize(Paths.join(directory, value))
+		end
+	end
+	return resolved
+end
+local function aliasesFor(directory: string, cache: { [string]: { [string]: string } }): { [string]: string }
+	local cached = cache[directory]
+	if cached ~= nil then
+		return cached
+	end
+	local merged: { [string]: string } = {}
+	local visited: { [string]: boolean } = {}
+	local current = if directory == "" then "." else directory
+	while not visited[current] do
+		visited[current] = true
+		for name, target in readLuaurcAliases(current) do
+			if merged[name] == nil then
+				merged[name] = target
+			end
+		end
+		if current == "." or current == "/" or current:match "^%a:/?$" ~= nil then
+			break
+		end
+		local above = Paths.parent(current)
+		if above == current or (Paths.absolute(current) and above == ".") then
+			break
+		end
+		current = above
+	end
+	cache[directory] = merged
+	return merged
+end
+local function resolveAlias(
+	file: string,
+	target: string,
+	explicit: { [string]: string }?,
+	cache: { [string]: { [string]: string } }
+): string?
+	local name, rest = target:match "^@([%w_%-]+)/(.*)$"
+	if name == nil then
+		name = target:match "^@([%w_%-]+)$"
+	end
+	if name == nil or name == "self" then
+		return nil
+	end
+	local base = if explicit ~= nil then explicit[name] else nil
+	if base == nil then
+		base = aliasesFor(Paths.parent(file), cache)[name]
+	end
+	if base == nil then
+		return nil
+	end
+	return normalize(if rest ~= nil and rest ~= "" then Paths.join(base, rest) else base)
+end
+local function resolveTarget(
+	file: string,
+	target: string,
+	explicit: { [string]: string }?,
+	cache: { [string]: { [string]: string } }
+): string
+	if target:sub(1, 1) == "." or target:sub(1, 6) == "@self/" then
+		return normalize(reference(file, target))
+	end
+	local aliased = resolveAlias(file, target, explicit, cache)
+	assert(aliased ~= nil, "external module is unavailable: " .. target)
+	return aliased
 end
 local function rewrite(source: string, replacement: (string) -> string): string
 	local pieces: { string } = {}
@@ -219,6 +305,8 @@ local function moduleTree(options: BundleOptions): string
 	for _, file in modules do
 		files[normalize(file)] = fs.readFileToString(file)
 	end
+	local aliasCache: { [string]: { [string]: string } } = {}
+	local explicitAliases = options.aliases
 	local pending: { string } = {}
 	for file in files do
 		table.insert(pending, file)
@@ -229,11 +317,7 @@ local function moduleTree(options: BundleOptions): string
 		index += 1
 		local imports: { string } = {}
 		rewrite(files[file], function(target)
-			assert(
-				target:sub(1, 1) == "." or target:sub(1, 6) == "@self/",
-				"external module is unavailable: " .. target
-			)
-			table.insert(imports, normalize(reference(file, target)))
+			table.insert(imports, resolveTarget(file, target, explicitAliases, aliasCache))
 			return ""
 		end)
 		for _, target in imports do
@@ -286,11 +370,7 @@ local function moduleTree(options: BundleOptions): string
 	end
 	for file, contents in files do
 		sources[logical(file)] = rewrite(contents, function(target)
-			assert(
-				target:sub(1, 1) == "." or target:sub(1, 6) == "@self/",
-				"external module is unavailable: " .. target
-			)
-			local referenced = reference(file, target)
+			local referenced = resolveTarget(file, target, explicitAliases, aliasCache)
 			if mounted[logical(referenced)] then
 				return "require(" .. moduleExpression(referenced, rootName) .. ")"
 			end
@@ -334,8 +414,13 @@ local function build(options: Options)
 		assert(verbatim[Detached.REQUEST] == nil, "duplicate module mount: " .. Detached.REQUEST)
 		verbatim[Detached.REQUEST] = Detached.requestSource(options.request)
 	end
-	local tree =
-		moduleTree { roots = options.roots, modules = options.modules, verbatim = verbatim, rootName = rootName }
+	local tree = moduleTree {
+		roots = options.roots,
+		modules = options.modules,
+		verbatim = verbatim,
+		rootName = rootName,
+		aliases = options.aliases,
+	}
 	local clientItem = if clientSource
 		then '<Item class="LocalScript"><Properties><string name="Name">VerifyClient</string><ProtectedString name="Source">'
 			.. xml(clientSource)
