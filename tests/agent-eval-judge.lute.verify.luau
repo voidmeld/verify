@@ -296,6 +296,7 @@ describe("agent evaluation judge", function()
 			files = memory.files,
 			directory = "/judge",
 			decode = Lute.parse,
+			effort = "medium",
 		}
 		local answer = transport {
 			system = "system text",
@@ -311,6 +312,8 @@ describe("agent evaluation judge", function()
 		expect(table.find(seen[1].argv, "--tools") ~= nil):toBe(true)
 		expect(seen[1].argv[assert(table.find(seen[1].argv, "--tools")) + 1]):toBe "Read"
 		expect(seen[1].argv[assert(table.find(seen[1].argv, "--model")) + 1]):toBe "claude-opus-5-5"
+		expect(seen[1].argv[assert(table.find(seen[1].argv, "--effort")) + 1]):toBe "medium"
+		expect(seen[1].argv[assert(table.find(seen[1].argv, "--setting-sources")) + 1]):toBe "project"
 	end)
 
 	it("attaches neutral Codex images in both presentation orders with the rubric schema", function()
@@ -321,12 +324,14 @@ describe("agent evaluation judge", function()
 		memory.files.write("/author/baseline/main.png", PNG .. "b")
 		local seen: { AgentEval.Command } = {}
 		local firstImages: { string } = {}
+		expect(AgentEval.judge.DEFAULT_CODEX_MODEL):toBe "gpt-6.2-sol"
+		expect(AgentEval.judge.DEFAULT_AGY_MODEL):toBe "gemini-4-neon-medium"
 		local transport = AgentEval.judge.codexCli {
 			files = memory.files,
 			directory = "/neutral",
 			encode = Fakes.json,
 			decode = Lute.parse,
-			model = "gpt-6.1-sol",
+			model = "gpt-6.2-sol",
 			effort = "medium",
 			command = { "codex-fixture" },
 			deadlineSeconds = 23,
@@ -429,6 +434,174 @@ describe("agent evaluation judge", function()
 				if mode == "exit" then
 					expect(assert(reply.error)):toContain "quota error"
 				end
+			end
+		end)
+	end
+
+	it("runs Agy blind judge in neutral directories with structured output and parallel orders", function()
+		local memory = Fakes.memory()
+		memory.files.makeDirectory "/author/treatment"
+		memory.files.makeDirectory "/author/baseline"
+		memory.files.write("/author/treatment/main.png", PNG .. "a")
+		memory.files.write("/author/baseline/main.png", PNG .. "b")
+		local seen: { AgentEval.Command } = {}
+		local firstImages: { string } = {}
+		local transport = AgentEval.judge.agyCli {
+			files = memory.files,
+			directory = "/neutral-agy",
+			encode = Fakes.json,
+			decode = Lute.parse,
+			model = "gemini-4-neon-medium",
+			effort = "medium",
+			command = { "agy-fixture" },
+			deadlineSeconds = 45,
+			execute = function(command: AgentEval.Command): AgentEval.Execution
+				table.insert(seen, command)
+				local directory = assert(command.cwd)
+				table.insert(firstImages, memory.files.read(directory .. "/image-01.png"))
+				expect(memory.files.read(directory .. "/prompt.md")):toContain "./image-02.png"
+				local schema = Wire.record(Lute.parse(memory.files.read(directory .. "/schema.json")))
+				expect(Wire.record(Wire.record(schema.properties).criteria).required):toEqual { "fit" }
+				local lines = {
+					Fakes.json { event = "init", conversation_id = "c1", init = { model = "gemini-4-neon-medium" } },
+					Fakes.json {
+						event = "step_update",
+						step_update = {
+							step_index = 1,
+							state = "DONE",
+							step_type = "tool",
+							tool_name = "read_file",
+							tool_info = { name = "read_file", parameters = { Path = directory .. "/image-01.png" } },
+						},
+					},
+					Fakes.json {
+						event = "result",
+						result = {
+							status = "SUCCESS",
+							response = "concatenated",
+							structured_output = {
+								criteria = { fit = "tie" },
+								overall = "tie",
+								confidence = 0.9,
+								reasons = { "matched" },
+							},
+						},
+					},
+				}
+				return {
+					started = true,
+					exitcode = 0,
+					timedOut = false,
+					stdout = table.concat(lines, "\n") .. "\n",
+					stderr = "",
+					lines = {},
+					seconds = 1,
+				}
+			end,
+		}
+		local queued: { () -> () } = {}
+		local result =
+			AgentEval.judge.compare(comparison({ "/author/treatment/main.png" }, { "/author/baseline/main.png" }), {
+				transport = transport,
+				decode = Lute.parse,
+				seed = 2,
+				attempts = 1,
+				rubric = { criteria = { { id = "fit", description = "Fit" } } },
+				spawn = function(body: () -> ())
+					table.insert(queued, body)
+				end,
+				wait = function(_seconds: number)
+					local nextJob = table.remove(queued, 1)
+					if nextJob ~= nil then
+						nextJob()
+					end
+				end,
+			})
+		expect(result.status):toBe "judged"
+		expect(result.consistent):toBe(true)
+		expect(#seen):toBe(2)
+		expect(firstImages[1] ~= firstImages[2]):toBe(true)
+		for _, command in seen do
+			local argv = command.argv
+			expect(argv[1]):toBe "agy-fixture"
+			expect(argv[assert(table.find(argv, "--model")) + 1]):toBe "gemini-4-neon-medium"
+			expect(argv[assert(table.find(argv, "--effort")) + 1]):toBe "medium"
+			expect(table.find(argv, "--disable-slash-commands") ~= nil):toBe(true)
+			expect(argv[assert(table.find(argv, "--json-schema")) + 1]):toBe "./schema.json"
+			expect(command.deadlineSeconds):toBe(45)
+		end
+	end)
+
+	for _, mode in { "not-started", "timeout", "exit", "disallowed-tool", "outside-read", "incomplete", "missing" } do
+		it("rejects Agy judge " .. mode, function()
+			local memory = Fakes.memory()
+			local transport = AgentEval.judge.agyCli {
+				files = memory.files,
+				directory = "/neutral-agy-bad",
+				encode = Fakes.json,
+				decode = Lute.parse,
+				execute = function(command: AgentEval.Command): AgentEval.Execution
+					local cwd = assert(command.cwd)
+					local stdout = ""
+					if mode == "disallowed-tool" then
+						stdout = Fakes.json {
+							event = "step_update",
+							step_update = {
+								step_index = 1,
+								state = "DONE",
+								step_type = "tool",
+								tool_name = "run_command",
+								tool_info = { name = "run_command", parameters = { CommandLine = "ls" } },
+							},
+						} .. "\n" .. Fakes.json {
+							event = "result",
+							result = { status = "SUCCESS", response = verdict "tie" },
+						} .. "\n"
+					elseif mode == "outside-read" then
+						stdout = Fakes.json {
+							event = "step_update",
+							step_update = {
+								step_index = 1,
+								state = "DONE",
+								step_type = "tool",
+								tool_name = "read_file",
+								tool_info = { name = "read_file", parameters = { Path = cwd .. "/../secret.png" } },
+							},
+						} .. "\n" .. Fakes.json {
+							event = "result",
+							result = { status = "SUCCESS", response = verdict "tie" },
+						} .. "\n"
+					elseif mode == "incomplete" then
+						stdout = Fakes.json { event = "init", conversation_id = "c1", init = {} } .. "\n"
+					elseif mode == "missing" then
+						stdout = Fakes.json { event = "result", result = { status = "SUCCESS", response = "" } } .. "\n"
+					else
+						stdout = Fakes.json {
+							event = "result",
+							result = { status = "SUCCESS", response = verdict "tie" },
+						} .. "\n"
+					end
+					return {
+						started = mode ~= "not-started",
+						timedOut = mode == "timeout",
+						exitcode = if mode == "exit" then 7 else 0,
+						detail = "cannot start",
+						stderr = "auth error",
+						stdout = stdout,
+						lines = {},
+						seconds = 1,
+					}
+				end,
+			}
+			local reply = transport { system = "judge", parts = {} }
+			expect(reply.text):toBe(nil)
+			expect(reply.error ~= nil):toBe(true)
+			if mode == "exit" then
+				expect(assert(reply.error)):toContain "auth error"
+			elseif mode == "disallowed-tool" then
+				expect(assert(reply.error)):toContain "disallowed tools"
+			elseif mode == "outside-read" then
+				expect(assert(reply.error)):toContain "outside its neutral directory"
 			end
 		end)
 	end

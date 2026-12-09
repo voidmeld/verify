@@ -21,6 +21,9 @@ export type Options = {
 	rubric: Judge.Rubric?,
 	attempts: number?,
 	resume: boolean?,
+	parallelism: number?,
+	spawn: ((body: () -> ()) -> ())?,
+	wait: ((seconds: number) -> ())?,
 	log: ((line: string) -> ())?,
 }
 
@@ -173,8 +176,12 @@ local function run(options: Options): { Judge.Judgment }
 			captureHash[capture.path] = capture.sha256
 		end
 	end
-	local judgments: { Judge.Judgment } = {}
-	for _, comparison in comparisons(options.suite, options.results) do
+	local items = comparisons(options.suite, options.results)
+	local parallelism = options.parallelism or 1
+	local spawn = options.spawn
+	local wait = options.wait
+	local slots: { [number]: Judge.Judgment } = {}
+	local function evaluate(index: number, comparison: Judge.Comparison)
 		local pieces: { string } = { comparison.id, options.transportName, Schema.canonical(rubric), comparison.brief }
 		for _, side in { comparison.a, comparison.b } do
 			for _, image in side.images do
@@ -205,11 +212,53 @@ local function run(options: Options): { Judge.Judgment }
 				rubric = rubric,
 				seed = options.seed,
 				attempts = options.attempts,
+				spawn = if parallelism > 1 then spawn else nil,
+				wait = if parallelism > 1 then wait else nil,
 			})
 			files.write(path, options.encode { key = key, judgment = judgment })
 			log(("judge %s: %s, winner %s"):format(comparison.id, judgment.status, tostring(judgment.winner)))
 		end
-		table.insert(judgments, judgment)
+		slots[index] = judgment
+	end
+	if parallelism > 1 and spawn ~= nil and wait ~= nil and #items > 1 then
+		local active = 0
+		local completed = 0
+		local failure: unknown = nil
+		local nextIndex = 1
+		local limit = math.min(parallelism, #items)
+		while completed < #items and failure == nil do
+			while active < limit and nextIndex <= #items and failure == nil do
+				local index = nextIndex
+				local comparison = items[index]
+				nextIndex += 1
+				active += 1
+				spawn(function()
+					local ok, problem: unknown = pcall(evaluate, index, comparison)
+					if not ok and failure == nil then
+						failure = problem
+					end
+					active -= 1
+					completed += 1
+				end)
+			end
+			if completed < #items and failure == nil then
+				wait(0.02)
+			end
+		end
+		while active > 0 do
+			wait(0.02)
+		end
+		if failure ~= nil then
+			error(failure, 0)
+		end
+	else
+		for index, comparison in items do
+			evaluate(index, comparison)
+		end
+	end
+	local judgments: { Judge.Judgment } = {}
+	for index = 1, #items do
+		table.insert(judgments, slots[index])
 	end
 	files.write(
 		Paths.join(options.evidence, "judgments.json"),

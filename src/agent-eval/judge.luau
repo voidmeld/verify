@@ -1,5 +1,6 @@
 --!strict
 
+local Agy = require "./agy"
 local Base64 = require "../codec/base64"
 local Codex = require "./codex"
 local Media = require "../codec/image"
@@ -78,6 +79,8 @@ export type CompareOptions = {
 	rubric: Rubric?,
 	seed: number,
 	attempts: number?,
+	spawn: ((body: () -> ()) -> ())?,
+	wait: ((seconds: number) -> ())?,
 }
 
 export type AnthropicOptions = {
@@ -100,11 +103,13 @@ export type CliOptions = {
 	directory: string,
 	decode: (text: string) -> unknown,
 	model: string?,
+	effort: string?,
 	command: { string }?,
 	deadlineSeconds: number?,
 }
 
-export type CodexCliOptions = CliOptions & { encode: (value: unknown) -> string, effort: string? }
+export type CodexCliOptions = CliOptions & { encode: (value: unknown) -> string }
+export type AgyCliOptions = CliOptions & { encode: (value: unknown) -> string }
 
 export type Label = { comparison: string, winner: string }
 
@@ -119,8 +124,10 @@ export type Calibration = {
 }
 
 local DEFAULT_MODEL = "claude-opus-5-5"
-local DEFAULT_CODEX_MODEL = "gpt-6.1-sol"
+local DEFAULT_CODEX_MODEL = "gpt-6.2-sol"
 local DEFAULT_CODEX_EFFORT = "medium"
+local DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
+local DEFAULT_AGY_EFFORT = "medium"
 local API_URL = "https://api.anthropic.com/v1/messages"
 local API_VERSION = "2023-06-01"
 local MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -326,7 +333,7 @@ local function compare(comparison: Comparison, options: CompareOptions): Judgmen
 	end
 	local attempts = options.attempts or 2
 	local orders: { "a" | "b" } = if aFirst then { "a", "b" } else { "b", "a" }
-	for _, firstSide in orders do
+	local function runOrder(firstSide: "a" | "b"): Presentation
 		local presentation: Presentation = {
 			first = if firstSide == "a" then "a" else "b",
 			attempts = 0,
@@ -356,7 +363,29 @@ local function compare(comparison: Comparison, options: CompareOptions): Judgmen
 			end
 			presentation.error = problem
 		end
-		table.insert(judgment.presentations, presentation)
+		return presentation
+	end
+	local spawn = options.spawn
+	local wait = options.wait
+	if spawn ~= nil and wait ~= nil and #orders > 1 then
+		local slots: { [number]: Presentation } = {}
+		local completed = 0
+		for index, firstSide in orders do
+			spawn(function()
+				slots[index] = runOrder(firstSide)
+				completed += 1
+			end)
+		end
+		while completed < #orders do
+			wait(0.02)
+		end
+		for index = 1, #orders do
+			table.insert(judgment.presentations, slots[index])
+		end
+	else
+		for _, firstSide in orders do
+			table.insert(judgment.presentations, runOrder(firstSide))
+		end
 	end
 	local scores: { number } = {}
 	local criteria: { [string]: { number } } = {}
@@ -522,6 +551,31 @@ local function cliInput(options: CliOptions, input: Request, sequence: number): 
 	return directory, promptFile, images
 end
 
+local function verdictSchema(criteria: { string }?): { [string]: unknown }
+	local ids: { string } = criteria or {}
+	if criteria == nil then
+		for _, criterion in DEFAULT_RUBRIC.criteria do
+			table.insert(ids, criterion.id)
+		end
+	end
+	local choiceSchema = { type = "string", enum = { "first", "second", "tie" } }
+	local properties: { [string]: unknown } = {}
+	for _, id in ids do
+		properties[id] = choiceSchema
+	end
+	return {
+		type = "object",
+		additionalProperties = false,
+		required = { "criteria", "overall", "confidence", "reasons" },
+		properties = {
+			criteria = { type = "object", additionalProperties = false, properties = properties, required = ids },
+			overall = choiceSchema,
+			confidence = { type = "number", minimum = 0, maximum = 1 },
+			reasons = { type = "array", minItems = 1, maxItems = 5, items = { type = "string" } },
+		},
+	}
+end
+
 local function claudeCli(options: CliOptions): Transport
 	local sequence = 0
 	return function(input: Request): Reply
@@ -540,12 +594,18 @@ local function claudeCli(options: CliOptions): Transport
 				"--permission-mode",
 				"bypassPermissions",
 				"--strict-mcp-config",
+				"--setting-sources",
+				"project",
 				"--no-session-persistence",
 				"--append-system-prompt",
 				input.system,
 			}
 		do
 			table.insert(argv, word)
+		end
+		if options.effort ~= nil and options.effort ~= "" then
+			table.insert(argv, "--effort")
+			table.insert(argv, options.effort)
 		end
 		local execution = options.execute {
 			argv = argv,
@@ -555,6 +615,8 @@ local function claudeCli(options: CliOptions): Transport
 			stamp = false,
 			scratch = directory,
 		}
+		options.files.write(Paths.join(directory, "stdout.json"), execution.stdout)
+		options.files.write(Paths.join(directory, "stderr.txt"), execution.stderr)
 		if not execution.started then
 			return { text = nil, error = execution.detail or "the judge command did not start", model = nil }
 		end
@@ -591,29 +653,7 @@ local function codexCli(options: CodexCliOptions): Transport
 	return function(input: Request): Reply
 		sequence += 1
 		local directory, promptFile, images = cliInput(options, input, sequence)
-		local ids: { string } = input.criteria or {}
-		if input.criteria == nil then
-			for _, criterion in DEFAULT_RUBRIC.criteria do
-				table.insert(ids, criterion.id)
-			end
-		end
-		local choiceSchema = { type = "string", enum = { "first", "second", "tie" } }
-		local properties: { [string]: unknown } = {}
-		for _, id in ids do
-			properties[id] = choiceSchema
-		end
-		local schema = {
-			type = "object",
-			additionalProperties = false,
-			required = { "criteria", "overall", "confidence", "reasons" },
-			properties = {
-				criteria = { type = "object", additionalProperties = false, properties = properties, required = ids },
-				overall = choiceSchema,
-				confidence = { type = "number", minimum = 0, maximum = 1 },
-				reasons = { type = "array", minItems = 1, maxItems = 5, items = { type = "string" } },
-			},
-		}
-		options.files.write(Paths.join(directory, "schema.json"), options.encode(schema))
+		options.files.write(Paths.join(directory, "schema.json"), options.encode(verdictSchema(input.criteria)))
 		local extra =
 			{ "--ignore-user-config", "--output-schema", "./schema.json", "--output-last-message", "./answer.json" }
 		for _, image in images do
@@ -685,6 +725,136 @@ local function codexCli(options: CodexCliOptions): Transport
 			return { error = "the judge command returned no result text", model = model }
 		end
 		return { text = options.files.read(answer), model = model }
+	end
+end
+
+local function withinNeutral(directory: string, target: string): boolean
+	local cleaned = Paths.normalize(target)
+	if cleaned == "" then
+		return false
+	end
+	for segment in string.gmatch(cleaned, "[^/]+") do
+		if segment == ".." then
+			return false
+		end
+	end
+	if not Paths.absolute(cleaned) then
+		return true
+	end
+	local base = string.lower(Paths.collapse(Paths.normalize(directory)))
+	local resolved = string.lower(Paths.collapse(cleaned))
+	return resolved == base or string.sub(resolved, 1, #base + 1) == base .. "/"
+end
+
+local function agyCli(options: AgyCliOptions): Transport
+	local sequence = 0
+	local model = options.model or DEFAULT_AGY_MODEL
+	local effort = options.effort or DEFAULT_AGY_EFFORT
+	return function(input: Request): Reply
+		sequence += 1
+		local directory, promptFile = cliInput(options, input, sequence)
+		options.files.write(Paths.join(directory, "schema.json"), options.encode(verdictSchema(input.criteria)))
+		local promptJsonl = Paths.join(directory, "prompt.jsonl")
+		options.files.write(promptJsonl, Agy.userMessage(options.files.read(promptFile)))
+		local argv = Agy.prepare({
+			workspace = directory,
+			model = model,
+			instructions = input.system
+				.. "\nRead only the listed image files in the current directory with read_file. Do not access any other files or tools.",
+			options = {
+				command = options.command,
+				effort = effort,
+				agent = "eval-judge",
+				tools = { "read_file" },
+				disableSlashCommands = true,
+				arguments = { "--json-schema", "./schema.json" },
+			},
+		}, nil, options.files, options.encode, options.decode)
+		local execution = options.execute {
+			argv = argv,
+			cwd = directory,
+			input = promptJsonl,
+			deadlineSeconds = options.deadlineSeconds or 600,
+			stamp = true,
+			scratch = directory,
+		}
+		local events: { string } = {}
+		for _, line in execution.lines do
+			table.insert(events, line.text)
+		end
+		options.files.write(
+			Paths.join(directory, "events.jsonl"),
+			if #events > 0 then table.concat(events, "\n") .. "\n" else execution.stdout
+		)
+		options.files.write(Paths.join(directory, "stderr.txt"), execution.stderr)
+		if not execution.started then
+			return { error = execution.detail or "the judge command did not start", model = model }
+		end
+		if execution.timedOut then
+			return { error = "the judge command timed out", model = model }
+		end
+		if execution.exitcode ~= 0 then
+			return {
+				error = ("the judge command failed (exit %d): %s"):format(
+					execution.exitcode,
+					string.sub(execution.stderr, 1, 300)
+				),
+				model = model,
+			}
+		end
+		local lines: { Services.Line } = if #execution.lines > 0
+			then execution.lines
+			else Services.lines(execution.stdout)
+		local transcript = Agy.parse(lines, options.decode)
+		local structured: unknown = nil
+		for _, line in lines do
+			if string.match(line.text, "^%s*$") ~= nil then
+				continue
+			end
+			local decoded, event = pcall(options.decode, line.text)
+			if not decoded or type(event) ~= "table" then
+				continue
+			end
+			local kind = field(event, "event")
+			if kind == "step_update" then
+				local update = field(event, "step_update")
+				if field(update, "step_type") == "tool" then
+					local info = field(update, "tool_info")
+					local toolName = field(update, "tool_name") or field(info, "name")
+					if toolName ~= "read_file" and toolName ~= "finish" then
+						return {
+							error = "the judge command used disallowed tools; the blind presentation is invalid",
+							model = model,
+						}
+					end
+					if toolName == "read_file" then
+						local params = field(info, "parameters")
+						local target = field(params, "Path") or field(params, "path")
+						if type(target) ~= "string" or not withinNeutral(directory, target) then
+							return {
+								error = "the judge command read outside its neutral directory; the blind presentation is invalid",
+								model = model,
+							}
+						end
+					end
+				end
+			elseif kind == "result" then
+				local payload = field(event, "result")
+				local output = field(payload, "structured_output")
+				if type(output) == "table" then
+					structured = output
+				end
+			end
+		end
+		if transcript.status ~= "success" or transcript.malformed > 0 then
+			return { error = "the judge command did not complete a turn", model = model }
+		end
+		local text: string? = if structured ~= nil then options.encode(structured) else transcript.result
+		if text == nil or text == "" then
+			return { error = "the judge command returned no result text", model = model }
+		end
+		options.files.write(Paths.join(directory, "answer.json"), text)
+		return { text = text, model = model }
 	end
 end
 
@@ -807,6 +977,8 @@ return {
 	decodeRubric = decodeRubric,
 	DEFAULT_CODEX_MODEL = DEFAULT_CODEX_MODEL,
 	DEFAULT_CODEX_EFFORT = DEFAULT_CODEX_EFFORT,
+	DEFAULT_AGY_MODEL = DEFAULT_AGY_MODEL,
+	DEFAULT_AGY_EFFORT = DEFAULT_AGY_EFFORT,
 	DEFAULT_RUBRIC = DEFAULT_RUBRIC,
 	parseVerdict = parseVerdict,
 	request = request,
@@ -814,6 +986,7 @@ return {
 	anthropic = anthropic,
 	claudeCli = claudeCli,
 	codexCli = codexCli,
+	agyCli = agyCli,
 	decodeLabels = decodeLabels,
 	calibrate = calibrate,
 }
