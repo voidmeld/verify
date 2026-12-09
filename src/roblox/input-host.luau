@@ -544,14 +544,10 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			fireAll(entries, false)
 		end
 	end
-	env.fake("InputObject.IsModifierKeyDown", function(_input: Instance, modifier: unknown): boolean
-		local name = (tostring(modifier):match "([^%.]+)$" or tostring(modifier))
+	local withdrawModifiers = env.provideModifierKeys(function(name: string): boolean
 		local keys = MODIFIER_KEYS[name]
 		if keys == nil then
 			unsupported("ModifierKey " .. name)
-		end
-		if closed then
-			return false
 		end
 		for _, key in assert(keys) do
 			if heldKeys[key] then
@@ -1983,6 +1979,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				return
 			end
 			frame:Disconnect()
+			withdrawModifiers()
 			if pointerInput then
 				pointerInput.close()
 			end

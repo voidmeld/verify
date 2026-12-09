@@ -1940,6 +1940,7 @@ The result has these members:
 - `errors`, the handler errors that the engine would only print.
 - `snapshot(object)`, which returns class, name, set properties, attributes and children as a table for debugging.
 - `fake(member, handler)` and `fakeOn(object, name, handler)`.
+- `provideModifierKeys(provider)` makes every InputObject answer `IsModifierKeyDown` through `provider(name)`, where `name` is `Shift`, `Ctrl`, `Alt` or `Meta`. It returns cleanup. With no provider the answer is false. The simulated input host installs one while it is open.
 - `connectionsOf(signal)`, `firesOf(signal)` and `connectionsOfInstance(object)`.
 
 `createInstance` takes children in the array part: `createInstance("Model", {Name = "m", childA, childB, Parent = root})`. `Roblox.isInstance(value)` and `Roblox.typeName(value)` identify instances and datatypes. `Roblox.assertInstance(value: unknown)` returns the registered simulated `Instance`. It raises an error for other values. Use it when an unknown or native type contains a simulated instance. It keeps identity after destruction. It rejects lookalike tables, native instances and Object-only values. The weak registry does not keep instances. `isInstance` rejects Objects that do not inherit Instance. `typeName` returns `Object` for those Objects. A Studio Client capture, version `0.744.0.7441077`, confirmed this identity for VirtualInput, its distinct factory objects and its Object-only members.

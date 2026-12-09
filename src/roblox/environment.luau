@@ -1318,8 +1318,21 @@ local function create(options: Options?): Environment
 	MessagingFakes.attach(environment)
 	TeleportFakes.attach(environment)
 	inputActions = InputActionFakes.attach(environment)
-	environment.fake("InputObject.IsModifierKeyDown", function(): boolean
-		return false
+	local modifierProvider: ((string) -> boolean)? = nil
+	environment.provideModifierKeys = function(provider: (string) -> boolean): () -> ()
+		modifierProvider = provider
+		return function()
+			if modifierProvider == provider then
+				modifierProvider = nil
+			end
+		end
+	end
+	environment.fake("InputObject.IsModifierKeyDown", function(_input: Instance, modifier: unknown): boolean
+		local provider = modifierProvider
+		if provider == nil then
+			return false
+		end
+		return provider(tostring(modifier):match "([^%.]+)$" or tostring(modifier))
 	end)
 	HapticFakes.attach(environment)
 	TweenFakes.attach(environment)
