@@ -324,9 +324,11 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 						for _, skill in fs.listDirectory(skills) do
 							local packaged = skills .. "/" .. skill.name
 							if skill.type == "dir" and fs.exists(packaged .. "/SKILL.md") then
+								local name = package.name:match "^([^@]+)" or package.name
+								local tail = "skills/" .. skill.name .. "/SKILL.md"
 								local found = false
 								for _, text in exposed do
-									if text:find(packaged, 1, true) then
+									if text:find(tail, 1, true) and text:find(name, 1, true) then
 										found = true
 										break
 									end

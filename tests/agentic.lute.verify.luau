@@ -130,10 +130,13 @@ describe("agent instruction policy", function()
 		local command = { "lute", "run", script, "policy" }
 		Temporary.run(tostring(process.cwd()) .. "/.lute/tmp", "library-skills", function(dir)
 			fs.createDirectory(dir .. "/vendor")
-			fs.createDirectory(dir .. "/vendor/widgets")
-			fs.createDirectory(dir .. "/vendor/widgets/skills")
-			fs.createDirectory(dir .. "/vendor/widgets/skills/use-widgets")
-			fs.writeStringToFile(dir .. "/vendor/widgets/skills/use-widgets/SKILL.md", "---\nname: use-widgets\n---\n")
+			fs.createDirectory(dir .. "/vendor/widgets@1a2b")
+			fs.createDirectory(dir .. "/vendor/widgets@1a2b/skills")
+			fs.createDirectory(dir .. "/vendor/widgets@1a2b/skills/use-widgets")
+			fs.writeStringToFile(
+				dir .. "/vendor/widgets@1a2b/skills/use-widgets/SKILL.md",
+				"---\nname: use-widgets\n---\n"
+			)
 			fs.createDirectory(dir .. "/skills")
 			fs.createDirectory(dir .. "/skills/lane")
 			fs.writeStringToFile(dir .. "/skills/lane/SKILL.md", "---\nname: lane\ndescription: Work a lane.\n---\n")
@@ -144,13 +147,16 @@ describe("agent instruction policy", function()
 			local fail = process.run(command, { cwd = dir })
 			expect(fail.ok):toBe(false)
 			expect(
-				fail.stdout:find("vendor/widgets/skills/use-widgets/SKILL.md:1: library-skill not exposed", 1, true)
-					~= nil
+				fail.stdout:find(
+					"vendor/widgets@1a2b/skills/use-widgets/SKILL.md:1: library-skill not exposed",
+					1,
+					true
+				) ~= nil
 			):toBe(true)
 			fs.createDirectory(dir .. "/skills/use-widgets")
 			fs.writeStringToFile(
 				dir .. "/skills/use-widgets/SKILL.md",
-				"---\nname: use-widgets\ndescription: Build widget screens.\n---\n\nRead vendor/widgets/skills/use-widgets/SKILL.md.\n"
+				"---\nname: use-widgets\ndescription: Build widget screens.\n---\n\nRead the widgets package skill at skills/use-widgets/SKILL.md.\n"
 			)
 			fs.writeStringToFile(dir .. "/policy", policy .. "skill skills/use-widgets/SKILL.md\n")
 			local pass = process.run(command, { cwd = dir })
