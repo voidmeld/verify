@@ -148,7 +148,7 @@ The caller module owns credentials and policy. The example reads a process key a
 
 ## Mounting and custom hosts
 
-Use `Lute.place.bundle({ roots, modules?, rootName? })` for an XML module tree. Use `Lute.place.build({ output, roots, modules?, clientSource?, serverSource?, rootName?, basePlace? })` for a fixture. The builder follows literal relative and `@self` imports. Dynamic and external imports fail. A bundle installs no instances and starts no Studio. The caller must give any required client bootstrap. See [place mounting](api.md#host-adapters) for host APIs and the builder types in [source](../src/lute/place.luau).
+Use `Lute.place.bundle({ roots, modules?, rootName?, aliases? })` for an XML module tree. Use `Lute.place.build({ output, roots, modules?, clientSource?, serverSource?, rootName?, basePlace?, aliases? })` for a fixture. The builder follows literal relative, `@self`, explicit `aliases` and local `.luaurc` alias imports. Dynamic and unresolved external imports fail. A bundle installs no instances and starts no Studio. The caller must give any required client bootstrap. See [place mounting](api.md#host-adapters) for host APIs and the builder types in [source](../src/lute/place.luau).
 
 An ordinary `a/b.luau` resolves `./c` to `a/c`, `../c` to `c` and `@self/c` to `a/b/c`. In `a/b/init.luau`, `./c` resolves to `a/c`, `../c` to a sibling of `a`, and `@self/c` to `a/b/c`. This builder does not compile arbitrary package systems or replace application builds. `moduleExpression(path, rootName?)` references a mounted module. Existing fixtures normally use `ReplicatedStorage.VerifyModules`.
 

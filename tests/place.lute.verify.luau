@@ -282,6 +282,44 @@ describe("native place bundler", function()
 		expect(bare):toBe(true)
 		expect(fs.readFileToString(root .. "/out.rbxlx"):find('class="ReplicatedStorage"', 1, true) ~= nil):toBe(true)
 	end)
+	it("resolves .luaurc and explicit aliases when bundling closures", function(_, caseContext)
+		local root = directory(caseContext)
+		fs.createDirectory(root .. "/nested")
+		fs.createDirectory(root .. "/packages")
+		fs.createDirectory(root .. "/packages/lib")
+		fs.createDirectory(root .. "/extra")
+		fs.writeStringToFile(root .. "/.luaurc", '{"aliases":{"lib":"./packages/lib","std":"~/.lute/typedefs/std"}}')
+		fs.writeStringToFile(root .. "/packages/lib/helper.luau", "return 'helper'")
+		fs.writeStringToFile(root .. "/packages/lib/entry.luau", 'return require "./helper"')
+		fs.writeStringToFile(root .. "/extra/item.luau", "return 'extra'")
+		fs.writeStringToFile(
+			root .. "/nested/case.luau",
+			'local a = require "@lib/entry"\nlocal b = require "@extra/item"\nreturn { a, b }'
+		)
+		local bundled = Model.read(Place.bundle {
+			roots = {},
+			modules = { root .. "/nested/case.luau" },
+			aliases = { extra = root .. "/extra" },
+			rootName = "Mounted",
+		})
+		local sources: { [string]: string } = {}
+		for _, item in Model.descendants(bundled) do
+			if item.className == "ModuleScript" then
+				sources[item.name] = item.properties.Source.value
+			end
+		end
+		expect(sources.helper):toBe "return 'helper'"
+		expect(sources.item):toBe "return 'extra'"
+		expect(sources.entry):toBe(
+			"return require(" .. Place.moduleExpression(root .. "/packages/lib/helper.luau", "Mounted") .. ")"
+		)
+		expect(sources.case):toContain(Place.moduleExpression(root .. "/packages/lib/entry.luau", "Mounted"))
+		expect(sources.case):toContain(Place.moduleExpression(root .. "/extra/item.luau", "Mounted"))
+		fs.writeStringToFile(root .. "/nested/std.luau", 'return require "@std/fs"')
+		expect(pcall(function()
+			Place.bundle { roots = {}, modules = { root .. "/nested/std.luau" }, rootName = "Mounted" }
+		end)):toBe(false)
+	end)
 	it("bundles the real portable framework dependency graph", function(_, caseContext)
 		local root = directory(caseContext)
 		Place.build {
