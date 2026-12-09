@@ -151,6 +151,7 @@ export type Environment = {
 	errors: { string },
 	defineClass: (className: string, spec: ClassSpec, options: DefineOptions?) -> (),
 	fake: <A..., R...>(member: string, handler: (Instance, A...) -> R...) -> (),
+	provideModifierKeys: (provider: (modifier: string) -> boolean) -> () -> (),
 	hasFake: (object: Instance, member: string) -> boolean,
 	fakeOn: <O, A..., R...>(object: O, name: string, handler: (O, A...) -> R...) -> () -> (),
 	createInstance: (className: string, props: { [unknown]: unknown }?) -> Instance,

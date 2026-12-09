@@ -179,6 +179,104 @@ it("simulated keyboard input matches the Studio event order", function(own)
 	expect(table.concat(runProbe(own, probe), " | ")):toBe(table.concat(STUDIO, " | "))
 end)
 
+it("InputObject:IsModifierKeyDown reports the modifier keys held when it is asked", function(own)
+	local captured = runProbe(
+		own,
+		[[
+local UIS = game:GetService("UserInputService")
+local virtual = UIS:CreateVirtualInput()
+local log = {}
+local connection = UIS.InputBegan:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.E then
+		table.insert(log, "shift=" .. tostring(input:IsModifierKeyDown(Enum.ModifierKey.Shift))
+			.. " ctrl=" .. tostring(input:IsModifierKeyDown(Enum.ModifierKey.Ctrl)))
+	end
+end)
+local function tap(code)
+	virtual:SendKey(true, code, false); task.wait(0.05)
+	virtual:SendKey(false, code, false); task.wait(0.05)
+end
+tap(Enum.KeyCode.E)
+virtual:SendKey(true, Enum.KeyCode.RightShift, false); task.wait(0.05)
+tap(Enum.KeyCode.E)
+virtual:SendKey(true, Enum.KeyCode.LeftControl, false); task.wait(0.05)
+tap(Enum.KeyCode.E)
+virtual:SendKey(false, Enum.KeyCode.RightShift, false); task.wait(0.05)
+virtual:SendKey(false, Enum.KeyCode.LeftControl, false); task.wait(0.05)
+tap(Enum.KeyCode.E)
+connection:Disconnect()
+return log
+]]
+	)
+	expect(captured):toEqual {
+		"shift=false ctrl=false",
+		"shift=true ctrl=false",
+		"shift=true ctrl=true",
+		"shift=false ctrl=false",
+	}
+end)
+
+it(
+	"an InputObject built outside the host answers IsModifierKeyDown false without a host and from held keys with one",
+	function(own)
+		local snapshot = Lute.fixture.load()
+		local bridge = Lute.fixture.bridge(snapshot, {
+			handlerErrors = "raise",
+			layout = {
+				roots = function()
+					return {}
+				end,
+				viewport = function()
+					return { X = 800, Y = 600 }
+				end,
+			},
+		})
+		own(function()
+			bridge.close()
+		end)
+		local engine = bridge.placeEngine()
+		local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
+			aliases = {},
+			cache = Roblox.createPlaceCache(Lute.fixture.host),
+			host = Lute.fixture.host,
+			client = { name = "Keys", userId = 1, viewport = { x = 800, y = 600 } },
+			beforeRender = assert(bridge.layout).step,
+		})
+		own(function()
+			for index = #runtime.closeHandlers, 1, -1 do
+				runtime.closeHandlers[index]()
+			end
+		end)
+		local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
+		local library = Roblox.reflectionSnapshot.library(snapshot)
+		local object = bridge.environment.createEngineInstance "InputObject"
+		local shift = library.Enum.ModifierKey.Shift
+		local function ask(target: Roblox.Instance, modifier: unknown): unknown
+			return (bridge.environment.method(target, "IsModifierKeyDown")(target, modifier))
+		end
+		expect(ask(object, shift)):toBe(false)
+		local input = Roblox.inputHost.simulated(bridge.environment, {
+			playerGui = playerGui,
+			inputService = engine.service "UserInputService",
+			layout = assert(bridge.layout),
+			inset = function()
+				return { X = 0, Y = 0 }
+			end,
+			library = library,
+			activationWindowSeconds = 0.5,
+		})
+		expect(ask(object, shift)):toBe(false)
+		input.key { code = "LeftShift", down = true }
+		runtime.step(1 / 60)
+		expect(ask(object, shift)):toBe(true)
+		input.key { code = "LeftShift", down = false }
+		runtime.step(1 / 60)
+		expect(ask(object, shift)):toBe(false)
+		input.close()
+		expect(ask(object, shift)):toBe(false)
+	end
+)
+
 it("composite directional keyboard bindings combine held keys and cancel opposite directions", function(own)
 	local captured = runProbe(
 		own,
