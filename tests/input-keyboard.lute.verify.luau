@@ -179,6 +179,43 @@ it("simulated keyboard input matches the Studio event order", function(own)
 	expect(table.concat(runProbe(own, probe), " | ")):toBe(table.concat(STUDIO, " | "))
 end)
 
+it("InputObject:IsModifierKeyDown reports the modifier keys held when it is asked", function(own)
+	local captured = runProbe(
+		own,
+		[[
+local UIS = game:GetService("UserInputService")
+local virtual = UIS:CreateVirtualInput()
+local log = {}
+local connection = UIS.InputBegan:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.E then
+		table.insert(log, "shift=" .. tostring(input:IsModifierKeyDown(Enum.ModifierKey.Shift))
+			.. " ctrl=" .. tostring(input:IsModifierKeyDown(Enum.ModifierKey.Ctrl)))
+	end
+end)
+local function tap(code)
+	virtual:SendKey(true, code, false); task.wait(0.05)
+	virtual:SendKey(false, code, false); task.wait(0.05)
+end
+tap(Enum.KeyCode.E)
+virtual:SendKey(true, Enum.KeyCode.RightShift, false); task.wait(0.05)
+tap(Enum.KeyCode.E)
+virtual:SendKey(true, Enum.KeyCode.LeftControl, false); task.wait(0.05)
+tap(Enum.KeyCode.E)
+virtual:SendKey(false, Enum.KeyCode.RightShift, false); task.wait(0.05)
+virtual:SendKey(false, Enum.KeyCode.LeftControl, false); task.wait(0.05)
+tap(Enum.KeyCode.E)
+connection:Disconnect()
+return log
+]]
+	)
+	expect(captured):toEqual {
+		"shift=false ctrl=false",
+		"shift=true ctrl=false",
+		"shift=true ctrl=true",
+		"shift=false ctrl=false",
+	}
+end)
+
 it("composite directional keyboard bindings combine held keys and cancel opposite directions", function(own)
 	local captured = runProbe(
 		own,

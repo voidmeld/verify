@@ -14,6 +14,12 @@ local PointerInput = require "./input-pointer"
 local VectorTypes = require "./datatypes/vector"
 local Names = require "./datatypes/names"
 local MODIFIERS = { "PrimaryModifier", "SecondaryModifier" }
+local MODIFIER_KEYS: { [string]: { string } } = {
+	Shift = { "LeftShift", "RightShift" },
+	Ctrl = { "LeftControl", "RightControl" },
+	Alt = { "LeftAlt", "RightAlt" },
+	Meta = { "LeftMeta", "RightMeta", "LeftSuper", "RightSuper" },
+}
 
 export type Key = { code: string, down: boolean }
 export type Pointer = { x: number, y: number, button: "left" | "right" | "middle", down: boolean }
@@ -541,6 +547,19 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local function input(kind: unknown): Instance
 		local object = env.createEngineInstance "InputObject"
 		table.insert(owned, object)
+		install(object, "IsModifierKeyDown", function(_self: Instance, modifier: unknown): boolean
+			local name = (tostring(modifier):match "([^%.]+)$" or tostring(modifier))
+			local keys = MODIFIER_KEYS[name]
+			if keys == nil then
+				unsupported("ModifierKey " .. name)
+			end
+			for _, key in assert(keys) do
+				if heldKeys[key] then
+					return true
+				end
+			end
+			return false
+		end)
 		env.poke(object, "UserInputType", kind)
 		env.poke(object, "UserInputState", states.Change)
 		env.poke(object, "KeyCode", none)

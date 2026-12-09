@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Every InputObject the simulated input host creates answers `IsModifierKeyDown(Enum.ModifierKey)` from the keys held
+  when it is asked, instead of raising `unsupported_method`, so a handler that reads Shift, Ctrl, Alt or Meta can run.
 - The simulated input host feeds InputActions from mouse, wheel, keyboard, gamepad and touch input as Studio 0.749
   measured. `MousePosition`, `MouseLeftButton`, `MouseRightButton`, `MouseWheel`, `TouchPosition`, `TouchDelta` and
   `TouchPinch` bindings no longer raise `unsupported_simulated_input`. The right mouse button is supported, with
