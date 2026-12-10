@@ -108,24 +108,7 @@ local function attach(
 	local function invalidate()
 		table.clear(worlds)
 	end
-	environment.observe(function(event: Environment.Event)
-		local parent = event.object.Parent
-		if not event.injected and (if event.operation == "destroy" then parent ~= nil else event.value ~= parent) then
-			moving[event.object] = { parent = parent }
-		end
-	end, { operations = { "setParent", "destroy" } })
-	environment.onMemberWrite({ "Parent" }, function(object: Instance)
-		moving[object] = nil
-		invalidate()
-	end)
-	environment.onClone(invalidate)
-	environment.onMemberWrite({ "CFrame", "Position", "Size", "Shape" }, function(part: Instance)
-		for _, world in worlds do
-			if world.leaves[part] then
-				world.dirty[part] = true
-			end
-		end
-	end)
+	local observing = false
 	local function partBounds(part: Instance): Bounds
 		if not part:IsA "Terrain" then
 			local ok, value = pcall(shape, part)
@@ -136,6 +119,30 @@ local function attach(
 		return { low = { -math.huge, -math.huge, -math.huge }, high = { math.huge, math.huge, math.huge } }
 	end
 	return function(owner: Instance, source: Shape, direction: Vector): { Instance }
+		if not observing then
+			observing = true
+			environment.observe(function(event: Environment.Event)
+				local parent = event.object.Parent
+				if
+					not event.injected
+					and (if event.operation == "destroy" then parent ~= nil else event.value ~= parent)
+				then
+					moving[event.object] = { parent = parent }
+				end
+			end, { operations = { "setParent", "destroy" } })
+			environment.onMemberWrite({ "Parent" }, function(object: Instance)
+				moving[object] = nil
+				invalidate()
+			end)
+			environment.onClone(invalidate)
+			environment.onMemberWrite({ "CFrame", "Position", "Size", "Shape" }, function(part: Instance)
+				for _, world in worlds do
+					if world.leaves[part] then
+						world.dirty[part] = true
+					end
+				end
+			end)
+		end
 		for object, previous in moving do
 			if object.Parent ~= previous.parent then
 				previous.parent = object.Parent

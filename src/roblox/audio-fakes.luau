@@ -60,18 +60,25 @@ local function attach(environment: Environment.Environment)
 			idle()
 		end)
 	end
-	environment.observe(function(event)
-		local object = event.object
-		if object:IsA "Sound" and type(event.value) == "number" and not event.injected then
-			seeks[object] = event.value
+	local firstSound: Environment.Connection
+	firstSound = environment.onCreate(function(object)
+		if not environment.isA(object, "Sound") then
+			return
 		end
-	end, seeking)
-	environment.observe(function(event)
-		if active[event.object] ~= nil then
-			active[event.object] = nil
-			idle()
-		end
-	end, destroyed)
+		firstSound:Disconnect()
+		environment.observe(function(event)
+			local object = event.object
+			if object:IsA "Sound" and type(event.value) == "number" and not event.injected then
+				seeks[object] = event.value
+			end
+		end, seeking)
+		environment.observe(function(event)
+			if active[event.object] ~= nil then
+				active[event.object] = nil
+				idle()
+			end
+		end, destroyed)
+	end)
 	environment.fake("Sound.Play", function(sound: Instance)
 		environment.poke(sound, "TimePosition", seeks[sound] or 0)
 		start(sound)

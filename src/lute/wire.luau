@@ -2,6 +2,7 @@
 
 local json = require "@std/json"
 
+local Shape = require "../core/shape"
 local Verify = require "../core"
 local objectMarker: unknown
 for key in json.object {} do
@@ -16,17 +17,6 @@ local function normalize(value: unknown): unknown
 	for key, item in value do
 		if type(key) == "string" or type(key) == "number" then
 			result[key] = normalize(item)
-		end
-	end
-	return result
-end
-
-local function record(value: unknown): { [string]: unknown }
-	assert(type(value) == "table", "expected a record")
-	local result: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			result[key] = item
 		end
 	end
 	return result
@@ -99,7 +89,7 @@ end
 return {
 	encode = encode,
 	pretty = pretty,
-	record = record,
+	record = Shape.stringFields,
 	array = array,
 	parse = parse,
 	decode = decode,

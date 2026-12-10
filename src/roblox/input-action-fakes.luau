@@ -154,7 +154,7 @@ local function attach(environment: Environment.Environment)
 			for action in actions do
 				preferred(action)
 			end
-		elseif property == "Parent" and hasChildren then
+		elseif property == "Parent" and hasChildren and next(actions) ~= nil then
 			for _, descendant in object:GetDescendants() do
 				if actions[descendant] then
 					preferred(descendant)
@@ -179,7 +179,7 @@ local function attach(environment: Environment.Environment)
 			if states[object] ~= nil then
 				reset(object)
 			end
-			if hasChildren then
+			if hasChildren and next(states) ~= nil then
 				for _, descendant in object:GetDescendants() do
 					if states[descendant] ~= nil then
 						reset(descendant)
@@ -200,7 +200,7 @@ local function attach(environment: Environment.Environment)
 			if object:IsA "InputAction" then
 				destroying[object] = true
 				return
-			elseif #environment.childrenOf(object) == 0 then
+			elseif next(actions) == nil or #environment.childrenOf(object) == 0 then
 				return
 			end
 			for _, descendant in object:GetDescendants() do

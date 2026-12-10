@@ -9,6 +9,10 @@ local InternalShape = require "../src/core/shape"
 local Shape = Verify.shape
 
 describe("shape predicates", function()
+	it("projects a plain record through the public shape helpers", function()
+		expect(Shape.record({ 1, score = 2 }, "row")):toEqual { score = 2 }
+	end)
+
 	it("finite accepts real numbers and rejects nan and infinities", function()
 		expect((Shape.finite(1.5))):toEqual(true)
 		expect((Shape.finite(0))):toEqual(true)

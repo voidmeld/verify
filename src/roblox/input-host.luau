@@ -1,6 +1,10 @@
 --!strict
 --!nolint DeprecatedApi
 
+local Actions = require "./input-actions"
+local Text = require "./input-text"
+local Navigation = require "./input-navigation"
+
 local Core = require "../core"
 local Native = require "./experience-host"
 local Environment = require "./environment"
@@ -13,7 +17,8 @@ local Touch = require "./input-touch"
 local PointerInput = require "./input-pointer"
 local VectorTypes = require "./datatypes/vector"
 local Names = require "./datatypes/names"
-local MODIFIERS = { "PrimaryModifier", "SecondaryModifier" }
+local MODIFIERS = Actions.modifiers
+local codeName = Actions.codeName
 local MODIFIER_KEYS: { [string]: { string } } = {
 	Shift = { "LeftShift", "RightShift" },
 	Ctrl = { "LeftControl", "RightControl" },
@@ -316,81 +321,8 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			stated[object] = true
 		end
 	end
-	local function pressButtonBindings(button: Instance, down: boolean)
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		for _, binding in root:GetDescendants() do
-			if not binding:IsA "InputBinding" or env.propertyOf(binding, "UIButton") ~= button then
-				continue
-			end
-			local action = binding.Parent
-			if action == nil or not action:IsA "InputAction" then
-				continue
-			end
-			if env.propertyOf(action, "Enabled") ~= true then
-				continue
-			end
-			local context = action:FindFirstAncestorWhichIsA "InputContext"
-			if context ~= nil and env.propertyOf(context, "Enabled") ~= true then
-				continue
-			end
-			if tostring(env.propertyOf(action, "Type")):match "([^%.]+)$" ~= "Bool" then
-				unsupported "InputBinding.UIButton on a non-Bool InputAction"
-			end
-			env.method(action, "Fire")(action, down)
-		end
-	end
-	local function validateBindings(source: "movement" | "button"): ()
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		for _, binding in root:GetDescendants() do
-			if not binding:IsA "InputBinding" then
-				continue
-			end
-			local bindingType = tostring(env.propertyOf(binding, "Type")):match "([^%.]+)$"
-			if bindingType == "Scriptable" then
-				continue
-			end
-			if bindingType ~= "Automatic" then
-				unsupported "InputBinding.Type metadata"
-			end
-			local action = binding.Parent
-			if action == nil or not action:IsA "InputAction" then
-				unsupported "InputBinding without a direct InputAction"
-				return
-			end
-			local enabled = env.propertyOf(action, "Enabled")
-			if enabled == false then
-				continue
-			end
-			if enabled ~= true then
-				unsupported "InputAction.Enabled metadata"
-			end
-			local context = action:FindFirstAncestorWhichIsA "InputContext"
-			if context then
-				if context:FindFirstAncestorWhichIsA "InputContext" then
-					unsupported "nested InputContext"
-				end
-				local active = env.propertyOf(context, "Enabled")
-				if active == false then
-					continue
-				end
-				if active ~= true then
-					unsupported "InputContext.Enabled metadata"
-				end
-			end
-			if env.propertyOf(binding, "KeyCode") == nil then
-				unsupported "InputBinding.KeyCode metadata"
-			end
-			for _, property in { "KeyCode", "Up", "Down", "Left", "Right", "Forward", "Backward" } do
-				local code = tostring(env.propertyOf(binding, property)):match "([^%.]+)$"
-				if
-					source == "movement"
-					and (code == "MouseDelta" or code == "MouseX" or code == "MouseY" or code == "MouseNoButton")
-				then
-					unsupported "InputBinding mouse movement"
-				end
-			end
-		end
-	end
+	local reached: { [string]: true } = {}
+	local bindings = Actions.attach(env, gui, reached, none, unknownKey, unsupported)
 	local function hits(at: Position, source: "movement" | "button"): { Instance }
 		ensureOpen()
 		local function validate(object: Instance)
@@ -402,7 +334,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			end
 		end
 		validate(gui)
-		validateBindings(source)
+		bindings.validate(source)
 		layout.step()
 		local inset = options.inset()
 		local result: { Instance } = {}
@@ -454,73 +386,8 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		return false
 	end
-	type BoundAction = { action: Instance, context: Instance, binding: Instance }
+	type BoundAction = Actions.BoundAction
 	local heldKeys: { [string]: true } = {}
-	local reached: { [string]: true } = {}
-	local function codeName(value: unknown): string
-		return (tostring(value):match "([^%.]+)$" or tostring(value))
-	end
-	local function modifiersHeld(binding: Instance): boolean
-		for _, property in MODIFIERS do
-			local modifier = env.propertyOf(binding, property)
-			if modifier ~= nil and modifier ~= none and modifier ~= unknownKey and not reached[codeName(modifier)] then
-				return false
-			end
-		end
-		return true
-	end
-	local function priorityOf(entry: BoundAction): number
-		return Values.number(env.propertyOf(entry.context, "Priority"))
-	end
-	local function deviceActions(code: string, kind: string, known: { [string]: boolean }?): { BoundAction }
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		local found: { BoundAction } = {}
-		for _, binding in root:GetDescendants() do
-			if not binding:IsA "InputBinding" or codeName(env.propertyOf(binding, "KeyCode")) ~= code then
-				continue
-			end
-			if codeName(env.propertyOf(binding, "Type")) ~= "Automatic" or not modifiersHeld(binding) then
-				continue
-			end
-			local parent = binding.Parent
-			if parent == nil or not parent:IsA "InputAction" then
-				unsupported(code .. " InputBinding without a direct InputAction")
-			end
-			local action = Environment.assertInstance(parent)
-			local owner = action:FindFirstAncestorWhichIsA "InputContext"
-			if owner == nil then
-				unsupported(code .. " InputAction outside an InputContext")
-			end
-			local context = Environment.assertInstance(owner)
-			if env.propertyOf(action, "Enabled") ~= true or env.propertyOf(context, "Enabled") ~= true then
-				continue
-			end
-			local actionType = codeName(env.propertyOf(action, "Type"))
-			if actionType ~= kind then
-				if known and not known[actionType] then
-					unsupported(code .. " InputBinding on an InputAction of Type " .. actionType)
-				end
-				continue
-			end
-			table.insert(found, { action = action, context = context, binding = binding })
-		end
-		table.sort(found, function(left, right)
-			return priorityOf(left) > priorityOf(right)
-		end)
-		local delivered: { BoundAction } = {}
-		local sunk: number? = nil
-		for _, entry in found do
-			local priority = priorityOf(entry)
-			if sunk and priority < sunk then
-				break
-			end
-			table.insert(delivered, entry)
-			if env.propertyOf(entry.context, "Sink") == true then
-				sunk = priority
-			end
-		end
-		return delivered
-	end
 	local function fireAll(entries: { BoundAction }, value: unknown)
 		for _, entry in entries do
 			if env.isAlive(entry.action) then
@@ -533,7 +400,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local TOUCH_KINDS = { ViewportPosition = true, Bool = true }
 	local deviceHeld: { [string]: { BoundAction } } = {}
 	local function pressDevice(code: string, known: { [string]: boolean })
-		local entries = deviceActions(code, "Bool", known)
+		local entries = bindings.device(code, "Bool", known)
 		deviceHeld[code] = entries
 		fireAll(entries, true)
 	end
@@ -656,98 +523,13 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		hovered = objects
 		inputChanged(inputTypes.MouseMovement)
 		env.fire(service, "InputChanged", object, processed(objects, false))
-		fireAll(deviceActions("MousePosition", "ViewportPosition", POSITION_ONLY), library.Vector2.new(at.X, at.Y))
+		fireAll(bindings.device("MousePosition", "ViewportPosition", POSITION_ONLY), library.Vector2.new(at.X, at.Y))
 		if held and dragging then
 			dragTo(at, "DragContinue")
 		end
 		refreshStates()
 	end
-	local function focusedBox(): Instance?
-		local method = service.GetFocusedTextBox
-		if type(method) ~= "function" then
-			return nil
-		end
-		local found = env.method(service, "GetFocusedTextBox")(service)
-		if found == nil then
-			return nil
-		end
-		local instance = Environment.assertInstance(found)
-		return if env.isAlive(instance) then instance else nil
-	end
-	local function textTarget(objects: { Instance }): Instance?
-		for _, object in objects do
-			if object:IsA "TextBox" then
-				return object
-			elseif button(object) then
-				return nil
-			end
-		end
-		return nil
-	end
-	local function textCursor(box: Instance, at: Position): number
-		local value = tostring(box.Text)
-		if value == "" or focusedBox() ~= box and read(box, "ClearTextOnFocus") == true then
-			return 1
-		end
-		if read(box, "TextWrapped") == true or read(box, "TextScaled") == true or value:find "\n" then
-			unsupported "wrapped TextBox click placement"
-		end
-		local scale = 1
-		local ancestor: Instance? = box
-		while ancestor and ancestor ~= gui do
-			if ancestor:IsA "GuiObject" and read(ancestor, "Rotation") ~= 0 then
-				unsupported "rotated TextBox click placement"
-			end
-			local scaler = ancestor:FindFirstChildWhichIsA "UIScale"
-			if scaler then
-				scale *= Values.number(read(scaler, "Scale"))
-			end
-			ancestor = ancestor.Parent
-		end
-		local position = Values.vector(read(box, "AbsolutePosition"))
-		local size = Values.vector(read(box, "AbsoluteSize"))
-		local bounds = Values.vector(read(box, "TextBounds"))
-		local padding = box:FindFirstChildWhichIsA "UIPadding"
-		local function inset(property: string): number
-			if padding == nil then
-				return 0
-			end
-			local unit = Values.dimension(read(padding, property))
-			return unit.Scale * size.X + unit.Offset * scale
-		end
-		local left, right = inset "PaddingLeft", inset "PaddingRight"
-		local alignment = tostring(read(box, "TextXAlignment")):match "([^%.]+)$"
-		local room = size.X - left - right
-		local start = position.X
-			+ left
-			+ (
-				if alignment == "Right"
-					then room - bounds.X
-					elseif alignment == "Center" then (room - bounds.X) / 2
-					else 0
-			)
-		local x = at.X - options.inset().X
-		if x >= start + bounds.X then
-			return #value + 1
-		elseif x <= start and focusedBox() == box then
-			return 1
-		end
-		return unsupported "TextBox click placement inside existing text"
-	end
-	local function focus(clicked: Instance?, object: Instance, allowReadOnly: boolean?)
-		local box = focusedBox()
-		if box and box ~= clicked then
-			env.method(box, "ReleaseFocus")(box, false, object)
-		end
-		if
-			clicked
-			and clicked:IsA "TextBox"
-			and (allowReadOnly == true or read(clicked, "TextEditable") ~= false)
-			and box ~= clicked
-		then
-			env.method(clicked, "CaptureFocus")(clicked)
-		end
-	end
+	local editor = Text.attach(env, gui, service, read, button, options.inset, unsupported)
 	local rightHeld = false
 	local rightInput: Instance? = nil
 	local rightPressed: { Instance } = {}
@@ -755,7 +537,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local function sendRight(at: Position, down: boolean, movePointer: boolean?)
 		local objects = hits(at, "button")
 		if movePointer then
-			validateBindings "movement"
+			bindings.validate "movement"
 		end
 		local targets, targetButton = recipients(objects)
 		assert(down ~= rightHeld, "VirtualInput::SendMouseButton: duplicate button state.")
@@ -805,7 +587,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local function send(at: Position, down: boolean, movePointer: boolean?)
 		local objects = hits(at, "button")
 		if movePointer then
-			validateBindings "movement"
+			bindings.validate "movement"
 		end
 		local targets, targetButton = recipients(objects)
 		assert(down ~= held, "VirtualInput::SendMouseButton: duplicate button state.")
@@ -836,11 +618,13 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			end
 			if targetButton then
 				env.fire(targetButton, "MouseButton1Down", at.X, at.Y)
-				pressButtonBindings(targetButton, true)
+				bindings.pressButton(targetButton, true)
 			end
-			local clicked = textTarget(objects)
-			local cursor = if clicked and read(clicked, "TextEditable") ~= false then textCursor(clicked, at) else nil
-			focus(clicked, object, true)
+			local clicked = editor.target(objects)
+			local cursor = if clicked and read(clicked, "TextEditable") ~= false
+				then editor.cursor(clicked, at)
+				else nil
+			editor.focus(clicked, object, true)
 			pressedText, textAnchor = clicked, cursor
 			if clicked and cursor then
 				env.poke(clicked, "CursorPosition", cursor)
@@ -857,7 +641,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			held = false
 			local box, anchor = pressedText, textAnchor
 			pressedText, textAnchor = nil, nil
-			if box and anchor and env.isAlive(box) and focusedBox() == box and box.SelectionStart == anchor then
+			if box and anchor and env.isAlive(box) and editor.focused() == box and box.SelectionStart == anchor then
 				env.poke(box, "SelectionStart", -1)
 			end
 			if dragging then
@@ -866,7 +650,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			end
 			local original = pressedButton
 			if original and env.isAlive(original) then
-				pressButtonBindings(original, false)
+				bindings.pressButton(original, false)
 			end
 			if original and env.isAlive(original) and original == targetButton then
 				env.fire(original, "MouseButton1Click")
@@ -895,65 +679,11 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local heldInputs: { [string]: Instance } = {}
 	local keyActions: { [string]: { BoundAction } } = {}
 	local selectionRepeats: { [string]: {} } = {}
-	local function boundActions(code: string, kind: string?, property: string?): { BoundAction }
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		local found: { BoundAction } = {}
-		for _, binding in root:GetDescendants() do
-			if not binding:IsA "InputBinding" or codeName(env.propertyOf(binding, property or "KeyCode")) ~= code then
-				continue
-			end
-			local matched = true
-			for _, property in MODIFIERS do
-				local modifier = env.propertyOf(binding, property)
-				if
-					modifier ~= nil
-					and modifier ~= none
-					and modifier ~= unknownKey
-					and not reached[codeName(modifier)]
-				then
-					matched = false
-					break
-				end
-			end
-			if not matched then
-				continue
-			end
-			if codeName(env.propertyOf(binding, "Type")) ~= "Automatic" then
-				unsupported "keyboard InputBinding.Type metadata"
-			end
-			local action = binding.Parent
-			if action == nil or not action:IsA "InputAction" then
-				unsupported "keyboard InputBinding without a direct InputAction"
-			end
-			local owner = Environment.assertInstance(action):FindFirstAncestorWhichIsA "InputContext"
-			if owner == nil then
-				unsupported "keyboard InputAction outside an InputContext"
-			end
-			local context = Environment.assertInstance(owner)
-			if codeName(env.propertyOf(Environment.assertInstance(action), "Type")) ~= (kind or "Bool") then
-				unsupported("InputAction.Type other than " .. (kind or "Bool"))
-			end
-			if
-				env.propertyOf(Environment.assertInstance(action), "Enabled") == true
-				and env.propertyOf(context, "Enabled") == true
-			then
-				table.insert(
-					found,
-					{ action = Environment.assertInstance(action), context = context, binding = binding }
-				)
-			end
-		end
-		table.sort(found, function(left, right)
-			return Values.number(env.propertyOf(left.context, "Priority"))
-				> Values.number(env.propertyOf(right.context, "Priority"))
-		end)
-		return found
-	end
 	local function deliverComposite(code: string)
 		local found: { BoundAction } = {}
 		local seen: { [Instance]: boolean } = {}
 		for _, property in { "Up", "Down", "Left", "Right" } do
-			for _, entry in boundActions(code, "Direction2D", property) do
+			for _, entry in bindings.bound(code, "Direction2D", property) do
 				if not seen[entry.action] then
 					seen[entry.action] = true
 					table.insert(found, entry)
@@ -1027,7 +757,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		local actions: { BoundAction } = {}
 		keyActions[code] = actions
 		local sunk: number? = nil
-		for _, entry in boundActions(code) do
+		for _, entry in bindings.bound(code) do
 			local priority = Values.number(env.propertyOf(entry.context, "Priority"))
 			if sunk and priority < sunk then
 				break
@@ -1048,7 +778,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local function deliverAxis(code: string, object: Instance)
 		local position = VectorTypes.expect3(env.propertyOf(object, "Position"), 1)
 		local sunk: number? = nil
-		for _, entry in boundActions(code, "Direction2D") do
+		for _, entry in bindings.bound(code, "Direction2D") do
 			local priority = Values.number(env.propertyOf(entry.context, "Priority"))
 			if sunk and priority < sunk then
 				break
@@ -1065,127 +795,15 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		Left = { x = -1, y = 0, name = "Left" },
 		Right = { x = 1, y = 0, name = "Right" },
 	}
-	local function navigable(object: Instance, memo: { [Instance]: boolean }?): boolean
-		if object == gui then
-			return true
-		end
-		local known = if memo then memo[object] else nil
-		if known ~= nil then
-			return known
-		end
-		local parent = env.parentOf(object)
-		local result = parent ~= nil
-			and (not object:IsA "GuiObject" or read(object, "Visible") ~= false and read(object, "Interactable") ~= false)
-			and (not object:IsA "LayerCollector" or read(object, "Enabled") ~= false)
-			and navigable(parent, memo)
-		if memo then
-			memo[object] = result
-		end
-		return result
-	end
-	local function selectable(object: Instance): boolean
-		return object:IsA "GuiObject" and read(object, "Selectable") == true and navigable(object, nil)
-	end
-	local function onScreen(object: Instance): boolean
-		local at = Values.vector(read(object, "AbsolutePosition"))
-		local size = Values.vector(read(object, "AbsoluteSize"))
-		local left, top, right, bottom = at.X, at.Y, at.X + size.X, at.Y + size.Y
-		local parent = object.Parent
-		while parent and parent ~= gui do
-			if parent:IsA "ScreenGui" or parent:IsA "GuiObject" and read(parent, "ClipsDescendants") == true then
-				local origin = Values.vector(read(parent, "AbsolutePosition"))
-				local extent = Values.vector(read(parent, "AbsoluteSize"))
-				left = math.max(left, origin.X)
-				top = math.max(top, origin.Y)
-				right = math.min(right, origin.X + extent.X)
-				bottom = math.min(bottom, origin.Y + extent.Y)
-			end
-			parent = parent.Parent
-		end
-		return right > left and bottom > top
-	end
+	local navigation = Navigation.attach(env, gui, read)
 	local selectionService = (gui:FindFirstAncestorWhichIsA "DataModel" or gui):FindFirstChildOfClass "GuiService"
 	if selectionService then
 		install(selectionService, "Select", function(self: Instance, scope: Instance)
 			ensureOpen()
 			assert(scope == gui or scope:IsDescendantOf(gui), "selection parent must belong to this PlayerGui")
 			layout.step()
-			local chosen: Instance? = nil
-			local order = math.huge
-			for _, object in scope:GetDescendants() do
-				if selectable(object) and onScreen(object) then
-					local candidateOrder = Values.number(read(object, "SelectionOrder"))
-					if candidateOrder < order then
-						chosen, order = object, candidateOrder
-					end
-				end
-			end
-			if chosen then
-				env.publish(self, "SelectedObject", chosen)
-			end
+			navigation.selectIn(self, scope)
 		end)
-	end
-	local function groupOf(object: Instance): Instance?
-		local current = object.Parent
-		while current and current ~= gui do
-			if current:IsA "GuiBase2d" and read(current, "SelectionGroup") == true then
-				return current
-			end
-			current = current.Parent
-		end
-		return nil
-	end
-	local function nearest(from: Instance, scope: Instance, direction: { x: number, y: number }): Instance?
-		local origin = Values.vector(read(from, "AbsolutePosition"))
-		local extent = Values.vector(read(from, "AbsoluteSize"))
-		local x, y = origin.X + extent.X / 2, origin.Y + extent.Y / 2
-		local best: Instance? = nil
-		local bestScore = math.huge
-		local bestBeam = false
-		local eligible: { [Instance]: boolean } = {}
-		for _, candidate in scope:GetDescendants() do
-			if
-				candidate ~= from
-				and not from:IsDescendantOf(candidate)
-				and candidate:IsA "GuiObject"
-				and read(candidate, "Selectable") == true
-				and navigable(candidate, eligible)
-			then
-				local at = Values.vector(read(candidate, "AbsolutePosition"))
-				local size = Values.vector(read(candidate, "AbsoluteSize"))
-				local dx, dy = at.X + size.X / 2 - x, at.Y + size.Y / 2 - y
-				local along = dx * direction.x + dy * direction.y
-				local beam = if direction.x ~= 0
-					then math.max(origin.Y, at.Y) < math.min(origin.Y + extent.Y, at.Y + size.Y)
-					else math.max(origin.X, at.X) < math.min(origin.X + extent.X, at.X + size.X)
-				local score = along + (if beam then 0 else 2 * math.abs(dx * direction.y - dy * direction.x))
-				if along > 0 and (beam and not bestBeam or beam == bestBeam and score < bestScore) then
-					best, bestScore, bestBeam = candidate, score, beam
-				end
-			end
-		end
-		return best
-	end
-	local function navigate(from: Instance, direction: { x: number, y: number, name: string }): Instance?
-		local named = read(from, "NextSelection" .. direction.name)
-		if Environment.isInstance(named) then
-			local target = Environment.assertInstance(named)
-			if selectable(target) then
-				return target
-			end
-		end
-		local group = groupOf(from)
-		while group do
-			local found = nearest(from, group, direction)
-			if found then
-				return found
-			end
-			if tostring(read(group, "SelectionBehavior" .. direction.name)) == "Enum.SelectionBehavior.Stop" then
-				return nil
-			end
-			group = groupOf(group)
-		end
-		return nearest(from, gui, direction)
 	end
 	local function accept(selected: Instance, object: Instance)
 		if interactable(selected) then
@@ -1209,7 +827,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	)
 		local direction = directionOf(code)
 		if down and direction then
-			local target = navigate(selected, direction)
+			local target = navigation.navigate(selected, direction)
 			if target then
 				env.publish(guiService, "SelectedObject", target)
 			end
@@ -1220,7 +838,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if down then
 				accept(selected, object)
 			end
-			env.fire(service, if down then "InputBegan" else "InputEnded", object, not down and focusedBox() ~= nil)
+			env.fire(service, if down then "InputBegan" else "InputEnded", object, not down and editor.focused() ~= nil)
 			return
 		end
 		env.fire(service, if down then "InputBegan" else "InputEnded", object, true)
@@ -1238,8 +856,8 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		local guiService = (gui:FindFirstAncestorWhichIsA "DataModel" or gui):FindFirstChildOfClass "GuiService"
 		local selected = if guiService then env.propertyOf(guiService, "SelectedObject") else nil
-		if guiService and Environment.isInstance(selected) and not focusedBox() then
-			local target = navigate(Environment.assertInstance(selected), assert(directionOf(code)))
+		if guiService and Environment.isInstance(selected) and not editor.focused() then
+			local target = navigation.navigate(Environment.assertInstance(selected), assert(directionOf(code)))
 			if target then
 				env.publish(guiService, "SelectedObject", target)
 			end
@@ -1292,7 +910,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 					elseif position.Y < 0 then "Down"
 					else nil
 				if current and current ~= stickDirection then
-					local nextTarget = navigate(target, directions[current])
+					local nextTarget = navigation.navigate(target, directions[current])
 					if nextTarget then
 						env.publish(guiService, "SelectedObject", nextTarget)
 					end
@@ -1304,7 +922,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			local consumed = true
 			if direction and directions[direction] then
 				if event == "InputBegan" then
-					local nextTarget = navigate(target, directions[direction])
+					local nextTarget = navigation.navigate(target, directions[direction])
 					if nextTarget then
 						env.publish(guiService, "SelectedObject", nextTarget)
 					end
@@ -1374,30 +992,6 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			releaseReached(code)
 		end
 	end)
-	local function editRange(box: Instance, value: string): (number, number)
-		local cursor, selection = box.CursorPosition, box.SelectionStart
-		local at = if type(cursor) == "number" and cursor >= 1 and cursor <= #value + 1 then cursor else #value + 1
-		if type(selection) == "number" and selection >= 1 then
-			local start = math.clamp(selection, 1, #value + 1)
-			return math.min(at, start), math.max(at, start)
-		end
-		return at, at
-	end
-	local function deliverText(value: string)
-		local box = focusedBox()
-		if box == nil then
-			unsupported "text input without a focused TextBox"
-		end
-		local target = Environment.assertInstance(box)
-		if read(target, "TextEditable") == false then
-			return
-		end
-		local current = tostring(target.Text)
-		local start, finish = editRange(target, current)
-		target.Text = current:sub(1, start - 1) .. value .. current:sub(finish)
-		env.poke(target, "CursorPosition", start + #value)
-		env.poke(target, "SelectionStart", -1)
-	end
 	local function playerList(): boolean
 		local root = gui:FindFirstAncestorWhichIsA "DataModel"
 		local starter = if root then root:FindFirstChildOfClass "StarterGui" else nil
@@ -1436,7 +1030,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		env.poke(object, "KeyCode", member)
 		env.poke(object, "UserInputState", if value.down then states.Begin else states.End)
 		inputChanged(keyboard)
-		local box = focusedBox()
+		local box = editor.focused()
 		if value.down then
 			heldKeys[code] = true
 			heldInputs[code] = object
@@ -1448,7 +1042,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		if box then
 			if value.down and code == "Backspace" and read(box, "TextEditable") ~= false then
 				local current = tostring(box.Text)
-				local start, finish = editRange(box, current)
+				local start, finish = editor.range(box, current)
 				if start == finish and start > 1 then
 					start = utf8.offset(current, -1, start) or 1
 				end
@@ -1462,7 +1056,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 					unsupported "Shift+Return in a multiline TextBox"
 				end
 				if box.MultiLine == true then
-					deliverText "\n"
+					editor.deliver "\n"
 				else
 					env.method(box, "ReleaseFocus")(box, true, object)
 				end
@@ -1506,7 +1100,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		ensureOpen()
 		env.scheduler.delay(0, function()
 			if not closed then
-				deliverText(value)
+				editor.deliver(value)
 			end
 		end)
 	end
@@ -1556,7 +1150,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		else
 			return
 		end
-		fireAll(deviceActions(rate.code, rate.kind, rate.known), value)
+		fireAll(bindings.device(rate.code, rate.kind, rate.known), value)
 	end
 	local function wheelInput(objects: { Instance }, amount: number)
 		if #objects == 0 then
@@ -1573,7 +1167,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			return
 		end
 		for _, object in targets do
-			if object:IsA "TextBox" and #deviceActions("MouseWheel", "Direction1D") > 0 then
+			if object:IsA "TextBox" and #bindings.device("MouseWheel", "Direction1D") > 0 then
 				unsupported "MouseWheel InputAction over a TextBox that is not Active"
 			end
 		end
@@ -1618,7 +1212,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end,
 		processed = processed,
 		focus = function(clicked, object)
-			focus(clicked, object)
+			editor.focus(clicked, object)
 		end,
 		toScreen = function(at)
 			local inset = options.inset()
@@ -1647,7 +1241,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		return not consumes((recipients(objects))) and not scrolling(objects)
 	end
 	local function touchPosition(at: Position)
-		fireAll(deviceActions("TouchPosition", "ViewportPosition", TOUCH_KINDS), library.Vector2.new(at.X, at.Y))
+		fireAll(bindings.device("TouchPosition", "ViewportPosition", TOUCH_KINDS), library.Vector2.new(at.X, at.Y))
 	end
 	local function distance(left: Position, right: Position): number
 		return math.sqrt((left.X - right.X) ^ 2 + (left.Y - right.Y) ^ 2)
@@ -1655,7 +1249,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local function pinch(before: number, after: number)
 		local other = assert(second)
 		if not (firstReach and other.reach) then
-			if #deviceActions("TouchPinch", "Direction1D", pinchRate.known) > 0 then
+			if #bindings.device("TouchPinch", "Direction1D", pinchRate.known) > 0 then
 				unsupported "TouchPinch with a finger that began on an input-consuming GuiObject"
 			end
 			return
@@ -1719,15 +1313,15 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if not value.down then
 				unsupported "lifting an absent second finger"
 			end
-			if #deviceActions("TouchDelta", "Direction2D", deltaRate.known) > 0 then
+			if #bindings.device("TouchDelta", "Direction2D", deltaRate.known) > 0 then
 				unsupported "TouchDelta during a two-finger touch"
 			end
 			if
 				(not firstReach or #objects > 0)
 				and (
-					#deviceActions("TouchPosition", "ViewportPosition", TOUCH_KINDS) > 0
-					or #deviceActions("TouchPosition", "Bool", TOUCH_KINDS) > 0
-					or #deviceActions("TouchPinch", "Direction1D", pinchRate.known) > 0
+					#bindings.device("TouchPosition", "ViewportPosition", TOUCH_KINDS) > 0
+					or #bindings.device("TouchPosition", "Bool", TOUCH_KINDS) > 0
+					or #bindings.device("TouchPinch", "Direction1D", pinchRate.known) > 0
 				)
 			then
 				unsupported "a second finger with a touch that began on a GuiObject"

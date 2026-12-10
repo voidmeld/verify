@@ -461,6 +461,41 @@ it("text measurement providers remain explicit overrides and can be disabled", f
 		call(service, "GetTextBoundsAsync", {})
 	end):toThrow()
 end)
+it("finds a scaled text size with a bounded number of provider calls", function(own)
+	local roots: { Roblox.Instance } = {}
+	local calls = 0
+	local bridge = Lute.fixture.bridge(nil, {
+		ui = {
+			measureBounds = function(parameters)
+				calls += 1
+				return Roblox.datatypes.Vector2.new(
+					if parameters.Text == "" then 0 else parameters.Size,
+					parameters.Size
+				)
+			end,
+		},
+		layout = {
+			roots = function()
+				return roots
+			end,
+			viewport = function()
+				return { X = 800, Y = 600 }
+			end,
+		},
+	})
+	own(bridge.close)
+	local label = bridge.environment.createInstance("TextLabel", {
+		Size = Roblox.datatypes.UDim2.fromOffset(8, 8),
+		Text = "X",
+		TextWrapped = true,
+		TextScaled = true,
+	})
+	table.insert(roots, label)
+	assert(bridge.layout).step()
+	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(8, 8))
+	expect(calls <= 24):toBe(true)
+end)
+
 it("automatic text shrinks after edits and rejects unmodeled text before publishing geometry", function(own)
 	local roots: { Roblox.Instance } = {}
 	local bridge = Lute.fixture.bridge(nil, {

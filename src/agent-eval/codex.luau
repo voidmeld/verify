@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "../core/shape"
+
 local Schema = require "./schema"
 local Services = require "./services"
 local Transcript = require "./transcript"
@@ -33,10 +35,7 @@ local TOOL_ITEMS: { [string]: boolean } = {
 	todo_list = true,
 }
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
 local function tomlString(text: string): string
 	local escaped = string.gsub(text, '[%c"\\]', function(character: string): string

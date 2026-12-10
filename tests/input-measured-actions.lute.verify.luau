@@ -229,6 +229,21 @@ local function points(w: World, items: { [string]: Instance }, at: (Instance) ->
 	return result
 end
 
+it("delivers a key to a newly attached binding without scanning the place", function(own)
+	local w = world(own)
+	local _, events = w.action "E"
+	local game = w.engine.game
+	local descendants = game.GetDescendants
+	local scans = 0
+	own(w.env.fakeOn(game, "GetDescendants", function()
+		scans += 1
+		return descendants(game)
+	end))
+	w.tap "E"
+	expect(events):toEqual { "Pressed", "Released" }
+	expect(scans):toBe(0)
+end)
+
 it("MousePosition reports hover and button-started drags in GetMouseLocation coordinates", function(own)
 	local w = world(own)
 	local position, size = w.box(100, 100, 100, 50)

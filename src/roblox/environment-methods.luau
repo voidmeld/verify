@@ -295,7 +295,9 @@ local function create(dependencies: Dependencies)
 					end
 					for _, original in originals do
 						local copy = copies[original]
-						for _, entry in table.clone(cloneHooks) do
+						local current = if #cloneHooks > 1 then table.clone(cloneHooks) else cloneHooks
+						for index = 1, #current do
+							local entry = current[index]
 							if entry.connected then
 								entry.callback(original, copy, remap)
 							end

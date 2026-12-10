@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "../core/shape"
+
 local Paths = require "../core/path"
 local Schema = require "./schema"
 local Services = require "./services"
@@ -38,15 +40,9 @@ local function userMessage(prompt: string): string
 	return ('{"event":"user","message":{"content":%s}}\n'):format(jsonString(prompt))
 end
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
-local function checkedNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
+local checkedNumber = Shape.checkedNumber
 
 local function field(value: unknown, key: string): unknown
 	if type(value) ~= "table" then

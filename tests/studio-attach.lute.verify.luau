@@ -1223,6 +1223,20 @@ end
 		expect(fs.readFileToString(artifact.reference):sub(1, 8)):toEqual "\137PNG\r\n\26\n"
 	end)
 
+	it("preserves an existing capture when its replacement has mismatched bytes", function(_, context)
+		local root = temporary(context, "capture-bytes")
+		local path = root .. "/frame.png"
+		fs.writeStringToFile(path, "previous")
+		expect(function()
+			Reply.saveCapture(
+				{ content = { { type = "image", mimeType = "image/png", data = "YWJj" } } },
+				root,
+				"frame"
+			)
+		end):toThrow "capture bytes"
+		expect(fs.readFileToString(path)):toBe "previous"
+	end)
+
 	it("decodes capture data in Luau for every padding length and refuses malformed data", function()
 		expect(Reply.decodeBase64 "TWFu"):toEqual "Man"
 		expect(Reply.decodeBase64 "TWE="):toEqual "Ma"

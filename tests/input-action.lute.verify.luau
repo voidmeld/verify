@@ -5,6 +5,22 @@ local it, expect = Test.it, Test.expect
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 
+it("moves and destroys plain trees without enumerating them for actions", function(own)
+	local bridge = Lute.fixture.bridge()
+	own(bridge.close)
+	local env = bridge.environment
+	local folder = env.createInstance "Folder"
+	env.createInstance("Folder", { Parent = folder })
+	local scans = 0
+	env.fakeOn(folder, "GetDescendants", function()
+		scans += 1
+		return {}
+	end)
+	folder.Parent = env.root
+	folder:Destroy()
+	expect(scans):toBe(0)
+end)
+
 it("a scriptable input binding feeds its action and refuses other binding types", function(own)
 	local bridge = Lute.fixture.bridge()
 	own(function()

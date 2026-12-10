@@ -95,7 +95,7 @@ The consumer owns comparison thresholds and unchanged-versus-unchanged noise val
 
 | Producer | Fields | Runs |
 | --- | --- | --- |
-| `tests` | `worker`, `locators`, `command?`, `silent?`, `isolate?`, `workers?`, `sourceDeadlineSeconds?`, `args?`, `cases?` | Ordinary spec modules in one [Lute worker](#lute-workers) process. `command` replaces the worker command of the gate. With `isolate`, one worker process runs per locator, `workers` at a time. The gate accounts them as this one producer. |
+| `tests` | `worker`, `locators`, `command?`, `silent?`, `isolate?`, `workers?`, `sourceDeadlineSeconds?`, `args?`, `cases?` | The default runs all files in one [Lute worker](#lute-workers). Setting `workers` divides the files among at most that many processes. Files within a batch share a VM. `command` replaces the worker command of the gate. With `isolate`, one worker process runs per locator, `workers` at a time. The gate accounts them as this one producer. |
 | `command`, `build`, `native` | `argv`, `env?`, `cwd?`, `exit?`, `report?` | An argument vector in a bounded process tree. `env` adds to the inherited environment. `cwd` sets the working directory. No shell wrapper runs. `native` must name its host in `requires`. |
 | `benchmark` | `benchmark` or `collection` | A [benchmark](experience.md#benchmarks) or a benchmark collection in this process, alone by default. A producer names one of the two. |
 

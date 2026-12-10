@@ -171,6 +171,7 @@ describe("roblox test environment", function()
 		local second = env.fakeOn(object, "Read", function(): number
 			return 3
 		end)
+		expect(object.Read == object.Read):toBe(true)
 		local function read(): unknown
 			return (invoke(object.Read, object))
 		end

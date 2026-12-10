@@ -190,7 +190,7 @@ describe("platform paths", function()
 			expect(Files.absolute "/work/a"):toEqual "/work/a"
 			expect(Files.absolute "rel/a"):toEqual(cwd .. "/rel/a")
 			expect(Files.hasScheme "C:/work/a.png"):toBe(true)
-			expect(Files.temporary "verify-x"):toEqual "/tmp/verify-x"
+			expect(Files.temporary "verify-x"):toEqual(tostring(system.tmpdir()):gsub("/+$", "") .. "/verify-x")
 		end
 		expect(Files.hasScheme "rbxtemp://1"):toBe(true)
 		expect(Files.hasScheme "https://example.com/a.png"):toBe(true)

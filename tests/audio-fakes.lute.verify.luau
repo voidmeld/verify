@@ -9,6 +9,25 @@ local Environment = require "../src/roblox/environment"
 
 type Instance = Environment.Instance
 
+it("installs no operation observers for inactive built-in simulators", function()
+	local env = table.clone(Environment.create())
+	local observes = 0
+	local subscribe = env.observe
+	env.observe = function(callback, filter)
+		observes += 1
+		return subscribe(callback, filter)
+	end
+	local Audio = require "../src/roblox/audio-fakes"
+	local Messaging = require "../src/roblox/messaging-fakes"
+	local Tween = require "../src/roblox/tween-fakes"
+	local Spatial = require "../src/roblox/spatial-query-fakes"
+	Audio.attach(env)
+	Messaging.attach(env)
+	Tween.attach(env)
+	Spatial.attach(env)
+	expect(observes):toBe(0)
+end)
+
 local function field(value: unknown, key: unknown): unknown
 	assert(type(value) == "table")
 	for name, item in value do

@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "../core/shape"
+
 local Schema = require "./schema"
 local Services = require "./services"
 
@@ -41,10 +43,7 @@ export type Transcript = {
 
 local RESULT_LIMIT = 4000
 
-local function checkedNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
+local checkedNumber = Shape.checkedNumber
 
 local function emptyUsage(): Usage
 	return { input = 0, cacheCreation = 0, cacheRead = 0, output = 0 }

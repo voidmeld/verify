@@ -160,6 +160,31 @@ local function recordOf(outcome: Gate.Outcome, id: string): Gate.Record
 end
 
 describe("gate definition", function()
+	for _, boundary in { "report duration", "plan deadline", "gate deadline" } do
+		it("rejects nonfinite " .. boundary, function()
+			local Plan = require "../src/core/plan"
+			for _, value in { math.nan, math.huge, -math.huge } do
+				if boundary == "report duration" then
+					local report = reportOf {}
+					report.durationMicros = value
+					expect(function()
+						Verify.decode(report)
+					end):toThrow "durationMicros"
+				elseif boundary == "plan deadline" then
+					local plan: Verify.PlanDraft =
+						{ id = "p", units = { { id = "a", locator = "a" } }, policy = { deadlineSeconds = value } }
+					expect(function()
+						Plan.validate(plan)
+					end):toThrow "deadlineSeconds"
+				else
+					expect(function()
+						Gate.define { id = "g", producers = { command "a" }, policy = { deadlineSeconds = value } }
+					end):toThrow "deadlineSeconds"
+				end
+			end
+		end)
+	end
+
 	it("rejects duplicate ids, unknown or cyclic dependencies and malformed producers", function()
 		expect(function()
 			Gate.define { id = "g", producers = { command "a", command "a" } }
@@ -1211,9 +1236,7 @@ describe("scope, census and explanation", function()
 				producers = { { id = "c", kind = "command", argv = { "x" }, isolate = true } },
 			}
 		end):toThrow "only as a tests producer"
-		expect(function()
-			testsGate { workers = 2 }
-		end):toThrow "needs isolate = true"
+		expect(testsGate({ workers = 2 }).producers[1].workers):toBe(2)
 		expect(function()
 			testsGate { cases = {} }
 		end):toThrow "at least one case"

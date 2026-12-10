@@ -38,6 +38,7 @@ local function attach(environment: Environment.Environment)
 			heartbeat = nil
 		end
 	end
+	local observing = false
 	local function settle(tween: Instance, state: unknown)
 		active[tween] = nil
 		environment.poke(tween, "PlaybackState", state)
@@ -110,6 +111,15 @@ local function attach(environment: Environment.Environment)
 				entry.origins[key] = entry.target[key]
 			end
 		end
+		if not observing then
+			observing = true
+			environment.observe(function(event)
+				if active[event.object] then
+					active[event.object] = nil
+					idle()
+				end
+			end, destroyed)
+		end
 		active[tween] = true
 		environment.poke(
 			tween,
@@ -136,12 +146,6 @@ local function attach(environment: Environment.Environment)
 		settle(tween, State.Cancelled)
 		idle()
 	end)
-	environment.observe(function(event)
-		if active[event.object] then
-			active[event.object] = nil
-			idle()
-		end
-	end, destroyed)
 end
 
 return { attach = attach }

@@ -80,6 +80,7 @@ local producers: { Gate.ProducerDraft } = {
 		kind = "tests",
 		worker = "tests/worker.luau",
 		locators = shared,
+		workers = 4,
 		tier = "behavior",
 		why = "the repository's own spec corpus",
 		deadlineSeconds = 1800,

@@ -61,10 +61,7 @@ local FAILING_FACTS: { [string]: boolean } = {
 	["no-cases"] = true,
 }
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
 local function checkedHost(host: Host): Host
 	if type(host) ~= "table" then

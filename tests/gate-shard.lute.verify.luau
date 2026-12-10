@@ -150,4 +150,13 @@ it("keeps spec files with the spec files of the producers they run after", funct
 	expect(owner["loose:1"] ~= nil and owner["loose:2"] ~= nil):toBe(true)
 end)
 
+it("keeps a build and all dependent test files on the same shard", function()
+	local linked = draft()
+	linked.producers[4].after = { "types" }
+	for index = 1, 3 do
+		local share = Cli.shard(linked, { index = index, count = 3 }, weights, {})
+		expect(#share.files):toBe(if table.find(share.only, "types") then 3 else 0)
+	end
+end)
+
 return nil

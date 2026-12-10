@@ -41,6 +41,26 @@ local function git(root: string, args: { string })
 	assert(result.ok, result.stdout .. result.stderr)
 end
 
+it("passes the complete maintained file list to one parallel lint invocation", function()
+	local lint = require "../src/checks/lint-repository"
+	local paths = {}
+	for index = 1, 241 do
+		table.insert(paths, "sources/file " .. index .. ".luau")
+	end
+	local commands: { { string } } = {}
+	lint(function(argv)
+		table.insert(commands, argv)
+		return { ok = true, stderr = "", stdout = if argv[1] == "git" then table.concat(paths, "\0") else "" }
+	end, function()
+		return true
+	end)
+	expect(#commands):toBe(2)
+	local lintCommand = commands[2]
+	expect(table.find(lintCommand, "--sequential")):toBe(nil)
+	local first = assert(table.find(lintCommand, paths[1]))
+	expect(table.move(lintCommand, first, #lintCommand, 1, {})):toEqual(paths)
+end)
+
 it("lint distinguishes type escapes from ordinary identifiers and text", function()
 	local function count(source: string): number
 		return #Checks.lintRules.typeBoundaries.lint(parser.parse(source).root, nil)

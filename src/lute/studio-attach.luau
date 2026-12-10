@@ -3,6 +3,7 @@
 local json = require "@std/json"
 local task = require "@std/task"
 local Core = require "../core"
+local Permission = require "./authorization"
 local Bridge = require "./place-bridge"
 local Detached = require "./studio-detached"
 local Files = require "./files"
@@ -25,7 +26,7 @@ export type Request = {
 	digest: string,
 }
 
-export type Authorization = { ok: boolean, reason: string? }
+export type Authorization = Permission.Authorization
 
 export type Transport = {
 	call: (tool: string, argumentsJson: string, deadline: number, replaySafe: boolean?) -> Mcp.Exchange,

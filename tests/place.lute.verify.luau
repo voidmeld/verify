@@ -10,11 +10,96 @@ local Core = require "../src/core"
 local Place = require "../src/lute/place"
 local Model = require "../src/lute/model"
 
+local function instrumentedPlace(overrides: { [string]: unknown })
+	local Chunk = require "../src/lute/chunk"
+	local import: (string) -> unknown = require
+	local function dependency(path: string): unknown
+		local replacement = overrides[path]
+		if replacement ~= nil then
+			return replacement
+		end
+		return import(if path:sub(1, 1) == "@" then path else "../src/lute/" .. path)
+	end
+	local module = Chunk.load(fs.readFileToString "src/lute/place.luau", { environment = { require = dependency } })()
+	assert(type(module) == "table")
+	local build, bundle = module.build, module.bundle
+	assert(type(build) == "function" and type(bundle) == "function")
+	return { build = build, bundle = bundle }
+end
+
 local function directory(context: Core.Context): string
 	local root = temporary(context, "verify-place-tests")
 	return root
 end
 describe("native place bundler", function()
+	it("parses the base place once when adding multiple scripts and missing services", function(_, context)
+		local Xml = require "../src/codec/xml"
+		local calls = 0
+		local place = instrumentedPlace {
+			["../codec/xml"] = {
+				children = Xml.children,
+				first = Xml.first,
+				parse = function(source: string)
+					calls += 1
+					return Xml.parse(source)
+				end,
+			},
+		}
+		local root = directory(context)
+		local base, output = root .. "/base.rbxlx", root .. "/out.rbxlx"
+		fs.writeStringToFile(base, '<roblox version="4"></roblox>')
+		place.build {
+			roots = {},
+			basePlace = base,
+			output = output,
+			clientSource = "return",
+			serverSource = "return",
+			logCollectors = true,
+		}
+		expect(calls):toBe(1)
+		local document = Xml.parse(fs.readFileToString(output))
+		expect(#Xml.children(document, "Item")):toBe(3)
+	end)
+
+	it("scans each module once and copies bounded source slices", function()
+		local comment = "--" .. string.rep("x", 128)
+		local source = string.rep("local x = 1\n", 256) .. comment
+		local bytes, comments = 0, 0
+		local instrumented = setmetatable({
+			sub = function(_: unknown, first: number, last: number?): string
+				local piece = source:sub(first, last)
+				bytes += #piece
+				if piece == comment then
+					comments += 1
+				end
+				return piece
+			end,
+			find = function(_: unknown, pattern: string, start: number, plain: boolean?)
+				return source:find(pattern, start, plain)
+			end,
+			match = function(_: unknown, pattern: string, start: number?)
+				return source:match(pattern, start)
+			end,
+			byte = function(_: unknown, at: number)
+				return source:byte(at)
+			end,
+		}, {
+			__len = function()
+				return #source
+			end,
+		})
+		local place =
+			instrumentedPlace { ["@std/fs"] = {
+				readFileToString = function()
+					return instrumented
+				end,
+			} }
+		local bundled = place.bundle { roots = {}, modules = { "entry.luau" } }
+		expect(type(bundled)):toBe "string"
+		expect(comments):toBe(1)
+		expect(bytes <= 4 * #source):toBe(true)
+	end)
+
 	it("mounts literal import closures and escapes script source", function(_, caseContext)
 		local root = directory(caseContext)
 		fs.createDirectory(root .. "/library")

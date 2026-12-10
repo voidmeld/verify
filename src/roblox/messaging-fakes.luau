@@ -11,11 +11,26 @@ end
 
 local function attach(environment: Environment.Environment)
 	local services: { [Environment.Instance]: { [string]: { Subscription } } } = setmetatable({}, { __mode = "ks" })
+	local observing = false
 	environment.fake(
 		"MessagingService.SubscribeAsync",
 		function(service: Environment.Instance, topic: string, receive: (unknown) -> ()): Environment.Connection
 			topicName(topic)
 			assert(type(receive) == "function", "messaging callback must be a function")
+			if not observing then
+				observing = true
+				environment.observe(function(event)
+					local topics = services[event.object]
+					if topics then
+						for _, subscriptions in topics do
+							for _, subscription in subscriptions do
+								subscription.connection:Disconnect()
+							end
+						end
+						services[event.object] = nil
+					end
+				end, { operations = { "destroy" } })
+			end
 			local topics = services[service] or {}
 			services[service] = topics
 			local subscriptions = topics[topic] or {}
@@ -53,17 +68,6 @@ local function attach(environment: Environment.Environment)
 			end
 		end
 	)
-	environment.observe(function(event)
-		local topics = services[event.object]
-		if topics then
-			for _, subscriptions in topics do
-				for _, subscription in subscriptions do
-					subscription.connection:Disconnect()
-				end
-			end
-			services[event.object] = nil
-		end
-	end, { operations = { "destroy" } })
 end
 
 return { attach = attach }

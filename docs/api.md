@@ -1342,10 +1342,11 @@ Source: [src/core/init.luau](../src/core/init.luau).
 
 Returns: A predicate result without coercion. `denseRows` checks an exact dense array and permits JSON marker keys.
 
-Failures: Invalid values return false. These predicates do not validate consumer field names.
+`record(value, label)` copies the string keys of a plain table. It raises a labeled error for other values or a table with a metatable.
 
 ```luau
-assert(Core.shape.finite(1))
+local fields = Core.shape.record({ count = 1 }, "input")
+assert(Core.shape.finite(fields.count))
 assert(not Core.shape.nonnegativeInteger(-1))
 assert(Core.shape.denseRows({ "first" }, 1))
 ```

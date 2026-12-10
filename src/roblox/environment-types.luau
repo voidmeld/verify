@@ -152,6 +152,7 @@ export type Environment = {
 	defineClass: (className: string, spec: ClassSpec, options: DefineOptions?) -> (),
 	fake: <A..., R...>(member: string, handler: (Instance, A...) -> R...) -> (),
 	provideModifierKeys: (provider: (modifier: string) -> boolean) -> () -> (),
+	scopeMethods: (classes: { [string]: { [string]: unknown } }) -> ((Object) -> (), () -> ()),
 	hasFake: (object: Instance, member: string) -> boolean,
 	fakeOn: <O, A..., R...>(object: O, name: string, handler: (O, A...) -> R...) -> () -> (),
 	createInstance: (className: string, props: { [unknown]: unknown }?) -> Instance,
@@ -165,7 +166,7 @@ export type Environment = {
 	now: () -> number,
 	childrenOf: (object: Instance) -> { Instance },
 	parentOf: (object: Instance) -> Instance?,
-	isA: (object: Instance, className: string) -> boolean,
+	isA: (object: Object, className: string) -> boolean,
 	nameOf: (object: Instance) -> string,
 	hasTag: (object: Instance, tag: string) -> boolean,
 	childWhichIsA: (object: Instance, className: string) -> Instance?,
@@ -215,7 +216,7 @@ export type Resolved = {
 	methods: { [string]: unknown },
 }
 
-export type Override = { handler: Vm.Value?, previous: Override?, active: boolean }
+export type Override = { bound: InstanceMethod?, handler: Vm.Value?, previous: Override?, active: boolean }
 
 export type State = {
 	worldPivotSet: boolean?,
@@ -231,6 +232,7 @@ export type State = {
 	signalFires: { [string]: number },
 	extras: { [string]: boolean },
 	doubles: { [string]: Override },
+	defaults: { [string]: InstanceMethod }?,
 	bound: { [string]: unknown }?,
 	destroyed: boolean,
 	destroying: boolean,

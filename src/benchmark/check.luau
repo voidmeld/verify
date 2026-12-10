@@ -1,5 +1,6 @@
 --!strict
 
+local Shape = require "../core/shape"
 local Performance = require "../core/performance"
 local Types = require "./types"
 
@@ -10,19 +11,11 @@ type Spec = Types.Spec
 type Collection = Types.Collection
 
 local function positiveWhole(value: number, label: string)
-	assert(
-		type(value) == "number" and value >= 1 and value % 1 == 0 and value < math.huge,
-		label .. " must be a positive whole number"
-	)
+	Shape.positiveInteger(value, 0, label)
 end
 
-local function positiveFinite(value: number, label: string)
-	assert(type(value) == "number" and value > 0 and value < math.huge, label .. " must be positive and finite")
-end
-
-local function nonnegativeFinite(value: number, label: string)
-	assert(type(value) == "number" and value >= 0 and value < math.huge, label .. " must be finite and nonnegative")
-end
+local positiveFinite = Shape.positiveFinite
+local nonnegativeFinite = Shape.nonnegativeNumber
 
 local function checkBudget(budget: Budget?, label: string)
 	if budget == nil then
