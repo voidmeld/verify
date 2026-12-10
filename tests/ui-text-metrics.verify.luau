@@ -495,7 +495,7 @@ end)
 
 it("retries geometry that a failed publication left pending", function(own)
 	local roots: { Roblox.Instance } = {}
-	local options = {
+	local options: Lute.FixtureOptions = {
 		layout = {
 			roots = function()
 				return roots
