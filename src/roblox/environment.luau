@@ -73,7 +73,9 @@ local function instanceOf(value: unknown): Instance?
 end
 
 local function assertInstance(value: unknown): Instance
-	return assert(instanceOf(value), "expected a simulated Instance")
+	local instance = instanceOf(value)
+	assert(instance ~= nil, "expected a simulated Instance")
+	return instance
 end
 
 local function assertObject(value: unknown): Object
