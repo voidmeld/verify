@@ -13,7 +13,7 @@ export type Dependencies = {
 	settings: Types.Options,
 	limits: Types.Limits,
 	scheduler: Scheduler.Scheduler,
-	instances: { [unknown]: Instance },
+	instanceOf: (unknown) -> Instance?,
 	cloneHooks: { { callback: Types.CloneHook, connected: boolean } },
 	root: () -> Instance,
 	stateOf: (unknown) -> State,
@@ -39,7 +39,7 @@ local function create(dependencies: Dependencies)
 	local settings = dependencies.settings
 	local limits = dependencies.limits
 	local scheduler = dependencies.scheduler
-	local instances = dependencies.instances
+	local instanceOf = dependencies.instanceOf
 	local cloneHooks = dependencies.cloneHooks
 	local stateOf = dependencies.stateOf
 	local isObject = dependencies.isObject
@@ -175,7 +175,7 @@ local function create(dependencies: Dependencies)
 						watch(child)
 					end
 					added = signalFor(state, "ChildAdded"):Connect(function(value: unknown)
-						local child = instances[value]
+						local child = instanceOf(value)
 						assert(child ~= nil, "expected a simulated Instance")
 						if stateOf(child).values.Name == name then
 							finish(child)
@@ -184,7 +184,7 @@ local function create(dependencies: Dependencies)
 						end
 					end)
 					removed = signalFor(state, "ChildRemoved"):Connect(function(value: unknown)
-						local child = instances[value]
+						local child = instanceOf(value)
 						assert(child ~= nil, "expected a simulated Instance")
 						local connection = names[child]
 						if connection then
@@ -202,7 +202,7 @@ local function create(dependencies: Dependencies)
 				if result == nil then
 					return nil
 				end
-				local child = instances[result]
+				local child = instanceOf(result)
 				assert(child ~= nil, "expected a simulated Instance")
 				return child
 			end
@@ -281,9 +281,8 @@ local function create(dependencies: Dependencies)
 								computedFor(source.className, property) == nil
 								or writableComputed(source.className, property)
 							then
-								target.values[property] = if isObject(value)
-									then copies[instances[value]] or value
-									else value
+								local reference = instanceOf(value)
+								target.values[property] = if reference then copies[reference] or value else value
 							end
 						end
 						target.extras = table.clone(source.extras)
@@ -347,7 +346,7 @@ local function create(dependencies: Dependencies)
 			end
 		elseif key == "IsDescendantOf" or key == "IsAncestorOf" then
 			return function(_self: Instance, target: unknown): boolean
-				local walk = if key == "IsDescendantOf" then state.parent else stateOf(instances[target]).parent
+				local walk = if key == "IsDescendantOf" then state.parent else stateOf(instanceOf(target)).parent
 				local ancestor = if key == "IsDescendantOf" then target else object
 				while walk ~= nil do
 					if walk == ancestor then

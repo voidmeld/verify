@@ -1941,6 +1941,7 @@ The result has these members:
 - `errors`, the handler errors that the engine would only print.
 - `snapshot(object)`, which returns class, name, set properties, attributes and children as a table for debugging.
 - `fake(member, handler)` and `fakeOn(object, name, handler)`.
+- `scopeMethods(classes)` takes a map of class names to method handlers. It returns an installer for individual objects and a cleanup function. Objects enrolled in the same scope share their class defaults. An existing method implementation or explicit double takes precedence.
 - `provideModifierKeys(provider)` makes every InputObject answer `IsModifierKeyDown` through `provider(name)`, where `name` is `Shift`, `Ctrl`, `Alt` or `Meta`. It returns cleanup. With no provider the answer is false. The simulated input host installs one while it is open.
 - `connectionsOf(signal)`, `firesOf(signal)` and `connectionsOfInstance(object)`.
 

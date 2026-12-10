@@ -1216,7 +1216,6 @@ local function attach(environment: Environment.Environment, options: Options): C
 		measurements = nil
 		table.clear(basisWrites)
 		if not ok then
-			table.clear(placedTrees)
 			error(failure, 0)
 		end
 		local before = environment.revision()
@@ -1267,6 +1266,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			end
 			local ok, problem = pcall(measure, target)
 			if not ok then
+				table.clear(placedTrees)
 				measuring = false
 				error(problem, 0)
 			end

@@ -219,6 +219,8 @@ export type Resolved = {
 export type Override = { bound: InstanceMethod?, handler: Vm.Value?, previous: Override?, active: boolean }
 
 export type State = {
+	object: Instance,
+	owner: {},
 	worldPivotSet: boolean?,
 	className: string,
 	class: Resolved,

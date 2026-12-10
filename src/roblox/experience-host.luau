@@ -99,9 +99,7 @@ local function endpoint<T>(
 	}
 end
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
-end
+local finite = Shape.finite
 
 local function record(value: unknown): { [string]: unknown }
 	assert(type(value) == "table", "experience-host: expected a request or response record")

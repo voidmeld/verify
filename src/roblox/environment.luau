@@ -63,17 +63,21 @@ type Resolved = Types.Resolved
 type State = Types.State
 local metatableOf: (unknown) -> unknown = getmetatable
 
-local instances: { [unknown]: Instance } = {}
 type Storage = { [{}]: State }
-type StoredObject = Instance & Storage
-local objects: { [unknown]: StoredObject } = {}
-Names.weak(objects)
-Names.weak(instances)
+local objectStates: { [unknown]: State } = {}
+Names.weak(objectStates)
+
+local function instanceOf(value: unknown): Instance?
+	local state = objectStates[value]
+	return if state and state.class.instance then state.object else nil
+end
 
 local function assertInstance(value: unknown): Instance
-	local instance = instances[value]
-	assert(instance ~= nil, "expected a simulated Instance")
-	return instance
+	return assert(instanceOf(value), "expected a simulated Instance")
+end
+
+local function assertObject(value: unknown): Object
+	return assert(objectStates[value], "expected a simulated Object").object
 end
 
 local function create(options: Options?): Environment
@@ -186,13 +190,14 @@ local function create(options: Options?): Environment
 	local meters = signals.meters
 
 	local function findState(object: unknown): State?
-		local storage: Storage? = objects[object]
-		return if storage then rawget(storage, stateKey) else nil
+		local state = objectStates[object]
+		return if state and state.owner == stateKey then state else nil
 	end
 
 	local function stateOf(object: unknown): State
-		local storage: Storage = objects[object]
-		return assert(rawget(storage, stateKey), "object must belong to this environment")
+		local state = objectStates[object]
+		assert(state and state.owner == stateKey, "object must belong to this environment")
+		return state
 	end
 
 	local mutations, published = 0, 0
@@ -235,7 +240,7 @@ local function create(options: Options?): Environment
 	end
 
 	local function isObject(value: unknown): boolean
-		return objects[value] ~= nil
+		return objectStates[value] ~= nil
 	end
 
 	local function signalFor(state: State, key: string): Signal
@@ -565,7 +570,7 @@ local function create(options: Options?): Environment
 		settings = settings,
 		limits = limits,
 		scheduler = scheduler,
-		instances = instances,
+		instanceOf = instanceOf,
 		cloneHooks = cloneHooks,
 		stateOf = stateOf,
 		isObject = isObject,
@@ -744,7 +749,7 @@ local function create(options: Options?): Environment
 			if not state.class.instance then
 				memberError(state, key)
 			end
-			setParent(object, state, instances[value])
+			setParent(object, state, instanceOf(value))
 			return
 		end
 		local getter, writable = computedEntry(state.className, key)
@@ -794,7 +799,7 @@ local function create(options: Options?): Environment
 	}
 
 	local minted: unknown
-	local mint: { StoredObject } = setmetatable({}, {
+	local mint: { Instance } = setmetatable({}, {
 		__index = function(): unknown
 			return minted
 		end,
@@ -819,11 +824,9 @@ local function create(options: Options?): Environment
 		local object = mint[1]
 		minted = nil
 		Names.register(object, if class.instance then "Instance" else "Object")
-		objects[object] = object
-		if class.instance then
-			instances[object] = object
-		end
 		local state: State = {
+			owner = stateKey,
+			object = object,
 			className = className,
 			class = class,
 			values = values,
@@ -840,6 +843,7 @@ local function create(options: Options?): Environment
 			removing = false,
 		}
 		rawset(storage, stateKey, state)
+		objectStates[object] = state
 		if injecting "create" then
 			inject("create", nil, className, object, nil, nil)
 		end
@@ -862,11 +866,11 @@ local function create(options: Options?): Environment
 		for index = 1, #initial do
 			local child = initial[index]
 			if isObject(child) then
-				instances[child].Parent = object
+				assertInstance(child).Parent = object
 			end
 		end
 		if props ~= nil and props.Parent ~= nil then
-			object.Parent = instances[props.Parent]
+			object.Parent = instanceOf(props.Parent)
 		end
 		return object
 	end
@@ -1046,7 +1050,7 @@ local function create(options: Options?): Environment
 		assert(metatableOf(object) == objectMetatable, "object must belong to this environment")
 		local state = stateOf(object)
 		if state.class.instance then
-			destroy(instances[object], state)
+			destroy(state.object, state)
 		elseif not state.destroyed then
 			state.destroyed = true
 			alive -= 1
@@ -1375,18 +1379,10 @@ local function create(options: Options?): Environment
 			fires = meter.fires,
 		}
 	end
-	environment.assertInstance = function(value: unknown): Instance
-		local instance = instances[value]
-		assert(instance ~= nil, "expected a simulated Instance")
-		return instance
-	end
-	environment.assertObject = function(value: unknown): Object
-		local object = objects[value]
-		assert(object ~= nil, "expected a simulated Object")
-		return object
-	end
+	environment.assertInstance = assertInstance
+	environment.assertObject = assertObject
 	environment.method = function(object: Object, name: string): Types.InstanceMethod
-		local owned = assert(objects[object], "expected a simulated Object")
+		local owned = assert(objectStates[object], "expected a simulated Object").object
 		local method = Vm.value(readMember(owned, name))
 		assert(type(method) == "function", "expected a simulated method: " .. name)
 		return method
@@ -1454,17 +1450,11 @@ local function isInstance(value: unknown): boolean
 	return Names.registered(value) == "Instance"
 end
 
-local function assertObject(value: unknown): Object
-	local object = objects[value]
-	assert(object ~= nil, "expected a simulated Object")
-	return object
-end
-
 local function read(value: unknown, key: unknown): unknown
-	local object = objects[value]
-	if object ~= nil then
+	local state = objectStates[value]
+	if state ~= nil then
 		assert(type(key) == "string", "simulated Object members require a name")
-		return object[key]
+		return state.object[key]
 	end
 	if type(value) == "userdata" then
 		return Names.fields(value)[key]

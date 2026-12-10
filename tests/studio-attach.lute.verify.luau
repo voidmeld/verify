@@ -31,6 +31,29 @@ local Roblox = require "../src/roblox"
 local Wire = require "../src/lute/wire"
 local luau = require "@std/luau"
 
+it("loads host helpers without importing unrelated transport implementations", function()
+	local Chunk = require "../src/lute/chunk"
+	local import: (string) -> unknown = require
+	local blocked: { [string]: string } = {
+		["attachments"] = "./evidence-store",
+		["open-cloud"] = "./studio-attach",
+		["studio-identity"] = "./studio-mcp",
+		["studio-reply"] = "./studio-mcp",
+		["studio"] = "./studio-mcp",
+	}
+	for name, unrelated in blocked do
+		local function dependency(path: string): unknown
+			assert(path ~= unrelated, name .. " imported " .. path)
+			return import(if path:sub(1, 1) == "@" then path else "../src/lute/" .. path)
+		end
+		local module = Chunk.load(
+			fs.readFileToString("src/lute/" .. name .. ".luau"),
+			{ environment = { require = dependency } }
+		)()
+		expect(type(module)):toBe "table"
+	end
+end)
+
 local PNG = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
 
 type Call = { tool: string, arguments: { [string]: unknown } }

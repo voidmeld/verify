@@ -73,6 +73,7 @@ describe("roblox test environment", function()
 		local env = environment()
 		local widget = env.createInstance "Widget"
 		local value: unknown = widget
+		expect(rawget(widget, "__state")):toBe(nil)
 		local instance = Roblox.assertInstance(value)
 		expect(instance):toBe(widget)
 		env.poke(instance, "Count", 7)
