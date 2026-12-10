@@ -495,17 +495,17 @@ end)
 
 it("retries geometry that a failed publication left pending", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(
-		nil,
-		{ layout = {
+	local options = {
+		layout = {
 			roots = function()
 				return roots
 			end,
 			viewport = function()
 				return { X = 100, Y = 100 }
 			end,
-		} }
-	)
+		},
+	}
+	local bridge = Lute.fixture.bridge(nil, options)
 	own(bridge.close)
 	local env = bridge.environment
 	local frame = env.createInstance("Frame", { Size = Roblox.datatypes.UDim2.fromOffset(27, 33) })
