@@ -97,6 +97,7 @@ return {
 	performance = Performance,
 	steps = Steps,
 	shape = {
+		record = Shape.record,
 		finite = Shape.finite,
 		finiteNonnegative = Shape.finiteNonnegative,
 		nonnegativeInteger = Shape.nonnegativeInteger,

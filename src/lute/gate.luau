@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "../core/shape"
+
 local LuteRuntime = require "./runtime"
 local Bounded = require "./bounded"
 local Files = require "./files"
@@ -44,10 +46,7 @@ export type Gate = {
 	cli: (draft: Gate.Draft, args: { string }, options: CliOptions?) -> number,
 }
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
 local function capabilities(runtime: Runtime?): { string }
 	local declared = { "local-luau", "process" }
@@ -187,7 +186,7 @@ local function create(runtime: Runtime): Gate
 					if not ran then
 						error(outcome, 0)
 					end
-					if job.isolate and outcome.status == "returned" and outcome.report ~= nil then
+					if (job.isolate or job.workers > 1) and outcome.status == "returned" and outcome.report ~= nil then
 						table.insert(reports, Verify.decode(outcome.report))
 					end
 					return outcome
@@ -197,8 +196,8 @@ local function create(runtime: Runtime): Gate
 						id = job.id,
 						units = units,
 						policy = {
-							batchCount = if job.isolate then #units else 1,
-							maxParallelBatches = if job.isolate then job.workers else 1,
+							batchCount = if job.isolate then #units else math.min(#units, job.workers),
+							maxParallelBatches = job.workers,
 							deadlineSeconds = if job.isolate
 								then job.sourceDeadlineSeconds or job.deadlineSeconds
 								else job.deadlineSeconds,
@@ -208,7 +207,7 @@ local function create(runtime: Runtime): Gate
 					}
 					local ran, execution = pcall(function()
 						local execution = Verify.execute(plan, host)
-						if job.isolate then
+						if job.isolate or job.workers > 1 then
 							Verify.merge(reports, host.name, host.environment)
 						end
 						return execution

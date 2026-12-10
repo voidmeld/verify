@@ -27,23 +27,8 @@ local RETRYABLE: { [string]: boolean } = {
 
 local copySortedUnique = Capability.sorted
 
-local function positiveInteger(value: number?, fallback: number, label: string): number
-	local chosen = if value ~= nil then value else fallback
-	if chosen < 1 or chosen % 1 ~= 0 then
-		error(label .. " must be a positive integer", 3)
-	end
-	return chosen
-end
-
-local function positiveSeconds(value: number?, label: string): number?
-	if value == nil then
-		return nil
-	end
-	if value <= 0 then
-		error(label .. " must be a positive number of seconds", 3)
-	end
-	return value
-end
+local positiveInteger = Shape.positiveInteger
+local positiveSeconds = Shape.positiveFinite
 
 local function normalizeRetry(retry: RetryPolicy?, label: string): RetryPolicy
 	if retry == nil then

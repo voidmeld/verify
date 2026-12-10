@@ -31,6 +31,29 @@ local Roblox = require "../src/roblox"
 local Wire = require "../src/lute/wire"
 local luau = require "@std/luau"
 
+it("loads host helpers without importing unrelated transport implementations", function()
+	local Chunk = require "../src/lute/chunk"
+	local import: (string) -> unknown = require
+	local blocked: { [string]: string } = {
+		["attachments"] = "./evidence-store",
+		["open-cloud"] = "./studio-attach",
+		["studio-identity"] = "./studio-mcp",
+		["studio-reply"] = "./studio-mcp",
+		["studio"] = "./studio-mcp",
+	}
+	for name, unrelated in blocked do
+		local function dependency(path: string): unknown
+			assert(path ~= unrelated, name .. " imported " .. path)
+			return import(if path:sub(1, 1) == "@" then path else "../src/lute/" .. path)
+		end
+		local module = Chunk.load(
+			fs.readFileToString("src/lute/" .. name .. ".luau"),
+			{ environment = { require = dependency } }
+		)()
+		expect(type(module)):toBe "table"
+	end
+end)
+
 local PNG = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
 
 type Call = { tool: string, arguments: { [string]: unknown } }
@@ -1221,6 +1244,20 @@ end
 		local artifact = assert(response.artifact)
 		expect(artifact.mediaType):toEqual "image/png"
 		expect(fs.readFileToString(artifact.reference):sub(1, 8)):toEqual "\137PNG\r\n\26\n"
+	end)
+
+	it("preserves an existing capture when its replacement has mismatched bytes", function(_, context)
+		local root = temporary(context, "capture-bytes")
+		local path = root .. "/frame.png"
+		fs.writeStringToFile(path, "previous")
+		expect(function()
+			Reply.saveCapture(
+				{ content = { { type = "image", mimeType = "image/png", data = "YWJj" } } },
+				root,
+				"frame"
+			)
+		end):toThrow "capture bytes"
+		expect(fs.readFileToString(path)):toBe "previous"
 	end)
 
 	it("decodes capture data in Luau for every padding length and refuses malformed data", function()

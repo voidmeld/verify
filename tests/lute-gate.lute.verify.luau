@@ -426,12 +426,45 @@ describe("isolated sources, selection and the last outcome", function()
 		local shared = runIn("shared-process", { specs { polluter(), observer() } })
 		expect(recordOf(shared, "specs").status):toEqual "failed"
 		expect(recordOf(shared, "specs").detail):toContain "observer.verify.luau::clean"
+		local pooled = runIn("pooled-process", { specs({ polluter(), observer() }, { workers = 2 }) })
+		expect(recordOf(pooled, "specs").status):toEqual "passed"
 		local isolated =
 			runIn("isolated-process", { specs({ polluter(), observer() }, { isolate = true, workers = 2 }) })
 		expect(recordOf(isolated, "specs").status):toEqual "passed"
 		expect(#isolated.producers):toEqual(1)
 		expect(Gate.testCases(isolated).total):toEqual(2)
 		expect(isolated.acceptance.verdict):toEqual "release"
+	end)
+
+	it("reuses two worker processes across five sources", function()
+		local sources: { string } = {}
+		for index = 1, 5 do
+			table.insert(
+				sources,
+				fixture(
+					"pool-" .. tostring(index),
+					[=[
+local process = require "@std/process"
+return function(harness)
+	harness:case("worker-" .. tostring(process.pid()), function() end)
+end
+]=]
+				)
+			)
+		end
+		local outcome = runIn("pool-reuse", { specs(sources, { workers = 2 }) })
+		local cases = Gate.testCases(outcome)
+		expect(cases.passed):toEqual(5)
+		local seen: { [string]: boolean } = {}
+		local count = 0
+		for _, result in cases.results do
+			local pid = assert(result.name:match "worker%-(%d+)$")
+			if not seen[pid] then
+				seen[pid] = true
+				count += 1
+			end
+		end
+		expect(count):toEqual(2)
 	end)
 
 	it("attributes a load error, a registration error and a hang to their own source", function()

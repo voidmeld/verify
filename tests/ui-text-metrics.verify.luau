@@ -461,6 +461,106 @@ it("text measurement providers remain explicit overrides and can be disabled", f
 		call(service, "GetTextBoundsAsync", {})
 	end):toThrow()
 end)
+it("measures fixed text once before publishing the completed layout", function(own)
+	local roots: { Roblox.Instance } = {}
+	local calls = 0
+	local bridge = Lute.fixture.bridge(nil, {
+		ui = {
+			measureBounds = function(parameters)
+				if parameters.Text == "sample" then
+					calls += 1
+				end
+				return Roblox.datatypes.Vector2.new(#parameters.Text, 14)
+			end,
+		},
+		layout = {
+			roots = function()
+				return roots
+			end,
+			viewport = function()
+				return { X = 100, Y = 100 }
+			end,
+		},
+	})
+	own(bridge.close)
+	local label = bridge.environment.createInstance(
+		"TextLabel",
+		{ Size = Roblox.datatypes.UDim2.fromOffset(100, 20), Text = "sample" }
+	)
+	table.insert(roots, label)
+	assert(bridge.layout).step()
+	expect(calls):toBe(1)
+	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(6, 14))
+end)
+
+it("retries geometry that a failed publication left pending", function(own)
+	local roots: { Roblox.Instance } = {}
+	local options: Lute.FixtureOptions = {
+		layout = {
+			roots = function()
+				return roots
+			end,
+			viewport = function()
+				return { X = 100, Y = 100 }
+			end,
+		},
+	}
+	local bridge = Lute.fixture.bridge(nil, options)
+	own(bridge.close)
+	local env = bridge.environment
+	local frame = env.createInstance("Frame", { Size = Roblox.datatypes.UDim2.fromOffset(27, 33) })
+	table.insert(roots, frame)
+	local publish = env.publish
+	env.publish = function(object, key, value)
+		if key == "AbsoluteSize" then
+			error("interrupted publication", 0)
+		end
+		publish(object, key, value)
+	end
+	local layout = assert(bridge.layout)
+	expect(function()
+		layout.step()
+	end):toThrow "interrupted publication"
+	env.publish = publish
+	layout.step()
+	expect(frame.AbsoluteSize):toEqual(Roblox.datatypes.Vector2.new(27, 33))
+end)
+
+it("finds a scaled text size with a bounded number of provider calls", function(own)
+	local roots: { Roblox.Instance } = {}
+	local calls = 0
+	local bridge = Lute.fixture.bridge(nil, {
+		ui = {
+			measureBounds = function(parameters)
+				calls += 1
+				return Roblox.datatypes.Vector2.new(
+					if parameters.Text == "" then 0 else parameters.Size,
+					parameters.Size
+				)
+			end,
+		},
+		layout = {
+			roots = function()
+				return roots
+			end,
+			viewport = function()
+				return { X = 800, Y = 600 }
+			end,
+		},
+	})
+	own(bridge.close)
+	local label = bridge.environment.createInstance("TextLabel", {
+		Size = Roblox.datatypes.UDim2.fromOffset(8, 8),
+		Text = "X",
+		TextWrapped = true,
+		TextScaled = true,
+	})
+	table.insert(roots, label)
+	assert(bridge.layout).step()
+	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(8, 8))
+	expect(calls <= 24):toBe(true)
+end)
+
 it("automatic text shrinks after edits and rejects unmodeled text before publishing geometry", function(own)
 	local roots: { Roblox.Instance } = {}
 	local bridge = Lute.fixture.bridge(nil, {

@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "./shape"
+
 local Types = require "./types"
 
 export type Request = {
@@ -45,10 +47,7 @@ export type Operation<I, O> = {
 }
 export type Endpoint = { run: (unknown, Request) -> unknown, requires: { string }? }
 
-local function checkedNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
+local checkedNumber = Shape.checkedNumber
 
 local function operation<I, O>(definition: Operation<I, O>): Operation<I, O>
 	assert(definition.name ~= "", "operation needs a name")
@@ -65,9 +64,7 @@ local function bind<I, O>(definition: Operation<I, O>, body: (I, Request) -> O):
 	}
 end
 
-local function finite(value: number): boolean
-	return value == value and math.abs(value) < math.huge
-end
+local finite = Shape.finite
 
 local function snapshot(value: unknown, ancestors: { [unknown]: boolean }?): unknown
 	local kind = type(value)

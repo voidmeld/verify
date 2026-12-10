@@ -97,10 +97,11 @@ end
 
 local function temporary(name: string): string
 	assert(name ~= "" and string.find(name, "[/\\]") == nil, "a temporary directory needs a plain name")
+	local directory = tostring(system.tmpdir())
 	if system.win32 then
-		return (string.gsub(tostring(system.tmpdir()), "\\", "/")) .. "/" .. name
+		directory = directory:gsub("\\", "/")
 	end
-	return "/tmp/" .. name
+	return directory:gsub("/+$", "") .. "/" .. name
 end
 
 local function readArtifact(reference: string): string

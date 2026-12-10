@@ -5,7 +5,8 @@ local net = require "@std/net"
 local task = require "@std/task"
 local Core = require "../core"
 local Channel = require "../roblox/report-channel"
-local Attach = require "./studio-attach"
+local digest = require "./hash"
+local Permission = require "./authorization"
 local Wire = require "./wire"
 
 export type Purpose = "submit" | "poll" | "logs"
@@ -22,7 +23,7 @@ export type Call = {
 	taskPath: string?,
 }
 
-export type Authorization = Attach.Authorization
+export type Authorization = Permission.Authorization
 
 export type Exchange = {
 	status: "answered" | "unsent" | "unanswered",
@@ -308,7 +309,7 @@ local function callFor(
 		method = method,
 		url = url,
 		body = body,
-		digest = Attach.digest(method .. " " .. url .. "\n" .. (body or "")),
+		digest = digest(method .. " " .. url .. "\n" .. (body or "")),
 		universeId = options.universeId,
 		placeId = options.placeId,
 		versionId = options.versionId,

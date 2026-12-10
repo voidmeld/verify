@@ -1,10 +1,10 @@
 --!strict
-local Mcp = require "./studio-mcp"
+local Wire = require "./wire"
 export type Identity = { placeId: number, universeId: number }
 local Identity = {}
 function Identity.read(value: unknown): Identity
 	assert(type(value) == "table", "Studio identity requires placeId and universeId")
-	local fields = Mcp.record(value)
+	local fields = Wire.record(value)
 	local placeId, universeId: unknown = nil, nil
 	for key, field in fields do
 		assert(key == "placeId" or key == "universeId", "Unknown Studio identity field")

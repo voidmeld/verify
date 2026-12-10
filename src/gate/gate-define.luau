@@ -19,23 +19,8 @@ local DEFAULT_COMMAND_DEADLINE = 300
 local DEFAULT_LOG_BYTES = 65536
 local ID_PATTERN = "^[%w][%w%-_%.]*$"
 
-local function positiveWhole(value: number?, fallback: number, label: string): number
-	local chosen = if value ~= nil then value else fallback
-	if type(chosen) ~= "number" or chosen < 1 or chosen % 1 ~= 0 then
-		error(label .. " must be a positive whole number", 3)
-	end
-	return chosen
-end
-
-local function positiveSeconds(value: number?, label: string): number?
-	if value == nil then
-		return nil
-	end
-	if type(value) ~= "number" or value <= 0 or value >= math.huge then
-		error(label .. " must be a positive finite number of seconds", 3)
-	end
-	return value
-end
+local positiveWhole = Shape.positiveInteger
+local positiveSeconds = Shape.positiveFinite
 
 local function strings(values: { string }?, label: string): { string }
 	return Capability.sorted(values, label)
@@ -117,9 +102,6 @@ local function normalizeProducer(draft: GateTypes.ProducerDraft, defaultDeadline
 		end
 		silent = ordered(draft.silent, label .. ".silent")
 		if draft.workers ~= nil then
-			if draft.isolate ~= true then
-				error(label .. ".workers needs isolate = true", 3)
-			end
 			workers = positiveWhole(draft.workers, 1, label .. ".workers")
 		end
 		if draft.sourceDeadlineSeconds ~= nil and draft.isolate ~= true then

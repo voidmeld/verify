@@ -4,10 +4,7 @@ local Shape = require "../core/shape"
 
 export type Record = { [string]: unknown }
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
 local function absent(value: unknown): boolean
 	return value == nil or type(value) == "userdata"
@@ -43,12 +40,7 @@ local function only(value: Record, label: string, fields: { string }): ()
 	end
 end
 
-local function text(value: unknown, label: string): string
-	if type(value) ~= "string" or value == "" then
-		return fail(label, "must be a non-empty string")
-	end
-	return value
-end
+local text = Shape.requiredString
 
 local function optionalText(value: unknown, label: string): string?
 	if absent(value) then
@@ -65,9 +57,7 @@ local function identifier(value: unknown, label: string): string
 	return candidate
 end
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Shape.finite
 
 local function number(value: unknown, label: string, minimum: number?, integer: boolean?): number
 	if type(value) ~= "number" or not finite(value) then

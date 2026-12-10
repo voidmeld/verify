@@ -413,8 +413,8 @@ local function analyze(dump: Dump, options: Options?): Report
 			premult.r *= groupOpacity
 			premult.g *= groupOpacity
 			premult.b *= groupOpacity
-			local fill = behind(element, cursor)
-			if fill ~= nil and alpha < 1 then
+			local fill = if alpha < 1 then behind(element, cursor) else nil
+			if fill ~= nil then
 				if (fill.opacity or 1) < (cursor.opacity or 1) then
 					return nil, nil
 				end
@@ -572,6 +572,17 @@ local function analyze(dump: Dump, options: Options?): Report
 	for _, list in children do
 		for leftIndex = 1, #list do
 			local left = list[leftIndex].rect
+			local nearestX, nearestY = math.huge, math.huge
+			for index, other in list do
+				if index ~= leftIndex then
+					if other.rect.x >= left.x + left.width then
+						nearestX = math.min(nearestX, other.rect.x)
+					end
+					if other.rect.y >= left.y + left.height then
+						nearestY = math.min(nearestY, other.rect.y)
+					end
+				end
+			end
 			for rightIndex = 1, #list do
 				if leftIndex == rightIndex then
 					continue
@@ -584,14 +595,7 @@ local function analyze(dump: Dump, options: Options?): Report
 				if verticalOverlap > 0.5 * math.min(left.height, right.height) then
 					local gap = right.x - (left.x + left.width)
 					if gap >= 1 and gap <= 128 then
-						local nearer = false
-						for _, other in list do
-							local o = other.rect
-							if o ~= left and o ~= right and o.x >= left.x + left.width and o.x < right.x then
-								nearer = true
-							end
-						end
-						if not nearer then
+						if right.x == nearestX then
 							spacingValue(gap)
 						end
 					end
@@ -599,14 +603,7 @@ local function analyze(dump: Dump, options: Options?): Report
 				if horizontalOverlap > 0.5 * math.min(left.width, right.width) then
 					local gap = right.y - (left.y + left.height)
 					if gap >= 1 and gap <= 128 then
-						local nearer = false
-						for _, other in list do
-							local o = other.rect
-							if o ~= left and o ~= right and o.y >= left.y + left.height and o.y < right.y then
-								nearer = true
-							end
-						end
-						if not nearer then
+						if right.y == nearestY then
 							spacingValue(gap)
 						end
 					end

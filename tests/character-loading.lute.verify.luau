@@ -169,6 +169,9 @@ Test.it("fixed simulation respects cadence, priority, disconnect and disabled wo
 		bind(run, function() end, engine.datatypes.Enum.KeyCode.A)
 	end):toThrow "StepFrequency"
 	Test.expect(function()
+		bind(run, callback "invalid", {}, 10)
+	end):toThrow "StepFrequency"
+	Test.expect(function()
 		bind(run, function() end, nil, 0.5)
 	end):toThrow "finite integer"
 end)
@@ -195,6 +198,9 @@ Test.it("R15 replacement preserves placement and retargets existing joints", fun
 	Test.expect(replace(humanoid, engine.datatypes.Enum.BodyPartR15.Unknown, replacement)):toBe(false)
 	Test.expect(function()
 		replace(humanoid, engine.datatypes.Enum.KeyCode.A, replacement)
+	end):toThrow "BodyPartR15"
+	Test.expect(function()
+		replace(humanoid, {}, replacement)
 	end):toThrow "BodyPartR15"
 end)
 

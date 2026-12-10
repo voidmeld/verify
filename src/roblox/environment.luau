@@ -17,6 +17,7 @@ local AudioFakes = require "./audio-fakes"
 local MessagingFakes = require "./messaging-fakes"
 local TeleportFakes = require "./teleport-fakes"
 local PlayerFakes = require "./player-fakes"
+local InputIndex = require "./input-index"
 local InputActionFakes = require "./input-action-fakes"
 local HapticFakes = require "./haptic-fakes"
 local TweenFakes = require "./tween-fakes"
@@ -62,15 +63,23 @@ type Resolved = Types.Resolved
 type State = Types.State
 local metatableOf: (unknown) -> unknown = getmetatable
 
-local instances: { [unknown]: Instance } = {}
-local objects: { [unknown]: Instance } = {}
-Names.weak(objects)
-Names.weak(instances)
+type Storage = { [{}]: State }
+local objectStates: { [unknown]: State } = {}
+Names.weak(objectStates)
+
+local function instanceOf(value: unknown): Instance?
+	local state = objectStates[value]
+	return if state and state.class.instance then state.object else nil
+end
 
 local function assertInstance(value: unknown): Instance
-	local instance = instances[value]
+	local instance = instanceOf(value)
 	assert(instance ~= nil, "expected a simulated Instance")
 	return instance
+end
+
+local function assertObject(value: unknown): Object
+	return assert(objectStates[value], "expected a simulated Object").object
 end
 
 local function create(options: Options?): Environment
@@ -78,9 +87,6 @@ local function create(options: Options?): Environment
 	local limits: Limits = settings.limits or {}
 	local fakes: { [string]: unknown } = PlayerFakes.defaults(assertInstance)
 	local initialFakes: { [string]: unknown } = settings.fakes or {}
-	for member, handler in initialFakes do
-		fakes[member] = handler
-	end
 	local failures: { [string]: number } = {}
 	local errors: { string } = {}
 	local handlerErrors: HandlerErrors = settings.handlerErrors or "collect"
@@ -103,8 +109,7 @@ local function create(options: Options?): Environment
 	local inputActions: InputActionFakes.Controller? = nil
 	local root: Instance
 	local setTag: (Instance, string, boolean) -> ()
-	local states: { [unknown]: State } = {}
-	Names.weak(states)
+	local stateKey = {}
 	local function doubleHandler(entry: Types.Override?): Vm.Value?
 		return if entry ~= nil then entry.handler else nil
 	end
@@ -112,7 +117,6 @@ local function create(options: Options?): Environment
 
 	local model = createModel(settings)
 	local specs = model.specs
-	local resolved = model.resolved
 	local defineClass = model.defineClass
 	local resolve = model.resolve
 	local isA = model.isA
@@ -187,8 +191,15 @@ local function create(options: Options?): Environment
 	local operation = signals.operation
 	local meters = signals.meters
 
+	local function findState(object: unknown): State?
+		local state = objectStates[object]
+		return if state and state.owner == stateKey then state else nil
+	end
+
 	local function stateOf(object: unknown): State
-		return states[object]
+		local state = objectStates[object]
+		assert(state and state.owner == stateKey, "object must belong to this environment")
+		return state
 	end
 
 	local mutations, published = 0, 0
@@ -231,7 +242,7 @@ local function create(options: Options?): Environment
 	end
 
 	local function isObject(value: unknown): boolean
-		return objects[value] ~= nil
+		return objectStates[value] ~= nil
 	end
 
 	local function signalFor(state: State, key: string): Signal
@@ -266,7 +277,9 @@ local function create(options: Options?): Environment
 	local function changed(object: Instance, state: State, property: string)
 		local writes = memberWrites[property]
 		if writes ~= nil then
-			for _, entry in table.clone(writes) do
+			local current = if #writes > 1 then table.clone(writes) else writes
+			for index = 1, #current do
+				local entry = current[index]
 				if entry.connected then
 					entry.callback(object, property)
 				end
@@ -355,11 +368,11 @@ local function create(options: Options?): Environment
 			end
 		end
 		if selecting then
-			local old = states[previous]
+			local old = findState(previous)
 			if old ~= nil and not old.destroyed and old.values.Selectable ~= false then
 				fireSignal(old, "SelectionLost")
 			end
-			local selected = states[value]
+			local selected = findState(value)
 			if selected ~= nil and not selected.destroyed and selected.values.Selectable ~= false then
 				fireSignal(selected, "SelectionGained")
 			end
@@ -532,6 +545,10 @@ local function create(options: Options?): Environment
 				if type(handler) == "function" then
 					return handler(object, ...)
 				end
+				local default = if state.defaults then state.defaults[key] else nil
+				if default then
+					return default(object, ...)
+				end
 				if environment.hasFake(object, key) then
 					return assert(memberMethod(object, state, key))(object, ...)
 				end
@@ -555,7 +572,7 @@ local function create(options: Options?): Environment
 		settings = settings,
 		limits = limits,
 		scheduler = scheduler,
-		instances = instances,
+		instanceOf = instanceOf,
 		cloneHooks = cloneHooks,
 		stateOf = stateOf,
 		isObject = isObject,
@@ -644,12 +661,18 @@ local function create(options: Options?): Environment
 			end
 			return state.values[key]
 		end
-		local double = doubleHandler(state.doubles[key])
-		if double ~= nil then
+		local override = state.doubles[key]
+		if override and override.handler ~= nil then
+			if override.bound then
+				return override.bound
+			end
+			local double = override.handler
 			assert(type(double) == "function", "method double must be a function")
-			return operation(function(_self: Object, ...: unknown): ...unknown
+			local wrapped = operation(function(_self: Object, ...: unknown): ...unknown
 				return double(object, ...)
 			end)
+			override.bound = wrapped
+			return wrapped
 		end
 		if state.class.events[key] then
 			return signalFor(state, key)
@@ -658,7 +681,12 @@ local function create(options: Options?): Environment
 			and (class.properties[key] ~= nil or computedFor(state.className, key) ~= nil)
 		if not property then
 			local resolved: Types.InstanceMethod? = nil
-			if type(state.class.methods[key]) == "function" then
+			local default = if state.defaults then state.defaults[key] else nil
+			if default then
+				resolved = operation(function(_self: Object, ...: unknown): ...unknown
+					return default(object, ...)
+				end)
+			elseif type(state.class.methods[key]) == "function" then
 				local method = memberMethod(object, state, key)
 				assert(method ~= nil)
 				resolved = operation(method)
@@ -723,7 +751,7 @@ local function create(options: Options?): Environment
 			if not state.class.instance then
 				memberError(state, key)
 			end
-			setParent(object, state, instances[value])
+			setParent(object, state, instanceOf(value))
 			return
 		end
 		local getter, writable = computedEntry(state.className, key)
@@ -793,15 +821,14 @@ local function create(options: Options?): Environment
 			error(("Unable to create an Instance of type %q"):format(className), 3)
 		end
 		local values: { [string]: unknown } = defaultsOf(className, class)
-		minted = setmetatable({}, objectMetatable)
+		local storage: Storage = {}
+		minted = setmetatable(storage, objectMetatable)
 		local object = mint[1]
 		minted = nil
 		Names.register(object, if class.instance then "Instance" else "Object")
-		objects[object] = object
-		if class.instance then
-			instances[object] = object
-		end
 		local state: State = {
+			owner = stateKey,
+			object = object,
 			className = className,
 			class = class,
 			values = values,
@@ -817,15 +844,17 @@ local function create(options: Options?): Environment
 			destroying = false,
 			removing = false,
 		}
-		states[object] = state
-		rawset(object, "__state", state)
+		rawset(storage, stateKey, state)
+		objectStates[object] = state
 		if injecting "create" then
 			inject("create", nil, className, object, nil, nil)
 		end
 		if not isRoot then
 			alive += 1
 		end
-		for _, entry in table.clone(createHooks) do
+		local current = if #createHooks > 1 then table.clone(createHooks) else createHooks
+		for index = 1, #current do
+			local entry = current[index]
 			if entry.connected then
 				entry.callback(object)
 			end
@@ -839,11 +868,11 @@ local function create(options: Options?): Environment
 		for index = 1, #initial do
 			local child = initial[index]
 			if isObject(child) then
-				instances[child].Parent = object
+				assertInstance(child).Parent = object
 			end
 		end
 		if props ~= nil and props.Parent ~= nil then
-			object.Parent = instances[props.Parent]
+			object.Parent = instanceOf(props.Parent)
 		end
 		return object
 	end
@@ -884,7 +913,6 @@ local function create(options: Options?): Environment
 			end,
 		}
 		track.methods = trackMethods
-		table.clear(resolved)
 	end
 
 	local heartbeat: Signal<number> = newSignal()
@@ -912,19 +940,102 @@ local function create(options: Options?): Environment
 	environment.fake = function<A..., R...>(member: string, handler: (Instance, A...) -> R...)
 		fakes[member] = handler
 	end
-	environment.hasFake = function(object: Instance, member: string): boolean
-		local state = stateOf(object)
-		if doubleHandler(state.doubles[member]) ~= nil or type(state.class.methods[member]) == "function" then
+	local function classFake(state: State, member: string): boolean
+		if type(state.class.methods[member]) == "function" then
 			return true
 		end
-		local className: string? = state.className
-		while className do
-			if fakes[className .. "." .. member] ~= nil then
+		local name: string? = state.className
+		while name do
+			if fakes[name .. "." .. member] ~= nil then
 				return true
 			end
-			className = specs[className].super
+			name = specs[name].super
 		end
 		return false
+	end
+	environment.hasFake = function(object: Instance, member: string): boolean
+		local state = stateOf(object)
+		return doubleHandler(state.doubles[member]) ~= nil
+			or (state.defaults ~= nil and state.defaults[member] ~= nil)
+			or classFake(state, member)
+	end
+	environment.scopeMethods = function(classes: { [string]: { [string]: unknown } })
+		type Methods = { [string]: Types.InstanceMethod }
+		local shared: { [string]: Methods } = {}
+		local installed: { [State]: Methods } = setmetatable({}, { __mode = "ks" })
+		local function install(object: Object)
+			local name = object.ClassName
+			local declared = classes[name]
+			if declared == nil then
+				return
+			end
+			local state = stateOf(object)
+			local methods = shared[name]
+			if methods == nil then
+				methods = {}
+				shared[name] = methods
+				for member, method in declared do
+					if not classFake(state, member) then
+						assert(
+							state.class.properties[member] == nil
+								and not state.class.events[member]
+								and member ~= "ClassName"
+								and member ~= "Parent",
+							"a property or event cannot be a method double"
+						)
+						local handler = Vm.value(method)
+						assert(type(handler) == "function", "method override must be a function")
+						methods[member] = handler
+					end
+				end
+			end
+			local previous = state.defaults
+			local added = methods
+			if previous or next(state.doubles) or next(state.extras) then
+				added = {}
+				for member, method in methods do
+					if not (previous and previous[member]) and not state.doubles[member] then
+						assert(not state.extras[member], "a property cannot be a method double")
+						added[member] = method
+					end
+				end
+			end
+			if next(added) == nil then
+				return
+			end
+			if previous then
+				local combined = table.clone(previous)
+				for member, method in added do
+					combined[member] = method
+				end
+				state.defaults = combined
+			else
+				state.defaults = added
+			end
+			installed[state] = added
+			if state.bound then
+				for member in added do
+					state.bound[member] = nil
+				end
+			end
+		end
+		local function close()
+			for state, added in installed do
+				local current = state.defaults
+				local kept = if current and current ~= added then table.clone(current) else nil
+				for member in added do
+					if kept then
+						kept[member] = nil
+					end
+					if state.bound then
+						state.bound[member] = nil
+					end
+				end
+				state.defaults = kept
+			end
+			table.clear(installed)
+		end
+		return install, close
 	end
 	environment.createInstance = function(className: string, props: { [unknown]: unknown }?): Instance
 		return newObject(className, props, false)
@@ -941,7 +1052,7 @@ local function create(options: Options?): Environment
 		assert(metatableOf(object) == objectMetatable, "object must belong to this environment")
 		local state = stateOf(object)
 		if state.class.instance then
-			destroy(instances[object], state)
+			destroy(state.object, state)
 		elseif not state.destroyed then
 			state.destroyed = true
 			alive -= 1
@@ -967,7 +1078,7 @@ local function create(options: Options?): Environment
 	environment.parentOf = function(object: Instance): Instance?
 		return stateOf(object).parent
 	end
-	environment.isA = function(object: Instance, className: string): boolean
+	environment.isA = function(object: Object, className: string): boolean
 		return isA(stateOf(object).className, className)
 	end
 	environment.nameOf = function(object: Instance): string
@@ -1127,6 +1238,7 @@ local function create(options: Options?): Environment
 			end
 			entry.active = false
 			entry.handler = nil
+			entry.bound = nil
 			if state.doubles[name] == entry then
 				local previous = entry.previous
 				while previous ~= nil and not previous.active do
@@ -1269,18 +1381,10 @@ local function create(options: Options?): Environment
 			fires = meter.fires,
 		}
 	end
-	environment.assertInstance = function(value: unknown): Instance
-		local instance = instances[value]
-		assert(instance ~= nil, "expected a simulated Instance")
-		return instance
-	end
-	environment.assertObject = function(value: unknown): Object
-		local object = objects[value]
-		assert(object ~= nil, "expected a simulated Object")
-		return object
-	end
+	environment.assertInstance = assertInstance
+	environment.assertObject = assertObject
 	environment.method = function(object: Object, name: string): Types.InstanceMethod
-		local owned = assert(objects[object], "expected a simulated Object")
+		local owned = assert(objectStates[object], "expected a simulated Object").object
 		local method = Vm.value(readMember(owned, name))
 		assert(type(method) == "function", "expected a simulated method: " .. name)
 		return method
@@ -1317,6 +1421,7 @@ local function create(options: Options?): Environment
 	AudioFakes.attach(environment)
 	MessagingFakes.attach(environment)
 	TeleportFakes.attach(environment)
+	InputIndex.attach(environment)
 	inputActions = InputActionFakes.attach(environment)
 	local modifierProvider: ((string) -> boolean)? = nil
 	environment.provideModifierKeys = function(provider: (string) -> boolean): () -> ()
@@ -1347,17 +1452,11 @@ local function isInstance(value: unknown): boolean
 	return Names.registered(value) == "Instance"
 end
 
-local function assertObject(value: unknown): Object
-	local object = objects[value]
-	assert(object ~= nil, "expected a simulated Object")
-	return object
-end
-
 local function read(value: unknown, key: unknown): unknown
-	local object = objects[value]
-	if object ~= nil then
+	local state = objectStates[value]
+	if state ~= nil then
 		assert(type(key) == "string", "simulated Object members require a name")
-		return object[key]
+		return state.object[key]
 	end
 	if type(value) == "userdata" then
 		return Names.fields(value)[key]

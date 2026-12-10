@@ -121,18 +121,22 @@ local function create(face: Face): Model
 		measuredCount += 1
 		return value
 	end
-	function exact(text: string, size: number): number
-		local row = assert(face.sizes[math.clamp(math.floor(size), 1, 100)])
-		local cursor, total = 1, 0
-		local previous: number? = nil
-		local first: number? = nil
-		local latin = false
-		local latinBoundary = 0
-		while cursor <= #text do
+	type Pen =
+		{ cursor: number, total: number, first: number?, previous: number?, latin: boolean, latinBoundary: number }
+	local function newPen(start: number): Pen
+		return { cursor = start, total = 0, latin = false, latinBoundary = 0 }
+	end
+	local function advance(pen: Pen, text: string, stop: number, row: Row, stable: boolean): boolean
+		while pen.cursor <= stop do
+			local cursor = pen.cursor
 			local token: string? = nil
 			local entries: { string } = sequences[text:sub(cursor, cursor)] or {}
 			for _, sequence in entries do
-				if text:sub(cursor, cursor + #sequence - 1) == sequence then
+				local last = cursor + #sequence - 1
+				if (stable or last <= stop) and text:sub(cursor, last) == sequence then
+					if last > stop then
+						return false
+					end
 					token = sequence
 					break
 				end
@@ -150,27 +154,69 @@ local function create(face: Face): Model
 			end
 			local matched = assert(token)
 			local index = indices[matched]
-			first = first or index
-			total += row.advances[index]
-			local startsLatin = not latin and letter(matched)
+			pen.first = pen.first or index
+			local previous = pen.previous
+			pen.total += row.advances[index]
+			local startsLatin = not pen.latin and letter(matched)
 			if startsLatin and previous and row.starts then
-				latinBoundary = row.starts[index] + (if row.ends then row.ends[previous] else 0)
+				pen.latinBoundary = row.starts[index] + (if row.ends then row.ends[previous] else 0)
 			end
 			if previous and not startsLatin then
-				local pair = (pairs[previous] or {})[index]
+				local adjustments = pairs[previous]
+				local pair = if adjustments then adjustments[index] else nil
 				if pair then
-					total += row.adjustments[pair]
+					pen.total += row.adjustments[pair]
 				end
 			end
-			latin = latin or startsLatin
-			previous = index
-			cursor += #matched
+			pen.latin = pen.latin or startsLatin
+			pen.previous = index
+			pen.cursor += #matched
 		end
-		return total
+		return true
+	end
+	local function extent(pen: Pen, row: Row): number
+		local first, previous = pen.first, pen.previous
+		return pen.total
 			+ (if first and row.starts then row.starts[first] else 0)
-			+ latinBoundary
+			+ pen.latinBoundary
 			+ (if previous and row.ends then row.ends[previous] else 0)
 			- (if previous and row.starts and letter(face.tokens[previous]) then row.starts[previous] else 0)
+	end
+	function exact(text: string, size: number): number
+		local row = assert(face.sizes[math.clamp(math.floor(size), 1, 100)])
+		local pen = newPen(1)
+		advance(pen, text, #text, row, false)
+		return extent(pen, row)
+	end
+	local function prefixes(text: string, size: number, start: number): (number) -> number
+		local row = assert(face.sizes[math.clamp(math.floor(size), 1, 100)])
+		local pen = newPen(start)
+		return function(stop)
+			if stop < pen.cursor - 1 then
+				pen = newPen(start)
+			end
+			if advance(pen, text, stop, row, true) then
+				return extent(pen, row)
+			end
+			local partial = table.clone(pen)
+			advance(partial, text, stop, row, false)
+			return extent(partial, row)
+		end
+	end
+	local measuredLengths: { [number]: boolean } = {}
+	if face.measurements then
+		for text in face.measurements do
+			measuredLengths[#text] = true
+		end
+	end
+	local function rendered(text: string, size: number, start: number, stop: number, raw: (number) -> number): number
+		if measuredLengths[stop - start + 1] and face.measurements then
+			local widths = face.measurements[text:sub(start, stop)]
+			if widths then
+				return widths[math.clamp(math.floor(size), 1, 100)]
+			end
+		end
+		return scaled(raster(raw(stop)))
 	end
 	local function width(text: string, size: number): number
 		local widths = if face.measurements then face.measurements[text] else nil
@@ -205,83 +251,94 @@ local function create(face: Face): Model
 				count += 1
 				continue
 			end
-			local line = paragraph:match "^ *" or ""
+			local lineStart = 1
+			local lineEnd = #(paragraph:match "^ *" or "")
+			local lastInk = 0
+			local lineRaw = prefixes(paragraph, size, lineStart)
+			local wholeRaw = prefixes(paragraph, size, 1)
+			local function lineWidth(stop: number): number
+				return rendered(paragraph, size, lineStart, stop, lineRaw)
+			end
 			local advanceWidth: number? = nil
 			local contentWidth: number? = nil
 			local started = false
 			local function finish(trim: boolean)
-				local measured = advanceWidth or width(line, size)
+				local measured = advanceWidth or lineWidth(lineEnd)
 				if
-					line:match " +$"
-					and (trim or measured > limit and width(line:gsub(" +$", ""), size) <= limit)
-					and line:match "[^ ]"
+					lastInk >= lineStart
+					and lastInk < lineEnd
+					and (trim or measured > limit and lineWidth(lastInk) <= limit)
 				then
-					measured = contentWidth or width(line:gsub(" +$", ""), size)
+					measured = contentWidth or lineWidth(lastInk)
 				end
 				maximum = math.max(maximum, measured)
 				count += 1
 				started = true
 			end
-			local cursor = #line + 1
+			local function restart(start: number)
+				lineStart, lineEnd, lastInk = start, start - 1, start - 1
+				lineRaw = prefixes(paragraph, size, start)
+				advanceWidth, contentWidth = nil, nil
+			end
+			local cursor = lineEnd + 1
 			while cursor <= #paragraph do
 				local word, spaces = paragraph:match("^([^ ]+)( *)", cursor)
 				assert(word and spaces)
+				local wordEnd = cursor + #word - 1
+				local spaceEnd = wordEnd + #spaces
 				if width(word, size) > limit then
-					if line ~= "" then
+					if lineEnd >= lineStart then
 						finish(trimOversized == true)
-						line = ""
+						restart(cursor)
 					end
 					advanceWidth = 0
 					contentWidth = nil
-					local prefix = paragraph:sub(1, cursor - 1)
-					local function position(following: string?): number
-						if prefix == "" then
+					local function position(stop: number, following: string?): number
+						if stop == 0 then
 							return 0
 						end
 						return if following
-							then scaled(raster(remembered(prefix .. following, size) - remembered(following, size)))
-							else width(prefix, size)
+							then scaled(raster(wholeRaw(stop + #following) - remembered(following, size)))
+							else rendered(paragraph, size, 1, stop, wholeRaw)
 					end
-					local previousWidth = position(utf8.char(utf8.codepoint(word)))
+					local previousWidth = position(cursor - 1, utf8.char(utf8.codepoint(word)))
 					for at, codepoint in utf8.codes(word) do
 						local character = utf8.char(codepoint)
-						prefix ..= character
-						local following = if at + #character <= #word
-							then utf8.char(utf8.codepoint(word, at + #character))
+						local nextByte = at + #character
+						local following = if nextByte <= #word
+							then utf8.char(utf8.codepoint(word, nextByte))
 							elseif #spaces > 0 then " "
 							else nil
-						local nextWidth = position(following)
-						local advance = nextWidth - previousWidth
-						if advanceWidth + advance > limit and (line ~= "" or not started) then
+						local stop = cursor + nextByte - 2
+						local nextWidth = position(stop, following)
+						local delta = nextWidth - previousWidth
+						if advanceWidth + delta > limit and (lineEnd >= lineStart or not started) then
 							finish(false)
-							line = ""
+							restart(cursor + at - 1)
 							advanceWidth = 0
 						end
-						line ..= character
-						advanceWidth += advance
+						lineEnd, lastInk = stop, stop
+						advanceWidth += delta
 						previousWidth = nextWidth
 					end
 					contentWidth = if #spaces > 0 then advanceWidth else nil
-					line ..= spaces
-					advanceWidth += width(prefix .. spaces, size) - previousWidth
-					cursor += #word + #spaces
-					continue
+					lineEnd = spaceEnd
+					advanceWidth += rendered(paragraph, size, 1, spaceEnd, wholeRaw) - previousWidth
+				else
+					local prior = if advanceWidth then lineWidth(lineEnd) else 0
+					local natural = lineWidth(wordEnd)
+					local joined = if advanceWidth then advanceWidth + natural - prior else natural
+					if lineEnd >= lineStart and joined > limit then
+						finish(true)
+						restart(cursor)
+					end
+					if advanceWidth ~= nil then
+						contentWidth = if #spaces > 0 then joined else nil
+						advanceWidth += lineWidth(spaceEnd) - prior
+					end
+					lineEnd, lastInk = spaceEnd, wordEnd
 				end
-				local joined = (advanceWidth or width(line, size)) + width(line .. word, size) - width(line, size)
-				if line ~= "" and joined > limit then
-					finish(true)
-					line = ""
-					advanceWidth = nil
-					contentWidth = nil
-				end
-				if advanceWidth ~= nil then
-					contentWidth = if #spaces > 0
-						then advanceWidth + width(line .. word, size) - width(line, size)
-						else nil
-					advanceWidth += width(line .. word .. spaces, size) - width(line, size)
-				end
-				line ..= word .. spaces
-				cursor += #word + #spaces
+				cursor = spaceEnd + 1
 			end
 			finish(false)
 		end
@@ -289,52 +346,43 @@ local function create(face: Face): Model
 	end
 	local function cut(text: string, size: number, limit: number, mode: string): number?
 		local mark = remembered("…", size)
-		local function shown(prefix: string, following: string?): number
-			local advance = if following
-				then remembered(prefix .. following, size) - remembered(following, size)
-				else remembered(prefix, size)
+		local raw = prefixes(text, size, 1)
+		local function shown(advance: number): number
 			return scaled(math.ceil(advance) + math.ceil(mark))
 		end
-		local function fits(prefix: string, following: string?): boolean
-			return shown(prefix, following) <= limit
-		end
 		if mode == "AtEnd" then
-			local best: string? = nil
-			for stop in text:gmatch "() " do
-				local prefix = text:sub(1, stop - 1):gsub(" +$", "")
-				if prefix ~= "" and fits(prefix) then
-					best = prefix
+			local best: number? = nil
+			for stop in text:gmatch "[^ ]() +" do
+				local candidate = shown(raw(stop - 1))
+				if candidate <= limit then
+					best = candidate
 				end
 			end
-			if best and shown(best) >= limit / 2 then
-				return shown(best)
+			if best and best >= limit / 2 then
+				return best
 			end
 		end
-		local offsets: { number } = {}
-		local iterate, state = utf8.codes(text)
-		local previous = 0
-		while true do
-			local position = iterate(state, previous)
-			if position == nil then
-				break
+		local bestAt, bestWidth = 0, 0
+		for at, codepoint in utf8.codes(text) do
+			if at == 1 then
+				continue
 			end
-			table.insert(offsets, position)
-			previous = position
+			local following = utf8.char(codepoint)
+			local candidate = shown(raw(at + #following - 1) - remembered(following, size))
+			if candidate <= limit then
+				bestAt, bestWidth = at, candidate
+			end
 		end
-		for index = #offsets, 2, -1 do
-			local prefix = text:sub(1, offsets[index] - 1)
-			local following = text:sub(offsets[index], (offsets[index + 1] or #text + 1) - 1)
-			if fits(prefix, following) then
-				if mode == "SplitWord" then
-					local gap = text:sub(offsets[index]):match "^ +"
-					if gap then
-						return width(prefix .. gap, size)
-					end
+		if bestAt > 0 then
+			if mode == "SplitWord" then
+				local _, stop = text:find("^ +", bestAt)
+				if stop then
+					return rendered(text, size, 1, stop, raw)
 				end
-				return shown(prefix, following)
 			end
+			return bestWidth
 		end
-		return if mark * pixelScale <= limit then shown "" else 0
+		return if mark * pixelScale <= limit then shown(0) else 0
 	end
 	local function truncate(
 		text: string,

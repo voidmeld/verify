@@ -1,6 +1,5 @@
 --!strict
 
-local Shape = require "../src/core/shape"
 local Verify = require "../src/core"
 local Experience = require "../src/core/operations"
 
@@ -16,7 +15,7 @@ local reparent = Verify.operation {
 	name = "reparent",
 	input = function(value: unknown): Reparent
 		assert(type(value) == "table", "expected reparent payload")
-		local row = Shape.record(value, "payload")
+		local row = Verify.shape.record(value, "payload")
 		assert(
 			type(row.object) == "string" and (row.parent == nil or type(row.parent) == "string"),
 			"invalid reparent payload"
@@ -41,7 +40,7 @@ local children = Verify.operation {
 	end,
 	output = function(value: unknown): View
 		assert(type(value) == "table", "expected hierarchy view")
-		local row = Shape.record(value, "payload")
+		local row = Verify.shape.record(value, "payload")
 		assert(row.parent == nil or type(row.parent) == "string", "invalid parent")
 		local function strings(value: unknown): { string }
 			assert(type(value) == "table", "expected names")
@@ -94,7 +93,7 @@ local function host(createFolder: () -> Folder, metadata: Metadata): Experience.
 			initialize()
 			if request.kind == "action" and request.name == "reparent" then
 				assert(type(request.payload) == "table", "reparent requires a named object and parent")
-				local payload = Shape.record(request.payload, "reparent payload")
+				local payload = Verify.shape.record(request.payload, "reparent payload")
 				assert(type(payload.object) == "string", "reparent object must be a name")
 				local object = folders[payload.object]
 				assert(object ~= nil, "unknown hierarchy object")

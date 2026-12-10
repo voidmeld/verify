@@ -46,15 +46,9 @@ local VALID_OUTCOME: { [string]: Types.FailureOutcome } = {
 
 local copyStrings = Shape.copyStrings
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
-local function checkedNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
+local checkedNumber = Shape.checkedNumber
 
 local function checkedOptionalNumber(value: unknown): number?
 	if value == nil then

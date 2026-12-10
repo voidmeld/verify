@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "../core/shape"
+
 local Agy = require "./agy"
 local Base64 = require "../codec/base64"
 local Codex = require "./codex"
@@ -161,10 +163,7 @@ local DEFAULT_RUBRIC: Rubric = {
 	},
 }
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
 local function choice(value: unknown, label: string): Choice
 	if value == "first" or value == "second" or value == "tie" then

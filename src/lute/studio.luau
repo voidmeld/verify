@@ -11,7 +11,6 @@ local Bounded = require "./bounded"
 local Detached = require "./studio-detached"
 local Files = require "./files"
 local Wire = require "./wire"
-local Mcp = require "./studio-mcp"
 local Processes = require "./studio-processes"
 local Reply = require "./studio-reply"
 local Install = require "./studio-install"
@@ -42,7 +41,7 @@ export type Options = {
 }
 
 local function worker(path: string)
-	local fields = Mcp.record(Wire.parse(fs.readFileToString(path)))
+	local fields = Wire.record(Wire.parse(fs.readFileToString(path)))
 	local function textField(name: string): string
 		local value = fields[name]
 		assert(type(value) == "string" and value ~= "", "native worker missing " .. name)
@@ -73,7 +72,6 @@ local function worker(path: string)
 		local runToken = Detached.tokenFor(runId)
 		local attribute = string.format("%q", runToken)
 		local runner = fields.runner == true
-		local progressToken = Detached.tokenFor(runId)
 		local request = if runner
 			then "local RS = game:GetService('ReplicatedStorage'); local stale = RS:FindFirstChild(" .. string.format(
 				"%q",
@@ -86,7 +84,7 @@ local function worker(path: string)
 				Detached.request(
 					runId,
 					if fields.players ~= nil then "Multiplayer" else textField "context",
-					if type(fields.progressFile) == "string" then progressToken else nil
+					if type(fields.progressFile) == "string" then runToken else nil
 				)
 			) .. "; holder.Parent = RS; "
 			else ""
@@ -144,7 +142,7 @@ local function worker(path: string)
 					.. "); local runId = "
 					.. token
 					.. "; local progressToken = "
-					.. string.format("%q", progressToken)
+					.. string.format("%q", runToken)
 					.. "; local ok, result = pcall(function() "
 					.. textField "code"
 					.. " end); game:GetService('StudioTestService'):EndTest(if ok then result else {error = tostring(result)})"
@@ -170,7 +168,7 @@ local function worker(path: string)
 				.. ", 'wrong Verify run'); local runId = "
 				.. token
 				.. "; local progressToken = "
-				.. string.format("%q", progressToken)
+				.. string.format("%q", runToken)
 				.. "; "
 				.. textField "code"
 		end

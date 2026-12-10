@@ -73,6 +73,8 @@ describe("roblox test environment", function()
 		local env = environment()
 		local widget = env.createInstance "Widget"
 		local value: unknown = widget
+		expect(rawget(widget, "__state")):toBe(nil)
+		expect(select("#", Roblox.assertInstance(value))):toBe(1)
 		local instance = Roblox.assertInstance(value)
 		expect(instance):toBe(widget)
 		env.poke(instance, "Count", 7)
@@ -171,6 +173,7 @@ describe("roblox test environment", function()
 		local second = env.fakeOn(object, "Read", function(): number
 			return 3
 		end)
+		expect(object.Read == object.Read):toBe(true)
 		local function read(): unknown
 			return (invoke(object.Read, object))
 		end

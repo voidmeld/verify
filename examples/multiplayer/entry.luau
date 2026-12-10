@@ -1,7 +1,6 @@
 --!strict
 --!nolint DeprecatedApi
 
-local Shape = require "../../src/core/shape"
 local Core = require "../../src/core"
 local Roblox = require "../../src/roblox"
 local Multi = Roblox.multiplayer
@@ -61,7 +60,7 @@ local factory: Roblox.CaseEntryFactory = function(host)
 								return { x = 320, y = 250 }
 							end
 							assert(request.name == "input.pointer", "unknown operation")
-							local pointer = Shape.record(request.payload, "pointer")
+							local pointer = Core.shape.record(request.payload, "pointer")
 							assert(type(pointer) == "table" and type(pointer.down) == "boolean")
 							assert(pointer.x == 320 and pointer.y == 250, "pointer missed button")
 							if pressed and not pointer.down then

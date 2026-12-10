@@ -1,6 +1,7 @@
 --!strict
 --!nolint DeprecatedApi
 
+local Vm = require "./value"
 local Audit = require "./ui-audit-dump"
 
 export type Options = {
@@ -19,38 +20,25 @@ export type Options = {
 	failureAttributes: { string }?,
 }
 
-type Members = { [string]: unknown }
-type Methods = { [string]: (unknown, ...unknown) -> (unknown, unknown) }
-
 local DIRECTIONS = { "Up", "Down", "Left", "Right" }
 
+local lookup = Vm.value(function(object: { [string]: unknown }, key: string): unknown
+	return object[key]
+end)
+assert(type(lookup) == "function")
+
 local function read(object: unknown, key: string): unknown
-	if object == nil then
-		return nil
-	end
-	local ok, value = pcall(function(): unknown
-		local members: Members = setmetatable({}, { __index = object })
-		return members[key]
-	end)
-	if ok then
-		return value
-	end
-	return nil
+	local ok, value = pcall(lookup, object, key)
+	return if ok then value else nil
 end
 
 local function call(object: unknown, method: string, ...: unknown): (boolean, unknown, unknown)
-	local methods: Methods = setmetatable({}, { __index = object })
-	local found, callback = pcall(function()
-		return methods[method]
-	end)
-	if not found or type(callback) ~= "function" then
+	local callback = Vm.value(read(object, method))
+	if type(callback) ~= "function" then
 		return false, nil, nil
 	end
 	local ok, first, second = pcall(callback, object, ...)
-	if not ok then
-		return false, nil, nil
-	end
-	return true, first, second
+	return ok, if ok then first else nil, if ok then second else nil
 end
 
 local function isA(object: unknown, class: string): boolean

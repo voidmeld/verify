@@ -1342,10 +1342,11 @@ Source: [src/core/init.luau](../src/core/init.luau).
 
 Returns: A predicate result without coercion. `denseRows` checks an exact dense array and permits JSON marker keys.
 
-Failures: Invalid values return false. These predicates do not validate consumer field names.
+`record(value, label)` copies the string keys of a plain table. It raises a labeled error for other values or a table with a metatable.
 
 ```luau
-assert(Core.shape.finite(1))
+local fields = Core.shape.record({ count = 1 }, "input")
+assert(Core.shape.finite(fields.count))
 assert(not Core.shape.nonnegativeInteger(-1))
 assert(Core.shape.denseRows({ "first" }, 1))
 ```
@@ -1940,6 +1941,7 @@ The result has these members:
 - `errors`, the handler errors that the engine would only print.
 - `snapshot(object)`, which returns class, name, set properties, attributes and children as a table for debugging.
 - `fake(member, handler)` and `fakeOn(object, name, handler)`.
+- `scopeMethods(classes)` takes a map of class names to method handlers. It returns an installer for individual objects and a cleanup function. Objects enrolled in the same scope share their class defaults. An existing method implementation or explicit double takes precedence.
 - `provideModifierKeys(provider)` makes every InputObject answer `IsModifierKeyDown` through `provider(name)`, where `name` is `Shift`, `Ctrl`, `Alt` or `Meta`. It returns cleanup. With no provider the answer is false. The simulated input host installs one while it is open.
 - `connectionsOf(signal)`, `firesOf(signal)` and `connectionsOfInstance(object)`.
 

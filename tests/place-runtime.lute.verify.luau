@@ -905,6 +905,7 @@ end)
 
 it("place runtime installs only selected method doubles on existing and new service instances", function()
 	local fixture = sourceFixture {}
+	expect(fixture.engine.game.GetService == fixture.engine.game.GetService):toBe(true)
 	local get = fixture.engine.environment.method(fixture.engine.game, "GetService")
 	expect(get(fixture.engine.game, "RunService") == fixture.engine.service "RunService"):toBe(true)
 	expect(fixture.engine.service("ContentProvider").PreloadAsync):toBe(nil)

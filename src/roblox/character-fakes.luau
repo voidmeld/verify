@@ -55,7 +55,7 @@ local function load(engine: Types.Engine, player: Instance): Instance
 end
 
 local function replace(engine: Types.Engine, humanoid: Instance, bodyPart: unknown, replacement: Instance): boolean
-	assert(Datatypes.enumType(bodyPart) == "BodyPartR15", "body part must be a BodyPartR15")
+	assert(Enums.isItem(bodyPart) and Datatypes.enumType(bodyPart) == "BodyPartR15", "body part must be a BodyPartR15")
 	assert(replacement:IsA "BasePart", "replacement must be a BasePart")
 	local name = Enums.itemValue(bodyPart).Name
 	if name == "Unknown" then

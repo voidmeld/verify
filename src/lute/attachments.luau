@@ -2,7 +2,7 @@
 
 local Core = require "../core"
 local Attachment = require "../core/attachment"
-local EvidenceStore = require "./evidence-store"
+local sha256 = require "./hash"
 local Files = require "./files"
 
 export type Meta = { mediaType: string, sha256: string, size: number }
@@ -80,7 +80,7 @@ local function materialize(report: Core.Report, options: Options): (Core.Report,
 				refuse(problem)
 				continue
 			end
-			local meta: Meta = { mediaType = mediaType, sha256 = EvidenceStore.sha256(text), size = #text }
+			local meta: Meta = { mediaType = mediaType, sha256 = sha256(text), size = #text }
 			local ok, reference, reason = pcall(sink, result.id, artifact.name, text, meta)
 			if not ok or reference == nil then
 				refuse(

@@ -815,6 +815,32 @@ describe("ui audit analyzer", function()
 		expect(paths(strict, "press-feedback-missing")):toEqual { "Gui.Flat" }
 	end)
 
+	it("measures adjacent sibling gaps with quadratic rectangle reads", function()
+		local elements: { Object } = { label(1, { rect = rect(0, 0, 500, 50) }) }
+		local n = 64
+		for i = 1, n do
+			table.insert(elements, label(i + 1, { parent = 1, rect = rect(2 * i, 0, 1, 10) }))
+		end
+		local scene = dump(elements, {})
+		local reads = 0
+		for _, element in scene.elements do
+			local r = element.rect
+			local x, y, width, height = r.x, r.y, r.width, r.height
+			table.clear(r)
+			r.y, r.width, r.height = y, width, height
+			setmetatable(r, {
+				__index = function(_: unknown, key: string): number
+					assert(key == "x")
+					reads += 1
+					return x
+				end,
+			})
+		end
+		local report = Audit.analyze(scene)
+		expect(report.metrics.spacingValues):toBe(1)
+		expect(reads < 12 * n * n):toBe(true)
+	end)
+
 	it("counts type sizes, spacing values and instances", function()
 		local elements: { Object } = {}
 		for index = 1, 8 do

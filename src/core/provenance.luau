@@ -55,10 +55,7 @@ export type MemorySink = Sink & {
 	available: boolean,
 }
 
-local function checkedNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
+local checkedNumber = Shape.checkedNumber
 
 local function sha256(value: unknown): boolean
 	return type(value) == "string" and #value == 64 and string.match(value, "^[0-9a-f]+$") ~= nil

@@ -224,7 +224,9 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end
 		local text, font = Values.string(read(object, "Text")), Values.font(read(object, "FontFace"))
 		local spacing = Float.f32(number(object, "LineHeight", 1))
-		for points = largest, smallest, -1 do
+		local best: TextMeasurement? = nil
+		while smallest <= largest do
+			local points = (smallest + largest) // 2
 			local fitted, measured = pcall(function(): Vector
 				for word in text:gmatch "[^ \n]+" do
 					local bounds =
@@ -252,11 +254,14 @@ local function attach(environment: Environment.Environment, options: Options): C
 					)
 					else Float.f32(strut + Float.f32(spacing * strut) * (lines - 1))
 				if (autoX or measured.X <= content.width) and (autoY or height <= content.height) then
-					return { X = measured.X, Y = height, intrinsicX = measured.X, intrinsicY = height, fits = true }
+					best = { X = measured.X, Y = height, intrinsicX = measured.X, intrinsicY = height, fits = true }
+					smallest = points + 1
+					continue
 				end
 			end
+			largest = points - 1
 		end
-		return unsupported(object, "TextScaled text that does not fit at its smallest size")
+		return best or unsupported(object, "TextScaled text that does not fit at its smallest size")
 	end
 	local function textBounds(
 		object: Instance,
@@ -721,8 +726,6 @@ local function attach(environment: Environment.Environment, options: Options): C
 	}
 	local keptSizes: { [Instance]: { stamp: number, epoch: number, entries: { KeptSize } } } = {}
 	setmetatable(keptSizes, { __mode = "ks" })
-	local measuredTrees: { [Instance]: { unknown } } = {}
-	setmetatable(measuredTrees, { __mode = "ks" })
 	local placedTrees: { [Instance]: { unknown } } = {}
 	setmetatable(placedTrees, { __mode = "ks" })
 	local function unchangedSince(
@@ -1066,100 +1069,31 @@ local function attach(environment: Environment.Environment, options: Options): C
 				end
 			end
 		end
-		local measureTree: (Instance, Rectangle, Rectangle?) -> ()
-		measureTree = function(object: Instance, parent: Rectangle, placed: Rectangle?)
-			if projected[object] == false then
-				return
-			end
-			if unchangedSince(measuredTrees, object, parent, placed, nil) then
-				return
-			end
-			local rectangle = if object:IsA "GuiObject" then placed or size(object, parent) else area(object, parent)
-			if
-				placed
-				and (isText(object))
-				and read(object, "TextWrapped") == true
-				and enum(object, "AutomaticSize", "None") ~= "None"
-				and not (object.Parent and object.Parent:FindFirstChildWhichIsA "UIGridLayout")
-			then
-				local list = if object.Parent then object.Parent:FindFirstChildWhichIsA "UIListLayout" else nil
-				local reflowed = list ~= nil
-					and (
-						(
-							enum(list, "FillDirection", "Vertical") == "Vertical"
-							and read(list, "Wraps") ~= true
-							and enum(list, "HorizontalFlex", "None") == "Fill"
-						) or enum(list, "FillDirection", "Vertical") == "Horizontal"
-					)
-				if not reflowed and placed.width ~= size(object, parent).width then
-					unsupported(object, "wrapped automatic text with an unmodeled flexed width")
-				end
-			end
-			textBounds(object, rectangle)
-			local basis = bases[object]
-			local scrolled = if object:IsA "ScrollingFrame" then canvasOf(object, rectangle, parent) else nil
-			if scrolled then
-				validateScrollingGeometry(object, rectangle, scrolled)
-			end
-			local content = if scrolled
-				then scrolled.content
-				else inset(
-					object,
-					if basis
-						then {
-							x = rectangle.x,
-							y = rectangle.y,
-							width = basis.width,
-							height = basis.height,
-							scale = rectangle.scale,
-						}
-						else rectangle
-				)
-			local placements: { [Instance]: Rectangle } = {}
-			local grid = object:FindFirstChildWhichIsA "UIGridLayout"
-			local list = object:FindFirstChildWhichIsA "UIListLayout"
-			if grid then
-				for _, item in Grid.measure(grid, content, read).items do
-					placements[item.object] = item.rectangle
-				end
-			elseif list then
-				for _, item in List.measure(list, content, read, measuredSize, reflowSize).items do
-					placements[item.object] = item.rectangle
-				end
-			end
-			for _, child in object:GetChildren() do
-				measureTree(child, content, placements[child])
-			end
-		end
-		measurements = {}
-		local measured, failure = pcall(function()
-			for _, root in roots do
-				measureTree(root, screen, nil)
-			end
-		end)
-		measurements = nil
-		table.clear(basisWrites)
-		if not measured then
-			error(failure, 0)
-		end
-		local function publish(object: Instance, rectangle: Rectangle, around: { Turn })
+		local publications: { () -> () } = {}
+		local function queueFrame(object: Instance, rectangle: Rectangle, around: { Turn })
 			local bounds = textBounds(object, rectangle)
-			if bounds then
-				environment.publish(object, "TextBounds", vector(bounds.X, bounds.Y))
-				environment.publish(object, "TextFits", bounds.fits)
-			end
-			local x, y = rectangle.x + rectangle.width / 2, rectangle.y + rectangle.height / 2
-			local angle = 0
-			for _, turn in around do
-				x, y = rotate(x, y, turn, 1)
-				angle += turn.angle
-			end
-			frames[object], turns[object] = rectangle, around
-			environment.publish(object, "AbsolutePosition", vector(x - rectangle.width / 2, y - rectangle.height / 2))
-			environment.publish(object, "AbsoluteSize", vector(rectangle.width, rectangle.height))
-			if object:IsA "GuiObject" then
-				environment.publish(object, "AbsoluteRotation", angle + number(object, "Rotation", 0))
-			end
+			table.insert(publications, function()
+				if bounds then
+					environment.publish(object, "TextBounds", vector(bounds.X, bounds.Y))
+					environment.publish(object, "TextFits", bounds.fits)
+				end
+				local x, y = rectangle.x + rectangle.width / 2, rectangle.y + rectangle.height / 2
+				local angle = 0
+				for _, turn in around do
+					x, y = rotate(x, y, turn, 1)
+					angle += turn.angle
+				end
+				frames[object], turns[object] = rectangle, around
+				environment.publish(
+					object,
+					"AbsolutePosition",
+					vector(x - rectangle.width / 2, y - rectangle.height / 2)
+				)
+				environment.publish(object, "AbsoluteSize", vector(rectangle.width, rectangle.height))
+				if object:IsA "GuiObject" then
+					environment.publish(object, "AbsoluteRotation", angle + number(object, "Rotation", 0))
+				end
+			end)
 		end
 		local visit: (Instance, Rectangle, Rectangle?, { Turn }) -> ()
 		visit = function(object: Instance, parent: Rectangle, placed: Rectangle?, around: { Turn })
@@ -1175,6 +1109,26 @@ local function attach(environment: Environment.Environment, options: Options): C
 			local rectangle = area(object, parent)
 			if object:IsA "GuiObject" then
 				rectangle = placed or size(object, parent)
+				if
+					placed
+					and (isText(object))
+					and read(object, "TextWrapped") == true
+					and enum(object, "AutomaticSize", "None") ~= "None"
+					and not (object.Parent and object.Parent:FindFirstChildWhichIsA "UIGridLayout")
+				then
+					local list = if object.Parent then object.Parent:FindFirstChildWhichIsA "UIListLayout" else nil
+					local reflowed = list ~= nil
+						and (
+							(
+								enum(list, "FillDirection", "Vertical") == "Vertical"
+								and read(list, "Wraps") ~= true
+								and enum(list, "HorizontalFlex", "None") == "Fill"
+							) or enum(list, "FillDirection", "Vertical") == "Horizontal"
+						)
+					if not reflowed and placed.width ~= size(object, parent).width then
+						unsupported(object, "wrapped automatic text with an unmodeled flexed width")
+					end
+				end
 				if placed == nil then
 					local position = Values.dimensions(read(object, "Position"))
 					local anchor = Values.vector(read(object, "AnchorPoint"))
@@ -1185,7 +1139,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 						+ dimension(position.Y, parent.height, parent.scale)
 						- anchor.Y * rectangle.height
 				end
-				publish(object, rectangle, around)
+				queueFrame(object, rectangle, around)
 				local angle = number(object, "Rotation", 0)
 				if angle ~= 0 then
 					local inner = table.clone(around)
@@ -1197,7 +1151,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 					around = inner
 				end
 			elseif object:IsA "ScreenGui" or object:IsA "BillboardGui" then
-				publish(object, rectangle, around)
+				queueFrame(object, rectangle, around)
 			end
 			local basis = bases[object]
 			local content = inset(
@@ -1214,14 +1168,17 @@ local function attach(environment: Environment.Environment, options: Options): C
 			)
 			if object:IsA "ScrollingFrame" then
 				local scrolled = canvasOf(object, rectangle, parent)
+				validateScrollingGeometry(object, rectangle, scrolled)
 				content = scrolled.content
-				environment.publish(object, "AbsoluteWindowSize", vector(scrolled.window.X, scrolled.window.Y))
-				environment.publish(object, "AbsoluteCanvasSize", vector(scrolled.canvas.X, scrolled.canvas.Y))
-				local requested = Values.vector(read(object, "CanvasPosition"))
-				if requested.X ~= scrolled.position.X or requested.Y ~= scrolled.position.Y then
-					environment.publish(object, "CanvasPosition", vector(scrolled.position.X, scrolled.position.Y))
-				end
-				scrollingGeometry[object] = scrollingBounds(object)
+				table.insert(publications, function()
+					environment.publish(object, "AbsoluteWindowSize", vector(scrolled.window.X, scrolled.window.Y))
+					environment.publish(object, "AbsoluteCanvasSize", vector(scrolled.canvas.X, scrolled.canvas.Y))
+					local requested = Values.vector(read(object, "CanvasPosition"))
+					if requested.X ~= scrolled.position.X or requested.Y ~= scrolled.position.Y then
+						environment.publish(object, "CanvasPosition", vector(scrolled.position.X, scrolled.position.Y))
+					end
+					scrollingGeometry[object] = scrollingBounds(object)
+				end)
 			end
 			local list = object:FindFirstChildWhichIsA "UIListLayout"
 			local grid = object:FindFirstChildWhichIsA "UIGridLayout"
@@ -1232,22 +1189,43 @@ local function attach(environment: Environment.Environment, options: Options): C
 				for _, item in measured.items do
 					placements[item.object] = item.rectangle
 				end
-				environment.publish(grid, "AbsoluteContentSize", vector(measured.width, measured.height))
-				environment.publish(grid, "AbsoluteCellSize", vector(measured.cellWidth, measured.cellHeight))
-				environment.publish(grid, "AbsoluteCellCount", vector(measured.columns, measured.rows))
+				table.insert(publications, function()
+					environment.publish(grid, "AbsoluteContentSize", vector(measured.width, measured.height))
+					environment.publish(grid, "AbsoluteCellSize", vector(measured.cellWidth, measured.cellHeight))
+					environment.publish(grid, "AbsoluteCellCount", vector(measured.columns, measured.rows))
+				end)
 			elseif list then
 				local measured = List.measure(list, content, read, measuredSize, reflowSize)
 				for _, item in measured.items do
 					placements[item.object] = item.rectangle
 				end
-				environment.publish(list, "AbsoluteContentSize", vector(measured.width, measured.height))
+				table.insert(publications, function()
+					environment.publish(list, "AbsoluteContentSize", vector(measured.width, measured.height))
+				end)
 			end
 			for _, child in children do
 				visit(child, content, placements[child], around)
 			end
 		end
-		for _, root in roots do
-			visit(root, screen, nil, {})
+		measurements = {}
+		local ok, failure = pcall(function()
+			for _, root in roots do
+				visit(root, screen, nil, {})
+			end
+		end)
+		measurements = nil
+		table.clear(basisWrites)
+		if not ok then
+			error(failure, 0)
+		end
+		local before = environment.revision()
+		for _, publish in publications do
+			publish()
+			if environment.revision() ~= before then
+				table.clear(placedTrees)
+				step(target)
+				break
+			end
 		end
 	end
 	local measuring = false
@@ -1288,6 +1266,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			end
 			local ok, problem = pcall(measure, target)
 			if not ok then
+				table.clear(placedTrees)
 				measuring = false
 				error(problem, 0)
 			end

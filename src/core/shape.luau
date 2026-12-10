@@ -34,9 +34,33 @@ local function nonnegativeInteger(value: unknown): boolean
 	return type(value) == "number" and finiteNonnegative(value) and value % 1 == 0
 end
 
-local function record(value: unknown, label: string): { [string]: unknown }
-	assert(type(value) == "table", label .. " must be a table")
-	assert(getmetatable(value) == nil, label .. " must be a plain table")
+local function positiveInteger(value: number?, fallback: number, label: string): number
+	local chosen = if value == nil then fallback else value
+	if type(chosen) ~= "number" or chosen < 1 or chosen % 1 ~= 0 then
+		error(label .. " must be a positive integer", 3)
+	end
+	return chosen
+end
+
+local function positiveFinite(value: number?, label: string): number?
+	if value ~= nil and (type(value) ~= "number" or not finite(value) or value <= 0) then
+		error(label .. " must be a positive finite number", 3)
+	end
+	return value
+end
+
+local function checkedNumber(value: unknown): number
+	assert(type(value) == "number")
+	return value
+end
+
+local function checkedString(value: unknown): string
+	assert(type(value) == "string")
+	return value
+end
+
+local function stringFields(value: unknown): { [string]: unknown }
+	assert(type(value) == "table", "expected a record")
 	local result: { [string]: unknown } = {}
 	for key, item in value do
 		if type(key) == "string" then
@@ -44,6 +68,12 @@ local function record(value: unknown, label: string): { [string]: unknown }
 		end
 	end
 	return result
+end
+
+local function record(value: unknown, label: string): { [string]: unknown }
+	assert(type(value) == "table", label .. " must be a table")
+	assert(getmetatable(value) == nil, label .. " must be a plain table")
+	return stringFields(value)
 end
 
 local function denseRows(value: unknown, count: number): boolean
@@ -98,6 +128,11 @@ local function copyStrings(value: unknown, label: string): { string }
 	return result
 end
 
+local function nonemptyText(value: unknown, label: string): string
+	assert(type(value) == "string" and value:find "%S" ~= nil, label .. " must be a nonempty string")
+	return value
+end
+
 local function requiredString(value: unknown, label: string): string
 	if type(value) ~= "string" or value == "" then
 		error(label .. " must be a non-empty string", 3)
@@ -106,16 +141,22 @@ local function requiredString(value: unknown, label: string): string
 end
 
 local function nonnegativeNumber(value: unknown, label: string): number
-	if type(value) ~= "number" or value < 0 then
+	if type(value) ~= "number" or not finiteNonnegative(value) then
 		error(label .. " must be a non-negative number", 3)
 	end
 	return value
 end
 
 return {
+	nonemptyText = nonemptyText,
+	positiveInteger = positiveInteger,
+	positiveFinite = positiveFinite,
+	checkedNumber = checkedNumber,
+	checkedString = checkedString,
 	fingerprint = fingerprint,
 	micros = micros,
 	record = record,
+	stringFields = stringFields,
 	sortedKeys = sortedKeys,
 	copyStrings = copyStrings,
 	requiredString = requiredString,

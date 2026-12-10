@@ -9,6 +9,28 @@ local Archive = require "../src/lute/text-metrics-archive"
 local Shape = require "../src/core/shape"
 local Metrics = require "../src/roblox/text-metrics"
 
+it("wraps and truncates a long word with linear glyph work", function()
+	local reads = 0
+	local advances: { number } = setmetatable({}, {
+		__index = function()
+			reads += 1
+			return 1
+		end,
+	})
+	local face: Metrics.Face = {
+		tokens = { "a", "…" },
+		pairs = {},
+		sizes = { { advances = advances, adjustments = {} } },
+	}
+	local model = Metrics.create(face)
+	local word = string.rep("a", 256)
+	local width, lines = model.wrap(word, 1, 8)
+	expect(width):toBe(8)
+	expect(lines):toBe(32)
+	expect(model.truncate(word, 1, 8, 1, "SplitWord", false)):toBe(8)
+	expect(reads < 2048):toBe(true)
+end)
+
 type Sample = {
 	pixelScale: number,
 	tokens: { string },

@@ -96,7 +96,7 @@ local function nativeHasTag(object: Instance, tag: string): boolean
 end
 
 type Probe = {
-	isA: (Instance, string) -> boolean,
+	read isA: (Instance, string) -> boolean,
 	parentOf: (Instance) -> Instance?,
 	nameOf: (Instance) -> string,
 }

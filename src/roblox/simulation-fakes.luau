@@ -2,6 +2,7 @@
 
 local Types = require "./place-types"
 local Environment = require "./environment"
+local Enums = require "./datatypes/enum"
 local Datatypes = require "./datatypes"
 
 type Binding = {
@@ -58,7 +59,10 @@ local function create(engine: Types.Engine)
 		assert(type(callback) == "function", "simulation callback must be a function")
 		local rate = 30
 		if frequency ~= nil then
-			assert(Datatypes.enumType(frequency) == "StepFrequency", "simulation frequency must be a StepFrequency")
+			assert(
+				Enums.isItem(frequency) and Datatypes.enumType(frequency) == "StepFrequency",
+				"simulation frequency must be a StepFrequency"
+			)
 			local rates: { [unknown]: number } = {}
 			for _, value in { 1, 5, 10, 15, 30, 60 } do
 				rates[engine.datatypes.Enum.StepFrequency["Hz" .. tostring(value)]] = value

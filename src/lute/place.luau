@@ -45,17 +45,6 @@ end
 local function logical(path: string): string
 	return (normalize(path):gsub("^/", ""):gsub("%.luau$", ""):gsub("/init$", ""))
 end
-local function resolve(path: string, present: { [string]: boolean }): string
-	local joined = normalize(path)
-	if present[joined] then
-		return joined
-	end
-	if present[joined .. ".luau"] then
-		return joined .. ".luau"
-	end
-	assert(present[joined .. "/init.luau"], "unresolved fixture module " .. joined)
-	return joined .. "/init.luau"
-end
 local function reference(file: string, target: string): string
 	local own = file:gsub("%.luau$", "")
 	if own == "init" then
@@ -156,10 +145,10 @@ local function rewrite(source: string, replacement: (string) -> string): string
 	local pieces: { string } = {}
 	local cursor = 1
 	while cursor <= #source do
-		local rest = source:sub(cursor)
-		local comment = rest:sub(1, 2) == "--"
+		local byte = source:byte(cursor)
+		local comment = byte == 45 and source:byte(cursor + 1) == 45
 		local start = if comment then 3 else 1
-		local equals = rest:sub(start):match "^%[(=*)%["
+		local equals = source:match("^%[(=*)%[", cursor + start - 1)
 		local finish: number? = nil
 		if equals then
 			local _, last = source:find("]" .. equals .. "]", cursor + start + #equals + 1, true)
@@ -167,8 +156,8 @@ local function rewrite(source: string, replacement: (string) -> string): string
 			finish = last
 		elseif comment then
 			finish = (source:find("\n", cursor, true) or (#source + 1)) - 1
-		elseif rest:sub(1, 1) == '"' or rest:sub(1, 1) == "'" or rest:sub(1, 1) == "`" then
-			local quote = rest:sub(1, 1)
+		elseif byte == 34 or byte == 39 or byte == 96 then
+			local quote = source:sub(cursor, cursor)
 			local index = cursor + 1
 			while index <= #source do
 				if source:sub(index, index) == "\\" then
@@ -186,28 +175,28 @@ local function rewrite(source: string, replacement: (string) -> string): string
 			table.insert(pieces, source:sub(cursor, finish))
 			cursor = finish + 1
 		else
-			local identifier = rest:match "^[%a_][%w_]*"
+			local identifier = source:match("^[%a_][%w_]*", cursor)
 			if
 				identifier == "require"
 				and source:sub(cursor - 1, cursor - 1) ~= "."
 				and source:sub(cursor - 1, cursor - 1) ~= ":"
 			then
-				local tail = source:sub(cursor + 7)
-				local prefix = tail:match "^%s*%(?%s*" or ""
-				local quote = tail:sub(#prefix + 1, #prefix + 1)
+				local prefix = source:match("^%s*%(?%s*", cursor + 7) or ""
+				local at = cursor + 7 + #prefix
+				local quote = source:sub(at, at)
 				assert(quote == '"' or quote == "'", "place requires literal module imports")
-				local ending = tail:find(quote, #prefix + 2, true)
+				local ending = source:find(quote, at + 1, true)
 				assert(ending, "unterminated module import")
-				local target = tail:sub(#prefix + 2, ending - 1)
+				local target = source:sub(at + 1, ending - 1)
 				assert(not target:find("\\", 1, true), "escaped module paths are unsupported")
 				local consumed = ending
 				if prefix:find("(", 1, true) then
-					local suffix = tail:sub(ending + 1):match "^%s*%)"
+					local suffix = source:match("^%s*%)", ending + 1)
 					assert(suffix, "literal require must have one argument")
 					consumed += #suffix
 				end
 				table.insert(pieces, replacement(target))
-				cursor += 7 + consumed
+				cursor = consumed + 1
 			elseif identifier then
 				table.insert(pieces, identifier)
 				cursor += #identifier
@@ -256,15 +245,34 @@ local function merge(base: string, additions: { Addition }): string
 		base:sub(1, 8) ~= "<roblox!",
 		"base place is a binary place; only an XML place (.rbxlx) can be merged, save the base as XML"
 	)
-	local xml = base
+	local root = Xml.parse(base)
+	assert(root.tag == "roblox", "base place is not an XML place")
+	type Group = { path: { string }, items: { string }, names: { [string]: boolean } }
+	local paths: { [string]: Group } = {}
+	local groups: { Group } = {}
 	for _, addition in additions do
-		local parent = Xml.parse(xml)
-		assert(parent.tag == "roblox", "base place is not an XML place")
+		local key = table.concat(addition.path, "/")
+		local group = paths[key]
+		if group == nil then
+			group = { path = addition.path, items = {}, names = {} }
+			paths[key] = group
+			table.insert(groups, group)
+		end
+		if addition.unique then
+			assert(not group.names[addition.unique], "duplicate place addition: " .. addition.unique)
+			group.names[addition.unique] = true
+		end
+		table.insert(group.items, addition.item)
+	end
+	local offsets: { number } = {}
+	local inserts: { [number]: { string } } = {}
+	for _, group in groups do
+		local parent = root
 		local depth = 1
-		while depth <= #addition.path do
+		while depth <= #group.path do
 			local found: Xml.Element? = nil
 			for _, child in Xml.children(parent, "Item") do
-				if child.attributes.class == addition.path[depth] then
+				if child.attributes.class == group.path[depth] then
 					found = child
 					break
 				end
@@ -275,18 +283,34 @@ local function merge(base: string, additions: { Addition }): string
 			parent = found
 			depth += 1
 		end
-		if depth > #addition.path and addition.unique ~= nil then
+		if depth > #group.path then
 			for _, child in Xml.children(parent, "Item") do
+				local name = nameOf(child)
 				assert(
-					nameOf(child) ~= addition.unique,
-					("base place already contains an instance named %s here"):format(addition.unique)
+					not name or not group.names[name],
+					("base place already contains an instance named %s here"):format(tostring(name))
 				)
 			end
 		end
 		local at = assert(parent.closeStart, "base place has a self-closing container")
-		xml = xml:sub(1, at - 1) .. wrap(addition.path, depth, addition.item) .. xml:sub(at)
+		local items = inserts[at]
+		if items == nil then
+			items = {}
+			inserts[at] = items
+			table.insert(offsets, at)
+		end
+		table.insert(items, wrap(group.path, depth, table.concat(group.items)))
 	end
-	return xml
+	table.sort(offsets)
+	local pieces: { string } = {}
+	local cursor = 1
+	for _, at in offsets do
+		table.insert(pieces, base:sub(cursor, at - 1))
+		table.insert(pieces, table.concat(inserts[at]))
+		cursor = at
+	end
+	table.insert(pieces, base:sub(cursor))
+	return table.concat(pieces)
 end
 
 local function moduleTree(options: BundleOptions): string
@@ -311,18 +335,17 @@ local function moduleTree(options: BundleOptions): string
 	for file in files do
 		table.insert(pending, file)
 	end
+	local sources: { [string]: string } = {}
 	local index = 1
 	while index <= #pending do
 		local file = pending[index]
 		index += 1
-		local imports: { string } = {}
-		rewrite(files[file], function(target)
-			table.insert(imports, resolveTarget(file, target, explicitAliases, aliasCache))
-			return ""
-		end)
-		for _, target in imports do
+		local name = logical(file)
+		assert(sources[name] == nil, "duplicate module mount: " .. file)
+		sources[name] = rewrite(files[file], function(import)
+			local target = resolveTarget(file, import, explicitAliases, aliasCache)
 			if mounted[logical(target)] then
-				continue
+				return "require(" .. moduleExpression(target, rootName) .. ")"
 			end
 			local resolved: string? = nil
 			local candidates: { string } = if target:sub(-5) == ".luau"
@@ -339,13 +362,9 @@ local function moduleTree(options: BundleOptions): string
 				files[resolved] = fs.readFileToString(resolved)
 				table.insert(pending, resolved)
 			end
-		end
+			return "require(" .. moduleExpression(resolved, rootName) .. ")"
+		end)
 	end
-	local present: { [string]: boolean } = {}
-	for file in files do
-		present[file] = true
-	end
-	local sources: { [string]: string } = {}
 	local children: { [string]: { string } } = { [""] = {} }
 	local function ensure(name: string)
 		if children[name] ~= nil then
@@ -357,8 +376,6 @@ local function moduleTree(options: BundleOptions): string
 		table.insert(children[parent], name)
 	end
 	for file in files do
-		assert(sources[logical(file)] == nil, "duplicate module mount: " .. file)
-		sources[logical(file)] = ""
 		ensure(logical(file))
 	end
 	for path, source in verbatim do
@@ -367,16 +384,6 @@ local function moduleTree(options: BundleOptions): string
 		assert(sources[name] == nil, "duplicate module mount: " .. path)
 		sources[name] = source
 		ensure(name)
-	end
-	for file, contents in files do
-		sources[logical(file)] = rewrite(contents, function(target)
-			local referenced = resolveTarget(file, target, explicitAliases, aliasCache)
-			if mounted[logical(referenced)] then
-				return "require(" .. moduleExpression(referenced, rootName) .. ")"
-			end
-			local resolved = resolve(referenced, present)
-			return "require(" .. moduleExpression(resolved, rootName) .. ")"
-		end)
 	end
 	local function node(name: string): string
 		local source = sources[name]

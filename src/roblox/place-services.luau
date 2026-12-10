@@ -421,7 +421,7 @@ local function install<B>(
 			local candidates = engine.game:GetDescendants()
 			table.insert(candidates, 1, engine.game)
 			for _, object in candidates do
-				if not pendingDetach[object] and table.find(environment.tagsOf(object), tag) then
+				if not pendingDetach[object] and environment.hasTag(object, tag) then
 					table.insert(out, object)
 				end
 			end
@@ -479,7 +479,7 @@ local function install<B>(
 				environment.setTag(object, tag, false)
 			end,
 			HasTag = function(_service: Instance, object: Instance, tag: string): boolean
-				return table.find(environment.tagsOf(object), tag) ~= nil
+				return environment.hasTag(object, tag)
 			end,
 			GetTagged = function(_service: Instance, tag: string): { Instance }
 				return tagged(tag)
@@ -640,38 +640,31 @@ local function install<B>(
 				return runtime.dataStore
 			end,
 		}
-		local allowed: { [string]: boolean }? = nil
 		if options.methodDoubles then
-			allowed = {}
-			for _, name in options.methodDoubles do
-				assert(allowed)[name] = true
+			for class in overrides do
+				if not table.find(options.methodDoubles, class) then
+					overrides[class] = nil
+				end
 			end
 		end
+		local installMethods, closeMethods = environment.scopeMethods(overrides)
+		table.insert(runtime.closeHandlers, closeMethods)
 		local function install(object: Environment.Object)
-			local methods = overrides[object.ClassName]
-			if methods and (allowed == nil or allowed[object.ClassName]) then
-				for name, method in methods do
-					if not environment.hasFake(Environment.assertInstance(object), name) then
-						local handler = Vm.value(method)
-						assert(type(handler) == "function", "method override must be a function")
-						table.insert(runtime.closeHandlers, environment.fakeOn(object, name, handler))
-					end
-				end
-				if object.ClassName == "UserInputService" then
-					local service = Environment.assertInstance(object)
-					for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
-						local connection = environment.event(service, event):Connect(function(input: unknown)
-							assert(engine.isInstance(input), "input event requires an InputObject")
-							local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
-							if inputType ~= lastInput then
-								lastInput = inputType
-								environment.fire(service, "LastInputTypeChanged", inputType)
-							end
-						end)
-						table.insert(runtime.closeHandlers, function()
-							connection:Disconnect()
-						end)
-					end
+			installMethods(object)
+			if overrides.UserInputService and object.ClassName == "UserInputService" then
+				local service = Environment.assertInstance(object)
+				for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
+					local connection = environment.event(service, event):Connect(function(input: unknown)
+						assert(engine.isInstance(input), "input event requires an InputObject")
+						local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
+						if inputType ~= lastInput then
+							lastInput = inputType
+							environment.fire(service, "LastInputTypeChanged", inputType)
+						end
+					end)
+					table.insert(runtime.closeHandlers, function()
+						connection:Disconnect()
+					end)
 				end
 			end
 		end

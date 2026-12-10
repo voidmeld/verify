@@ -2,7 +2,9 @@
 
 local json = require "@std/json"
 local task = require "@std/task"
+local Shape = require "../core/shape"
 local Core = require "../core"
+local Permission = require "./authorization"
 local Bridge = require "./place-bridge"
 local Detached = require "./studio-detached"
 local Files = require "./files"
@@ -25,7 +27,7 @@ export type Request = {
 	digest: string,
 }
 
-export type Authorization = { ok: boolean, reason: string? }
+export type Authorization = Permission.Authorization
 
 export type Transport = {
 	call: (tool: string, argumentsJson: string, deadline: number, replaySafe: boolean?) -> Mcp.Exchange,
@@ -120,10 +122,7 @@ local DATAMODELS: { [string]: boolean } = { Edit = true, Server = true, Client =
 
 local digest = Detached.digest
 
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
+local checkedString = Shape.checkedString
 
 local function unsent(detail: string, refused: boolean?, expired: boolean?): Response
 	return {

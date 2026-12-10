@@ -1,5 +1,6 @@
 --!strict
 
+local Shape = require "../core/shape"
 local Core = require "../core"
 local Performance = require "../core/performance"
 local Types = require "./types"
@@ -60,29 +61,10 @@ export type SpreadSummary = {
 
 local SCHEMA_VERSION = 1
 
-local function text(value: unknown, label: string): string
-	assert(type(value) == "string" and string.find(value, "%S") ~= nil, label .. " must be a nonempty string")
-	return value
-end
+local text = Shape.nonemptyText
+local nonnegativeFinite = Shape.nonnegativeNumber
 
-local function nonnegativeFinite(value: unknown, label: string): number
-	assert(
-		type(value) == "number" and value == value and value >= 0 and value < math.huge,
-		label .. " must be finite and nonnegative"
-	)
-	return value
-end
-
-local function fields(value: unknown): { [string]: unknown }
-	assert(type(value) == "table")
-	local result: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			result[key] = item
-		end
-	end
-	return result
-end
+local fields = Shape.stringFields
 
 local function decode(value: unknown): Stored
 	assert(type(value) == "table", "a stored run must be a table")
