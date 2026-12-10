@@ -406,6 +406,8 @@ A consumer can supply `Lute.gate` with a `runTests(job, batch, runLocal)` option
 
 Call `Lute.cloudSpecs.run({session, input, admit, localRun, reference?})` for a selected batch. Supply the usual version-pinned Open Cloud session and run-bound script. The optional `input.binaryInput` names an already prepared transient input in the same universe. Share one `Lute.cloudSpecs.pacer(now, sleep)` across all target places, including retries. It spaces admissions by 12.1 seconds. Concurrent processes using the same allowance must coordinate admission through their shared host.
 
+An immutable fixture may supply `files.verifySource(path)` to the simulated place builder. This verifies source membership when mounting a script. The cache reads and compiles its original bytes on demand. By default the builder reads every mounted source eagerly.
+
 A definite refusal invokes the local worker. A task that discovers an unavailable fixture can return a single JSON object with its `runId` and a string `refusal`. A terminal INTERNAL or INTERNAL_ERROR gets one more paced attempt, then local fallback. Ambiguous submissions and script faults surface to the gate. A returned case failure remains a failure. The result carries the report, execution route, attempt count and per-case verdict parity keyed by source and ID. Supply a reference report from an equivalent local run to compare statuses, including missing and extra cases. With no paired run, each row reads `uncompared`. The caller decides how a mismatch affects acceptance.
 
 ### Published task

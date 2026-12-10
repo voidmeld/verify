@@ -20,6 +20,7 @@ export type Cache<B = unknown, C = PlaceRuntime.Chunk> = PlaceRuntime.Cache<B, C
 export type Mounted = PlaceRuntime.Mounted
 
 export type Files = {
+	read verifySource: ((path: string) -> ())?,
 	read exists: (path: string) -> boolean,
 	read fileType: (path: string) -> string,
 	read listDirectory: (path: string) -> { { name: string, type: string } },
@@ -346,7 +347,11 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 		end
 		attach(object, parent, name)
 		sources[object] = path
-		cache.read(path)
+		if files.verifySource then
+			files.verifySource(path)
+		else
+			cache.read(path)
+		end
 		if className ~= "ModuleScript" then
 			scripts[#scripts + 1] = object
 		end
