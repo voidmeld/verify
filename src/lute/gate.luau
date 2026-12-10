@@ -15,6 +15,7 @@ local Outcome = require "./gate-outcome"
 type Runtime = LuteRuntime.Runtime
 
 export type Options = {
+	runTests: ((Gate.Job, Verify.PlanBatch, (Verify.PlanBatch) -> Verify.BatchOutcome) -> Verify.BatchOutcome)?,
 	runId: string?,
 	directory: string?,
 	build: Verify.EvidenceBuild?,
@@ -166,6 +167,13 @@ local function create(runtime: Runtime): Gate
 				local started = runtime.time.clock()
 				local reports: { Verify.Report } = {}
 				local runBatch = host.runBatch
+				local localRun = runBatch
+				if options.runTests then
+					local dispatch = options.runTests
+					runBatch = function(batch: Verify.PlanBatch): Verify.BatchOutcome
+						return dispatch(job, batch, localRun)
+					end
+				end
 				host.runBatch = function(batch: Verify.PlanBatch): Verify.BatchOutcome
 					local deadline = started + job.deadlineSeconds
 					if not acquire(deadline, false) then

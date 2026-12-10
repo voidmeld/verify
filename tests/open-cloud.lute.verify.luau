@@ -125,6 +125,92 @@ end
 local INPUT: OpenCloud.RunInput = { code = "return 1", runId = "run-1", requires = nil }
 
 describe("Open Cloud execution", function()
+	it("packs independent work into 240-second tasks and leaves oversized work local", function()
+		local bins, oversized = Lute.cloudSpecs.pack({ 60, 150, 90, 245, 100 }, function(n: number): number
+			return n
+		end)
+		expect(bins):toEqual { { 150, 90 }, { 100, 60 } }
+		expect(oversized):toEqual { 245 }
+		local clock = 0
+		local admit = Lute.cloudSpecs.pacer(function()
+			return clock
+		end, function(delay)
+			clock += delay
+		end)
+		for _ = 1, 6 do
+			admit()
+		end
+		expect(clock > 60):toEqual(true)
+	end)
+
+	it("retries a terminal internal fault once and preserves a returned failing case", function()
+		local self = fake()
+		self.states = {
+			answer(200, { path = PATH, state = "FAILED", error = { code = "INTERNAL_ERROR" } }),
+			complete { report("retry", "case", false) },
+		}
+		local admissions = 0
+		local result = Lute.cloudSpecs.run {
+			session = OpenCloud.connect(self.options),
+			input = { code = "return report", runId = "retry" },
+			admit = function()
+				admissions += 1
+			end,
+			localRun = function(): Verify.Report
+				error "unexpected fallback"
+			end,
+		}
+		expect(admissions):toEqual(2)
+		expect(result.route):toEqual "cloud"
+		expect(result.report.failed):toEqual(1)
+		expect(result.parity[1].cloud):toEqual "failed"
+		expect(result.parity[1].verdict):toEqual "uncompared"
+	end)
+
+	it("reports local fallback on refusal and identifies missing and changed case verdicts", function()
+		local self = fake()
+		self.submit = function(_call: Lute.OpenCloudCall): Lute.OpenCloudExchange
+			return answer(429, {})
+		end
+		local reference = Channel.receive(Wire.parse(report("baseline", "case", true)), "baseline")
+		local remote = Channel.receive(Wire.parse(report("remote", "case", false)), "remote")
+		local result = Lute.cloudSpecs.run {
+			session = OpenCloud.connect(self.options),
+			input = { code = "return report", runId = "refused" },
+			admit = function() end,
+			localRun = function()
+				return reference
+			end,
+		}
+		expect(result.route):toEqual "local"
+		expect(result.parity[1].reference):toEqual "passed"
+		expect(result.parity[1].cloud):toBeNil()
+		expect(Lute.cloudSpecs.parity(remote, reference)[1].verdict):toEqual "mismatch"
+		expect(Lute.cloudSpecs.parity(reference, reference)[1].verdict):toEqual "match"
+		local other = Channel.receive(Wire.parse(report("baseline", "another", true)), "baseline")
+		local different = Lute.cloudSpecs.parity(remote, other)
+		expect(#different):toEqual(2)
+		expect(different[2].verdict):toEqual "mismatch"
+	end)
+
+	it("keeps ambiguous submissions and script faults visible without local replacement", function()
+		local self = fake()
+		self.submit = function(_call: Lute.OpenCloudCall): Lute.OpenCloudExchange
+			return { status = "unanswered" }
+		end
+		local ran = pcall(function()
+			Lute.cloudSpecs.run {
+				session = OpenCloud.connect(self.options),
+				input = { code = "return report", runId = "lost" },
+				admit = function() end,
+				localRun = function(): Verify.Report
+					error "unexpected fallback"
+				end,
+			}
+		end)
+		expect(ran):toEqual(false)
+		expect(count(self, "submit")):toEqual(1)
+	end)
 	it("a complete task with a bound all-passed report passes and captures logs and timing", function()
 		local self = fake("case", true)
 		local outcome = session(self).run(INPUT)
@@ -186,7 +272,7 @@ describe("Open Cloud execution", function()
 		}
 		for _, row in table_ do
 			local self = fake()
-			self.submit = function()
+			self.submit = function(_call: Lute.OpenCloudCall): Lute.OpenCloudExchange
 				return row.exchange
 			end
 			local outcome = session(self).run(INPUT)
@@ -372,7 +458,7 @@ describe("Open Cloud execution", function()
 		}
 		for _, path in wrong do
 			local self = fake()
-			self.submit = function()
+			self.submit = function(_call: Lute.OpenCloudCall): Lute.OpenCloudExchange
 				return answer(200, { path = path, state = "QUEUED" })
 			end
 			local outcome = session(self).run(INPUT)

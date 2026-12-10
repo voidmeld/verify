@@ -1703,6 +1703,10 @@ local roots = Lute.model.read('<roblox><Item class="Folder"><Properties/></Item>
 assert(#Lute.model.descendants(roots) == 1)
 ```
 
+### `Lute.cloudSpecs`
+
+Pack independent work by estimated duration, pace task creation and compare case verdicts against a local reference. The [selective producer contract](execution.md#selective-cloud-specs) describes `pack`, `pacer`, `run`, `parity` and the gate callback.
+
 ### `Lute.openCloud`
 
 Source: [src/lute/open-cloud.luau](../src/lute/open-cloud.luau).

@@ -81,7 +81,7 @@ export type Outcome = {
 	timing: Timing,
 }
 
-export type RunInput = { code: string, runId: string, requires: { string }?, binding: Binding? }
+export type RunInput = { code: string, runId: string, requires: { string }?, binding: Binding?, binaryInput: string? }
 
 export type Submission = {
 	status: "submitted" | "faulted" | "timed_out" | "refused",
@@ -649,7 +649,16 @@ local function connect(options: Options): Session
 			)
 		end
 		local script = if binding == "caller" then input.code else ("local runId = %q; %s"):format(runId, input.code)
-		local body = json.serialize { script = script }
+		local binary = input.binaryInput
+		if
+			binary
+			and not binary:match(
+				"^universes/" .. options.universeId .. "/luau%-execution%-session%-task%-binary%-inputs/[%w%-]+$"
+			)
+		then
+			return stopped("refused", "unsent", "binary input must belong to the requested universe")
+		end
+		local body = json.serialize { script = script, binaryInput = binary }
 		local url = submitUrl(options.universeId, options.placeId, options.versionId)
 		local sent = send(config, callFor(options, "submit", "POST", url, body, nil), config.requestSeconds)
 		local exchange = sent.exchange

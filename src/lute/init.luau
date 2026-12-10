@@ -11,6 +11,7 @@ local Attach = require "@self/studio-attach"
 local Checkpoints = require "@self/studio-checkpoints"
 local Mcp = require "@self/studio-mcp"
 local OpenCloud = require "@self/open-cloud"
+local CloudSpecs = require "@self/cloud-specs"
 local Fixture = require "@self/fixture"
 local Chunk = require "@self/chunk"
 local Loader = require "@self/loader"
@@ -75,6 +76,7 @@ return {
 	player = Player,
 	studio = Studio,
 	openCloud = OpenCloud,
+	cloudSpecs = CloudSpecs,
 	fixture = Fixture,
 	chunk = Chunk,
 	loader = Loader,

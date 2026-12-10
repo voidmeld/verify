@@ -400,6 +400,14 @@ The place must already contain the mounted framework and entry.
 
 Service limits that the caller faces: a task has a cap of five minutes, and a place can have at most ten incomplete tasks. The service rejects or ends a task that exceeds either limit. Verify enforces neither limit and does not cancel tasks. One measurement on a development place: a task that returns at once completes in about 5 seconds from submit to result. Your place and the service load change this number. Read the printed `timing` of your own run before you choose this host for a fast loop.
 
+### Selective cloud specs
+
+A consumer can supply `Lute.gate` with a `runTests(job, batch, runLocal)` option. It receives the selected batch and the original bounded worker. Use `runLocal(batch)` for ordinary jobs. For independent, compatible work, `Lute.cloudSpecs.pack(items, seconds, limit?)` returns batches of at most 240 predicted seconds and a separate list of indivisible items over budget. The caller owns dependency discovery, fixture isolation, duration estimates and payload preparation.
+
+Call `Lute.cloudSpecs.run({session, input, admit, localRun, reference?})` for a selected batch. Supply the usual version-pinned Open Cloud session and run-bound script. The optional `input.binaryInput` names an already prepared transient input in the same universe. Share one `Lute.cloudSpecs.pacer(now, sleep)` across all target places, including retries. It spaces admissions by 12.1 seconds. Concurrent processes using the same allowance must coordinate admission through their shared host.
+
+A definite refusal invokes the local worker. A task that discovers an unavailable fixture can return a single JSON object with its `runId` and a string `refusal`. A terminal INTERNAL or INTERNAL_ERROR gets one more paced attempt, then local fallback. Ambiguous submissions and script faults surface to the gate. A returned case failure remains a failure. The result carries the report, execution route, attempt count and per-case verdict parity keyed by source and ID. Supply a reference report from an equivalent local run to compare statuses, including missing and extra cases. With no paired run, each row reads `uncompared`. The caller decides how a mismatch affects acceptance.
+
 ### Published task
 
 `Lute.openCloud.runTask(options, { code, runId })` runs caller task code once on the exact published universe, place and version in `options`. It needs no Studio and no Player. Use it to check that a published version boots, with a script and verdict rules that the caller keeps.
