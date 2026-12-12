@@ -97,6 +97,7 @@ return table.freeze {
 	"tests/semantic-execution.lute.verify.luau",
 	"tests/shape.verify.luau",
 	"tests/silent-fallbacks.verify.luau",
+	"tests/simulated-players.verify.luau",
 	"tests/source-scan.verify.luau",
 	"tests/spatial-query-fakes.lute.verify.luau",
 	"tests/spatial-query-index.lute.verify.luau",

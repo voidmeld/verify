@@ -9,6 +9,13 @@ local Provenance = require "../src/checks/provenance"
 local Surface = require "../src/checks/surface"
 local packages = {
 	{
+		prefix = "SimulatedPlayers",
+		entry = "src/simulated-players.luau",
+		load = function(): unknown
+			return require "../src/simulated-players"
+		end,
+	},
+	{
 		prefix = "Core",
 		entry = "src/core/init.luau",
 		load = function(): unknown
