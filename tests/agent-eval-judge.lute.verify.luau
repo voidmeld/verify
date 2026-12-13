@@ -324,14 +324,14 @@ describe("agent evaluation judge", function()
 		memory.files.write("/author/baseline/main.png", PNG .. "b")
 		local seen: { AgentEval.Command } = {}
 		local firstImages: { string } = {}
-		expect(AgentEval.judge.DEFAULT_CODEX_MODEL):toBe "gpt-6.2-sol"
+		expect(AgentEval.judge.DEFAULT_CODEX_MODEL):toBe "gpt-6.3-astra"
 		expect(AgentEval.judge.DEFAULT_AGY_MODEL):toBe "gemini-4-neon-medium"
 		local transport = AgentEval.judge.codexCli {
 			files = memory.files,
 			directory = "/neutral",
 			encode = Fakes.json,
 			decode = Lute.parse,
-			model = "gpt-6.2-sol",
+			model = "gpt-6.3-astra",
 			effort = "medium",
 			command = { "codex-fixture" },
 			deadlineSeconds = 23,

@@ -126,7 +126,7 @@ export type Calibration = {
 }
 
 local DEFAULT_MODEL = "claude-opus-5-5"
-local DEFAULT_CODEX_MODEL = "gpt-6.2-sol"
+local DEFAULT_CODEX_MODEL = "gpt-6.3-astra"
 local DEFAULT_CODEX_EFFORT = "medium"
 local DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 local DEFAULT_AGY_EFFORT = "medium"
