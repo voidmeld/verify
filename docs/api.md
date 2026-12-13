@@ -1775,6 +1775,8 @@ assert(#Lute.model.descendants(roots) == 1)
 
 Source: [src/lute/open-cloud.luau](../src/lute/open-cloud.luau).
 
+`uploadInput(options: OpenCloudOptions, bytes: string) -> string` and `bundleHost(connection: OpenCloudConnection, places: { OpenCloudPlace }) -> (OpenCloudBundleInput) -> { OpenCloudBatchResult }` support [binary transfers and batch execution](execution.md#bundle-host).
+
 `connect(options: OpenCloudOptions) -> OpenCloudSession`; `host(options: OpenCloudHostOptions) -> Host`; `transport(options: OpenCloudTransportOptions) -> Transport`; `runTask(options: OpenCloudOptions, input: OpenCloudTaskInput) -> OpenCloudTaskOutcome`; `reconcileTask(options: OpenCloudOptions, handle: OpenCloudHandle) -> OpenCloudTaskOutcome`; `describe(outcome) -> string`; `refusedCapabilities(required?) -> { string }`; `UNSUPPORTED: { string }`
 
 Returns: An authorized execution session, a plan host, a request function, the raw and decoded results of a [published task](execution.md#published-task), a readable outcome or unsupported capability names.

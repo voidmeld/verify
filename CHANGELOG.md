@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.13.0
+
+- Open Cloud tasks accept a reusable binary input and can download binary output.
+  The [bundle host](docs/execution.md#bundle-host) runs batches from one model upload on
+  exact place versions and returns run-bound reports, failure logs and attempt timings.
+
 - Every InputObject answers `IsModifierKeyDown(Enum.ModifierKey)` instead of raising `unsupported_method`, so a
   handler that reads Shift, Ctrl, Alt or Meta can run. An open simulated input host answers from its held keys;
   without one the answer is false. `Environment.provideModifierKeys` lets another input source answer instead.

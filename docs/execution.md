@@ -351,7 +351,7 @@ Open Cloud is a first-class host beside the simulator, Studio and Player. `Lute.
 
 Verify holds no credentials and reads no environment and no files for this host. The caller provides `request(call, deadline) -> exchange` and `authorize(call) -> { ok, reason?}`.
 
-- `call` is `{ purpose = "submit" | "poll" | "logs", method, url, body?, digest, universeId, placeId, versionId, taskPath?}`.
+- `call` is `{ purpose = "submit" | "poll" | "logs" | "input" | "upload" | "download", method, url, body?, digest, universeId, placeId, versionId, taskPath?}`.
 - The request function adds authentication and performs the HTTP call.
 - An exchange is `answered` (`httpStatus`, `body`), `unsent` or `unanswered`.
 - `authorize` sees every call before Verify sends it.
@@ -366,7 +366,7 @@ Verify holds no credentials and reads no environment and no files for this host.
 - `delivery` is `unsent`, `possibly_sent` or `answered`, as in [attached Studio](#attached-studio).
   - These are `unsent`: 401, 403, 429 and other client errors, an unsent exchange and a refusing `authorize`.
   - These are `possibly_sent`: a 5xx, a 408, an unanswered or invalid 2xx reply and a submit deadline.
-  - Verify never retries a submit. The host refuses to submit a batch again when the earlier submit is unknown.
+  - A session never retries a submit. The plan host refuses to submit a batch again when the earlier submit is unknown.
 - A local poll deadline gives `timed_out` and cancels nothing. The task can still run or complete.
   The outcome keeps `handle = { path, runId, universeId, placeId, versionId }`.
   `session.reconcile(handle)` polls that task again without a new submit.
@@ -396,9 +396,37 @@ A passing run proves that the named published version executed that code in a Ro
 - That the place version is the version that you intend to release.
 - Authenticity. The run ID is correlation.
 
-The place must already contain the mounted framework and entry.
+The ordinary plan host expects a place that contains the framework and entry.
 
-Service limits that the caller faces: a task has a cap of five minutes, and a place can have at most ten incomplete tasks. The service rejects or ends a task that exceeds either limit. Verify enforces neither limit and does not cancel tasks. One measurement on a development place: a task that returns at once completes in about 5 seconds from submit to result. Your place and the service load change this number. Read the printed `timing` of your own run before you choose this host for a fast loop.
+Direct sessions leave scheduling to the caller. The service allows five minutes per task and ten incomplete tasks per place. Verify does not cancel tasks.
+
+### Bundle host
+
+Use a single-root RBXM to test unpublished modules. Create one host per API key owner and reuse it across runs. The connection takes the same fields as `connect` except that the second argument supplies exact place and version strings.
+
+```luau
+local run = Lute.openCloud.bundleHost({
+    universeId = universeId, request = transport, authorize = authorize,
+}, { { placeId = placeId, versionId = "1" } })
+local results = run {
+    bundle = modelBytes, entry = "Checks",
+    batches = {
+        { runId = "candidate-a", payload = { suite = "a" } },
+        { runId = "candidate-b", payload = { suite = "b" } },
+    },
+}
+for _, batch in results do
+    print(batch.outcome.runId, batch.outcome.passed, #batch.attempts)
+end
+```
+
+Each task deserializes a fresh copy under ServerScriptService. Name the root ModuleScript or a direct child ModuleScript as the entry. It exports a function `(payload, runId, root) -> Core.Report`. Payloads must be JSON values. The host returns one result per input in order, with the final `outcome` and all task `attempts` including the final one. Each outcome carries timing and a validated report when available. Only terminal failures and failed reports fetch logs. Invalid setup, unsupported batch `requires`, duplicate run IDs and upload failures raise.
+
+The host uploads once per run and rotates places. It reserves ten slots per place, retains unresolved slots, requests a 240-second task timeout and stops new submissions when the input expires. Rolling minute limits are five inputs, five task submissions, 200 polls and 45 log reads. Other processes share the service quotas. Coordinate them externally. HTTP 429 and 503 retry the same request after 1, 2, 4, 8 and 16 seconds, subject to quotas and deadlines. Use side-effect-free entries because a 503 on submit can be ambiguous. Only a terminal `INTERNAL_ERROR` starts a replacement task, up to three attempts total. Failed cases, script errors and local timeouts never trigger replacement.
+
+For direct sessions and `runTask`, pass `binaryInput = Lute.openCloud.uploadInput(options, bytes)`. This resource path works across one universe for 15 minutes, up to 100 MiB. With `enableBinaryOutput = true`, return only `{ BinaryOutput = buffer, ReturnValues = { ... } }`. Verify downloads up to 256 MiB into `outcome.binaryOutput` as a byte string. Signed download URLs expire after 15 minutes. See the [service reference](https://create.roblox.com/docs/cloud/reference/features/luau-execution).
+
+Authorize the API origin for `input`, `submit`, `poll` and `logs`. Allow the trusted storage HTTPS origins for `upload` (PUT) and `download` (GET). The built-in transport skips the headers callback for those two signed requests. A custom transport must also omit credentials there. Keep calls and raw task objects private because they can contain signed URLs.
 
 ### Published task
 
