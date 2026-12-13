@@ -5,6 +5,11 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.13.1
+
+- The Codex judge binding defaults to `gpt-6.3-astra` instead of `gpt-6.2-sol`, so a judge run that names no
+  model uses the current generation. Pass `model` to keep another one; `DEFAULT_CODEX_EFFORT` stays `medium`.
+
 ## 0.13.0
 
 - Open Cloud tasks accept a reusable binary input and can download binary output.
