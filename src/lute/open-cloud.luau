@@ -8,12 +8,14 @@ local Channel = require "../roblox/report-channel"
 local digest = require "./hash"
 local Permission = require "./authorization"
 local Wire = require "./wire"
+local budget = require "./cloud-budget"
 
-export type Purpose = "submit" | "poll" | "logs"
+export type Purpose = "submit" | "poll" | "logs" | "input" | "upload" | "download"
+type Method = "GET" | "POST" | "PUT"
 
 export type Call = {
 	purpose: Purpose,
-	method: "GET" | "POST",
+	method: Method,
 	url: string,
 	body: string?,
 	digest: string,
@@ -34,10 +36,9 @@ export type Exchange = {
 
 export type Transport = (call: Call, deadline: number) -> Exchange
 
-export type Options = {
+export type Place = { placeId: string, versionId: string }
+export type Connection = {
 	universeId: string,
-	placeId: string,
-	versionId: string,
 	request: Transport,
 	authorize: (Call) -> Authorization,
 	requestSeconds: number?,
@@ -47,6 +48,13 @@ export type Options = {
 	logBytes: number?,
 	now: (() -> number)?,
 	sleep: ((seconds: number) -> ())?,
+}
+export type Options = Connection & Place
+
+export type BundleInput = {
+	bundle: string,
+	entry: string,
+	batches: { { runId: string, payload: unknown, requires: { string }? } },
 }
 
 export type Binding = "run" | "caller"
@@ -58,6 +66,7 @@ export type Handle = {
 	placeId: string,
 	versionId: string,
 	binding: Binding?,
+	enableBinaryOutput: boolean?,
 }
 
 export type Delivery = "unsent" | "possibly_sent" | "answered"
@@ -73,6 +82,7 @@ export type Outcome = {
 	state: string?,
 	handle: Handle?,
 	report: Core.Report?,
+	binaryOutput: string?,
 	results: { unknown }?,
 	task: { [string]: unknown }?,
 	detail: string?,
@@ -81,7 +91,9 @@ export type Outcome = {
 	timing: Timing,
 }
 
-export type RunInput = { code: string, runId: string, requires: { string }?, binding: Binding? }
+export type TaskInput = { code: string, runId: string, binaryInput: string?, enableBinaryOutput: boolean? }
+export type BatchResult = { outcome: Outcome, attempts: { Outcome } }
+export type RunInput = TaskInput & { requires: { string }?, binding: Binding?, timeoutSeconds: number? }
 
 export type Submission = {
 	status: "submitted" | "faulted" | "timed_out" | "refused",
@@ -119,8 +131,6 @@ export type TransportOptions = {
 	fetch: Fetch?,
 }
 
-export type TaskInput = { code: string, runId: string }
-
 export type TaskOutcome = {
 	status: "returned" | "faulted" | "timed_out" | "refused",
 	delivery: Delivery,
@@ -129,6 +139,7 @@ export type TaskOutcome = {
 	handle: Handle?,
 	results: { unknown },
 	values: { unknown },
+	binaryOutput: string?,
 	detail: string?,
 	logs: string,
 	diagnostics: { string },
@@ -233,6 +244,7 @@ end
 
 type Config = {
 	options: Options,
+	reserve: ((purpose: Purpose, deadline: number?) -> boolean)?,
 	requestSeconds: number,
 	pollSeconds: number,
 	intervalSeconds: number,
@@ -244,7 +256,7 @@ type Config = {
 
 type Sent = { exchange: Exchange, refused: boolean, expired: boolean }
 
-local function send(config: Config, call: Call, seconds: number): Sent
+local function sendOnce(config: Config, call: Call, seconds: number): Sent
 	local asked, verdict = pcall(config.options.authorize, call)
 	if not asked then
 		return {
@@ -296,10 +308,38 @@ local function send(config: Config, call: Call, seconds: number): Sent
 	return { exchange = exchange, refused = false, expired = config.now() >= limit }
 end
 
+local function send(config: Config, call: Call, seconds: number, deadline: number?): Sent
+	local reserve = config.reserve
+	if not reserve then
+		return sendOnce(config, call, seconds)
+	end
+	local delay = 1
+	while true do
+		if not reserve(call.purpose, deadline) then
+			return {
+				exchange = { status = "unsent", detail = "request budget expired" },
+				refused = false,
+				expired = true,
+			}
+		end
+		local sent = sendOnce(config, call, if deadline then math.min(seconds, deadline - config.now()) else seconds)
+		local exchange = sent.exchange
+		if
+			exchange.status ~= "answered"
+			or (exchange.httpStatus ~= 429 and exchange.httpStatus ~= 503)
+			or delay > 16
+		then
+			return sent
+		end
+		config.sleep(if deadline then math.clamp(deadline - config.now(), 0, delay) else delay)
+		delay *= 2
+	end
+end
+
 local function callFor(
 	options: Options,
 	purpose: Purpose,
-	method: "GET" | "POST",
+	method: Method,
 	url: string,
 	body: string?,
 	taskPath: string?
@@ -334,6 +374,44 @@ local function decoded(exchange: Exchange): { [string]: unknown }?
 		return Wire.record(value)
 	end
 	return nil
+end
+
+local function inputPath(universe: string, path: string): boolean
+	return string.match(path, "^universes/" .. universe .. "/luau%-execution%-session%-task%-binary%-inputs/[%w_%-]+$")
+		~= nil
+end
+
+local function transfer(config: Config, uri: unknown, bytes: string?): (string?, string?)
+	if type(uri) ~= "string" or not uri:match "^https://[^/%s]+/" then
+		return nil, "missing or invalid HTTPS binary transfer URI"
+	end
+	local call = if bytes
+		then callFor(config.options, "upload", "PUT", uri, bytes, nil)
+		else callFor(config.options, "download", "GET", uri, nil, nil)
+	local exchange = send(config, call, config.requestSeconds).exchange
+	if not success(exchange) then
+		return nil,
+			("binary %s failed (%s, HTTP %s)"):format(call.purpose, exchange.status, tostring(exchange.httpStatus))
+	end
+	if bytes == nil and (exchange.body == nil or #exchange.body > 256 * 1024 * 1024) then
+		return nil, "missing or oversized binary output"
+	end
+	return exchange.body or "", nil
+end
+
+local function upload(config: Config, bytes: string): string
+	assert(#bytes > 0 and #bytes <= 100 * 1024 * 1024, "binary input must contain 1 byte to 100 MiB")
+	local universe = config.options.universeId
+	local url = taskUrl("universes/" .. universe .. "/luau-execution-session-task-binary-inputs")
+	local call = callFor(config.options, "input", "POST", url, json.serialize { size = #bytes }, nil)
+	local exchange = send(config, call, config.requestSeconds).exchange
+	assert(success(exchange), exchange.detail or httpDetail("binary input", exchange))
+	local input = assert(decoded(exchange), "invalid binary input response")
+	local path = input.path
+	assert(type(path) == "string" and inputPath(universe, path), "invalid binary input path for universe")
+	local sent, problem = transfer(config, input.uploadUri, bytes)
+	assert(sent, problem)
+	return path
 end
 
 type OutcomeFields = {
@@ -481,7 +559,7 @@ local function finish(
 	local binding: Binding = handle.binding or "run"
 	local state = terminal.state
 	assert(type(state) == "string")
-	local logs = if collect then collectLogs(config, handle, diagnostics) else ""
+	local binaryOutput: string? = nil
 	local output = terminal.output
 	local results = if type(output) == "table" then Wire.record(output).results else nil
 	local function done(
@@ -489,9 +567,10 @@ local function finish(
 		detail: string?,
 		report: Core.Report?
 	): Outcome
-		return outcomeOf(handle.runId, {
+		local passed = binding == "run" and status == "returned" and report ~= nil and allPassed(report)
+		local result = outcomeOf(handle.runId, {
 			status = status,
-			passed = binding == "run" and status == "returned" and report ~= nil and allPassed(report),
+			passed = passed,
 			delivery = delivery,
 			binding = binding,
 			state = state,
@@ -500,9 +579,13 @@ local function finish(
 			results = if type(results) == "table" then Wire.array(results) else nil,
 			task = terminal,
 			detail = detail,
-			logs = logs,
+			logs = if collect and (not config.reserve or not passed)
+				then collectLogs(config, handle, diagnostics)
+				else "",
 			diagnostics = diagnostics,
 		})
+		result.binaryOutput = binaryOutput
+		return result
 	end
 	if state ~= "COMPLETE" then
 		local failure = terminal.error
@@ -513,6 +596,13 @@ local function finish(
 			)
 			else "task ended " .. state
 		return done("faulted", "task " .. state .. ": " .. text, nil)
+	end
+	if handle.enableBinaryOutput then
+		local bytes, problem = transfer(config, terminal.binaryOutputUri, nil)
+		if not bytes then
+			return done("faulted", problem, nil)
+		end
+		binaryOutput = bytes
 	end
 	if binding == "caller" then
 		return done("returned", nil, nil)
@@ -561,7 +651,8 @@ local function watch(config: Config, handle: Handle, delivery: Delivery, collect
 		local sent = send(
 			config,
 			callFor(config.options, "poll", "GET", taskUrl(handle.path), nil, handle.path),
-			math.min(config.requestSeconds, remaining)
+			math.min(config.requestSeconds, remaining),
+			limit
 		)
 		local exchange = sent.exchange
 		if sent.refused then
@@ -583,9 +674,11 @@ local function watch(config: Config, handle: Handle, delivery: Delivery, collect
 		elseif exchange.status == "answered" then
 			local code = exchange.httpStatus
 			note(diagnostics, httpDetail("poll " .. attempts, exchange))
-			if code ~= 429 and code ~= nil and code < 500 and code ~= 408 then
+			if config.reserve or (code ~= 429 and code ~= nil and code < 500 and code ~= 408) then
 				return stopped("faulted", httpDetail("poll", exchange))
 			end
+		elseif config.reserve and config.now() < limit then
+			return stopped("faulted", exchange.detail or exchange.status)
 		else
 			note(diagnostics, ("poll %d: %s"):format(attempts, exchange.detail or exchange.status))
 		end
@@ -614,8 +707,8 @@ local function configure(options: Options): Config
 	}
 end
 
-local function connect(options: Options): Session
-	local config = configure(options)
+local function createSession(config: Config): Session
+	local options = config.options
 
 	local function refuse(runId: string, status: "refused" | "faulted", detail: string, binding: Binding?): Outcome
 		return outcomeOf(runId, { status = status, delivery = "unsent", detail = detail, binding = binding })
@@ -649,7 +742,18 @@ local function connect(options: Options): Session
 			)
 		end
 		local script = if binding == "caller" then input.code else ("local runId = %q; %s"):format(runId, input.code)
-		local body = json.serialize { script = script }
+		if input.binaryInput and not inputPath(options.universeId, input.binaryInput) then
+			return stopped("refused", "unsent", "invalid binary input path for universe")
+		end
+		if #script > 4000000 then
+			return stopped("refused", "unsent", "script exceeds 4 MB")
+		end
+		local body = json.serialize {
+			script = script,
+			binaryInput = input.binaryInput,
+			enableBinaryOutput = input.enableBinaryOutput,
+			timeout = if input.timeoutSeconds then tostring(input.timeoutSeconds) .. "s" else nil,
+		}
 		local url = submitUrl(options.universeId, options.placeId, options.versionId)
 		local sent = send(config, callFor(options, "submit", "POST", url, body, nil), config.requestSeconds)
 		local exchange = sent.exchange
@@ -705,6 +809,7 @@ local function connect(options: Options): Session
 				placeId = options.placeId,
 				versionId = options.versionId,
 				binding = binding,
+				enableBinaryOutput = input.enableBinaryOutput,
 			},
 		}
 	end
@@ -778,6 +883,140 @@ local function connect(options: Options): Session
 	end
 
 	return { run = run, submit = submit, poll = poll, logs = logs, reconcile = reconcile }
+end
+
+local function connect(options: Options): Session
+	return createSession(configure(options))
+end
+
+local BUNDLE_SCRIPT = [[
+local roots = game:GetService("SerializationService"):DeserializeInstancesAsync(({...})[1].BinaryInput)
+assert(#roots == 1, "expected one bundle root")
+local root = roots[1]
+root.Parent = game:GetService("ServerScriptService")
+local name = %q
+local entry = if root.Name == name and root:IsA("ModuleScript") then root else root:FindFirstChild(name)
+assert(entry and entry:IsA("ModuleScript"), "missing bundle entry " .. name)
+local http = game:GetService("HttpService")
+local report = require(entry)(http:JSONDecode(%q), runId, root)
+return http:JSONEncode({ runId = runId, report = report })
+]]
+
+local function internalError(outcome: Outcome): boolean
+	local failure = if outcome.task then outcome.task.error else nil
+	return outcome.state == "FAILED" and type(failure) == "table" and Wire.record(failure).code == "INTERNAL_ERROR"
+end
+
+local function bundleHost(connection: Connection, places: { Place }): (BundleInput) -> { BatchResult }
+	assert(#places > 0, "a bundle host needs a place")
+	local configs: { Config } = {}
+	local seen: { [string]: boolean } = {}
+	for _, place in places do
+		assert(not seen[place.placeId], "duplicate bundle host place")
+		seen[place.placeId] = true
+		table.insert(
+			configs,
+			configure {
+				placeId = place.placeId,
+				versionId = place.versionId,
+				universeId = connection.universeId,
+				request = connection.request,
+				authorize = connection.authorize,
+				requestSeconds = connection.requestSeconds,
+				pollSeconds = connection.pollSeconds,
+				pollIntervalSeconds = connection.pollIntervalSeconds,
+				logPages = connection.logPages,
+				logBytes = connection.logBytes,
+				now = connection.now,
+				sleep = connection.sleep,
+			}
+		)
+	end
+	local first = configs[1]
+	local reserve = budget(first.now, first.sleep)
+	first.reserve = reserve
+	local occupied: { number } = table.create(#configs, 0)
+	local cursor = 0
+	local active = 0
+	local function acquire(): number
+		while true do
+			for _ = 1, #configs do
+				cursor = cursor % #configs + 1
+				if occupied[cursor] < 10 then
+					occupied[cursor] += 1
+					active += 1
+					return cursor
+				end
+			end
+			assert(active > 0, "all place slots have unresolved submissions")
+			task.wait(0.05)
+		end
+	end
+	return function(input: BundleInput): { BatchResult }
+		assert(input.entry ~= "" and #input.batches > 0, "expected a bundle entry and batches")
+		local ids: { [string]: boolean } = {}
+		local scripts: { string } = {}
+		for index, batch in input.batches do
+			assert(batch.runId ~= "" and not ids[batch.runId], "expected unique, nonempty batch run IDs")
+			ids[batch.runId] = true
+			local banned = refusedCapabilities(batch.requires)
+			assert(#banned == 0, "unsupported bundle requirements: " .. table.concat(banned, ", "))
+			scripts[index] = BUNDLE_SCRIPT:format(input.entry, Wire.encode(batch.payload))
+		end
+		local started = first.now()
+		local path = upload(first, input.bundle)
+		local function execute(index: number): BatchResult
+			local batch = input.batches[index]
+			local attempts: { Outcome } = {}
+			while true do
+				local slot = acquire()
+				local config = table.clone(configs[slot])
+				config.reserve = function(purpose, deadline)
+					return reserve(purpose, if purpose == "submit" then started + 900 else deadline)
+				end
+				local request: RunInput = {
+					code = scripts[index],
+					runId = batch.runId,
+					binaryInput = path,
+					timeoutSeconds = 240,
+				}
+				local ok, outcome = pcall(createSession(config).run, request)
+				active -= 1
+				if not ok then
+					error(tostring(outcome), 0)
+				end
+				if outcome.delivery == "unsent" or (outcome.state and TERMINAL[outcome.state]) then
+					occupied[slot] -= 1
+				end
+				table.insert(attempts, outcome)
+				if not internalError(outcome) or #attempts == 3 then
+					return { outcome = outcome, attempts = attempts }
+				end
+				first.sleep(2 ^ (#attempts - 1))
+			end
+		end
+		local results: { BatchResult } = {}
+		local problem: string? = nil
+		local left = #input.batches
+		for index = 1, left do
+			task.spawn(function()
+				local ok, result = pcall(execute, index)
+				if ok then
+					results[index] = result
+				else
+					problem = tostring(result)
+				end
+				left -= 1
+			end)
+		end
+		while left > 0 do
+			task.wait(0.01)
+		end
+		if problem then
+			error(problem, 2)
+		end
+		return results
+	end
 end
 
 local function describe(outcome: Outcome): string
@@ -861,16 +1100,22 @@ local function transport(transportOptions: TransportOptions): Transport
 	end
 	local fetch: Fetch = transportOptions.fetch or net.request
 	return function(call: Call, _deadline: number): Exchange
-		local asked, supplied = pcall(transportOptions.headers, call)
+		local binary = call.purpose == "upload" or call.purpose == "download"
+		local asked = true
+		local supplied: { [string]: string } = {}
+		if not binary then
+			asked, supplied = pcall(transportOptions.headers, call)
+		end
 		if not asked then
 			return { status = "unsent", detail = "headers raised: " .. tostring(supplied) }
 		end
 		if type(supplied) ~= "table" then
 			return { status = "unsent", detail = "headers returned no header table" }
 		end
-		local headers: { [string]: string } = { Accept = "application/json" }
+		local headers: { [string]: string } =
+			{ Accept = if binary then "application/octet-stream" else "application/json" }
 		if call.body ~= nil then
-			headers["Content-Type"] = "application/json"
+			headers["Content-Type"] = if binary then "application/octet-stream" else "application/json"
 		end
 		for name, value in supplied do
 			headers[name] = value
@@ -909,6 +1154,7 @@ local function taskOutcome(outcome: Outcome): TaskOutcome
 		handle = outcome.handle,
 		results = results,
 		values = values,
+		binaryOutput = outcome.binaryOutput,
 		detail = outcome.detail,
 		logs = outcome.logs,
 		diagnostics = outcome.diagnostics,
@@ -920,7 +1166,13 @@ local function runTask(options: Options, input: TaskInput): TaskOutcome
 	local session = connect(options)
 	local code = if type(input) == "table" then input.code else ""
 	local runId = if type(input) == "table" then input.runId else ""
-	return taskOutcome(session.run { code = code, runId = runId, binding = "caller" })
+	return taskOutcome(session.run {
+		code = code,
+		runId = runId,
+		binding = "caller",
+		binaryInput = input.binaryInput,
+		enableBinaryOutput = input.enableBinaryOutput,
+	})
 end
 
 local function reconcileTask(options: Options, handle: Handle): TaskOutcome
@@ -933,6 +1185,10 @@ local function reconcileTask(options: Options, handle: Handle): TaskOutcome
 end
 
 return {
+	bundleHost = bundleHost,
+	uploadInput = function(options: Options, bytes: string): string
+		return upload(configure(options), bytes)
+	end,
 	connect = connect,
 	host = host,
 	transport = transport,

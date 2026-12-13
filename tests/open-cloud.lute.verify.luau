@@ -772,4 +772,219 @@ describe("Open Cloud published task", function()
 	end)
 end)
 
+local INPUT_PATH = "universes/1/luau-execution-session-task-binary-inputs/abc"
+
+describe("Open Cloud binary transfer", function()
+	it("keeps API headers off both signed URLs and returns bytes beside regular values", function()
+		local self = fake()
+		local seen: { net.Metadata } = {}
+		self.options.request = OpenCloud.transport {
+			headers = function()
+				return { ["x-api-key"] = SECRET }
+			end,
+			fetch = function(url: string, metadata: net.Metadata): net.Response
+				table.insert(seen, metadata)
+				local body = ""
+				if url == "https://files/upload" then
+					body = ""
+				elseif url == "https://files/download" then
+					body = "out\0"
+				elseif url:find "binary%-inputs$" then
+					body = Wire.encode { path = INPUT_PATH, uploadUri = "https://files/upload" }
+				elseif url:find "tasks$" then
+					body = Wire.encode { path = PATH, state = "QUEUED" }
+				elseif url:find "logs$" then
+					body = "{}"
+				else
+					body = Wire.encode {
+						path = PATH,
+						state = "COMPLETE",
+						binaryOutputUri = "https://files/download",
+						output = { results = { 123 } },
+					}
+				end
+				return { ok = true, status = 200, headers = {}, body = body }
+			end,
+		}
+		local path = OpenCloud.uploadInput(self.options, "in\0")
+		expect(path):toEqual(INPUT_PATH)
+		expect(Wire.record(Wire.parse(assert(seen[1].body))).size):toEqual(3)
+		expect(seen[2].method):toEqual "PUT"
+		expect(seen[2].body):toEqual "in\0"
+		expect(assert(seen[2].headers)["Content-Type"]):toEqual "application/octet-stream"
+		expect(assert(seen[2].headers)["x-api-key"]):toBeNil()
+		local outcome = OpenCloud.runTask(self.options, {
+			runId = "binary",
+			code = "return result",
+			binaryInput = path,
+			enableBinaryOutput = true,
+		})
+		local submitted = Wire.record(Wire.parse(assert(seen[3].body)))
+		expect(submitted.binaryInput):toEqual(path)
+		expect(submitted.enableBinaryOutput):toEqual(true)
+		expect(outcome.binaryOutput):toEqual "out\0"
+		expect(outcome.values):toEqual { 123 }
+		expect(assert(seen[5].headers)["x-api-key"]):toBeNil()
+	end)
+end)
+
+local function bundled(self: Fake, respond: (Lute.OpenCloudCall) -> Lute.OpenCloudExchange)
+	self.options.request = function(call)
+		table.insert(self.calls, call)
+		if call.purpose == "input" then
+			return answer(200, { path = INPUT_PATH, uploadUri = "https://files/upload" })
+		elseif call.purpose == "upload" then
+			return answer(200, {})
+		elseif call.purpose == "logs" then
+			return self.logs
+		end
+		return respond(call)
+	end
+	return Lute.openCloud.bundleHost(self.options, {
+		{ placeId = "2", versionId = "3" },
+		{ placeId = "4", versionId = "5" },
+	})
+end
+
+local function pathFor(call: Lute.OpenCloudCall): string
+	return (PATH:gsub("places/2/versions/3", "places/" .. call.placeId .. "/versions/" .. call.versionId))
+end
+
+local function work(n: number): Lute.OpenCloudBundleInput
+	local input: Lute.OpenCloudBundleInput = { bundle = "rbxm", entry = 'entry"\n', batches = {} }
+	for index = 1, n do
+		table.insert(input.batches, { runId = "r" .. index, payload = { shard = index } })
+	end
+	return input
+end
+
+describe("Open Cloud bundle host", function()
+	it("keeps unresolved handles charged to their place and caps polls per minute", function()
+		local self = fake()
+		self.options.pollIntervalSeconds = 0.01
+		self.options.pollSeconds = 1
+		local polls: { number } = {}
+		local run = bundled(self, function(call)
+			if call.purpose == "poll" then
+				table.insert(polls, self.clock.value)
+			end
+			return answer(200, { path = pathFor(call), state = "PROCESSING" })
+		end)
+		local pending = run(work(20))
+		expect(#pending):toEqual(20)
+		expect(pending[1].outcome.status):toEqual "timed_out"
+		expect(polls[201] - polls[1] >= 60):toEqual(true)
+		expect(pcall(run, work(1))):toEqual(false)
+		expect(count(self, "submit")):toEqual(20)
+	end)
+
+	it("uploads once, rotates exact versions and shares the rolling budget across batches and calls", function()
+		local self = fake()
+		local id = ""
+		local times: { number } = {}
+		local places: { string } = {}
+		local run = bundled(self, function(call)
+			local path = pathFor(call)
+			if call.purpose == "submit" then
+				id = runIdOf(call)
+				table.insert(times, self.clock.value)
+				table.insert(places, call.placeId)
+				return answer(200, { path = path, state = "QUEUED" })
+			end
+			return answer(
+				200,
+				{ path = path, state = "COMPLETE", output = { results = { report(id, "case", id ~= "r3") } } }
+			)
+		end)
+		local results = run(work(6))
+		expect(count(self, "input")):toEqual(1)
+		expect(count(self, "upload")):toEqual(1)
+		expect(count(self, "submit")):toEqual(6)
+		expect(count(self, "logs")):toEqual(1)
+		expect(places):toEqual { "2", "4", "2", "4", "2", "4" }
+		expect(times):toEqual { 0, 0, 0, 0, 0, 60 }
+		for index, result in results do
+			expect(#result.attempts):toEqual(1)
+			expect(result.outcome.runId):toEqual("r" .. index)
+			expect(result.outcome.passed):toEqual(index ~= 3)
+			expect(assert(result.outcome.report).total):toEqual(1)
+		end
+		expect(results[3].outcome.logs):toContain "case done"
+		for _, sent in self.calls do
+			if sent.purpose == "submit" then
+				local body = Wire.record(Wire.parse(assert(sent.body)))
+				expect(body.binaryInput):toEqual(INPUT_PATH)
+				expect(body.timeout):toEqual "240s"
+				expect(body.script):toContain "DeserializeInstancesAsync"
+				expect(body.script):toContain "require(entry)"
+				expect(body.script):toContain "shard"
+			end
+		end
+		run(work(5))
+		expect(times[11]):toEqual(120)
+	end)
+
+	it("backs off on 429 and 503, polls the same handle and replaces only an internal failure", function()
+		local self = fake()
+		local times: { number } = {}
+		local run = bundled(self, function(call)
+			table.insert(times, self.clock.value)
+			if #times == 1 then
+				return answer(429, {})
+			elseif #times == 2 or #times == 4 then
+				return answer(503, {})
+			elseif call.purpose == "submit" then
+				return answer(200, { path = pathFor(call), state = "QUEUED" })
+			elseif #times == 5 then
+				return answer(200, { path = pathFor(call), state = "FAILED", error = { code = "INTERNAL_ERROR" } })
+			end
+			return answer(
+				200,
+				{ path = pathFor(call), state = "COMPLETE", output = { results = { report("r1", "case", true) } } }
+			)
+		end)
+		local result = run(work(1))[1]
+		expect(times):toEqual { 0, 1, 3, 3, 4, 5, 5 }
+		expect(#result.attempts):toEqual(2)
+		expect(result.attempts[1].logs):toContain "case done"
+		expect(result.outcome.passed):toEqual(true)
+		expect(count(self, "upload")):toEqual(1)
+	end)
+
+	it("does not replay script faults, ambiguous delivery, other HTTP errors or foreign reports", function()
+		for _, state in { "script", "ambiguous", "http", "foreign", "denied" } do
+			local self = fake()
+			local run = bundled(self, function(call)
+				if state == "ambiguous" then
+					return { status = "unanswered" }
+				elseif state == "denied" then
+					return answer(403, {})
+				elseif call.purpose == "submit" then
+					return answer(200, { path = PATH, state = "QUEUED" })
+				elseif state == "http" then
+					return answer(500, {})
+				elseif state == "foreign" then
+					return complete { report("foreign", "case", true) }
+				end
+				return answer(200, { path = PATH, state = "FAILED", error = { code = "SCRIPT_ERROR" } })
+			end)
+			expect(run(work(1))[1].outcome.status):toEqual "faulted"
+			expect(count(self, "submit")):toEqual(1)
+			expect(count(self, "poll") <= 1):toEqual(true)
+		end
+	end)
+
+	it("rejects unsupported capabilities and duplicate IDs before a transfer", function()
+		local self = fake()
+		local run = bundled(self, self.submit)
+		local input = work(2)
+		input.batches[2].runId = "r1"
+		expect(pcall(run, input)):toEqual(false)
+		input = work(1)
+		input.batches[1].requires = { "native-physics" }
+		expect(pcall(run, input)):toEqual(false)
+		expect(#self.calls):toEqual(0)
+	end)
+end)
+
 return nil
