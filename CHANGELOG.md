@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- `Checks.countBaseline` reports totals and rejects new or increased counts per file.
+  `Checks.exemptions` requires a reason of a caller-selected length for each allowance.
+  `Checks.sourceHost` connects the portable source scanner to the Lute filesystem.
+
 ## 0.16.0
 
 - `Lute.studio.launch` takes `device`. It sets the Studio device simulator in Edit and checks the readback, as
