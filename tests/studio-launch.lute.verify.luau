@@ -144,6 +144,59 @@ describe("launched Studio sessions", function()
 		expect(session.close()):toBe(closed)
 	end)
 
+	it("sets the named device in Edit and refuses a launch whose device does not read back", function()
+		local self = world()
+		local answer = self.transport.call
+		local codes: { string } = {}
+		self.transport.call = function(tool: string, argumentsJson: string, deadline: number): Mcp.Exchange
+			if tool == "execute_luau" then
+				local arguments = Wire.record(Wire.parse(argumentsJson), "arguments")
+				local code = tostring(arguments.code)
+				table.insert(codes, code)
+				local device = string.match(code, 'SetDeviceAsync%("([%w_]+)"%)')
+				if device == "hd_1080" then
+					return {
+						status = "answered",
+						result = { content = { { type = "text", text = "verify-studio-device:" .. device } } },
+					}
+				end
+			end
+			return answer(tool, argumentsJson, deadline)
+		end
+		local launched, problem = Lute.studio.launch {
+			place = placeFile(PLACE),
+			directory = ".lute/tmp/studio-launch",
+			transport = self.transport,
+			start = opened(self),
+			processes = self.deps,
+			launchSeconds = 5,
+			device = "hd_1080",
+		}
+		expect(problem):toBe(nil)
+		local session = assert(launched, "the launch returned no session")
+		expect(#codes):toBe(1)
+		expect(string.find(codes[1], 'SetDeviceAsync("hd_1080")', 1, true) ~= nil):toBe(true)
+		session.close()
+
+		local other = world()
+		local refused, why = Lute.studio.launch {
+			place = placeFile(PLACE),
+			directory = ".lute/tmp/studio-launch",
+			transport = other.transport,
+			start = opened(other),
+			processes = other.deps,
+			launchSeconds = 5,
+			device = "phone_portrait",
+		}
+		expect(refused):toBe(nil)
+		expect(string.find(tostring(why), "did not acknowledge device phone_portrait", 1, true) ~= nil):toBe(true)
+		expect(other.signals):toEqual { "TERM:4242" }
+
+		local invalid, reason = Lute.studio.launch { place = placeFile(PLACE), device = "phone portrait" }
+		expect(invalid):toBe(nil)
+		expect(reason):toBe "Studio device must be a simulator device id such as hd_1080"
+	end)
+
 	it("selects the new Studio by its place file when the list names the DataModel", function()
 		local self = world()
 		table.insert(self.studios, { id = "cloud", name = "Game" })

@@ -327,11 +327,12 @@ Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeco
 
 `Lute.studio.launch(options)` starts a disposable Studio on a copy of a binary or XML Roblox place and returns a session that you drive, `launched, problem`. Use it when one run needs several engine calls. Examples include several play sessions, server and client calls, or captures at several checkpoints. `Lute.studio.run` stays the choice for one report from one call.
 
-`options` is `{ place, directory?, studioExecutable?, mcpExecutable?, launchSeconds?, callSeconds?, runSeconds?, cleanupSeconds?, authorize?}`.
+`options` is `{ place, device?, directory?, studioExecutable?, mcpExecutable?, launchSeconds?, callSeconds?, runSeconds?, cleanupSeconds?, authorize?}`.
 
 1. It copies the place to `Verify-<pid>-<run>.rbxl` or `Verify-<pid>-<run>.rbxlx` in a new run directory. The file header selects the extension. The default parent is `verify-studio-launch` in the system temporary directory.
 2. Verify lists open Studios through MCP. It starts Studio on the copy. It waits up to `launchSeconds` for a new Studio with that file name. The default is 180 seconds.
 3. It attaches to that Studio, exactly as [attached Studio](#attached-studio) does, in `edit` mode. `authorize` defaults to a hook that accepts every request, because the Studio and the place copy belong to the run.
+4. With `device`, it sets the Studio device simulator in Edit and checks the readback, as `Lute.studio.run` does. A device that does not read back stops the launch, and the launcher stops its owned processes.
 
 `launched` is `{ session, directory, place, name, pid, close }`. `session` is the attached session with `execute`, `play`, `capture`, `console`, `report` and `call`. `close()` closes the session and returns Studio to Edit. It then stops Studio processes owned by this launch. It returns `{ session, terminated, survivors }`. Repeated calls return the same result. A Studio that was open before the launch is never selected and never stopped.
 

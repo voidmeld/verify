@@ -4,6 +4,7 @@ local fs = require "@std/fs"
 local process = require "@std/process"
 local task = require "@std/task"
 local Attach = require "./studio-attach"
+local Device = require "./studio-device"
 local Files = require "./files"
 local Install = require "./studio-install"
 local Processes = require "./studio-processes"
@@ -11,6 +12,7 @@ local Reply = require "./studio-reply"
 
 export type Options = {
 	place: string,
+	device: string?,
 	directory: string?,
 	studioExecutable: string?,
 	mcpExecutable: string?,
@@ -190,6 +192,9 @@ local function launch(options: Options): (Launched?, string?)
 	if not fs.exists(options.place) then
 		return nil, "no place exists at " .. options.place
 	end
+	if options.device ~= nil and not Device.valid(options.device) then
+		return nil, Device.INVALID
+	end
 	local source = fs.readFileToString(options.place)
 	local format = extension(source)
 	if format == nil then
@@ -218,7 +223,17 @@ local function launch(options: Options): (Launched?, string?)
 	local settings = table.clone(options)
 	settings.studioExecutable = studioExecutable
 	settings.mcpExecutable = mcpExecutable
-	return open(settings, directory, place, name, deadline)
+	local launched, failure = open(settings, directory, place, name, deadline)
+	local device = options.device
+	if launched == nil or device == nil then
+		return launched, failure
+	end
+	local applied, problem = pcall(Device.apply, launched.session, device)
+	if not applied then
+		launched.close()
+		return nil, tostring(problem)
+	end
+	return launched, nil
 end
 
 return { launch = launch, open = open, extension = extension }
