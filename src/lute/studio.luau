@@ -15,6 +15,7 @@ local Processes = require "./studio-processes"
 local Reply = require "./studio-reply"
 local Install = require "./studio-install"
 local Launch = require "./studio-launch"
+local Device = require "./studio-device"
 local Logs = require "./studio-logs"
 local Identity = require "./studio-identity"
 
@@ -106,26 +107,7 @@ local function worker(path: string)
 			)
 		end
 		if type(fields.device) == "string" then
-			local configured = session.execute(
-				"Edit",
-				"local camera = workspace.CurrentCamera\nlocal waited = os.clock()\nwhile (camera == nil or camera.ViewportSize.X <= 1 or camera.ViewportSize.Y <= 1) and os.clock() - waited < 10 do\n\ttask.wait(0.1)\n\tcamera = workspace.CurrentCamera\nend\nif camera == nil or camera.ViewportSize.X <= 1 or camera.ViewportSize.Y <= 1 then\n\treturn 'verify-studio-viewport:' .. (if camera then tostring(camera.ViewportSize) else 'none')\nend\n"
-					.. "local simulator = game:GetService('StudioDeviceSimulatorService')\nsimulator:SetDeviceAsync("
-					.. string.format("%q", fields.device)
-					.. ")\nreturn 'verify-studio-device:' .. tostring(simulator:GetDeviceAsync())"
-			)
-			assert(configured.ok, configured.detail)
-			local reply = Reply.texts(configured.result)
-			local viewport = string.match(reply, "verify%-studio%-viewport:([^\n]*)")
-			assert(
-				viewport == nil,
-				"Studio has no usable game viewport ("
-					.. tostring(viewport)
-					.. "); its window may be minimized, its display asleep, or its saved layout broken"
-			)
-			assert(
-				string.find(reply, "verify-studio-device:" .. fields.device, 1, true),
-				"Studio did not acknowledge device " .. fields.device
-			)
+			Device.apply(session, fields.device)
 		end
 		if not runner then
 			local installedLogs = session.execute("Edit", Logs.install)
@@ -206,10 +188,7 @@ end
 local function run(options: Options): Core.BatchOutcome
 	assert(options.identity == nil or options.attach == nil, "Studio identity requires a launched disposable Studio")
 	assert(options.device == nil or options.attach == nil, "Studio device requires a launched disposable Studio")
-	assert(
-		options.device == nil or string.match(options.device, "^[%w_]+$") ~= nil,
-		"Studio device must be a simulator device id such as hd_1080"
-	)
+	assert(options.device == nil or Device.valid(options.device), Device.INVALID)
 	if options.identity ~= nil then
 		Identity.read(options.identity)
 	end
