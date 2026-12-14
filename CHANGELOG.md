@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.16.0
+
 - `Lute.studio.launch` takes `device`. It sets the Studio device simulator in Edit and checks the readback, as
   `Lute.studio.run` does, so a checkpoint scenario can run on a phone or console profile. A device that does not read
   back stops the launch.
