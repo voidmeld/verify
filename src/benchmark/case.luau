@@ -72,19 +72,38 @@ local function create(run: (Spec) -> Result, collect: (Collection) -> Collection
 		)
 	end
 
+	local function contended(entries: { Invalid }): boolean
+		for _, entry in entries do
+			if entry.reason == "host_contended" then
+				return true
+			end
+		end
+		return false
+	end
+
 	local function noteInvalid(context: Harness.Context, prefix: string, entries: { Invalid })
 		for _, entry in entries do
+			local missing = "measurement:" .. entry.reason
+			if entry.reason == "host_contended" then
+				missing = ("%s (%s)"):format(missing, entry.detail)
+			end
 			pcall(context.step, context, ("%s: %s (%s)"):format(prefix, entry.reason, entry.detail), function()
-				context:unsupported("measurement:" .. entry.reason)
+				context:unsupported(missing)
 			end)
 		end
 	end
 
 	local function report(context: Harness.Context, spec: Spec, result: Result)
 		context:step(("benchmark %s attempts: %d"):format(spec.name, result.attempts), function() end)
+		local measurable = not contended(result.invalid)
 		local plain = spec.phases == nil
 		if plain then
-			record(context, spec.name, inputOf(spec, result.samples, result.summary, result.series), limitsOf(spec))
+			record(
+				context,
+				spec.name,
+				inputOf(spec, result.samples, result.summary, result.series),
+				limitsFor(spec, if measurable then spec.budget else nil)
+			)
 		end
 		for index, entry in result.phases do
 			local phases = spec.phases
@@ -94,7 +113,7 @@ local function create(run: (Spec) -> Result, collect: (Collection) -> Collection
 				context,
 				entry.measurement,
 				inputOf(spec, entry.samples, entry.summary, entry.series),
-				limitsFor(spec, phase.budget)
+				limitsFor(spec, if measurable then phase.budget else nil)
 			)
 		end
 		local heap = result.heap
@@ -122,7 +141,7 @@ local function create(run: (Spec) -> Result, collect: (Collection) -> Collection
 			if refusal == nil and entry.judgment ~= nil then
 				refusal = ("%s was refused by its judge: %s"):format(entry.measurement, entry.judgment)
 			end
-			if refusal ~= nil then
+			if measurable and refusal ~= nil then
 				local message = refusal
 				local function fail(): ()
 					error(message, 0)
@@ -131,7 +150,7 @@ local function create(run: (Spec) -> Result, collect: (Collection) -> Collection
 			end
 		end
 		local refusal = regression(spec.name, result.comparison)
-		if refusal ~= nil then
+		if measurable and refusal ~= nil then
 			error(refusal, 0)
 		end
 		if result.judgment ~= nil then

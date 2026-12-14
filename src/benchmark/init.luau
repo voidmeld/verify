@@ -27,6 +27,8 @@ export type Baseline = Types.Baseline
 export type YardstickStatistic = Types.YardstickStatistic
 export type Floor = Types.Floor
 export type Heap = Types.Heap
+export type HostLoad = Types.HostLoad
+export type Host = Types.Host
 export type Judgment = Types.Judgment
 export type Sampler = Types.Sampler
 export type WarmupScope = Types.WarmupScope
@@ -170,6 +172,36 @@ local function readHeap(heap: Heap): number?
 		return value
 	end
 	return nil
+end
+
+local function contention(host: Host?, moment: string): Invalid?
+	if host == nil then
+		return nil
+	end
+	local ok, reading = pcall(host.load)
+	if not ok or type(reading) ~= "table" then
+		return nil
+	end
+	local average, cores = reading.average, reading.cores
+	if type(average) ~= "number" or type(cores) ~= "number" then
+		return nil
+	end
+	if not (average >= 0 and average < math.huge and cores > 0 and cores < math.huge) then
+		return nil
+	end
+	local limit = cores * (host.maximumLoadPerCore or 1)
+	if average <= limit then
+		return nil
+	end
+	return {
+		reason = "host_contended",
+		detail = ("load %.2f on %g cores %s, above the allowed %.2f; rerun when the host is quiet"):format(
+			average,
+			cores,
+			moment,
+			limit
+		),
+	}
 end
 
 local function yardstickNow(spec: Spec, statistic: YardstickStatistic?, before: { number }, after: { number }): number?
@@ -480,6 +512,17 @@ local function measure(spec: Spec, clock: Clock, started: number): Result
 	if #invalid > 0 then
 		return finish()
 	end
+	local busyBefore = contention(spec.host, "before the samples")
+	if busyBefore ~= nil then
+		appendInvalid(invalid, busyBefore)
+		return finish()
+	end
+	local function noteContention()
+		local busyAfter = contention(spec.host, "after the samples")
+		if busyAfter ~= nil then
+			appendInvalid(invalid, busyAfter)
+		end
+	end
 
 	local function attempt(work: () -> ()): boolean
 		local ok, thrown: unknown = pcall(work)
@@ -660,12 +703,14 @@ local function measure(spec: Spec, clock: Clock, started: number): Result
 					spec.samples
 				),
 			})
+			noteContention()
 			return finish()
 		end
 		if not runSample(true) then
 			return finish()
 		end
 	end
+	noteContention()
 	if tool ~= nil then
 		failure = timeYardstick(clock, scale, tool, yardstickAfter)
 		if failure ~= nil then

@@ -5,6 +5,17 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.14.0
+
+- A benchmark spec accepts `host = { load, maximumLoadPerCore? }`, a guard against a busy host. `load()` returns
+  `{ average, cores }`, or nil when the host cannot tell. Verify reads it before the warmup and after the samples.
+  A load above `cores * maximumLoadPerCore` (default 1) leaves the case unsupported with
+  `measurement:host_contended`, which prints the load, the core count, the limit and the next step in place of a
+  budget verdict. A host that is contended before the warmup skips the workload. A wall-clock budget on a shared
+  machine failed changes that touched no measured code; such a case now states the real reason and still does not
+  pass. A spec without `host`, or a probe that returns nil, behaves as before.
+  See [host contention](docs/experience.md#host-contention).
+
 ## 0.13.1
 
 - The Codex judge binding defaults to `gpt-6.3-astra` instead of `gpt-6.2-sol`, so a judge run that names no

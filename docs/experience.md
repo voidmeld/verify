@@ -173,6 +173,7 @@ A spec provides these fields:
 - `beforeSample`, `finalize` and `afterSample`: see [the sample lifecycle](#the-sample-lifecycle).
 - `warmupScope?`: `workload` (default) or `sample`.
 - `heap`: `{ probe, unit, maximumGrowth?}`.
+- `host`: `{ load, maximumLoadPerCore? }`. See [host contention](#host-contention).
 - `deadlineSeconds`: the deadline for all attempts together.
 - `clock`: an injectable clock. The default is `os.clock`. A gate provides its own.
 
@@ -228,6 +229,55 @@ One sample runs these steps in order:
 
 `sampler.series(name, values)` keeps an array of finite numbers for the sample, for example per-frame durations or counters. Each call adds one array to the series `name`. The series stays raw in the measurement input and in `judge` (`view.series`). Verify does not interpret it. A series recorded in a phase belongs to that phase. A series recorded in `afterSample` belongs to the case, or to the last phase of a phased case. A series from a warmup run is discarded. A series with a blank name or a value that is not finite fails the sample.
 
+### Host contention
+
+The clock reads wall time. Under Lute, `os.clock` is wall time too, and Lute has no process CPU clock.
+On a busy host a sample waits for a core, so unchanged code measures slower. A budget cannot tell that from a regression.
+
+`host = { load, maximumLoadPerCore? }` guards a benchmark against a busy host.
+`load()` returns `{ average, cores }`: the load average of the host and its logical core count.
+It returns nil when the host cannot tell. The consumer provides the probe, and Verify reads no host state itself.
+This probe works under Lute on macOS and Linux:
+
+```luau
+local process = require "@std/process"
+local system = require "@std/system"
+
+local function hostLoad(): Benchmark.HostLoad?
+	local options: process.ProcessRunOptions = { env = { LC_ALL = "C" } }
+	local ran, uptime = pcall(process.run, { "uptime" }, options)
+	if not ran or not uptime.ok then
+		return nil
+	end
+	local average = tonumber(string.match(uptime.stdout, "load averages?:%s*([%d.]+)") or "")
+	return if average ~= nil then { average = average, cores = system.threadCount() } else nil
+end
+
+benchmarkSpec.host = { load = hostLoad }
+```
+
+Verify reads the probe before the warmup and after the last sample. It also reads it when the deadline stops the samples.
+
+- The host is contended when `average` is above `cores * maximumLoadPerCore`. `maximumLoadPerCore` defaults to 1.
+- A contended reading before the warmup skips the workload.
+- A contended reading after the samples keeps the raw samples as measured only.
+  Verify applies no budget and no baseline to them, and asks no judge.
+- The case is unsupported. It is not passed, and it is not an over-budget failure.
+  A run with such a case does not satisfy `passed == total`.
+- The missing requirement names the load, the core count, the limit and the next step.
+- Verify does not retry. Run the benchmark again when the host is quiet.
+- A raising workload and a heap limit still fail.
+- A nil reading, a raising probe or a reading that is not a finite load on a positive core count applies no guard.
+  A spec without `host` behaves as before.
+- A member of a collection declares its own `host`.
+
+The report prints the reason in place of a verdict:
+
+```text
+  unsupported sort 2000 numbers
+              missing: measurement:host_contended (load 24.10 on 12 cores before the samples, above the allowed 12.00; rerun when the host is quiet)
+```
+
 ### Compare stored runs
 
 `Benchmark.store(name, results)` returns a stored run: `{ schemaVersion, name, measurements }`. Each measurement is `{ name, unit, environment, samples }`. A phase is its own measurement. `Benchmark.storeReport(name, report)` returns the same stored run from a report. Use it for a benchmark that a gate ran. It reads the measurement evidence of every case, so phases are included. It stores the samples, the unit and the environment. It raises when the report has no measurement evidence. Write it with `Lute.encode`. Read it with `Benchmark.decode(Lute.parse(text))`, which validates it.
@@ -247,7 +297,8 @@ The verdict follows these rules:
 - A run over budget, or a baseline regression beyond `tolerance`, fails.
 - Anything that makes the numbers untrustworthy is reported as the missing `measurement:<reason>`.
   The status is unsupported unless the budget also failed.
-- Environment or baseline mismatch skips the workload.
+- A [contended host](#host-contention) is unsupported even when the samples are over budget.
+- Environment or baseline mismatch skips the workload. So does a host that is contended before the warmup.
 - A raising workload or an invalid clock fails.
 
 | Reason | Meaning |
@@ -259,5 +310,6 @@ The verdict follows these rules:
 | `yardstick_drift` | A fixed CPU workload sampled before and after moves more than `maxDrift`, by the declared `driftStatistic` and `driftBase`. |
 | `heap_unsupported` | The probe returned no reading. |
 | `deadline_exceeded` | The benchmark passed its deadline. |
+| `host_contended` | The `host.load` probe read a load above `cores * maximumLoadPerCore` before or after the samples. |
 
 A heap probe is the `heap` option that the consumer provides. Verify never forces a collection. A summary also carries `total` and `deviation`.
