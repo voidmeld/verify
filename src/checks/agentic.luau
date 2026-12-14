@@ -7,9 +7,15 @@ export type Config = {
 	policy: string,
 }
 
+export type Skills = {
+	folder: string,
+	bytes: number,
+}
+
 export type Cold = {
 	bytes: number,
 	budget: number,
+	skills: Skills?,
 }
 
 local WORDS = 40
@@ -19,6 +25,11 @@ local function lines(path: string): { string }
 end
 
 local REFUSED = table.freeze {}
+
+local function skillsFolder(path: string): string
+	local folder = (path:match "^(.-)[^/]+/SKILL%.md$" or ""):gsub("/+$", "")
+	return if folder == "" then "." else folder
+end
 
 local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 	local function refuse(line: number, fact: string): never
@@ -124,6 +135,7 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 	end
 	local bytes = 0
 	local inventory: { string } = {}
+	local advertised: { [string]: number } = {}
 	local seen: { [string]: string } = {}
 	local paths: { string } = {}
 	for path in docs do
@@ -143,8 +155,8 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 			local folder = path:match "([^/]+)/SKILL%.md$" or "<directory>"
 			local name = (body[2] or ""):match "^name: ([a-z0-9%-]+)$"
 			local desc = (body[3] or ""):match "^description: (%S.*)$" or ""
-			bytes += #desc
-			table.insert(inventory, ("%s description %d"):format(path, #desc))
+			local group = skillsFolder(path)
+			advertised[group] = (advertised[group] or 0) + #desc
 			if body[1] ~= "---" or body[4] ~= "---" or desc == "" or name ~= folder then
 				flag(path, 1, "skill-frontmatter expects ---, name: " .. folder .. ", description: <one line>, ---")
 			end
@@ -350,7 +362,30 @@ local function audit(policy: string, refused: { string }): ({ string }, Cold?)
 	end
 	local cold: Cold? = nil
 	if budget then
-		cold = { bytes = bytes, budget = budget }
+		local groups: { string } = {}
+		for group in advertised do
+			table.insert(groups, group)
+		end
+		table.sort(groups, function(a: string, b: string): boolean
+			return if advertised[a] ~= advertised[b] then advertised[a] > advertised[b] else a < b
+		end)
+		local charged = groups[1]
+		local skills: Skills? = nil
+		if charged then
+			skills = { folder = charged, bytes = advertised[charged] }
+			bytes += advertised[charged]
+		end
+		for position, group in groups do
+			table.insert(
+				inventory,
+				("%s descriptions %d %s"):format(
+					group,
+					advertised[group],
+					if position == 1 then "charged" else "not charged"
+				)
+			)
+		end
+		cold = { bytes = bytes, budget = budget, skills = skills }
 		if bytes > budget then
 			flag(start, 1, ("cold-budget %d/%d bytes from %s"):format(bytes, budget, table.concat(inventory, ", ")))
 		end

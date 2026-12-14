@@ -8,6 +8,8 @@ build/
 .scratch/
 .lute/tmp/
 /.lute/
-.claude/
+!/.claude/
+/.claude/*
+!/.claude/skills/
 /.verify/
 /.lpm/
