@@ -70,6 +70,139 @@ describe("agent instruction policy", function()
 			return true
 		end)
 	end)
+	it("charges skill descriptions per skills folder and only the largest folder", function()
+		local command = { "lute", "run", script, "policy" }
+		Temporary.run(tostring(process.cwd()) .. "/.lute/tmp", "skill-folders", function(dir)
+			local root = "[check](check.txt)\n\nKeep evidence.\n" .. routes
+			local review = "Load when reviewing evidence."
+			local land = "Load when landing a reviewed change."
+			local pointer = "Use when this adapter reviews."
+			local long = string.rep("x", 80) .. " when this adapter lands."
+			local function skill(folder: string, name: string, desc: string)
+				fs.createDirectory(dir .. "/" .. folder .. "/" .. name, { makeParents = true })
+				fs.writeStringToFile(
+					dir .. "/" .. folder .. "/" .. name .. "/SKILL.md",
+					"---\nname: "
+						.. name
+						.. "\ndescription: "
+						.. desc
+						.. "\n---\n1. Inspect "
+						.. folder
+						.. " "
+						.. name
+						.. " evidence.\n## Never\n- Guess "
+						.. folder
+						.. " "
+						.. name
+						.. ".\n"
+				)
+			end
+			local function check(budget: number, listed: { string })
+				local policy = "root root.md\nbudget " .. budget .. "\ntarget check.txt\n"
+				for _, path in listed do
+					policy ..= "skill " .. path .. "\n"
+				end
+				fs.writeStringToFile(dir .. "/policy", policy)
+				return process.run(command, { cwd = dir })
+			end
+			local function has(output: string, text: string, ...: number): boolean
+				return output:find(text:format(...), 1, true) ~= nil
+			end
+			fs.writeStringToFile(dir .. "/root.md", root)
+			fs.writeStringToFile(dir .. "/check.txt", "")
+			skill("one/skills", "review", review)
+			skill("one/skills", "land", land)
+			local first = { "one/skills/review/SKILL.md", "one/skills/land/SKILL.md" }
+			local folder = #review + #land
+			local single = #root + folder
+
+			local one = check(single, first)
+			expect(one.ok):toBe(true)
+			expect(
+				has(one.stdout, "cold-context %d/%d bytes with one/skills descriptions %d\n", single, single, folder)
+			):toBe(true)
+			local tight = check(single - 1, first)
+			expect(tight.ok):toBe(false)
+			expect(
+				has(
+					tight.stdout,
+					"root.md:1: cold-budget %d/%d bytes from root.md %d, one/skills descriptions %d charged\n",
+					single,
+					single - 1,
+					#root,
+					folder
+				)
+			):toBe(true)
+
+			skill("two/skills", "review", review)
+			skill("two/skills", "land", land)
+			local same = check(single, { first[1], first[2], "two/skills/review/SKILL.md", "two/skills/land/SKILL.md" })
+			expect(same.ok):toBe(true)
+			expect(
+				has(same.stdout, "cold-context %d/%d bytes with one/skills descriptions %d\n", single, single, folder)
+			):toBe(true)
+
+			fs.removeDirectory(dir .. "/two", { recursive = true })
+			skill("two/skills", "review", pointer)
+			local mixed = { first[1], first[2], "two/skills/review/SKILL.md" }
+			local formerSum = single + #pointer
+			local larger = check(formerSum - 1, mixed)
+			expect(larger.ok):toBe(true)
+			expect(
+				has(
+					larger.stdout,
+					"cold-context %d/%d bytes with one/skills descriptions %d\n",
+					single,
+					formerSum - 1,
+					folder
+				)
+			):toBe(true)
+
+			local over = check(single - 1, mixed)
+			expect(over.ok):toBe(false)
+			expect(
+				has(
+					over.stdout,
+					"root.md:1: cold-budget %d/%d bytes from root.md %d, one/skills descriptions %d charged, two/skills descriptions %d not charged\n",
+					single,
+					single - 1,
+					#root,
+					folder,
+					#pointer
+				)
+			):toBe(true)
+
+			skill("two/skills", "land", long)
+			local every = { first[1], first[2], mixed[3], "two/skills/land/SKILL.md" }
+			local swapped = check(4096, every)
+			expect(swapped.ok):toBe(true)
+			expect(
+				has(
+					swapped.stdout,
+					"cold-context %d/4096 bytes with two/skills descriptions %d\n",
+					#root + #pointer + #long,
+					#pointer + #long
+				)
+			):toBe(true)
+
+			fs.writeStringToFile(dir .. "/two/skills/review/SKILL.md", "---\nname: review\ndescription: Review.\n---\n")
+			fs.createDirectory(dir .. "/two/skills/extra")
+			fs.writeStringToFile(dir .. "/two/skills/extra/SKILL.md", "")
+			local shaped = check(4096, every)
+			expect(shaped.ok):toBe(false)
+			for _, finding in
+				{
+					"two/skills/review/SKILL.md:3: skill-trigger no when",
+					"two/skills/review/SKILL.md:5: skill-procedure",
+					"two/skills/extra/SKILL.md:1: unlisted-skill",
+					"3 findings.",
+				}
+			do
+				expect(has(shaped.stdout, finding)):toBe(true)
+			end
+			return true
+		end)
+	end)
 	it(
 		"flags long sentences, unattributed dates, cold procedures, search-less routes, unlisted skills and unlinked references, then names the rerun",
 		function()

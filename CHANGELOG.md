@@ -5,6 +5,20 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.15.0
+
+- `Checks.agentic` counts skill descriptions per skills folder and charges the cold-context budget only the largest
+  folder. A skills folder is the directory that holds the `<name>/SKILL.md` folders, such as `.agents/skills` and
+  `.claude/skills`. Before, a skill advertised from two folders was charged twice, although a harness discovers
+  skills in one folder. A policy with one skills folder gets the same total as before. Every other skill rule still
+  applies to each listed skill in every folder.
+- The `cold-context` line names the charged folder and its bytes, as in
+  `cold-context 2039/4096 bytes with .agents/skills descriptions 75`. A `cold-budget` finding lists each skills
+  folder as `<folder> descriptions <bytes> charged` or `not charged` in place of one entry per skill. The returned
+  cold context gains `skills = { folder, bytes }`.
+- This repository adds `CLAUDE.md`, which imports `AGENTS.md`, and a `.claude/skills/verify/SKILL.md` pointer to the
+  consumer skill. The package does not ship either file.
+
 ## 0.14.0
 
 - A benchmark spec accepts `host = { load, maximumLoadPerCore? }`, a guard against a busy host. `load()` returns

@@ -10,7 +10,14 @@ return function(args: { string }, write: ((string) -> ())?): number
 	local policy = args[2] or "tools/agentic.policy"
 	local findings, cold = Agentic { policy = policy }
 	if cold then
-		out(("cold-context %d/%d bytes"):format(cold.bytes, cold.budget))
+		local skills = cold.skills
+		out(
+			("cold-context %d/%d bytes%s"):format(
+				cold.bytes,
+				cold.budget,
+				if skills then (" with %s descriptions %d"):format(skills.folder, skills.bytes) else ""
+			)
+		)
 	end
 	for _, finding in findings do
 		out(finding)
