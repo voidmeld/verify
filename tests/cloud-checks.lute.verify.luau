@@ -244,9 +244,14 @@ it("binds project globals per factory and refuses escaped and unknown host impor
 	expect(pcall(Checks.resolve, options, spec, "@std/process")):toBe(false)
 	local file = "tests/fixtures/cloud-example.luau"
 	local mount = file
+	local data = "tests/fixtures/device-display-size.luau"
+	options.extra = function(path: string, _source: string): { string }
+		return if path == file then { data } else {}
+	end
 	options.project = function(_registry: { [string]: string }, _services: { [string]: boolean }): Lute.CloudProject
 		return {
-			mounts = {},
+			mounts = { data },
+			dataModules = { [data] = true },
 			documents = { ["sample.rbxm"] = "bytes" },
 			manifests = { ["test.project.json"] = Lute.encode { tree = { Scripts = { ["$path"] = mount } } } },
 		}
@@ -256,6 +261,11 @@ it("binds project globals per factory and refuses escaped and unknown host impor
 	expect(fs.metadata(output).size > 0):toBe(true)
 	expect(fs.exists(directory .. "/Place1.rbxm")):toBe(true)
 	expect(fs.exists(directory .. "/M1.rbxm")):toBe(true)
+	expect(fs.exists(directory .. "/M2.rbxm")):toBe(true)
+	expect(fs.exists(directory .. "/Place2.rbxm")):toBe(false)
+	options.maxBytes = 1
+	expect(pcall(Checks.build, { file }, directory, options)):toBe(false)
+	options.maxBytes = nil
 	mount = "../outside"
 	expect(pcall(Checks.build, { file }, directory, options)):toBe(false)
 	local source = Checks.factory "return game, script"

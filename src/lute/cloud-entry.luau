@@ -149,6 +149,9 @@ return function(payload, runId, root)
 					local id = assert(index.modules[path], "missing project factory " .. path)
 					assert(token == read(path), "modified project source " .. path)
 					local factory = require(folder:FindFirstChild(id) or root[id])
+					if type(factory) == "table" then
+						return function() return factory[1](check) end
+					end
 					return factory(environment, check)
 				end,
 			},

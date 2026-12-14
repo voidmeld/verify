@@ -12,6 +12,7 @@ type Map = { [string]: string }
 type Flags = { [string]: boolean }
 export type Project = {
 	mounts: { string },
+	dataModules: Flags?,
 	manifests: Map?,
 	fixtures: { string }?,
 	documents: Map,
@@ -34,6 +35,7 @@ export type Options = {
 	seed: number?,
 	sliceSeconds: number?,
 	moduleBytes: number?,
+	maxBytes: number?,
 }
 
 local function safe(path: string)
@@ -79,7 +81,7 @@ function Bundle.archive(bytes: string): Record
 	return archive
 end
 
-local function mountProject(project: Project, tree: Record, files: Map, emit: (string, string) -> ())
+local function mountProject(project: Project, tree: Record, files: Map, data: Map, emit: (string, string) -> ())
 	local modules: Map = {}
 	local directories: { [string]: { { name: string, type: string } } } = table.clone(project.directories or {})
 	local count = 0
@@ -99,6 +101,10 @@ local function mountProject(project: Project, tree: Record, files: Map, emit: (s
 				end
 			end
 		elseif path:match "%.luau$" then
+			if project.dataModules and project.dataModules[path] and data[path] then
+				modules[path] = data[path]
+				return
+			end
 			count += 1
 			local id = "Place" .. count
 			modules[path] = id
@@ -126,15 +132,15 @@ local function mountProject(project: Project, tree: Record, files: Map, emit: (s
 	for _, path in project.fixtures or {} do
 		mount(path, true)
 	end
-	local data: Record = { ["$className"] = "Folder" }
+	local documentTree: Record = { ["$className"] = "Folder" }
 	for path, bytes in documents do
 		safe(path)
-		data[path] = {
+		documentTree[path] = {
 			["$className"] = "StringValue",
 			["$properties"] = { Value = if path:match "%.rbxm$" then Base64.encode(bytes) else bytes },
 		}
 	end
-	tree.Documents = data
+	tree.Documents = documentTree
 	tree.Project = {
 		["$className"] = "StringValue",
 		["$properties"] = {
@@ -217,6 +223,7 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 
 	local services: Flags = {}
 	local ids: Map = {}
+	local data: Map = {}
 	local registry = { "return {" }
 	local function add(path: string): string
 		if not path:match "%.luau$" then
@@ -232,6 +239,9 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 		table.insert(registry, ("[%q]=%q,"):format(path, id))
 		local source = fs.readFileToString(path)
 		local targets: { string } = if options.imports then options.imports(path, source) else literals(source)
+		if #targets == 0 then
+			data[path] = id
+		end
 		local edges: { string } = {}
 		for _, target in targets do
 			local child = add(Bundle.resolve(options, path, target))
@@ -263,7 +273,7 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 		if services.Fixture then
 			add(src .. "/lute/fixture.luau")
 		end
-		mountProject(project, tree, files, emit)
+		mountProject(project, tree, files, data, emit)
 	elseif services.Fixture then
 		add(src .. "/roblox/reflection-snapshot.luau")
 	end
@@ -299,6 +309,11 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 	tree.Checks = { ["$path"] = entry }
 	local output = directory .. "/bundle.rbxm"
 	options.model(tree, output)
+	local size = fs.metadata(output).size
+	assert(
+		size > 0 and (not options.maxBytes or size <= options.maxBytes),
+		("cloud model outside input budget (%d bytes)"):format(size)
+	)
 	return output
 end
 return Bundle

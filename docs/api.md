@@ -1812,13 +1812,14 @@ Optional `starts`, `windowSeconds` and `windows` set a target for start windows.
 The estimates guide packing. The bundle host enforces service quotas independently.
 
 `CloudBuild` takes a repository-relative Verify `src` directory, explicit `aliases`, `surfaces` mapping module paths to adapter names and a `model(tree, output)` callback that writes a binary model from a Rojo tree.
-Use absolute paths for the temporary directory. Set `moduleBytes` to archive modules above a size threshold, `seed` for deterministic random initialization or `sliceSeconds` for cooperative yielding.
+Use absolute paths for the temporary directory. Use `maxBytes` to reject models outside the input budget before dispatch. Set `moduleBytes` to archive modules above a size threshold, `seed` for deterministic random initialization or `sliceSeconds` for cooperative yielding.
 The default scanner handles literal imports. Supply `imports(path, source)` for a complete list of targets, `resolve(file, target)` for an override, or `extra(path, source)` for additional module paths. `dynamicPrefix` resolves a runtime prefix against the bundled registry only.
 Map the test harness to `Test`. The built-in `Task`, `Json` and `Table` adapters provide the task library, JSON conversion and deep cloning. Map the fixture API to `Fixture` and set `reflection` to a captured snapshot when needed.
 Optional `adapters` is trusted ModuleScript source returning a function `(builtins, group) -> adapters` for per-group bindings.
 
 `project(registry, services)` may return a `CloudProject` with `mounts` and `documents` (path to raw bytes), plus optional `manifests` (path to project JSON), explicit spec `fixtures`, directory entries in `directories`, a `writable` path set and precompiled `expressions`.
-This enables `Files`, `Path` and `Compiler` for supplied inputs. Project reads of mounted modules yield factory keys unless the document supplies source bytes. Writes are in memory, scoped to a group and cannot replace supplied files. The entry does not compile arbitrary text.
+The optional `dataModules` set shares an import-free module between the project and the spec tree. Mark only modules that return data independent of their environment. Each load still evaluates its own factory.
+Supplying a project enables `Files`, `Path` and `Compiler` for supplied inputs. Project reads of mounted modules yield factory keys unless the document supplies source bytes. Writes are in memory, scoped to a group and cannot replace supplied files. The entry does not compile arbitrary text.
 Review all mounted files, adapters and scripts before upload. These helpers are for trusted code and provide no security sandbox.
 
 
