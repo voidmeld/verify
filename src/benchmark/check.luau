@@ -173,6 +173,12 @@ local function check(spec: Spec, owned: boolean?)
 			nonnegativeFinite(spec.heap.maximumGrowth, "heap.maximumGrowth")
 		end
 	end
+	if spec.host ~= nil then
+		assert(type(spec.host.load) == "function", "host needs a load function")
+		if spec.host.maximumLoadPerCore ~= nil then
+			positiveFinite(spec.host.maximumLoadPerCore, "host.maximumLoadPerCore")
+		end
+	end
 	local declaresYardstick = spec.yardstick ~= nil or owned == true
 	checkBaseline(spec.baseline, declaresYardstick, "")
 	local phases = spec.phases

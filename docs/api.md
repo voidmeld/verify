@@ -1039,7 +1039,7 @@ Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 
 Returns: Samples, summaries, phases, invalidity, comparisons and any failure.
 
-Failures: Invalid specifications raise. Work failures become `failure`; calibration refusals remain in `invalid`.
+Failures: Invalid specifications raise. Work failures become `failure`; calibration and host contention refusals remain in `invalid`.
 
 ```luau
 local measured = Benchmark.run(benchmarkSpec)
@@ -1054,9 +1054,19 @@ Source: [src/benchmark/init.luau](../src/benchmark/init.luau).
 Returns: A case definition that records benchmark measurements in the standard report.
 
 Failures: Invalid specifications raise at construction. Measurement failures or regressions fail the running case.
+An invalid measurement leaves the case unsupported. With `host`, a busy host does too, in place of a budget verdict.
 
 ```luau
 harness:case("measures work", Benchmark.case(benchmarkSpec))
+```
+
+`hostLoad` is a caller-supplied `() -> Benchmark.HostLoad?` that returns `{ average, cores }`, or nil when unknown.
+[Host contention](experience.md#host-contention) gives a Lute probe and the report line.
+
+```luau
+local guarded = table.clone(benchmarkSpec)
+guarded.host = { load = hostLoad, maximumLoadPerCore = 1 }
+harness:case("measures work on a quiet host", Benchmark.case(guarded))
 ```
 
 ### `Benchmark.collect`

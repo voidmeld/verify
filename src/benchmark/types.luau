@@ -54,6 +54,13 @@ export type Heap = {
 	maximumGrowth: number?,
 }
 
+export type HostLoad = { average: number, cores: number }
+
+export type Host = {
+	load: () -> HostLoad?,
+	maximumLoadPerCore: number?,
+}
+
 export type Judgment = {
 	phase: string?,
 	samples: { number },
@@ -108,6 +115,7 @@ export type Spec = {
 	beforeSample: (() -> ...unknown)?,
 	afterSample: ((state: unknown, sampler: Sampler) -> ())?,
 	heap: Heap?,
+	host: Host?,
 	judge: ((view: Judgment) -> string?)?,
 }
 
@@ -127,6 +135,7 @@ export type InvalidReason =
 	| "yardstick_drift"
 	| "heap_unsupported"
 	| "deadline_exceeded"
+	| "host_contended"
 
 export type Invalid = { reason: InvalidReason, detail: string }
 

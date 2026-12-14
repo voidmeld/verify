@@ -14,6 +14,7 @@ return table.freeze {
 	"tests/attribute-access.verify.luau",
 	"tests/audio-fakes.lute.verify.luau",
 	"tests/bdd.verify.luau",
+	"tests/benchmark-host.verify.luau",
 	"tests/benchmark-phases.lute.verify.luau",
 	"tests/benchmark-store.lute.verify.luau",
 	"tests/benchmark.verify.luau",
