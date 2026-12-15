@@ -5,6 +5,18 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.17.0
+
+- `Lute.cloudChecks` runs an explicit set of side-effect-free specs and journeys from one Open Cloud model.
+  `trial`, `observe` and `register` record a parity registry from a local run and two matching cloud runs;
+  `select` admits only registered files whose digests still match. `plan` packs the groups into batches within
+  per-task limits, `build` writes the entry, module tree and binary model, `dispatch` sends them through one
+  bundle host call, and `reports` returns validated reports by group with failing verdicts kept. `deliver` checks
+  one whole-spec report for a worker batch. Before, a caller that offloaded gate specs to the
+  [bundle host](docs/execution.md#bundle-host) wrote its own bundler, packer and report checks.
+  See [cloud checks](docs/execution.md#cloud-checks).
+- The bundle host input takes optional `onBatch(index, result)`, called as each batch settles, including faults.
+  A callback error raises after in-flight batches settle and never resubmits a task.
 - `Checks.countBaseline` reports totals and rejects new or increased counts per file.
   `Checks.exemptions` requires a reason of a caller-selected length for each allowance.
   `Checks.sourceHost` connects the portable source scanner to the Lute filesystem.
