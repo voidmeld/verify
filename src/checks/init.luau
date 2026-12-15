@@ -4,6 +4,9 @@ local Repository = require "@self/repository"
 
 return table.freeze {
 	walk = require "@self/walk",
+	countBaseline = require "@self/count-baseline",
+	exemptions = require "@self/exemptions",
+	sourceHost = require "@self/source-host",
 	temporaryDirectory = require "@self/temporary-directory",
 	denylist = require "@self/denylist",
 	cleanClone = require "@self/clean-clone",

@@ -2,7 +2,7 @@
 
 Require `src/checks` from the installed package. This Lute-only package owns repository check mechanisms. The caller owns policy, discovery roots, public entry points, license requirements and exceptions. The package does not select a repository policy or terminate the process.
 
-Each check returns an array of diagnostic strings, and an empty array passes. Infrastructure errors such as unreadable files, invalid discovery roots and failed Git enumeration throw; callers must fail the producer when a check throws. `cleanClone` reports subprocess failures as findings. Paths are relative to the working directory unless stated otherwise. No check changes cwd.
+Unless stated otherwise, checks return an array of diagnostic strings, and an empty array passes. Infrastructure errors such as unreadable files, invalid discovery roots and failed Git enumeration throw. Callers must fail the producer when a check throws. `cleanClone` reports subprocess failures as findings. Paths are relative to the working directory unless stated otherwise. No check changes cwd.
 
 ```luau
 local Checks = require "@verify/src/checks"
@@ -38,3 +38,44 @@ Rules also accept `allMatches = true` to report every occurrence and `exempt[pat
 `tests/checks.lute.verify.luau` runs the shared success/failure contracts with real temporary files, Git selection and disposable committed clone fixtures. Existing type-policy specifications cover additional dynamic-type syntax boundaries. The repository gate's existing check producers call this package through configured thin commands; the package itself has no CLI or policy defaults.
 
 Portable source checks are available at `src/checks/silent-fallbacks`, `src/checks/register-limit`, `src/checks/call-scanner` and `src/checks/source-scan`. Use `src/roblox/attribute-access` for Instance attribute policy. Adopters provide their own roots, policy and host operations.
+
+## Per-file counts
+
+To introduce a rule where violations already exist, count its findings by exact path. For independent rules,
+use a separate map per rule or key each count by `path .. ":" .. category`. Keep category names free of
+colons. Omit zeros. A reduction in one file or category can never pay for a rise elsewhere.
+
+```luau
+local Checks = require "@verify/src/checks"
+local baseline = Checks.countBaseline
+local allowed = Checks.exemptions({
+    { path = "src/reader.luau", category = "open", limit = 1, reason = "Opens the input stream once." },
+}, 20)
+local counts = {}
+for _, hit in findings do
+    local key = hit.path .. ":" .. hit.category
+    local allowance = allowed[key] or 0
+    if allowance > 0 then
+        allowed[key] = allowance - 1
+    else
+        counts[key] = (counts[key] or 0) + 1
+    end
+end
+local limits = baseline.read("counts.json")
+assert(baseline.check(counts, limits, print) == 0, "fix the reported increases")
+```
+
+Build the exemption index once per scan. Each entry requires a nonblank path and a reason.
+The minimum is a positive integer in UTF-8 code points after trimming leading and trailing whitespace.
+Each optional `limit` is a positive integer. Omitting it allows all occurrences of that exact key.
+Omit `category` for a path-only index. Missing keys grant no allowance.
+
+Store the baseline as a JSON object of nonblank keys and positive integers. A missing file reads as empty,
+so any finding fails. Use `baseline.write(path, counts)` on a complete scan to create the first baseline.
+Later writes sort the keys and refuse increases or new keys. A check never rewrites a file.
+Use `baseline` directly as the store argument to `Checks.specSource.check`.
+
+For a gate that requires every cleanup to lower the recorded limits, call
+`baseline.compare(counts, limits)` and fail on nonempty reduced keys too. These include removed files.
+To catch hand-edited increases, also compare `limits` with `baseline.decode(previousSource)` from a trusted
+revision. The caller selects the revision and supplies its contents. Run both comparisons before writing.

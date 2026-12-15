@@ -69,7 +69,7 @@ local function compare(counts: { [string]: number }, baseline: { [string]: numbe
 	return failures
 end
 
-type Baseline = { read: (string) -> { [string]: number }, write: (string, { [string]: number }) -> () }
+type Baseline = { read read: (string) -> { [string]: number }, read write: (string, { [string]: number }) -> () }
 local function check(
 	args: { string },
 	defaults: { string },

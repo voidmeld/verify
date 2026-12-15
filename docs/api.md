@@ -3169,6 +3169,52 @@ Failures: Filesystem read errors propagate.
 assert(Checks.walk.lineOf("first\nsecond", 7) == 2)
 ```
 
+### `Checks.countBaseline`
+
+Source: [src/checks/count-baseline.luau](../src/checks/count-baseline.luau).
+
+`decode(source) -> Counts`, `read(path) -> Counts`, `write(path, counts)`,
+`compare(counts, limits) -> failures, reducedKeys, total`, `check(counts, limits, report) -> number`
+
+Returns: `compare` lists increases and reductions separately in key order. The total sums the current counts.
+`check` sends each failure and the total to `report` and returns 1 for any increase, otherwise 0.
+
+Failures: Invalid data and file errors raise. Writing an increase to an existing baseline raises before writing.
+
+```luau
+local status = Checks.countBaseline.check({ ["src/a.luau"] = 1 }, { ["src/a.luau"] = 2 }, print)
+assert(status == 0)
+```
+
+### `Checks.exemptions`
+
+Source: [src/checks/exemptions.luau](../src/checks/exemptions.luau).
+
+`exemptions(entries, minimum) -> { [string]: number }`
+
+Returns: An allowance per exact path or path and category. See [repository checks](checks.md#per-file-counts)
+for key construction and the minimum reason length.
+
+Failures: Duplicate keys, missing or short reasons and invalid paths, categories or limits raise.
+
+```luau
+local allowed = Checks.exemptions({ { path = "adapter.luau", reason = "Owns the host connection." } }, 12)
+assert(allowed["adapter.luau"] == math.huge)
+```
+
+### `Checks.sourceHost`
+
+Source: [src/checks/source-host.luau](../src/checks/source-host.luau).
+
+Returns: A Lute filesystem host with `exists`, `kind` and `children` for the portable source scanner.
+
+Failures: Filesystem errors propagate. The scanner skips missing roots.
+
+```luau
+local SourceScan = require "@verify/src/checks/source-scan"
+local files = SourceScan.collect({ "src" }, Checks.sourceHost, "%.luau$")
+```
+
 ### `Checks.temporaryDirectory`
 
 Source: [src/checks/temporary-directory.luau](../src/checks/temporary-directory.luau).
