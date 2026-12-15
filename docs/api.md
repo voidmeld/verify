@@ -1781,6 +1781,48 @@ local roots = Lute.model.read('<roblox><Item class="Folder"><Properties/></Item>
 assert(#Lute.model.descendants(roots) == 1)
 ```
 
+### `Lute.cloudChecks`
+
+Source: [cloud-checks](../src/lute/cloud-checks.luau), [planner](../src/lute/cloud-plan.luau) and [builder](../src/lute/cloud-bundle.luau).
+See [running cloud checks](execution.md#cloud-checks) for a worked example.
+
+Use this adapter for an explicit set of side-effect-free specs and journeys on the [bundle host](execution.md#bundle-host).
+Import the public `Lute` root. The types below use its `Cloud` prefix.
+
+| Operation | Result and failure contract |
+| --- | --- |
+| `trial(id, spec, journey?, cases?, seconds, bytes)` | A `CloudGroup` with a source digest, initial estimates and no approved case signature. Use `pack` and `observe` for trial runs. |
+| `observe(batch, report)` | A map of group ID to `CloudObservation`. Validates the cloud executor, commit, run, runner, group prefixes and timings. |
+| `register(registry, spec, journey?, localReport, first, second, commit)` | Adds one entry to a `CloudRegistry`. Requires a passing local comparison and two matching observations with distinct run IDs. Rejects drift, duplicates and empty reports. |
+| `serialize(registry)`, `read(text)` | Write and read sorted tab-separated rows with path, source digest, case digest, maximum seconds and maximum encoded bytes. Duplicate paths and malformed rows raise. |
+| `source(spec, journey?)`, `signature(report, verdicts)` | Hash file bytes or sorted source and case IDs. Include status when `verdicts` is true. |
+| `select(registry, producers, journeys)` | Eligible single-locator Gate test producers and `CloudJourney` records with matching file digests. Pass journeys as `{path, spec, cases?, fixture?}`. Omit cases for the whole spec. Fixture-dependent journeys, silent or case-filtered producers and producers with requirements stay local. |
+| `balance(groups, localSecondsByPath, slots, limits, secondsPerSlot)` | A subset for cloud execution when local work can save a start window. Requires start-window limits. Keep all excluded work in the local plan. |
+| `pack(groups, commit, limits)` | An ordered array of `CloudBatch` records. Invalid budgets, duplicate IDs and oversized fixtures raise. |
+| `plan(groups, commit, limits)` | A `CloudPlan` with unique spec `paths`, packed `batches` and `covered` journeys grouped by whole-spec owner. |
+| `build(paths, directory, options)` | Writes the entry, module tree and binary model. Returns the model path. Use a fresh, private directory and remove it after the run. |
+| `resolve(options, file, target)`, `factory(source)`, `archive(bytes)` | Resolve an import, bind a project module to a supplied environment or encode a large binary in a chunked model tree. Unresolved imports and paths escaping the root raise. |
+| `dispatch(host, places, bundleBytes, batches, runId, receive?)` | One bundle host call. Pass the same pinned places used to create the host and a unique run ID prefix. Returns ordered `OpenCloudBatchResult` values with attempts. Calls `receive(index, result)` on completion, including faults. Mismatched run IDs and foreign reports raise. |
+| `reports(batch, report, covered?)` | Validated reports by group ID. Requires the registered case signatures. Preserves failing verdicts. A covered journey is absent unless its owner passed and the selected IDs match exactly. |
+| `deliver(workerBatch, group, report, commit)` | Returns the checked whole-spec report for one matching `Core.PlanBatch` unit with ID `group.id .. ":" .. locator`. Wrong locator, ID, requirements, executor, commit or signature raise. |
+
+`CloudLimits` requires positive `seconds`, `bytes` and `fixtures` per task. `overhead` adds seconds per fixture.
+`singleSeconds` permits a longer isolated fixture. `parallel` seeds separate tasks above `serialSeconds`.
+Optional `starts`, `windowSeconds` and `windows` set a target for start windows. The planner shortens the final window when it can do so without adding another window.
+The estimates guide packing. The bundle host enforces service quotas independently.
+
+`CloudBuild` takes a repository-relative Verify `src` directory, explicit `aliases`, `surfaces` mapping module paths to adapter names and a `model(tree, output)` callback that writes a binary model from a Rojo tree.
+Use absolute paths for the temporary directory. Use `maxBytes` to reject models outside the input budget before dispatch. Set `moduleBytes` to archive modules above a size threshold, `seed` for deterministic random initialization or `sliceSeconds` for cooperative yielding.
+The default scanner handles literal imports. Supply `imports(path, source)` for a complete list of targets, `resolve(file, target)` for an override, or `extra(path, source)` for additional module paths. `dynamicPrefix` resolves a runtime prefix against the bundled registry only.
+Map the test harness to `Test`. The built-in `Task`, `Json` and `Table` adapters provide the task library, JSON conversion and deep cloning. Map the fixture API to `Fixture` and set `reflection` to a captured snapshot when needed.
+Optional `adapters` is trusted ModuleScript source returning a function `(builtins, group) -> adapters` for per-group bindings.
+
+`project(registry, services)` may return a `CloudProject` with `mounts` and `documents` (path to raw bytes), plus optional `manifests` (path to project JSON), explicit spec `fixtures`, directory entries in `directories`, a `writable` path set and precompiled `expressions`.
+The optional `dataModules` set shares an import-free module between the project and the spec tree. Mark only modules that return data independent of their environment. Each load still evaluates its own factory.
+Supplying a project enables `Files`, `Path` and `Compiler` for supplied inputs. Project reads of mounted modules yield factory keys unless the document supplies source bytes. Writes are in memory, scoped to a group and cannot replace supplied files. The entry does not compile arbitrary text.
+Review all mounted files, adapters and scripts before upload. These helpers are for trusted code and provide no security sandbox.
+
+
 ### `Lute.openCloud`
 
 Source: [src/lute/open-cloud.luau](../src/lute/open-cloud.luau).

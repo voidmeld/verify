@@ -429,6 +429,53 @@ For direct sessions and `runTask`, pass `binaryInput = Lute.openCloud.uploadInpu
 
 Authorize the API origin for `input`, `submit`, `poll` and `logs`. Allow the trusted storage HTTPS origins for `upload` (PUT) and `download` (GET). The built-in transport skips the headers callback for those two signed requests. A custom transport must also omit credentials there. Keep calls and raw task objects private because they can contain signed URLs.
 
+### Cloud checks
+
+Use [Lute.cloudChecks](api.md#lutecloudchecks) when a gate already knows which server-compatible specs or journeys to run.
+Keep discovery, clean-candidate checks, model compilation, place selection, authorization and acceptance in the caller.
+A journey selects case IDs from one spec in order and uses a fresh harness. Each whole spec uses its own session with source-prefixed IDs.
+
+First measure parity. Run the local fixture and two independent cloud trials on the same clean revision.
+Build a trial with `checks.trial("probe", spec, journey, cases, seconds, bytes)`. Use conservative estimates and pass the trial to `checks.pack`.
+Build and dispatch as below twice with different run prefixes. Obtain each observation from `checks.observe(batch, report).probe`.
+Call `checks.register(registry, spec, journey, localReport, first, second, commit)` and save `checks.serialize(registry)` for review.
+Use nil journey and cases for a whole spec. Run a journey separately during registration even when its whole spec is also eligible.
+The digest covers the spec and optional journey file. Track transitive inputs and host changes separately and repeat parity when they affect the comparison.
+A run ID correlates results. It cannot authenticate an observation.
+
+For an admitted run, supply the selected gate producers, journey records and a fresh absolute directory.
+Here `writeModel` builds a caller-owned tree into the given binary output, and `accept` records a validated per-fixture report including any failed cases.
+
+```luau
+local checks = Lute.cloudChecks
+local groups = checks.select(checks.read(registryText), producers, journeys)
+if #groups == 0 then
+    return
+end
+local plan = checks.plan(groups, commit, { seconds = 90, bytes = 500000, fixtures = 20 })
+local path = checks.build(plan.paths, directory, {
+    src = verifySource,
+    aliases = aliases,
+    surfaces = { [harnessPath] = "Test" },
+    model = writeModel,
+})
+local host = Lute.openCloud.bundleHost(connection, places)
+local results = checks.dispatch(host, places, fs.readFileToString(path), plan.batches, runId)
+for index, result in results do
+    local report = assert(result.outcome.report, result.outcome.status)
+    local reports = checks.reports(plan.batches[index], report, plan.covered)
+    for id, part in reports do
+        accept(id, part)
+    end
+end
+```
+
+For early delivery, pass a callback as the last argument to `dispatch`. The bundle host supports the same optional `onBatch(index, result)` field on its input.
+Callbacks may finish out of order. A callback error raises after in-flight batches settle and never resubmits a task.
+For a worker request, decode the batch with `Lute.decodeBatch`, validate the matching whole-spec result with `checks.deliver` and write `Lute.encode(report)` to the worker output.
+Reconcile every selected ID against the original gate plan. Keep unregistered groups and missing selectors local. Preserve faults and ambiguous deliveries for the host decision. Never replace an assertion failure with a second attempt.
+
+
 ### Published task
 
 `Lute.openCloud.runTask(options, { code, runId })` runs caller task code once on the exact published universe, place and version in `options`. It needs no Studio and no Player. Use it to check that a published version boots, with a script and verdict rules that the caller keeps.

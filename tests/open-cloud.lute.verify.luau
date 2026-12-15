@@ -859,6 +859,65 @@ local function work(n: number): Lute.OpenCloudBundleInput
 end
 
 describe("Open Cloud bundle host", function()
+	it("delivers a failed check once with the batch identity and original verdict intact", function()
+		local self = fake()
+		local id = ""
+		local run = bundled(self, function(call)
+			if call.purpose == "submit" then
+				id = runIdOf(call)
+				return answer(200, { path = PATH, state = "QUEUED" })
+			end
+			local harness = Verify.createHarness { now = os.clock }
+			harness:case("1/case", function()
+				error "failed check"
+			end)
+			local report = harness:run {
+				executor = "cloud",
+				environment = {
+					commit = "rev",
+					runId = id,
+					runner = "2",
+					fixture = "1",
+				},
+			}
+			return complete { Wire.encode(Channel.envelope(id, report)) }
+		end)
+		local batches: { Lute.CloudBatch } = {
+			{
+				commit = "rev",
+				groups = {
+					{
+						id = "fixture",
+						paths = { "sample.luau" },
+						proof = {
+							source = "sample",
+							ids = "case",
+							seconds = 1,
+							bytes = 1,
+						},
+					},
+				},
+			},
+		}
+		local received = 0
+		local results = Lute.cloudChecks.dispatch(
+			run,
+			{ { placeId = "2", versionId = "3" } },
+			"model",
+			batches,
+			"checks",
+			function(index, result)
+				received += 1
+				expect(index):toBe(1)
+				expect(assert(result.outcome.report).failed):toBe(1)
+			end
+		)
+		expect(received):toBe(1)
+		expect(results[1].outcome.runId):toBe "checks-1"
+		expect(#results[1].attempts):toBe(1)
+		expect(count(self, "upload")):toBe(1)
+		expect(count(self, "submit")):toBe(1)
+	end)
 	it("keeps unresolved handles charged to their place and caps polls per minute", function()
 		local self = fake()
 		self.options.pollIntervalSeconds = 0.01

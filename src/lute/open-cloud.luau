@@ -52,6 +52,7 @@ export type Connection = {
 export type Options = Connection & Place
 
 export type BundleInput = {
+	onBatch: ((number, BatchResult) -> ())?,
 	bundle: string,
 	entry: string,
 	batches: { { runId: string, payload: unknown, requires: { string }? } },
@@ -1000,7 +1001,13 @@ local function bundleHost(connection: Connection, places: { Place }): (BundleInp
 		local left = #input.batches
 		for index = 1, left do
 			task.spawn(function()
-				local ok, result = pcall(execute, index)
+				local ok, result = pcall(function()
+					local result = execute(index)
+					if input.onBatch then
+						input.onBatch(index, result)
+					end
+					return result
+				end)
 				if ok then
 					results[index] = result
 				else
