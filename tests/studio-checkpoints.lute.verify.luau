@@ -6,6 +6,7 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Lute = require "../src/lute"
 local Attach = require "../src/lute/studio-attach"
 local Checkpoints = require "../src/lute/studio-checkpoints"
+local Scenario = require "../src/lute/studio-scenario"
 
 type Response = Lute.StudioResponse
 type Call = { kind: string, datamodel: string?, code: string?, stem: string? }
@@ -92,6 +93,119 @@ local function options(extra: { [string]: unknown }?): Checkpoints.Options
 	end
 	return settings
 end
+
+local view: Scenario.Viewport = {
+	name = "portrait",
+	device = "compact",
+	width = 400,
+	height = 800,
+	requestWidth = 820,
+	requestHeight = 400,
+	create = { Name = "compact", Width = 800, Height = 400, PixelDensity = 300 },
+	orientation = "Portrait",
+	scalingMode = "ActualResolution",
+}
+
+describe("checkpoint viewport", function()
+	it("uses the created device id and checks the resulting camera rather than the requested resolution", function()
+		local calls: { string } = {}
+		local simulator = {
+			GetDeviceListAsync = function()
+				return {}
+			end,
+			CreateDeviceAsync = function(_, device: { Name: string })
+				table.insert(calls, device.Name)
+				return "new-id"
+			end,
+			SetDeviceAsync = function(_, device: string)
+				table.insert(calls, device)
+			end,
+			SetOrientationAsync = function(_, orientation: string)
+				table.insert(calls, orientation)
+			end,
+			SetScalingModeAsync = function(_, mode: string)
+				table.insert(calls, mode)
+			end,
+			SetResolutionAsync = function(_, width: number, height: number)
+				table.insert(calls, width .. "x" .. height)
+			end,
+			GetDeviceAsync = function()
+				return "new-id"
+			end,
+			StopSimulationAsync = function()
+				table.insert(calls, "stop")
+			end,
+		}
+		local time = 0
+		local size = { X = 400, Y = 800 }
+		local environment = {
+			workspace = { CurrentCamera = { ViewportSize = size } },
+			game = {
+				GetService = function()
+					return simulator
+				end,
+			},
+			Enum = {
+				ScreenOrientation = { Portrait = "portrait" },
+				DeviceSimulatorScalingMode = { ActualResolution = "actual" },
+			},
+			os = {
+				clock = function()
+					return time
+				end,
+			},
+			task = {
+				spawn = function(body: () -> ())
+					body()
+				end,
+				wait = function(seconds: number)
+					time += seconds
+				end,
+			},
+		}
+		local function execute(code: string): unknown
+			local reply: unknown = Lute.chunk.load(code, { environment = environment })()
+			return reply
+		end
+		expect(execute(Scenario.viewport.source(view))):toBe "viewport|portrait|400x800"
+		expect(execute(Scenario.viewport.reset(view))):toBe "viewport-reset"
+		expect(calls):toEqual { "compact", "new-id", "portrait", "actual", "820x400", "stop" }
+		size.X = 401
+		local ok, reason = pcall(execute, Scenario.viewport.source(view))
+		expect(ok):toBe(false)
+		expect(tostring(reason):find("observed 401x800", 1, true) ~= nil):toBe(true)
+	end)
+
+	it("never arms or plays on a stale viewport acknowledgment", function()
+		local settings = options()
+		settings.viewport = view
+		local reset = Scenario.viewport.reset(view)
+		local self = fake({ '{"done":true}' }, { [reset] = answered "viewport-reset" })
+		local outcome = Checkpoints.drive(self.session, settings)
+		expect(outcome.status):toBe "faulted"
+		expect(self.kinds()):toEqual { Scenario.viewport.source(view), "console", reset }
+		expect(outcome.reset):toBe(true)
+	end)
+
+	it("stops Play and restores the simulator even when console and scenario reset fail", function()
+		local settings = options()
+		settings.viewport = view
+		local source, reset = Scenario.viewport.source(view), Scenario.viewport.reset(view)
+		local self = fake({ '{"done":true}' }, {
+			[source] = answered "viewport|portrait|400x800",
+			[reset] = answered "viewport-reset",
+			reset = failed "no reset",
+		})
+		self.session.console = function(): Response
+			error "no console"
+		end
+		local outcome = Checkpoints.drive(self.session, settings)
+		expect(self.kinds()):toEqual { source, "arm", "play", "poll", "stop", "reset", reset }
+		expect(outcome.reset):toBe(false)
+		expect(outcome.status):toBe "faulted"
+		expect(outcome.stopped):toBe(true)
+	end)
+end)
 
 describe("studio checkpoint drive", function()
 	it("captures each held checkpoint once, releases it, reads the result and restores Edit", function()

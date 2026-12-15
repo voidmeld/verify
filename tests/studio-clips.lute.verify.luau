@@ -8,6 +8,7 @@ local temporary = require "./temporary"
 local Lute = require "../src/lute"
 local Checkpoints = require "../src/lute/studio-checkpoints"
 local Wire = require "../src/lute/wire"
+local Scenario = require "../src/lute/studio-scenario"
 
 local PNG = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
 
@@ -59,6 +60,12 @@ local function fake(directory: string, states: { string }): Fake
 			if tool == "list_roblox_studios" then
 				return { status = "answered", result = text '[{"id":"studio-a","name":"Gallery"}]' }
 			elseif tool == "execute_luau" then
+				if arguments.code == "return tostring(game.PlaceId)" then
+					return { status = "answered", result = text "12" }
+				end
+				if arguments.code == "page" then
+					return { status = "answered", result = text '{"score":1}' }
+				end
 				if arguments.code == "poll" then
 					index = math.min(index + 1, #self.states)
 					return { status = "answered", result = text(self.states[index]) }
@@ -149,6 +156,93 @@ local DONE = '{"done":true}'
 local function held(name: string): string
 	return ('{"checkpoint":"%s","held":true}'):format(name)
 end
+
+local function settings(self: Fake, root: string): Scenario.RecordOptions
+	return {
+		attach = {
+			studioId = "studio-a",
+			transport = self.transport,
+			authorize = function()
+				return { ok = true }
+			end,
+		},
+		place = { placeId = "12", localFile = "gallery.rbxl" },
+		root = root,
+		runId = "sample-1",
+		scenarioId = "visit",
+		prepare = function(_, directory)
+			local drive = options(self, directory, { { from = "entry" } })
+			drive.expected = { "entry" }
+			drive.reset = "reset"
+			drive.result = function()
+				return "page"
+			end
+			return drive, { commit = "abc", tree = "def", clean = true, digest = "build-id" }
+		end,
+		judge = function(outcome)
+			return { ok = outcome.result == '{"score":1}', fields = { score = 1 } }
+		end,
+	}
+end
+
+describe("recorded Studio scenarios", function()
+	it("checks the borrowed lock and seals the frame, recording and result under one identity", function(_, context)
+		local root = temporary(context, "verify-record")
+		local self = fake(root, { held "entry", DONE })
+		local config = settings(self, root)
+		config.lock = { path = root .. "/lock", owner = "worker" }
+		fs.writeStringToFile(root .. "/lock", "other")
+		expect(pcall(Scenario.record, config)):toBe(false)
+		expect(#self.events):toBe(0)
+		fs.writeStringToFile(root .. "/lock", "worker\n")
+		local receipt = Scenario.record(config)
+		expect(receipt.ok):toBe(true)
+		expect(fs.readFileToString(root .. "/lock")):toBe "worker\n"
+		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+		expect(run.score):toBe(1)
+		expect(run.reset):toBe(true)
+		expect(run.stopped):toBe(true)
+		expect(fs.readFileToString(root .. "/sample-1/result.json")):toBe '{"score":1}'
+		local report = Wire.decode(fs.readFileToString(root .. "/sample-1/evidence.json"))
+		local result = report.results[1]
+		expect(result.id):toBe "visit"
+		expect(result.artifacts[1].name):toBe "result.json"
+		local artifacts = assert(result.evidence).checkpoints[1].artifacts
+		expect(#artifacts):toBe(2)
+		expect(artifacts[2].mediaType):toBe "video/mp4"
+		for _, artifact in artifacts do
+			local identity = assert(artifact.provenance)
+			expect(identity.runId):toBe "sample-1"
+			expect(identity.build.tree):toBe "def"
+			expect(identity.checkpoint):toBe "entry"
+			expect(artifact.sha256):toBe(Lute.evidenceStore.sha256(fs.readFileToString(artifact.reference)))
+		end
+		expect(pcall(Scenario.record, config)):toBe(false)
+	end)
+
+	it("refuses missing frames even when the host accepts the result", function(_, context)
+		local root = temporary(context, "verify-missing")
+		local receipt = Scenario.record(settings(fake(root, { DONE }), root))
+		expect(receipt.ok):toBe(false)
+		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+		expect(run.missingImages):toEqual { "entry" }
+		expect(run.unobserved):toEqual { "entry" }
+	end)
+
+	it("keeps sealing issues in a failed receipt", function(_, context)
+		local root = temporary(context, "verify-unreadable")
+		local config = settings(fake(root, { held "entry", DONE }), root)
+		config.judge = function(outcome: Checkpoints.Outcome, _: string): Scenario.Judgment
+			fs.remove(assert(outcome.clips[1].path))
+			return { ok = true }
+		end
+		local receipt = Scenario.record(config)
+		expect(receipt.ok):toBe(false)
+		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+		expect(#Wire.array(run.sealIssues)):toBe(1)
+		expect(Wire.decode(fs.readFileToString(root .. "/sample-1/evidence.json")).failed):toBe(1)
+	end)
+end)
 
 describe("checkpoint clips", function()
 	it("records a lead before the release and a tail after it, then copies the clip", function(_, caseContext)
