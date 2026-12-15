@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.18.0
+
+- `studio-scenario.record` records an attached Studio scenario as sealed checkpoint evidence: it checks the caller-held lock, prepares the build and commands, sets up a bounded device viewport with separate requested and observed sizes, and judges the run with its frames, clips and verdict together. `run` keeps its return values, and with no viewport configured the simulator stays untouched.
+
 ## 0.17.0
 
 - `Lute.cloudChecks` runs an explicit set of side-effect-free specs and journeys from one Open Cloud model.
