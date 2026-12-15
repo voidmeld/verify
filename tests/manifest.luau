@@ -25,6 +25,7 @@ return table.freeze {
 	"tests/cframe-matrix.verify.luau",
 	"tests/character-loading.lute.verify.luau",
 	"tests/checks.lute.verify.luau",
+	"tests/cloud-checks.lute.verify.luau",
 	"tests/codec.verify.luau",
 	"tests/consumer-surface.lute.verify.luau",
 	"tests/consumer.verify.luau",
