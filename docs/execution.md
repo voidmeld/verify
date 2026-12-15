@@ -300,7 +300,7 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 
 `Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
 
-`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
+`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, viewport?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
 2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused?}`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
@@ -308,7 +308,13 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault, a refusal or a timeout.
 
-The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?}`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?}`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+
+### Checkpoint viewport
+
+Set `viewport = { name, device, width, height, requestWidth?, requestHeight?, orientation?, scalingMode?, create?, callSeconds?, settleSeconds?, hint? }` to configure the device simulator before arming. Supply the simulator device id and the desired camera size in pixels. The requested resolution defaults to that size. Override it to account for orientation and insets. Use enum member names such as `Portrait` and `ActualResolution`. For a custom device, supply `create = { Name, Width, Height, PixelDensity, ResolutionScale? }` with Name equal to device. Verify uses the returned id on creation. Allow six seconds per call and ten seconds for the camera to settle by default. A mismatch includes the observed size and optional hint.
+
+Only use this option when the host authorizes device changes. Verify checks the active device and camera size in Edit. A failed readback prevents arming and Play. Once Play stops, Verify attempts the scenario reset and then stops simulation, even if the scenario reset failed. A failed stop prevents both Edit operations. The reset flag includes simulator cleanup. This leaves a default viewport and does not reinstate an earlier simulation or delete custom devices. With no viewport, Verify leaves the simulator alone. For a receipt with sealed files use [recorded scenarios](scenarios.md#record-a-run).
 
 ### Checkpoint clips
 

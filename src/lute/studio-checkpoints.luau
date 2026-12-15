@@ -4,6 +4,7 @@ local task = require "@std/task"
 local Attach = require "./studio-attach"
 local Reply = require "./studio-reply"
 local Wire = require "./wire"
+local Viewport = require "./studio-viewport"
 
 export type Session = {
 	execute: (datamodel: string, code: string) -> Attach.Response,
@@ -28,6 +29,7 @@ export type Options = {
 	pollSeconds: number?,
 	pageBytes: number?,
 	clips: { Clip }?,
+	viewport: Viewport.Viewport?,
 	now: (() -> number)?,
 	wait: ((seconds: number) -> ())?,
 }
@@ -176,6 +178,8 @@ local function drive(session: Session, options: Options): Outcome
 	}
 	local seen: { [string]: boolean } = {}
 	local playing = false
+	local configured: Viewport.Viewport? = nil
+	local resetNeeded = false
 	local starts: { [string]: ClipRecord } = {}
 	local active: Active? = nil
 	local clipDirectory = options.directory .. "/clips"
@@ -282,6 +286,19 @@ local function drive(session: Session, options: Options): Outcome
 		for _, record in planned do
 			starts[record.from] = record
 		end
+		if options.viewport then
+			local view = options.viewport
+			local code = Viewport.source(view)
+			configured = view
+			local reply = session.execute("Edit", code)
+			if not reply.ok or reply.text ~= Viewport.marker(view) then
+				outcome.detail = if reply.ok
+					then "viewport readback mismatch: " .. tostring(reply.text)
+					else describe("viewport", reply)
+				return
+			end
+		end
+		resetNeeded = true
 		if options.arm ~= nil then
 			local armed = session.execute("Edit", options.arm)
 			if not armed.ok then
@@ -289,13 +306,13 @@ local function drive(session: Session, options: Options): Outcome
 				return
 			end
 		end
+		playing = true
 		local started = session.play(true)
 		if not started.ok then
 			outcome.detail = describe("start play", started)
 			playing = started.delivery == "possibly_sent"
 			return
 		end
-		playing = true
 		local state: State? = nil
 		local lastProblem: string? = nil
 		while now() < deadline do
@@ -390,27 +407,40 @@ local function drive(session: Session, options: Options): Outcome
 			warn(record, ("start checkpoint %s did not pause"):format(record.from))
 		end
 	end
-	local console = session.console()
-	outcome.console = if console.ok then console.text else nil
-	if playing then
-		local stopped = session.play(false)
-		outcome.stopped = stopped.ok
-		if not stopped.ok and outcome.status == "done" then
-			outcome.status = "faulted"
-			outcome.detail = describe("stop play", stopped)
+	local function cleanup(label: string, work: () -> Attach.Response, expected: string?): boolean
+		local ok, response = pcall(work)
+		if ok and response.ok and (expected == nil or response.text == expected) then
+			return true
 		end
-	else
-		outcome.stopped = true
+		local detail = if ok then describe(label, response) else label .. " raised: " .. tostring(response)
+		if outcome.status == "done" then
+			outcome.status, outcome.detail = "faulted", detail
+		else
+			table.insert(outcome.warnings, detail)
+		end
+		return false
 	end
-	if options.reset ~= nil and outcome.stopped then
-		local reset = session.execute("Edit", options.reset)
-		outcome.reset = reset.ok
-		if not reset.ok and outcome.status == "done" then
-			outcome.status = "faulted"
-			outcome.detail = describe("reset", reset)
-		end
-	else
-		outcome.reset = options.reset == nil
+	local read, console = pcall(session.console)
+	if read and console.ok then
+		outcome.console = console.text
+	elseif not read then
+		table.insert(outcome.warnings, "console raised: " .. tostring(console))
+	end
+	outcome.stopped = not playing or cleanup("stop play", function()
+		return session.play(false)
+	end, nil)
+	local reset, view = options.reset, configured
+	outcome.reset = reset == nil
+		or not resetNeeded
+		or (outcome.stopped and cleanup("reset", function()
+			return session.execute("Edit", reset)
+		end, nil))
+	if view then
+		local restored = outcome.stopped
+			and cleanup("viewport reset", function()
+				return session.execute("Edit", Viewport.reset(view))
+			end, "viewport-reset")
+		outcome.reset = outcome.reset and restored
 	end
 	for _, name in options.expected or {} do
 		if not seen[name] then
