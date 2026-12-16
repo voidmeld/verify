@@ -397,8 +397,17 @@ local function attach(options: Options): (Session?, Refusal?)
 
 	local function capture(captureOptions: CaptureOptions?): Response
 		local settings: CaptureOptions = captureOptions or {}
-		local response =
-			dispatch(CAPTURE, settings.argumentsJson or argumentsFor ',"capture_id":"verify-capture"', false)
+		local arguments: string
+		if settings.argumentsJson ~= nil then
+			arguments = settings.argumentsJson
+		else
+			if playing == nil then
+				return unsent "cannot capture while Studio play mode is unknown"
+			end
+			local model = if playing then "Client" else "Edit"
+			arguments = argumentsFor(',"capture_id":"verify-capture","datamodel_type":"' .. model .. '"')
+		end
+		local response = dispatch(CAPTURE, arguments, false)
 		if response.ok and settings.directory ~= nil then
 			Files.ensureDirectory(settings.directory)
 			local saved, image =

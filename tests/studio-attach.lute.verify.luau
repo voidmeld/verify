@@ -549,6 +549,9 @@ describe("attach to an open Studio", function()
 		self.silent.start_stop_play = true
 		local response = session.play(true)
 		expect(response.delivery):toEqual "possibly_sent"
+		local count = #self.calls
+		expect(session.capture().ok):toEqual(false)
+		expect(#self.calls):toEqual(count)
 		self.silent.start_stop_play = false
 		local cleanup = session.close()
 		expect(cleanup.acknowledged):toEqual(true)
@@ -1233,6 +1236,27 @@ end
 		local lost = attached(self).report("Server", "return 1", "run-1")
 		expect(lost.response.sessionLost):toBe(true)
 		expect(lost.problem):toContain "did not start"
+	end)
+
+	it("targets the visible data model for captures across play transitions", function()
+		local self = fake(ONE)
+		local session = attached(self)
+		local function check(expected: string)
+			expect(session.capture().ok):toEqual(true)
+			local fields = self.calls[#self.calls].arguments
+			expect(fields.datamodel_type):toEqual(expected)
+			expect(fields.capture_id):toEqual "verify-capture"
+		end
+		check "Edit"
+		expect(session.play(true).ok):toEqual(true)
+		check "Client"
+		local custom = '{"studio_id":"studio-a","datamodel_type":"Edit","capture_id":"custom"}'
+		expect(session.capture({ argumentsJson = custom }).ok):toEqual(true)
+		expect(self.calls[#self.calls].arguments.datamodel_type):toEqual "Edit"
+		expect(self.calls[#self.calls].arguments.capture_id):toEqual "custom"
+		expect(session.play(false).ok):toEqual(true)
+		check "Edit"
+		expect(session.close().restored):toEqual(true)
 	end)
 
 	it("captures an image to a file", function(_, caseContext)

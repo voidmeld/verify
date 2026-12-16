@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.18.1
+
+- Attached Studio captures now specify the edit or client data model so hosts that require it can return images.
+
 ## 0.18.0
 
 - `studio-scenario.record` records an attached Studio scenario as sealed checkpoint evidence: it checks the caller-held lock, prepares the build and commands, sets up a bounded device viewport with separate requested and observed sizes, and judges the run with its frames, clips and verdict together. `run` keeps its return values, and with no viewport configured the simulator stays untouched.

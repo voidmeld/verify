@@ -260,7 +260,7 @@ A session offers these members. `report` runs detached and fetches in segments. 
 - `call(tool, argumentsJson)`.
 - `execute(datamodel, code)` for `Edit`, `Server` or `Client`.
 - `play(start)`.
-- `capture({ argumentsJson?, directory?, stem? })`.
+- `capture({ argumentsJson?, directory?, stem? })` targets `Edit` in edit mode and `Client` during play. An unanswered play transition leaves the mode unknown, so Verify declines a default capture until the mode is confirmed. Explicit `argumentsJson` supplies the entire request unchanged.
 - `video(start, save?)` starts or stops a `video_capture` recording of the `Client` view. When it stops with `save = { directory, stem }`, Verify copies the returned `.mp4` to `<directory>/<stem>.mp4` and sets `response.video` to `{ reference, mediaType, recordingId?, status, warnings }`. `status` is `completed` or `partial`. A stop without a readable `.mp4` is not `ok`.
 - `console()` for one `get_console_output` read, a request that `authorize` sees.
 - `report(datamodel, code, runId, onPoll?)` for the ordinary run-bound report channel. `onPoll` runs on each poll.
