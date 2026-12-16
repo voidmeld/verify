@@ -397,8 +397,10 @@ local function attach(options: Options): (Session?, Refusal?)
 
 	local function capture(captureOptions: CaptureOptions?): Response
 		local settings: CaptureOptions = captureOptions or {}
-		local arguments = settings.argumentsJson
-		if arguments == nil then
+		local arguments: string
+		if settings.argumentsJson ~= nil then
+			arguments = settings.argumentsJson
+		else
 			if playing == nil then
 				return unsent "cannot capture while Studio play mode is unknown"
 			end
