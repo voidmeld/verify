@@ -91,6 +91,63 @@ describe("bounded host commands", function()
 			expect(fs.exists(marker)):toBe(true)
 		end)
 	else
+		it("returns immediate exits without waiting for the timeout during timer startup", function()
+			for _, status in { 0, 7, 0, 7 } do
+				local began = os.clock()
+				local result = Bounded.runWith(
+					{ "/bin/sh", "-c", "echo early >&2; exit " .. tostring(status) },
+					8,
+					runner,
+					nil,
+					choose("sh", "auto")
+				)
+				expect(result.exitcode):toBe(status)
+				expect(result.stderr):toBe "early\n"
+				expect(result.timedOut):toBe(false)
+				expect(os.clock() - began < 4):toBe(true)
+			end
+		end)
+
+		it("reaps the timeout sleeper before returning a completed command's status", function(_, caseContext)
+			for _, status in { 0, 7 } do
+				local root = temporary(caseContext, "verify-timer")
+				local shim = root .. "/sleep"
+				local marker = shim .. ".timer"
+				fs.writeStringToFile(
+					shim,
+					[[#!/bin/sh
+if [ "$1" = 9 ]; then echo $$ > "$0.timer"; fi
+exec /bin/sleep "$@"
+]]
+				)
+				assert(process.run({ "chmod", "+x", shim }).exitcode == 0)
+				local function instrument(command: { string }): Runtime.ProcessResult
+					return process.run {
+						"/bin/sh",
+						"-c",
+						'PATH="$1:$PATH"; shift; exec "$@"',
+						"timer",
+						root,
+						table.unpack(command),
+					}
+				end
+				local result = Bounded.runWith({
+					"/bin/sh",
+					"-c",
+					'while [ ! -s "$1" ]; do /bin/sleep 0.02; done; exit "$2"',
+					"wait",
+					marker,
+					tostring(status),
+				}, 9, instrument, nil, choose("sh", "auto"))
+				expect(result.exitcode):toBe(status)
+				expect(result.timedOut):toBe(false)
+				local pid = assert(tonumber(fs.readFileToString(marker)))
+				expect(process.run({ "/bin/sh", "-c", 'kill -0 "$1"', "probe", tostring(pid) }).exitcode == 0):toBe(
+					false
+				)
+			end
+		end)
+
 		it("kills the descendants of a timed out command under each shell and mechanism", function(_, caseContext)
 			local root = temporary(caseContext, "verify-bounded-tests")
 			local shells = { "sh" }
