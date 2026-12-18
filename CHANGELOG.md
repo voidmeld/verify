@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.18.2
+
+- On macOS and Linux, Verify now stops the timeout timer when a bounded command finishes early. Large test runs no longer leave idle timer processes running until their deadlines.
+
 ## 0.18.1
 
 - Attached Studio captures now specify the edit or client data model so hosts that require it can return images.
