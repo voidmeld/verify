@@ -67,7 +67,13 @@ local WATCHDOG = table.concat({
 		.. ' >&2 && kill -KILL "-$2" 2>/dev/null\' verify-timer "$limit" "$target"',
 	'dog=$child; { wait "$target"; } 2>/dev/null; status=$?',
 	'kill -KILL "$dog" 2>/dev/null; kill -KILL "-$dog" 2>/dev/null',
-	'{ wait "$dog"; } 2>/dev/null; exit "$status"',
+	'{ wait "$dog"; } 2>/dev/null',
+	"attempt=0",
+	'while kill -0 "-$dog" 2>/dev/null && [ "$attempt" -lt 5 ]; do',
+	"  sleep 0.02",
+	"  attempt=$((attempt + 1))",
+	"done",
+	'exit "$status"',
 }, "\n")
 
 local function refused(stderr: string, unsupported: boolean): Result
