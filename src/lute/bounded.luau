@@ -62,18 +62,19 @@ local WATCHDOG = table.concat({
 	'if [ -z "$launch" ]; then echo ' .. UNSUPPORTED .. " >&2; exit 125; fi",
 	'spawn "$launch" "$@"',
 	"target=$child",
-	'spawn "$launch" sh -c \'sleep "$1" >/dev/null 2>&1; kill -0 "-$2" 2>/dev/null && echo '
+	'spawn "$launch" sh -c \'trap "exit 0" TERM; sleep "$1" >/dev/null 2>&1; kill -0 "-$2" 2>/dev/null && echo '
 		.. MARKER
 		.. ' >&2 && kill -KILL "-$2" 2>/dev/null\' verify-timer "$limit" "$target"',
 	'dog=$child; { wait "$target"; } 2>/dev/null; status=$?',
 	"exec 2>/dev/null",
-	'kill -KILL "$dog"; kill -KILL "-$dog"',
-	'wait "$dog"',
+	'kill -TERM "$dog"',
 	"attempt=0",
-	'while kill -0 "-$dog" 2>/dev/null && [ "$attempt" -lt 5 ]; do',
-	"  sleep 0.02",
+	'while kill -TERM "-$dog" && [ "$attempt" -lt 5 ]; do',
+	'  if [ "$attempt" = 0 ]; then sleep 0.002; else sleep 0.02; fi',
 	"  attempt=$((attempt + 1))",
 	"done",
+	'if [ "$attempt" = 5 ]; then kill -KILL "-$dog"; fi',
+	'wait "$dog"',
 	'exit "$status"',
 }, "\n")
 
