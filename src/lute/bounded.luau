@@ -61,18 +61,13 @@ local WATCHDOG = table.concat({
 	"done",
 	'if [ -z "$launch" ]; then echo ' .. UNSUPPORTED .. " >&2; exit 125; fi",
 	'spawn "$launch" "$@"',
-	"(",
-	"  cancelled=0",
-	"  trap 'cancelled=1' TERM",
-	'  sleep "$limit" >/dev/null 2>&1 & timer=$!',
-	'  cancel() { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; exit 0; }',
-	"  trap cancel TERM",
-	'  if [ "$cancelled" = 1 ]; then cancel; fi',
-	'  wait "$timer" 2>/dev/null',
-	'  kill -0 "-$child" 2>/dev/null && echo ' .. MARKER .. ' >&2 && kill -KILL "-$child" 2>/dev/null',
-	") &",
-	'dog=$!; { wait "$child"; } 2>/dev/null; status=$?',
-	'kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null; exit "$status"',
+	"target=$child",
+	'spawn "$launch" sh -c \'sleep "$1" >/dev/null 2>&1; kill -0 "-$2" 2>/dev/null && echo '
+		.. MARKER
+		.. ' >&2 && kill -KILL "-$2" 2>/dev/null\' verify-timer "$limit" "$target"',
+	'dog=$child; { wait "$target"; } 2>/dev/null; status=$?',
+	'kill -KILL "$dog" 2>/dev/null; kill -KILL "-$dog" 2>/dev/null',
+	'{ wait "$dog"; } 2>/dev/null; exit "$status"',
 }, "\n")
 
 local function refused(stderr: string, unsupported: boolean): Result

@@ -91,6 +91,22 @@ describe("bounded host commands", function()
 			expect(fs.exists(marker)):toBe(true)
 		end)
 	else
+		it("returns immediate exits without waiting for the timeout during timer startup", function()
+			for _, status in { 0, 7, 0, 7 } do
+				local began = os.clock()
+				local result = Bounded.runWith(
+					{ "/bin/sh", "-c", "exit " .. tostring(status) },
+					8,
+					runner,
+					nil,
+					choose("sh", "auto")
+				)
+				expect(result.exitcode):toBe(status)
+				expect(result.timedOut):toBe(false)
+				expect(os.clock() - began < 4):toBe(true)
+			end
+		end)
+
 		it("reaps the timeout sleeper before returning a completed command's status", function(_, caseContext)
 			for _, status in { 0, 7 } do
 				local root = temporary(caseContext, "verify-timer")
