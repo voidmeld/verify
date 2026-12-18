@@ -66,8 +66,9 @@ local WATCHDOG = table.concat({
 		.. MARKER
 		.. ' >&2 && kill -KILL "-$2" 2>/dev/null\' verify-timer "$limit" "$target"',
 	'dog=$child; { wait "$target"; } 2>/dev/null; status=$?',
-	'kill -KILL "$dog" 2>/dev/null; kill -KILL "-$dog" 2>/dev/null',
-	'{ wait "$dog"; } 2>/dev/null',
+	"exec 2>/dev/null",
+	'kill -KILL "$dog"; kill -KILL "-$dog"',
+	'wait "$dog"',
 	"attempt=0",
 	'while kill -0 "-$dog" 2>/dev/null && [ "$attempt" -lt 5 ]; do',
 	"  sleep 0.02",

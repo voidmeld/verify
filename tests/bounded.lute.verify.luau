@@ -95,13 +95,14 @@ describe("bounded host commands", function()
 			for _, status in { 0, 7, 0, 7 } do
 				local began = os.clock()
 				local result = Bounded.runWith(
-					{ "/bin/sh", "-c", "exit " .. tostring(status) },
+					{ "/bin/sh", "-c", "echo early >&2; exit " .. tostring(status) },
 					8,
 					runner,
 					nil,
 					choose("sh", "auto")
 				)
 				expect(result.exitcode):toBe(status)
+				expect(result.stderr):toBe "early\n"
 				expect(result.timedOut):toBe(false)
 				expect(os.clock() - began < 4):toBe(true)
 			end
