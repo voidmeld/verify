@@ -13,6 +13,11 @@ release may change a public contract.
 - The native rich text raster case names what a missing GUI family resolves to. A failure gives the first weight,
   size, width and wrapping that differ, both measurements, and every probed SourceSansPro, BuilderSans and Arimo
   weight that agreed within the probe window. Before, it reported only that the metrics differed.
+- The recorded symbol measurements are from engine 0.751. On that engine, a symbol that a family lacks takes its width
+  from SourceSansPro at the requested weight. Before, the simulated engine used the Regular width at every weight. The
+  SemiBold and Bold faces of BuilderSans, Fondamento, Michroma and Nunito and the Bold face of GothamSSm now measure
+  `◉` one or two pixels narrower at most sizes. Fondamento, Michroma and Nunito also change for `→`, `■`, `▲`, `▶` and
+  `◆`. Heights are unchanged.
 - The native text metrics check compares every recorded symbol measurement of a face before it fails. The failure
   gives the count, the first string and size with both readings, and each string that differs. Before, it stopped at
   the first differing number and named neither the string nor the size.
@@ -20,7 +25,8 @@ release may change a public contract.
   Studio and writes every face with the native widths, heights and engine version, ready for
   `tools/pack-text-metrics.luau`.
 - Migration: a simulated GUI check that measures a missing font family at Heavy weight now fails with
-  `unsupported_text_metrics`. Give the label a family that exists, or a weight other than Heavy.
+  `unsupported_text_metrics`. Give the label a family that exists, or a weight other than Heavy. A simulated check
+  that pins the width of one of the symbols above at SemiBold or Bold must take the new width.
 
 ## 0.19.0
 

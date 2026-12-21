@@ -37,7 +37,7 @@ describe("text measurement refresh", function()
 		expect(refreshed.engineVersion):toBe(face.engineVersion)
 		expect(refreshed.sizes):toBe(face.sizes)
 		expect(refreshed.tokens):toBe(face.tokens)
-		expect(face.measurementEngineVersion):toBe "0.746.0.7461264"
+		expect(face.measurementEngineVersion):toBe "0.751.0.7511598"
 		local model = Metrics.decode(json.serialize(refreshed))
 		local measurements = assert(model.measurements)
 		expect(measurements["▣"][14]):toBe(14.5)

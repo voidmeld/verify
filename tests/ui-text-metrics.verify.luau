@@ -169,7 +169,7 @@ it("RobotoMono code and inspector text use captured metrics at every fixture siz
 	end
 end)
 
-it("native symbol bounds retain Studio 0.746 pixels across the older font raster grid", function(own)
+it("native symbol bounds retain Studio 0.751 pixels across the older font raster grid", function(own)
 	local bridge = Lute.fixture.bridge()
 	own(bridge.close)
 	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
@@ -187,6 +187,38 @@ it("native symbol bounds retain Studio 0.746 pixels across the older font raster
 	expect(function()
 		call(service, "GetTextBoundsAsync", parameters)
 	end):toThrow "unsupported_text_metrics"
+end)
+
+it("symbols that a family lacks take the SourceSansPro width of the requested weight", function(own)
+	local bridge = Lute.fixture.bridge()
+	own(bridge.close)
+	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
+	local parameters = bridge.environment.createInstance("GetTextBoundsParams", { Width = 0 })
+	local service = bridge.placeEngine().service "TextService"
+	local function measured(family: string, weight: string, text: string, size: number)
+		parameters.Font =
+			library.Font.new("rbxasset://fonts/families/" .. family .. ".json", library.Enum.FontWeight[weight])
+		parameters.Text, parameters.Size = text, size
+		return call(service, "GetTextBoundsAsync", parameters)
+	end
+	for _, weight in { "SemiBold", "Bold" } do
+		for _, text in { "→", "■", "▲", "▶", "◆", "◉" } do
+			for _, size in { 4, 11, 14, 55, 61, 100 } do
+				local expected = measured("SourceSansPro", weight, text, size)
+				for _, family in { "Nunito", "Michroma", "Fondamento" } do
+					expect(measured(family, weight, text, size)):toEqual(expected)
+				end
+				if text == "◉" then
+					expect(measured("BuilderSans", weight, text, size)):toEqual(expected)
+				end
+			end
+		end
+	end
+	expect(measured("Nunito", "Bold", "◉", 4)):toEqual(library.Vector2.new(3, 4))
+	expect(measured("Nunito", "SemiBold", "◉", 11)):toEqual(library.Vector2.new(8, 11))
+	expect(measured("Michroma", "Bold", "→", 55)):toEqual(library.Vector2.new(27, 55))
+	expect(measured("Fondamento", "SemiBold", "→", 61)):toEqual(library.Vector2.new(30, 61))
+	expect(measured("Nunito", "Regular", "◉", 4)):toEqual(library.Vector2.new(4, 4))
 end)
 
 it("uncaptured Unicode remains unsupported in measured body weights", function(own)

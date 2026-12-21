@@ -74,9 +74,9 @@ for _, module in root[".lute"].tmp["text-metrics-native"]:GetChildren() do
    end
    nativeWidths[text] = widths
   end
-  local strings = {}
+  local changed = {}
   for _, text in texts do
-   if counts[text] then table.insert(strings, text .. " at " .. counts[text] .. " sizes") end
+   if counts[text] then table.insert(changed, text .. " at " .. counts[text] .. " sizes") end
   end
   local measurement = {measured = measured, differing = differing, engineVersion = version(), uniformHeights = uniform}
   if CAPTURE then measurement.widths, measurement.heights = nativeWidths, nativeHeights end
@@ -150,7 +150,7 @@ for _, module in root[".lute"].tmp["text-metrics-native"]:GetChildren() do
   for index = 1, math.min(20, #differences) do samples[index] = differences[index] end
   check:attach("drift.json", "application/json", game.HttpService:JSONEncode({compared = compared, differing = #differences, engineVersion = version(), samples = samples}))
   if first and not CAPTURE then
-   error(string.format("%d of %d recorded symbol measurements differ from engine %s; first %s at size %d: recorded %s, %s against native %s, %s; uniform native heights %s; strings that differ: %s", differing, measured, version(), first.text, first.size, tostring(first.recorded[1]), tostring(first.recorded[2]), tostring(first.native[1]), tostring(first.native[2]), tostring(uniform), table.concat(strings, ", ")), 0)
+   error(string.format("%d of %d recorded symbol measurements differ from engine %s; first %s at size %d: recorded %s, %s against native %s, %s; uniform native heights %s; strings that differ: %s", differing, measured, version(), first.text, first.size, tostring(first.recorded[1]), tostring(first.recorded[2]), tostring(first.native[1]), tostring(first.native[2]), tostring(uniform), table.concat(changed, ", ")), 0)
   end
   check:expect(violations):toEqual({})
  end)
