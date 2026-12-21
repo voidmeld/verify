@@ -35,6 +35,7 @@ Each program under [examples](../examples) runs from the repository root with `l
 | [simulated-players.luau](../examples/simulated-players.luau) | Three simulated clients over one server authority. |
 | [place-boot.luau](../examples/place-boot.luau) | A Rojo project booted headless, with a server and a client script. |
 | [scenario.luau](../examples/scenario.luau) | A portable scenario that walks, faces a target and taps a control. |
+| [studio-scenario.luau](../examples/studio-scenario.luau) | Both halves of a recorded Studio scenario: checkpoints, a route, a viewport sweep, clips and a judge. |
 
 ## Terms
 

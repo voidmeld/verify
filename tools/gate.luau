@@ -105,6 +105,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("example-steps", { "lute", "run", "examples/steps.luau" }, "behavior"),
 	check("example-place-boot", { "lute", "run", "examples/place-boot.luau" }, "behavior"),
 	check("example-simulated-players", { "lute", "run", "examples/simulated-players.luau" }, "behavior"),
+	check("example-studio-scenario", { "lute", "run", "examples/studio-scenario.luau" }, "behavior"),
 	check(
 		"consumer-diagnostics",
 		{ "lute", "run", "tools/verify-check.luau", "--ruleset", "roblox", "examples" },

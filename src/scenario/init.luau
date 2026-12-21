@@ -1,19 +1,47 @@
 --!strict
 
 local CameraAim = require "@self/camera-aim"
+local Checkpoints = require "@self/checkpoints"
 local Contact = require "@self/contact"
 local FrameSamples = require "@self/frame-samples"
 local FrameTiming = require "@self/frame-timing"
 local GuiActivation = require "@self/gui-activation"
 local Input = require "@self/input"
+local InputLog = require "@self/input-log"
 local Metrics = require "@self/metrics"
+local Motion = require "@self/motion"
+local Pixels = require "@self/pixels"
 local Player = require "@self/player"
 local Readback = require "@self/readback"
+local Route = require "@self/route"
 local WalkArrival = require "@self/walk-arrival"
 local WalkTraversal = require "@self/walk-traversal"
 
 export type Device = Player.Device
 export type Clock = Player.Clock
+export type CheckpointFields = Checkpoints.Fields
+export type CheckpointAttributes = Checkpoints.Attributes
+export type CheckpointOptions = Checkpoints.Options
+export type CheckpointOutcome = Checkpoints.Outcome
+export type CheckpointEmitter = Checkpoints.Emitter
+export type Waypoint<P> = Route.Waypoint<P>
+export type Route<P> = Route.Route<P>
+export type RouteLeg = Route.Leg
+export type RouteResult = Route.Result
+export type RouteOptions<P> = Route.Options<P>
+export type RouteLimits = Route.Limits
+export type PixelFrame = Pixels.Frame
+export type PixelMeasurement = Pixels.Measurement
+export type PixelDifference = Pixels.Difference
+export type MotionSample = Motion.Sample
+export type MotionContact = Motion.Contact
+export type MotionRange = Motion.Range
+export type MotionSmoothness = Motion.Smoothness
+export type FootSlide = Motion.FootSlide
+export type InputEvent = InputLog.Event
+export type InputReplay = InputLog.Replay
+export type InputReplayOptions = InputLog.ReplayOptions
+export type InputRecorder = InputLog.Recorder
 export type ReadbackNames = Readback.Names
 export type ReadbackSink<N> = Readback.Sink<N>
 export type FrameChannel = FrameSamples.Channel
@@ -32,6 +60,7 @@ export type AimPanContext = CameraAim.PanContext
 return table.freeze {
 	player = Player,
 	input = Input,
+	inputLog = InputLog,
 	contact = Contact,
 	cameraAim = CameraAim,
 	guiActivation = GuiActivation,
@@ -40,5 +69,9 @@ return table.freeze {
 	frameSamples = FrameSamples,
 	frameTiming = FrameTiming,
 	metrics = Metrics,
+	pixels = Pixels,
+	motion = Motion,
 	readback = Readback,
+	checkpoints = Checkpoints,
+	route = Route,
 }

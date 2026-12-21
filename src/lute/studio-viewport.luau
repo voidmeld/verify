@@ -1,5 +1,7 @@
 --!strict
 
+local DeviceProfiles = require "../roblox/device-profiles"
+
 export type CustomDevice = {
 	read Name: string,
 	read Width: number,
@@ -17,6 +19,7 @@ export type Viewport = {
 	requestHeight: number?,
 	orientation: string?,
 	scalingMode: string?,
+	deviceResolution: boolean?,
 	create: CustomDevice?,
 	callSeconds: number?,
 	settleSeconds: number?,
@@ -103,10 +106,17 @@ end]]):format(
 	if view.scalingMode then
 		setter("SetScalingModeAsync", ("Enum.DeviceSimulatorScalingMode[%q]"):format(view.scalingMode))
 	end
-	setter(
-		"SetResolutionAsync",
-		("%d, %d"):format(positive(view.requestWidth or view.width), positive(view.requestHeight or view.height))
-	)
+	if view.deviceResolution then
+		assert(
+			view.requestWidth == nil and view.requestHeight == nil and custom == nil,
+			"a viewport at its device resolution takes no requested size or custom device"
+		)
+	else
+		setter(
+			"SetResolutionAsync",
+			("%d, %d"):format(positive(view.requestWidth or view.width), positive(view.requestHeight or view.height))
+		)
+	end
 	table.insert(
 		lines,
 		([[
@@ -131,4 +141,23 @@ task.wait(0.2)
 return "viewport-reset"]]
 end
 
-return { source = source, check = check, reset = reset, marker = marker }
+local function profile(name: string): Viewport
+	local named = DeviceProfiles.get(name)
+	return {
+		name = named.name,
+		device = named.device,
+		width = named.width,
+		height = named.height,
+		orientation = named.orientation,
+		deviceResolution = true,
+	}
+end
+
+return {
+	source = source,
+	check = check,
+	reset = reset,
+	marker = marker,
+	profile = profile,
+	PROFILES = DeviceProfiles.NAMES,
+}

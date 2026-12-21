@@ -1,10 +1,12 @@
 --!strict
 
-local Player = require "../src/scenario/player"
+local Scenario = require "../src/scenario"
+
+local Player = Scenario.player
 
 local function openExhibit(
-	device: Player.Device,
-	clock: Player.Clock,
+	device: Scenario.Device,
+	clock: Scenario.Clock,
 	walkTo: (string) -> (number, string),
 	face: (string) -> boolean,
 	findControl: () -> { x: number, y: number }?

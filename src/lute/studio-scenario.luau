@@ -108,7 +108,89 @@ local function record(options: RecordOptions): Receipt.Receipt
 	}, outcome)
 end
 
+export type SweepOptions = {
+	attach: Attach.Options,
+	place: Place,
+	lock: Lock?,
+	root: string,
+	scenarioId: string,
+	actor: string?,
+	requiredImages: { string }?,
+	requireClips: boolean?,
+	stopAfterFailure: boolean?,
+	viewports: { Viewport },
+	runId: (viewport: Viewport) -> string,
+	prepare: (Attach.Session, string, Viewport) -> (Checkpoints.Options, Core.EvidenceBuild),
+	judge: (Checkpoints.Outcome, string, Viewport) -> Receipt.Judgment,
+}
+export type SweepEntry = { viewport: string, runId: string, ok: boolean, receipt: Receipt.Receipt?, detail: string? }
+export type Sweep = { ok: boolean, entries: { SweepEntry }, failed: { string }, skipped: { string } }
+
+local function sweep(options: SweepOptions): Sweep
+	assert(#options.viewports > 0, "a sweep needs at least one viewport")
+	local names: { [string]: boolean } = {}
+	local ids: { [string]: boolean } = {}
+	local planned: { { view: Viewport, runId: string } } = {}
+	for _, view in options.viewports do
+		assert(view.name ~= "" and not names[view.name], "sweep viewports need distinct names: " .. view.name)
+		names[view.name] = true
+		local id = options.runId(view)
+		assert(not ids[id], "sweep run ids must differ for each viewport: " .. id)
+		ids[id] = true
+		table.insert(planned, { view = view, runId = id })
+	end
+	local result: Sweep = { ok = true, entries = {}, failed = {}, skipped = {} }
+	for _, plan in planned do
+		local view = plan.view
+		if options.stopAfterFailure and not result.ok then
+			table.insert(result.skipped, view.name)
+			continue
+		end
+		local settings: RecordOptions = {
+			attach = options.attach,
+			place = options.place,
+			lock = options.lock,
+			root = options.root,
+			runId = plan.runId,
+			scenarioId = options.scenarioId,
+			actor = options.actor,
+			device = view.name,
+			requiredImages = options.requiredImages,
+			requireClips = options.requireClips,
+			prepare = function(session: Attach.Session, directory: string): (Checkpoints.Options, Core.EvidenceBuild)
+				local drive, build = options.prepare(session, directory, view)
+				assert(
+					drive.viewport == nil or drive.viewport == view,
+					"a sweep sets the viewport of each run: " .. view.name
+				)
+				drive.viewport = view
+				return drive, build
+			end,
+			judge = function(outcome: Checkpoints.Outcome, directory: string): Receipt.Judgment
+				return options.judge(outcome, directory, view)
+			end,
+		}
+		local ok, receipt = pcall(record, settings)
+		local entry: SweepEntry = { viewport = view.name, runId = plan.runId, ok = false }
+		if ok then
+			entry.ok, entry.receipt = receipt.ok, receipt
+			if not receipt.ok then
+				entry.detail = receipt.outcome.detail or receipt.outcome.status
+			end
+		else
+			entry.detail = tostring(receipt)
+		end
+		table.insert(result.entries, entry)
+		if not entry.ok then
+			result.ok = false
+			table.insert(result.failed, view.name)
+		end
+	end
+	return result
+end
+
 return {
+	sweep = sweep,
 	run = run,
 	matches = matches,
 	record = record,
