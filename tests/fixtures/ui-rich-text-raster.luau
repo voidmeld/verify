@@ -110,32 +110,77 @@ local missingFamily = "rbxasset://fonts/families/DoesNotExist.json"
 params.Font, params.Text = Font.new(missingFamily), "Unknown family text"
 local measured, failure = pcall(function() return game.TextService:GetTextBoundsAsync(params) end)
 assert(not measured and tostring(failure):find("Temp read failed.", 1, true), "the missing family fails in the service: " .. tostring(failure))
-for _, weight in {"Regular", "Bold", "Heavy"} do
- for _, size in {7, 14, 28} do
-  for _, width in {40, 1000} do
-   for _, wrapped in {false, true} do
-    for _, rich in {false, true} do
-     local labels = {}
-     for index, face in {
-      Font.new(missingFamily, Enum.FontWeight[weight]),
-      Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight[if weight == "Heavy" then "Bold" else weight]),
-     } do
-      local label = Instance.new("TextLabel")
-      label.FontFace, label.TextSize, label.RichText = face, size, rich
-      label.Text, label.TextWrapped = "Unknown family text", wrapped
-      label.AutomaticSize, label.Size = Enum.AutomaticSize.Y, UDim2.fromOffset(width, 0)
-      label.Parent = screen
-      labels[index] = label
-     end
-     task.wait(0.05)
-     assert(labels[1].TextBounds == labels[2].TextBounds, "the missing GUI family uses SourceSansPro metrics")
-     assert(labels[1].AbsoluteSize == labels[2].AbsoluteSize, "the missing GUI family preserves automatic height")
-     assert(labels[1].TextFits == labels[2].TextFits, "the missing GUI family preserves fit")
-     assert(labels[1].FontFace.Family == missingFamily, "fallback preserves the assigned FontFace")
-     for _, label in labels do label:Destroy() end
-    end
+local fallbackFamily = "rbxasset://fonts/families/SourceSansPro.json"
+local fallbackWeights = {Regular = "Regular", Bold = "Bold", Heavy = "Heavy"}
+local fallbackOrder = {"Regular", "Bold", "Heavy"}
+local probedFamilies = {"SourceSansPro", "BuilderSans", "Arimo"}
+local probedWeights = {"Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Heavy"}
+local probes = {}
+for _, size in {7, 14, 28} do
+ for _, width in {40, 1000} do
+  for _, wrapped in {false, true} do
+   for _, rich in {false, true} do
+    table.insert(probes, {size = size, width = width, wrapped = wrapped, rich = rich})
    end
   end
+ end
+end
+local function fallbackLabel(face, probe)
+ local label = Instance.new("TextLabel")
+ label.FontFace, label.TextSize, label.RichText = face, probe.size, probe.rich
+ label.Text, label.TextWrapped = "Unknown family text", probe.wrapped
+ label.AutomaticSize, label.Size = Enum.AutomaticSize.Y, UDim2.fromOffset(probe.width, 0)
+ label.Parent = screen
+ return label
+end
+local function agrees(a, b)
+ return a.TextBounds == b.TextBounds and a.AbsoluteSize == b.AbsoluteSize and a.TextFits == b.TextFits
+end
+local function agreeingFaces(weight)
+ local names, faces, differs = {}, {}, {}
+ for _, family in probedFamilies do
+  for _, name in probedWeights do
+   table.insert(names, family .. "/" .. name)
+   table.insert(faces, Font.new("rbxasset://fonts/families/" .. family .. ".json", Enum.FontWeight[name]))
+  end
+ end
+ for order, probe in probes do
+  local subject = fallbackLabel(Font.new(missingFamily, Enum.FontWeight[weight]), probe)
+  local labels = {}
+  for index, face in faces do
+   if not differs[index] then labels[index] = fallbackLabel(face, probe) end
+  end
+  task.wait(if order == 1 then 2 else 0.05)
+  for index, label in labels do
+   differs[index] = not agrees(subject, label)
+   label:Destroy()
+  end
+  subject:Destroy()
+ end
+ local agreeing = {}
+ for index, name in names do
+  if not differs[index] then table.insert(agreeing, name) end
+ end
+ return weight .. " = " .. (if #agreeing == 0 then "none" else table.concat(agreeing, ", "))
+end
+for _, weight in fallbackOrder do
+ for _, probe in probes do
+  local subject = fallbackLabel(Font.new(missingFamily, Enum.FontWeight[weight]), probe)
+  local expected = fallbackLabel(Font.new(fallbackFamily, Enum.FontWeight[fallbackWeights[weight]]), probe)
+  task.wait(0.05)
+  if not agrees(subject, expected) then
+   local tag = weight .. "/" .. probe.size .. "/" .. probe.width .. "/" .. tostring(probe.wrapped) .. "/" .. tostring(probe.rich)
+   local seen = tostring(subject.TextBounds) .. " in " .. tostring(subject.AbsoluteSize) .. " fits " .. tostring(subject.TextFits)
+   local wanted = tostring(expected.TextBounds) .. " in " .. tostring(expected.AbsoluteSize) .. " fits " .. tostring(expected.TextFits)
+   subject:Destroy()
+   expected:Destroy()
+   local agreeing = {}
+   for _, other in fallbackOrder do table.insert(agreeing, agreeingFaces(other)) end
+   error("the missing GUI family uses SourceSansPro/" .. fallbackWeights[weight] .. " metrics " .. tag .. ": measured " .. seen .. " against " .. wanted .. "; probed faces that agreed within the probe window: " .. table.concat(agreeing, "; "), 0)
+  end
+  assert(subject.FontFace.Family == missingFamily, "fallback preserves the assigned FontFace")
+  subject:Destroy()
+  expected:Destroy()
  end
 end
 params:Destroy()

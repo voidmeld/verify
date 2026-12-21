@@ -123,6 +123,7 @@ return table.freeze {
 	"tests/studio-tail.lute.verify.luau",
 	"tests/teleport-fakes.lute.verify.luau",
 	"tests/terrain-fakes.lute.verify.luau",
+	"tests/text-measurements-refresh.lute.verify.luau",
 	"tests/text-metrics-archive.lute.verify.luau",
 	"tests/text-metrics-scale.lute.verify.luau",
 	"tests/tween-fakes.lute.verify.luau",
