@@ -90,7 +90,7 @@ it("a different missing-family fallback reports the measurement and the faces th
 	expect(#failures):toBe(1)
 	local message = failures[1]
 	expect(message):toContain "the missing GUI family uses SourceSansPro/Regular metrics Bold/7/40/false/false: measured "
-	expect(message):toContain "; probed faces that agree at every size: Regular = SourceSansPro/Regular; Bold = SourceSansPro/Bold\n"
+	expect(message):toContain "; probed faces that agreed within the probe window: Regular = SourceSansPro/Regular; Bold = SourceSansPro/Bold\n"
 end)
 
 return nil

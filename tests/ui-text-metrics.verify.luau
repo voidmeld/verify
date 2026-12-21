@@ -378,6 +378,26 @@ it(
 				truncate(heavy, "AtEnd", 1, false)
 			end):toThrow(refusal)
 		end
+		heavy.Font = Values.font(Roblox.datatypes.Font.new "rbxasset://fonts/families/DoesNotExist.json")
+		heavy.RichText = true
+		for _, text in
+			{ '<font weight="heavy">Unknown family text</font>', "<font weight='900'>Unknown family text</font>" }
+		do
+			heavy.Text = text
+			expect(function()
+				measure(heavy)
+			end):toThrow "unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal"
+		end
+		heavy.Text = "<b>Unknown family text</b>"
+		local bold = table.clone(heavy)
+		bold.Font = Values.font(
+			Roblox.datatypes.Font.new(
+				"rbxasset://fonts/families/SourceSansPro.json",
+				Roblox.datatypes.Enum.FontWeight.Bold
+			)
+		)
+		bold.Text = "Unknown family text"
+		expect(measure(heavy)):toEqual(measure(bold))
 		for _, weight in { "Regular", "Bold" } do
 			local parameters: Values.TextParameters = {
 				Font = Values.font(

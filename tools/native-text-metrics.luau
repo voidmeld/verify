@@ -6,15 +6,19 @@ local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Files = require "../src/lute/files"
 local Archive = require "../src/lute/text-metrics-archive"
+local Measurements = require "./lib/text-measurements"
 local NativeCode = require "./lib/native-code"
 
-return function()
+return function(captureDirectory: string?)
 	local directory = ".lute/tmp/text-metrics-native"
 	fs.createDirectory(directory, { makeParents = true })
 	for _, entry in fs.listDirectory(directory) do
 		fs.remove(directory .. "/" .. entry.name)
 	end
-	for name, read in Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.json") do
+	local faces = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.json")
+	local total = 0
+	for name, read in faces do
+		total += 1
 		fs.writeStringToFile(
 			directory .. "/" .. name .. ".luau",
 			"return " .. string.format("%q", json.serialize(read()))
@@ -33,7 +37,10 @@ return function()
 		deadlineSeconds = 180,
 		code = NativeCode(
 			"TextMetricsConformance",
-			[==[
+			"local CAPTURE = "
+				.. tostring(captureDirectory ~= nil)
+				.. "\n"
+				.. [==[
 local root = game.ReplicatedStorage.TextMetricsConformance
 local Core, Roblox = require(root.src.core), require(root.src.roblox)
 local metrics = require(root.src.roblox["text-metrics"])
@@ -45,14 +52,35 @@ for _, module in root[".lute"].tmp["text-metrics-native"]:GetChildren() do
   local params = Instance.new("GetTextBoundsParams")
   check:defer(function() params:Destroy() end)
   params.Font = Font.new(data.family, Enum.FontWeight[data.weight], Enum.FontStyle[data.style])
-  for text in data.measurements or {} do
+  local texts = {}
+  for text in data.measurements or {} do table.insert(texts, text) end
+  table.sort(texts)
+  local measured, differing, uniform = 0, 0, true
+  local first, counts, nativeWidths, nativeHeights = nil, {}, {}, {}
+  for _, text in texts do
+   local widths = {}
    for size = 1, 100 do
     params.Text, params.Size, params.Width = text, size, 0
     local native = game.TextService:GetTextBoundsAsync(params)
-    check:expect(model.width(text, size)):toBe(native.X)
-    check:expect(model.height(size, 1, nil, text)):toBe(native.Y)
+    local width, height = model.width(text, size), model.height(size, 1, nil, text)
+    measured += 1
+    widths[size] = native.X
+    if nativeHeights[size] == nil then nativeHeights[size] = native.Y elseif nativeHeights[size] ~= native.Y then uniform = false end
+    if width ~= native.X or height ~= native.Y then
+     differing += 1
+     counts[text] = (counts[text] or 0) + 1
+     first = first or {text = text, size = size, recorded = {width, height}, native = {native.X, native.Y}}
+    end
    end
+   nativeWidths[text] = widths
   end
+  local strings = {}
+  for _, text in texts do
+   if counts[text] then table.insert(strings, text .. " at " .. counts[text] .. " sizes") end
+  end
+  local measurement = {measured = measured, differing = differing, engineVersion = version(), uniformHeights = uniform}
+  if CAPTURE then measurement.widths, measurement.heights = nativeWidths, nativeHeights end
+  check:attach("measurements.json", "application/json", game.HttpService:JSONEncode(measurement))
   local random = Random.new(527)
   local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "
   local strings = {"", "  ", "Hello world", "Office staff affiliation", "affluent waffle", "The quick brown fox jumps over the lazy dog", "W.n", "W.m", "W.N", ".n", " .n", "W..n", "W.nW", "W.n W.n ", "W.LL W.RR W.ll W.rr"}
@@ -121,6 +149,9 @@ for _, module in root[".lute"].tmp["text-metrics-native"]:GetChildren() do
   local samples = {}
   for index = 1, math.min(20, #differences) do samples[index] = differences[index] end
   check:attach("drift.json", "application/json", game.HttpService:JSONEncode({compared = compared, differing = #differences, engineVersion = version(), samples = samples}))
+  if first and not CAPTURE then
+   error(string.format("%d of %d recorded symbol measurements differ from engine %s; first %s at size %d: recorded %s, %s against native %s, %s; uniform native heights %s; strings that differ: %s", differing, measured, version(), first.text, first.size, tostring(first.recorded[1]), tostring(first.recorded[2]), tostring(first.native[1]), tostring(first.native[2]), tostring(uniform), table.concat(strings, ", ")), 0)
+  end
   check:expect(violations):toEqual({})
  end)
 end
@@ -149,5 +180,38 @@ return game.HttpService:JSONEncode(Roblox.reportChannel.envelope(runId, harness:
 			end
 		end
 	end
-	assert(report.total > 0 and report.passed == report.total, "native text metrics conformance failed")
+	if captureDirectory == nil then
+		assert(report.total > 0 and report.passed == report.total, "native text metrics conformance failed")
+		return
+	end
+	local written, changed = 0, 0
+	for _, case in report.results do
+		local read = faces[case.name]
+		assert(read ~= nil, "the engine reported an unknown face " .. case.name)
+		local face = read()
+		if face.measurements ~= nil then
+			local capture: json.Object? = nil
+			for _, artifact in case.artifacts do
+				if artifact.name == "measurements.json" and artifact.content ~= nil then
+					capture = json.asObject(json.deserialize(artifact.content))
+				end
+			end
+			assert(capture ~= nil, "the engine returned no measurements for " .. case.name)
+			if capture.differing ~= 0 then
+				changed += 1
+			end
+			face = Measurements.refresh(face, capture)
+		end
+		fs.writeStringToFile(captureDirectory .. "/" .. case.name .. ".json", json.serialize(face))
+		written += 1
+	end
+	assert(written == total, "the engine reported " .. written .. " of " .. total .. " faces")
+	print(
+		string.format(
+			"wrote %d face captures to %s; %d differ from the committed measurements",
+			written,
+			captureDirectory,
+			changed
+		)
+	)
 end

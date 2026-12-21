@@ -5,14 +5,20 @@ release may change a public contract.
 
 ## Unreleased
 
-- A missing GUI font family at Heavy weight now follows current Studio, which draws it with SourceSansPro Heavy.
-  Before, the simulated engine used SourceSansPro Bold, which Studio no longer does. Verify holds no captured metrics
-  for SourceSansPro Heavy, so the simulated engine raises
-  `unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal` for that label. Regular
-  and Bold fall back to SourceSansPro Regular and Bold as before.
+- A missing GUI font family at Heavy weight now follows engine 0.751, which draws it with SourceSansPro Heavy. Before,
+  the simulated engine used SourceSansPro Bold, which the engine no longer does. Verify holds no captured metrics for
+  SourceSansPro Heavy, so the simulated engine raises
+  `unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal` for that label, including
+  a RichText Heavy weight on it. Regular and Bold fall back to SourceSansPro Regular and Bold as before.
 - The native rich text raster case names what a missing GUI family resolves to. A failure gives the first weight,
   size, width and wrapping that differ, both measurements, and every probed SourceSansPro, BuilderSans and Arimo
-  weight that agrees with each fallback at every probed size. Before, it reported only that the metrics differed.
+  weight that agreed within the probe window. Before, it reported only that the metrics differed.
+- The native text metrics check compares every recorded symbol measurement of a face before it fails. The failure
+  gives the count, the first string and size with both readings, and each string that differs. Before, it stopped at
+  the first differing number and named neither the string nor the size.
+- `lute run tools/capture-text-measurements.luau <capture-directory>` measures the recorded symbol strings again in
+  Studio and writes every face with the native widths, heights and engine version, ready for
+  `tools/pack-text-metrics.luau`.
 - Migration: a simulated GUI check that measures a missing font family at Heavy weight now fails with
   `unsupported_text_metrics`. Give the label a family that exists, or a weight other than Heavy.
 

@@ -176,7 +176,7 @@ for _, weight in fallbackOrder do
    expected:Destroy()
    local agreeing = {}
    for _, other in fallbackOrder do table.insert(agreeing, agreeingFaces(other)) end
-   error("the missing GUI family uses SourceSansPro/" .. fallbackWeights[weight] .. " metrics " .. tag .. ": measured " .. seen .. " against " .. wanted .. "; probed faces that agree at every size: " .. table.concat(agreeing, "; "), 0)
+   error("the missing GUI family uses SourceSansPro/" .. fallbackWeights[weight] .. " metrics " .. tag .. ": measured " .. seen .. " against " .. wanted .. "; probed faces that agreed within the probe window: " .. table.concat(agreeing, "; "), 0)
   end
   assert(subject.FontFace.Family == missingFamily, "fallback preserves the assigned FontFace")
   subject:Destroy()
