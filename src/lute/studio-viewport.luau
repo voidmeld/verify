@@ -143,15 +143,23 @@ end
 
 local function profile(name: string): Viewport
 	local named = DeviceProfiles.get(name)
+	local requestWidth, requestHeight = named.requestWidth, named.requestHeight
+	if requestWidth ~= nil and requestHeight ~= nil then
+		return {
+			name = named.name,
+			device = named.device,
+			width = requestWidth,
+			height = requestHeight,
+			orientation = named.orientation,
+		}
+	end
 	return {
 		name = named.name,
 		device = named.device,
 		width = named.width,
 		height = named.height,
 		orientation = named.orientation,
-		requestWidth = named.requestWidth,
-		requestHeight = named.requestHeight,
-		deviceResolution = if named.requestWidth == nil then true else nil,
+		deviceResolution = true,
 	}
 end
 

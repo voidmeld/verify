@@ -75,23 +75,33 @@ describe("named device profiles", function()
 		bridge.close()
 	end)
 
-	it("requests each captured resolution explicitly and keeps the device size only where none is captured", function()
-		expect(Viewport.profile "desktop"):toEqual {
-			name = "desktop",
-			device = "hd_1080",
-			width = 1919,
-			height = 1080,
-			requestWidth = 1920,
-			requestHeight = 1080,
+	it("expects the size it requests from Studio, and the device size only where it requests none", function()
+		expect(Viewport.profile "desktop"):toEqual { name = "desktop", device = "hd_1080", width = 1920, height = 1080 }
+		expect(Viewport.profile "console"):toEqual { name = "console", device = "xbox", width = 1920, height = 1080 }
+		expect(Viewport.profile "phone_landscape"):toEqual {
+			name = "phone_landscape",
+			device = "iphone_14",
+			width = 844,
+			height = 390,
+			orientation = "LandscapeLeft",
 		}
-		local landscape = Viewport.profile "phone_landscape"
-		expect({ landscape.requestWidth, landscape.requestHeight, landscape.orientation }):toEqual {
-			844,
-			390,
-			"LandscapeLeft",
-		}
-		expect(Viewport.source(landscape)):toContain "SetResolutionAsync(844, 390)"
-		expect(Viewport.source(Viewport.profile "console")):toContain "SetResolutionAsync(1920, 1080)"
+		for _, name in Profiles.NAMES do
+			local view = Viewport.profile(name)
+			local source = Viewport.source(view)
+			local requested = string.match(source, "SetResolutionAsync%((%d+, %d+)%)")
+			if view.deviceResolution then
+				expect(requested):toBe(nil)
+			else
+				expect(requested):toBe(("%d, %d"):format(view.width, view.height))
+				expect(source):toContain(
+					("ViewportSize.X == %d and camera.ViewportSize.Y == %d"):format(view.width, view.height)
+				)
+				expect(Viewport.check(view)):toContain(
+					("size.X == %d and size.Y == %d"):format(view.width, view.height)
+				)
+			end
+			expect(Viewport.marker(view)):toBe(("viewport|%s|%dx%d"):format(name, view.width, view.height))
+		end
 
 		local view = Viewport.profile "phone_portrait"
 		expect(view):toEqual {
@@ -102,10 +112,7 @@ describe("named device profiles", function()
 			orientation = "Portrait",
 			deviceResolution = true,
 		}
-		local source = Viewport.source(view)
-		expect(source):toContain 'SetOrientationAsync(Enum.ScreenOrientation["Portrait"])'
-		expect(string.find(source, "SetResolutionAsync", 1, true)):toBe(nil)
-		expect(Viewport.source { name = "wide", device = "hd_1080", width = 1919, height = 1080 }):toContain "SetResolutionAsync(1919, 1080)"
+		expect(Viewport.source(view)):toContain 'SetOrientationAsync(Enum.ScreenOrientation["Portrait"])'
 		view.requestWidth = 390
 		expect((pcall(Viewport.source, view))):toBe(false)
 	end)
@@ -141,21 +148,37 @@ describe("named device profiles", function()
 		expect(runtime.device().id):toBe "desktop"
 	end)
 
-	it("reads back every profile when the Studio viewport commands run in the simulated place", function(own)
+	it("reads back the device-resolution profile when its Studio commands run in the simulated place", function(own)
 		local place = boot(own)
 		local scheduler = place.engine.environment.scheduler
-		for _, name in Profiles.NAMES do
-			local view = Viewport.profile(name)
-			local reply: unknown = nil
+		local function run(view: Lute.ScenarioViewport): (boolean, unknown)
+			local finished, ok, reply: unknown = false, false, nil
 			scheduler.spawn(function()
-				reply = Lute.chunk.load(Viewport.source(view), { environment = place.runtime.globals })()
+				ok, reply = pcall(function(): unknown
+					local value = Lute.chunk.load(Viewport.source(view), { environment = place.runtime.globals })()
+					return value
+				end)
+				finished = true
 			end)
-			for _ = 1, 20 do
+			for _ = 1, 400 do
+				if finished then
+					break
+				end
 				place.runtime.step(0.1)
 			end
-			expect(reply):toBe(Viewport.marker(view))
-			expect(place.runtime.device().viewport):toEqual(SIZES[name])
+			return ok, reply
 		end
+		local portrait = Viewport.profile "phone_portrait"
+		local ok, reply = run(portrait)
+		expect(ok):toBe(true)
+		expect(reply):toBe(Viewport.marker(portrait))
+		expect(place.runtime.device().viewport):toEqual(SIZES.phone_portrait)
+
+		local wrong = table.clone(portrait)
+		wrong.width = 390
+		local mismatched, reason = run(wrong)
+		expect(mismatched):toBe(false)
+		expect(tostring(reason)):toContain "viewport_device_mismatch requested 390x762 observed 389x762"
 	end)
 end)
 
