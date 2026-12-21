@@ -80,16 +80,8 @@ local limits = Checks.countBaseline.read "tools/boundary-counts.json"
 assert(Checks.countBaseline.check(counts, limits, print) == 0, "remove the new boundary violations")
 ```
 
-Each part has one job.
-
-| Part | Role | Who owns it |
-| --- | --- | --- |
-| `category` | Names a rule, so one file can hold separate counts for separate rules. Keep it free of colons. | Your policy |
-| Exemption `limit` | The number of occurrences that one justified entry excuses in one file. Omit it to excuse every occurrence there. | Your policy, with a reason of at least the length you pass |
-| `countBaseline` | The recorded number of unexcused findings per `path:category` key. A count may fall and may never rise. | A JSON file in your repository |
-
-Create the baseline once with `Checks.countBaseline.write("tools/boundary-counts.json", counts)` after a complete scan. A file without violations needs no entry.
-An exemption is a permanent, reviewed exception. A baseline entry is debt that a later change removes. Use `Checks.boundary` alone when the tree is already clean and needs neither.
+`category` names a rule, so one file holds a separate count for each rule. The exemption is a permanent, reviewed exception with a reason. The baseline is debt that a later change removes.
+[Per-file counts](#per-file-counts) owns the rules for keys, limits, reasons and baseline files. Use `Checks.boundary` alone when the tree is already clean and needs neither.
 
 ## Per-file counts
 

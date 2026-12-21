@@ -97,7 +97,7 @@ local function decode(source: string, decodeJson: (text: string) -> unknown): { 
 	local previous = 0
 	local line = 0
 	local headed = false
-	for row in string.gmatch(source, "[^\r\n]+") do
+	for row in string.gmatch(source .. "\n", "([^\n]*)\n") do
 		line += 1
 		if string.match(row, "%S") == nil then
 			continue

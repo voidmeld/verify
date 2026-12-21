@@ -67,7 +67,11 @@ local function record(options: Options): Lute.ScenarioSweep
 			local judged = Scenario.metrics.report(fields.metrics, BARS)
 			return {
 				ok = fields.ok == true and judged.ok,
-				fields = { tourReason = fields.reason, metricFailures = judged.failures },
+				fields = {
+					tourReason = fields.reason,
+					unacknowledged = fields.unacknowledged,
+					metricFailures = judged.failures,
+				},
 				metrics = Scenario.metrics.format { { check = "tour " .. view.name, lines = judged.lines } },
 			}
 		end,

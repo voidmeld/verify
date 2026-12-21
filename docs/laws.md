@@ -24,15 +24,7 @@ When a result in your repository breaks a law, treat the claim as not establishe
 
 ## What each host establishes
 
-A host limits what its reports can claim. Choose the weakest host that can observe the behavior, and name the host in the claim.
-
-| Host | A passing case establishes | It never establishes |
-| --- | --- | --- |
-| Simulator on Lute | The logic of the case against the declared instance, datatype, layout and input models, in virtual time. | Native rendering, physics, replication, input delivery, timing or asset access. |
-| Roblox Studio | The case in the engine on the machine that ran it, with the captures that the session saved. | Behavior on a physical device, production performance, or visual quality without a bound review. |
-| Roblox Player | The case in a published client that the consumer launched and authorized. | That the published source matches a revision. The consumer binds that. |
-| Open Cloud | The case in a server-side engine task for one published place version. | Rendering, input or any other observation that only a client makes. |
-
+A host limits what its reports can claim. The [host table](running.md#hosts) owns what each host can observe. Choose the weakest host that can observe the behavior, and name the host in the claim.
 A report from one host is not evidence for another. [Observation parity](api.md#coreobservationparity) compares two reports. It does not turn a simulated observation into a native one.
 
 ## Boundaries

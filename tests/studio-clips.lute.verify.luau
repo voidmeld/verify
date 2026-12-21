@@ -302,6 +302,29 @@ describe("scenario viewport sweeps", function()
 		expect(table.find(kinds, Viewport.reset(phone)) ~= nil):toBe(true)
 	end)
 
+	it("leaves a drive table that prepare reuses for every viewport untouched", function(_, context)
+		local root = temporary(context, "verify-sweep-shared")
+		local self = fake(root, { held "entry", DONE, held "entry", DONE })
+		local desktop, console = Viewport.profile "desktop", Viewport.profile "console"
+		self.replies[Viewport.source(desktop)] = Viewport.marker(desktop)
+		self.replies[Viewport.source(console)] = Viewport.marker(console)
+		local options = sweepOptions(self, root, { desktop, console })
+		local base = settings(self, root)
+		local shared: Checkpoints.Options? = nil
+		options.prepare = function(session, directory, _view)
+			local drive, build = base.prepare(session, directory)
+			local reused = shared or drive
+			shared = reused
+			reused.directory = drive.directory
+			return reused, build
+		end
+		local swept = Scenario.sweep(options)
+		expect(swept.ok):toBe(true)
+		expect(assert(shared).viewport):toBe(nil)
+		local run = Wire.record(Wire.parse(fs.readFileToString(assert(swept.entries[2].receipt).path)))
+		expect(run.viewport):toBe "console"
+	end)
+
 	it("keeps a failed viewport in the merged result and can stop the remaining ones", function(_, context)
 		local root = temporary(context, "verify-sweep-failed")
 		local desktop, phone, console =

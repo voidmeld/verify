@@ -46,8 +46,7 @@ export type Clip = Checkpoints.Clip
 export type Judgment = Receipt.Judgment
 export type Lock = { path: string, owner: string }
 export type Receipt = Receipt.Receipt
-export type ReadbackNames = Readback.Names
-export type ReadbackFields = Readback.Fields
+
 export type RecordOptions = {
 	attach: Attach.Options,
 	place: Place,
@@ -158,7 +157,8 @@ local function sweep(options: SweepOptions): Sweep
 			requiredImages = options.requiredImages,
 			requireClips = options.requireClips,
 			prepare = function(session: Attach.Session, directory: string): (Checkpoints.Options, Core.EvidenceBuild)
-				local drive, build = options.prepare(session, directory, view)
+				local prepared, build = options.prepare(session, directory, view)
+				local drive = table.clone(prepared)
 				assert(
 					drive.viewport == nil or drive.viewport == view,
 					"a sweep sets the viewport of each run: " .. view.name

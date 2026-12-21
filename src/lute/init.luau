@@ -90,8 +90,6 @@ export type ScenarioJudgment = Scenario.Judgment
 export type ScenarioLock = Scenario.Lock
 export type ScenarioViewport = Scenario.Viewport
 export type ScenarioClip = Scenario.Clip
-export type ScenarioReadbackNames = Scenario.ReadbackNames
-export type ScenarioReadbackFields = Scenario.ReadbackFields
 
 return {
 	platform = Platform,

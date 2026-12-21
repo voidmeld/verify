@@ -62,11 +62,11 @@ describe("scenario routes", function()
 		local held: { string } = {}
 		local seen: { string } = {}
 		local result = Route.run(line(), {
-			leg = Route.traversal(3, contextFor, { maxSeconds = 20, tickWait = 0.05, tolerance = 1 }),
-			checkpoint = function(name: string, waypoint: Scenario.Waypoint<number>): string?
+			leg = Route.traversal(contextFor, { precisionRadius = 3, maxSeconds = 20, tickWait = 0.05, tolerance = 1 }),
+			checkpoint = function(name: string, waypoint: Scenario.Waypoint<number>): string
 				expect(math.abs(here() - waypoint.point) <= 1):toBe(true)
 				table.insert(held, name .. "@" .. waypoint.name)
-				return "acknowledged"
+				return if name == "at-tower" then "timed_out" else "acknowledged"
 			end,
 			onLeg = function(leg: Scenario.RouteLeg)
 				table.insert(seen, leg.name)
@@ -79,8 +79,9 @@ describe("scenario routes", function()
 		expect({ result.legs[1].held, result.legs[2].held, result.legs[3].held }):toEqual {
 			"acknowledged",
 			nil,
-			"acknowledged",
+			"timed_out",
 		}
+		expect(result.unacknowledged):toEqual { "at-tower" }
 		for index, leg in result.legs do
 			expect({ leg.index, leg.arrived, leg.reason }):toEqual { index, true, "arrived" }
 			expect(leg.distance <= 1):toBe(true)
@@ -91,10 +92,10 @@ describe("scenario routes", function()
 		local contextFor = walker(10, 30)
 		local held: { string } = {}
 		local result = Route.run(line(), {
-			leg = Route.traversal(3, contextFor, { maxSeconds = 30, tickWait = 0.05, tolerance = 1 }),
-			checkpoint = function(name: string): string?
+			leg = Route.traversal(contextFor, { precisionRadius = 3, maxSeconds = 30, tickWait = 0.05, tolerance = 1 }),
+			checkpoint = function(name: string): string
 				table.insert(held, name)
-				return nil
+				return Route.ACKNOWLEDGED
 			end,
 		})
 		expect(result.ok):toBe(false)
@@ -102,6 +103,7 @@ describe("scenario routes", function()
 		expect(#result.legs):toBe(3)
 		expect(result.legs[3].arrived):toBe(false)
 		expect(held):toEqual { "at-gate" }
+		expect(result.unacknowledged):toEqual {}
 	end)
 
 	it("runs a named part of the route and keeps route positions", function()

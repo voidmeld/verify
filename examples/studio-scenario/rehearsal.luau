@@ -46,6 +46,12 @@ local function create(directory: string): Rehearsal
 	local position = 0
 	local tour: thread? = nil
 	local recordings = 0
+	local poses: { Scenario.MotionSample } = {}
+	local pixels: { number } = {}
+	for index = 1, 48 do
+		pixels[index] = (index * 5) % 256
+	end
+	local frame: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = pixels }
 
 	local sink: Scenario.ReadbackSink<Roblox.Instance> = {
 		createFolder = function(name: string): Roblox.Instance
@@ -70,6 +76,7 @@ local function create(directory: string): Rehearsal
 			wait = function(seconds: number)
 				scheduler.wait(seconds)
 				position += heading * WALK_STUDS_PER_SECOND * seconds
+				table.insert(poses, { time = scheduler.clock(), position = { X = position, Y = 0, Z = 0 } })
 			end,
 			sample = function()
 				local remaining = waypoint.point - position
@@ -120,7 +127,18 @@ local function create(directory: string): Rehearsal
 						scheduler.wait(seconds)
 					end,
 				},
-				walk = Scenario.route.traversal(3, walkContext, { maxSeconds = 20, tickWait = 0.05, tolerance = 1 }),
+				walk = Scenario.route.traversal(
+					walkContext,
+					{ precisionRadius = 3, maxSeconds = 20, tickWait = 0.05, tolerance = 1 }
+				),
+				poses = function(): { Scenario.MotionSample }
+					local leg = poses
+					poses = {}
+					return leg
+				end,
+				frame = function(): Scenario.PixelFrame
+					return frame
+				end,
 				encode = Lute.encode,
 			}
 		end)

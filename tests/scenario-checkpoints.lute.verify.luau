@@ -32,13 +32,13 @@ local function store(): Store
 	}
 end
 
-local function clock(onWait: ((number) -> ())?)
+local function clock(onWait: ((number) -> ())?): Scenario.Clock
 	local now = 0
 	return {
 		now = function(): number
 			return now
 		end,
-		wait = function(seconds: number)
+		sleep = function(seconds: number)
 			now += seconds
 			if onWait then
 				onWait(now)
@@ -59,8 +59,7 @@ describe("scenario checkpoint emitter", function()
 		local events: { string } = {}
 		local emitter = Checkpoints.new {
 			attributes = state.attributes,
-			now = time.now,
-			wait = time.wait,
+			clock = time,
 			pollSeconds = 0.1,
 			onHold = function(name: string)
 				table.insert(events, "hold:" .. name .. ":" .. tostring(state.values[fields.STATE_ATTRIBUTE]))
@@ -77,7 +76,8 @@ describe("scenario checkpoint emitter", function()
 		expect(state.values[fields.CHECKPOINT_ATTRIBUTE]):toBe "entry"
 		expect(state.values[fields.LAST_CHECKPOINT_ATTRIBUTE]):toBe "entry"
 		expect(emitter.holding()):toBe(nil)
-		expect(emitter.passed()):toEqual { "entry" }
+		expect(emitter.released()):toEqual { { name = "entry", outcome = "acknowledged" } }
+		expect(emitter.unacknowledged()):toEqual {}
 		expect(state.writes[1]):toBe(fields.ACK_ATTRIBUTE .. "=nil")
 	end)
 
@@ -87,11 +87,13 @@ describe("scenario checkpoint emitter", function()
 		local time = clock(function()
 			state.values[fields.ACK_ATTRIBUTE] = "other"
 		end)
-		local emitter = Checkpoints.new { attributes = state.attributes, now = time.now, wait = time.wait }
+		local emitter = Checkpoints.new { attributes = state.attributes, clock = time }
 		expect(emitter.hold("exit", 1)):toBe "timed_out"
 		expect(time.now()):toBeNear(1, 1e-9)
 		expect(state.values[fields.STATE_ATTRIBUTE]):toBe "running"
 		expect(state.values[fields.LAST_CHECKPOINT_ATTRIBUTE]):toBe "exit"
+		expect(emitter.released()):toEqual { { name = "exit", outcome = "timed_out" } }
+		expect(emitter.unacknowledged()):toEqual { "exit" }
 	end)
 
 	it("releases the hold when a wait raises and refuses repeated or invalid holds", function()
@@ -99,23 +101,26 @@ describe("scenario checkpoint emitter", function()
 		local fields = Checkpoints.FIELDS
 		local emitter = Checkpoints.new {
 			attributes = state.attributes,
-			now = function(): number
-				return 0
-			end,
-			wait = function(_seconds: number): ()
-				error("interrupted", 0)
-			end,
+			clock = {
+				now = function(): number
+					return 0
+				end,
+				sleep = function(_seconds: number): ()
+					error("interrupted", 0)
+				end,
+			},
 		}
 		local ok, failure: unknown = pcall(emitter.hold, "entry", nil)
 		expect(ok):toBe(false)
 		expect(tostring(failure)):toBe "interrupted"
 		expect(state.values[fields.STATE_ATTRIBUTE]):toBe "running"
 		expect(emitter.holding()):toBe(nil)
+		expect(emitter.released()):toEqual {}
 		expect((pcall(emitter.hold, "entry", nil))):toBe(false)
 		expect((pcall(emitter.hold, "", nil))):toBe(false)
 		expect((pcall(emitter.hold, "next", 0))):toBe(false)
 		expect((pcall(function()
-			Checkpoints.new { attributes = state.attributes, now = os.clock, wait = function() end, pollSeconds = 0 }
+			Checkpoints.new { attributes = state.attributes, clock = clock(nil), pollSeconds = 0 }
 		end))):toBe(false)
 	end)
 
@@ -125,13 +130,41 @@ describe("scenario checkpoint emitter", function()
 		local time = clock(function()
 			emitter.close()
 		end)
-		emitter = Checkpoints.new { attributes = state.attributes, now = time.now, wait = time.wait }
+		emitter = Checkpoints.new { attributes = state.attributes, clock = time }
 		expect(emitter.hold "entry"):toBe "closed"
 		expect(state.values[Checkpoints.FIELDS.STATE_ATTRIBUTE]):toBe "running"
 		local writes = #state.writes
 		expect(emitter.hold "exit"):toBe "closed"
 		expect(#state.writes):toBe(writes)
-		expect(emitter.passed()):toEqual { "entry" }
+		expect(emitter.released()):toEqual { { name = "entry", outcome = "closed" } }
+		expect(emitter.unacknowledged()):toEqual { "entry" }
+	end)
+
+	it("stays usable when an attribute write raises while it starts a hold", function()
+		local state = store()
+		local failing = true
+		local emitter = Checkpoints.new {
+			attributes = {
+				get = state.attributes.get,
+				set = function(name: string, value: unknown)
+					if failing and name == Checkpoints.FIELDS.CHECKPOINT_ATTRIBUTE then
+						error("attribute refused", 0)
+					end
+					state.attributes.set(name, value)
+				end,
+			},
+			clock = clock(function()
+				state.values[Checkpoints.FIELDS.ACK_ATTRIBUTE] = "next"
+			end),
+		}
+		local ok, reason: unknown = pcall(emitter.hold, "entry", nil)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toBe "attribute refused"
+		expect(emitter.holding()):toBe(nil)
+		expect(state.values[Checkpoints.FIELDS.STATE_ATTRIBUTE]):toBe "running"
+		failing = false
+		expect(emitter.hold "next"):toBe "acknowledged"
+		expect(emitter.released()):toEqual { { name = "next", outcome = "acknowledged" } }
 	end)
 
 	it("completes the handshake with the generated poll and release commands in a booted place", function(own)
@@ -170,8 +203,7 @@ describe("scenario checkpoint emitter", function()
 		end)
 		local emitter = Checkpoints.new {
 			attributes = Checkpoints.attributesOf(folder),
-			now = time.now,
-			wait = time.wait,
+			clock = time,
 		}
 		expect(emitter.hold "entry"):toBe "acknowledged"
 		expect(emitter.hold "exit"):toBe "acknowledged"

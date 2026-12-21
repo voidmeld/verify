@@ -13,14 +13,13 @@ local Viewport = Lute.scenario.viewport
 local SIZES: { [string]: { number } } = {
 	console = { 1919, 1080 },
 	desktop = { 1919, 1080 },
-	handheld = { 1279, 720 },
 	phone_landscape = { 749, 389 },
 	phone_portrait = { 389, 762 },
 }
 
 describe("named device profiles", function()
 	it("names captured simulator devices and refuses unknown names with the list", function()
-		expect(Profiles.NAMES):toEqual { "console", "desktop", "handheld", "phone_landscape", "phone_portrait" }
+		expect(Profiles.NAMES):toEqual { "console", "desktop", "phone_landscape", "phone_portrait" }
 		expect(Viewport.PROFILES):toBe(Profiles.NAMES)
 		for name, size in SIZES do
 			local profile = Profiles.get(name)
@@ -41,7 +40,7 @@ describe("named device profiles", function()
 		}
 		local ok, reason: unknown = pcall(Profiles.get, "tablet")
 		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "console, desktop, handheld, phone_landscape, phone_portrait"
+		expect(tostring(reason)):toContain "console, desktop, phone_landscape, phone_portrait"
 	end)
 
 	it("applies a profile to the simulated device service of a booted place", function(own)
@@ -76,7 +75,24 @@ describe("named device profiles", function()
 		bridge.close()
 	end)
 
-	it("gives Studio the same device, orientation and observed size without a resolution request", function()
+	it("requests each captured resolution explicitly and keeps the device size only where none is captured", function()
+		expect(Viewport.profile "desktop"):toEqual {
+			name = "desktop",
+			device = "hd_1080",
+			width = 1919,
+			height = 1080,
+			requestWidth = 1920,
+			requestHeight = 1080,
+		}
+		local landscape = Viewport.profile "phone_landscape"
+		expect({ landscape.requestWidth, landscape.requestHeight, landscape.orientation }):toEqual {
+			844,
+			390,
+			"LandscapeLeft",
+		}
+		expect(Viewport.source(landscape)):toContain "SetResolutionAsync(844, 390)"
+		expect(Viewport.source(Viewport.profile "console")):toContain "SetResolutionAsync(1920, 1080)"
+
 		local view = Viewport.profile "phone_portrait"
 		expect(view):toEqual {
 			name = "phone_portrait",
@@ -92,6 +108,37 @@ describe("named device profiles", function()
 		expect(Viewport.source { name = "wide", device = "hd_1080", width = 1919, height = 1080 }):toContain "SetResolutionAsync(1919, 1080)"
 		view.requestWidth = 390
 		expect((pcall(Viewport.source, view))):toBe(false)
+	end)
+
+	it("answers the simulated device id only while a device is set", function(own)
+		local bridge = Lute.fixture.bridge()
+		own(function()
+			bridge.close()
+		end)
+		local engine = bridge.placeEngine()
+		local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
+			aliases = {},
+			cache = Roblox.createPlaceCache(Lute.fixture.host),
+			host = Lute.fixture.host,
+			client = { name = "Device", userId = 1, viewport = { x = 800, y = 600 } },
+		})
+		own(function()
+			for index = #runtime.closeHandlers, 1, -1 do
+				runtime.closeHandlers[index]()
+			end
+		end)
+		local simulator = engine.service "StudioDeviceSimulatorService"
+		local method = engine.environment.method
+		local ok, reason: unknown = pcall(method(simulator, "GetDeviceAsync"), simulator)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toContain "unsupported_method: StudioDeviceSimulatorService.GetDeviceAsync"
+		method(simulator, "SetDeviceAsync")(simulator, "xbox")
+		expect(method(simulator, "GetDeviceAsync")(simulator)):toBe "xbox"
+		method(simulator, "SetDeviceAsync")(simulator, "iphone_14")
+		expect(method(simulator, "GetDeviceAsync")(simulator)):toBe "iphone_14"
+		method(simulator, "StopSimulationAsync")(simulator)
+		expect((pcall(method(simulator, "GetDeviceAsync"), simulator))):toBe(false)
+		expect(runtime.device().id):toBe "desktop"
 	end)
 
 	it("reads back every profile when the Studio viewport commands run in the simulated place", function(own)

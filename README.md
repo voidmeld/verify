@@ -117,7 +117,7 @@ through adopting it in a repository. To work on this repository, install the too
 | Use plans, workers, gates and external hosts | [Execution](docs/execution.md) |
 | Use Roblox hosts, simulation and benchmarks | [Experience verification](docs/experience.md) |
 | Drive and record a Studio scenario | [Studio scenarios](docs/scenarios.md) |
-| Find a guide or a shared technical name | [Documentation index and terms](docs/README.md) |
+| Find a runnable example or a shared technical name | [Examples and terms](docs/README.md) |
 | Read the lifecycle and evidence rules | [Verification laws](docs/laws.md) |
 | Configure repository checks | [Repository checks](docs/checks.md) |
 | Check consumer code | [Lint policy](docs/lint.md) |

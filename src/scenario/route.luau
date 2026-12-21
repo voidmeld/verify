@@ -13,21 +13,16 @@ export type Leg = {
 	checkpoint: string?,
 	held: string?,
 }
-export type Result = { ok: boolean, legs: { Leg }, stoppedAt: string?, reason: string? }
+export type Result = { ok: boolean, legs: { Leg }, unacknowledged: { string }, stoppedAt: string?, reason: string? }
 export type Options<P> = {
 	leg: (waypoint: Waypoint<P>, index: number) -> (number, string),
-	checkpoint: ((name: string, waypoint: Waypoint<P>) -> string?)?,
+	checkpoint: ((name: string, waypoint: Waypoint<P>) -> string)?,
 	from: string?,
 	to: string?,
 	onLeg: ((leg: Leg) -> ())?,
 }
-export type Limits = {
-	maxSeconds: number,
-	tickWait: number,
-	tolerance: number,
-	arrivalPersistsAfterRelease: boolean?,
-}
 
+local ACKNOWLEDGED = "acknowledged"
 local ARRIVED: { [string]: boolean } = { arrived = true, destination_reached = true }
 table.freeze(ARRIVED)
 
@@ -74,6 +69,7 @@ end
 
 local function run<P>(route: Route<P>, options: Options<P>): Result
 	local legs: { Leg } = {}
+	local unacknowledged: { string } = {}
 	local offset = position(route, options.from, 1) - 1
 	for step, waypoint in slice(route, options.from, options.to) do
 		local distance, reason = options.leg(waypoint, offset + step)
@@ -89,32 +85,40 @@ local function run<P>(route: Route<P>, options: Options<P>): Result
 		local checkpoint = waypoint.checkpoint
 		if leg.arrived and checkpoint ~= nil and options.checkpoint ~= nil then
 			leg.held = options.checkpoint(checkpoint, waypoint)
+			if leg.held ~= ACKNOWLEDGED then
+				table.insert(unacknowledged, checkpoint)
+			end
 		end
 		if options.onLeg then
 			options.onLeg(leg)
 		end
 		if not leg.arrived then
-			return { ok = false, legs = legs, stoppedAt = waypoint.name, reason = reason }
+			return {
+				ok = false,
+				legs = legs,
+				unacknowledged = unacknowledged,
+				stoppedAt = waypoint.name,
+				reason = reason,
+			}
 		end
 	end
-	return { ok = true, legs = legs }
+	return { ok = true, legs = legs, unacknowledged = unacknowledged }
 end
 
 local function traversal<P, Q, D>(
-	precisionRadius: number,
 	contextFor: (waypoint: Waypoint<P>, index: number) -> WalkTraversal.Context<Q, D>,
-	limits: Limits
+	options: WalkTraversal.Options
 ): (waypoint: Waypoint<P>, index: number) -> (number, string)
-	local walk = WalkTraversal(precisionRadius)
 	return function(waypoint: Waypoint<P>, index: number): (number, string)
-		return walk.run(
-			contextFor(waypoint, index),
-			limits.maxSeconds,
-			limits.tickWait,
-			limits.tolerance,
-			limits.arrivalPersistsAfterRelease
-		)
+		return WalkTraversal.run(contextFor(waypoint, index), options)
 	end
 end
 
-return table.freeze { ARRIVED = ARRIVED, define = define, slice = slice, run = run, traversal = traversal }
+return table.freeze {
+	ARRIVED = ARRIVED,
+	ACKNOWLEDGED = ACKNOWLEDGED,
+	define = define,
+	slice = slice,
+	run = run,
+	traversal = traversal,
+}

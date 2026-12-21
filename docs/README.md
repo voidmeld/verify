@@ -1,21 +1,6 @@
 # Documentation
 
-Start with the [quickstart](quickstart.md). The [Verify README](../README.md) describes the library and its public roots.
-
-## Guides
-
-| Guide | Read it to |
-| --- | --- |
-| [Quickstart](quickstart.md) | Install Verify and run one case. |
-| [Run guide](running.md) | Run cases on each host, read the outputs and check this repository. |
-| [Execution](execution.md) | Use plans, workers, gates, Studio sessions, Open Cloud and the Player. |
-| [Experience verification](experience.md) | Bind one case to the simulator and to native hosts, and measure benchmarks. |
-| [Studio scenarios](scenarios.md) | Drive a play session through checkpoints and record frames, clips and a receipt. |
-| [Repository checks](checks.md) | Configure the reusable source, surface and provenance checks. |
-| [Lint policy](lint.md) | Check consumer specifications. |
-| [Agent evaluation](agent-eval.md) | Plan, load and judge saved coding-agent runs. |
-| [Verification laws](laws.md) | Learn what a report and its evidence can and cannot prove. |
-| [API reference](api.md) | Look up a public function, type or report field. |
+The [Verify README](../README.md#documentation) routes each task to its guide. This page lists the runnable examples and defines the shared terms.
 
 ## Examples
 

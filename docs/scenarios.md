@@ -10,24 +10,28 @@ Call `Lute.scenario.run(attach, place, prepare)`. After matching the place, Veri
 
 The scenario code in the place does four things: it arms a run, pauses at each checkpoint, drives the player and publishes a result.
 
-Use `Scenario.readback.write(sink, names, runId, nil)` to arm the server folder. Publish an encoded result with the same function and run id. It clears completion before changing identity or payload and sets completion last. The host owns instance creation, disposal and serialization. `Lute.scenario.sources(names, runId, fields)` generates matching polling, release and paged result commands. Supply the folder and value names plus checkpoint, state, last checkpoint and acknowledgment attribute names. The sink's `createFolder` must return the existing folder when one is there, because the same function publishes the result later.
+Use `Scenario.readback.write(sink, names, runId, nil)` to arm the run folder in ReplicatedStorage. Publish an encoded result with the same function and run id. It clears completion before changing identity or payload and sets completion last. The host owns instance creation, disposal and serialization. `Lute.scenario.sources(names, runId, fields)` generates matching polling, release and paged result commands. Supply the folder and value names plus checkpoint, state, last checkpoint and acknowledgment attribute names. The sink's `createFolder` must return the existing folder when one is there, because the same function publishes the result later.
 
 `Scenario.checkpoints.new` is the place half of the checkpoint handshake. Call `emitter.hold(name)` where a frame matters. It marks the folder as held and waits until the driver has saved its capture and acknowledged that name. It then releases the hold and returns `acknowledged`. Without a driver it returns `timed_out` after its timeout, so a scenario never hangs. Use `Scenario.checkpoints.FIELDS` on both sides unless your place already has attribute names.
 
+Run the readback and the emitter on the side that the driver polls. The driver polls and releases in the `Client` data model by default, so run this code in a client script. It then writes the client's copy of the folder, which the driver reads. Set `context = "Server"` in the drive options to run it in a server script instead. Do not split the two: the driver's acknowledgment is an attribute write, and an attribute written on the client never reaches a server script.
+
 ```luau
+local clock = { now = os.clock, sleep = task.wait }
 local folder = Scenario.readback.write(sink, names, runId, nil)
 local emitter = Scenario.checkpoints.new {
     attributes = Scenario.checkpoints.attributesOf(folder),
-    now = os.clock,
-    wait = task.wait,
+    clock = clock,
 }
-emitter.hold "entrance"
-Scenario.readback.write(sink, names, runId, encodedResult)
+local outcome = emitter.hold "entrance"
+Scenario.readback.write(sink, names, runId, encode { ok = outcome == "acknowledged", entrance = outcome })
 ```
 
-`Scenario.route.define` names the waypoints of a walk once. `Scenario.route.run` walks them in order with your leg function and holds the checkpoint of each waypoint after its leg arrives. A leg that stalls stops the route with the waypoint name and the reason. `Scenario.route.traversal` builds the leg function from a walk context for each waypoint.
+A hold that times out is released like any other, so check its outcome. In a driven run, publish a failed result when any hold was not acknowledged. `emitter.unacknowledged()` lists those names.
 
-The [exhibit example](../examples/scenario.luau) walks two points, faces a display, sends a keyboard press, waits for its control and taps it. Bind the device callbacks to the host's keyboard, touch and controller. Each press attempts release even if a device or wait callback raises. Use `Scenario.player.gamepad` for a controller button. `Scenario.walkTraversal` takes the precision radius and drives a sampled steering leg. `Scenario.cameraAim` calibrates pan against observed angular motion.
+`Scenario.route.define` names the waypoints of a walk once. `Scenario.route.run` walks them in order with your leg function and holds the checkpoint of each waypoint after its leg arrives. Its result lists the checkpoints that no driver acknowledged in `unacknowledged`. A leg that stalls stops the route with the waypoint name and the reason. `Scenario.route.traversal` builds the leg function from a walk context for each waypoint.
+
+The [exhibit example](../examples/scenario.luau) walks two points, faces a display, sends a keyboard press, waits for its control and taps it. Bind the device callbacks to the host's keyboard, touch and controller. Each press attempts release even if a device or wait callback raises. Use `Scenario.player.gamepad` for a controller button. `Scenario.walkTraversal.run` takes a walk context and its limits and drives a sampled steering leg. `Scenario.cameraAim` calibrates pan against observed angular motion.
 
 ## Measure
 
@@ -71,7 +75,7 @@ assert(receipt.ok, receipt.path)
 
 The optional lock belongs to the caller. Acquire it exclusively before changing a shared twin and keep it until you restore that twin. Verify checks the trimmed file contents against the supplied owner before attachment, after preparation and after close. It never overwrites or releases the lock. `Lute.scenario.checkLock(lock)` performs the same check for a separate checkout step. The check cannot prevent another process from replacing the file.
 
-The host supplies `{ commit, tree, clean, digest }` for the loaded build. Verify reserves `root/runId` exclusively. Use a plain filename starting with a letter, digit, underscore or hyphen. Invalid setup, attachment, place or preparation raises. The [checkpoint driver](execution.md#checkpoint-viewport) handles viewport readback, capture and cleanup. The viewport names a Studio simulator device id. `width` and `height` are the camera size that Studio reports, which can be smaller than the requested resolution. The `hd_1080` device reports 1919 by 1080 for a 1920 by 1080 request. `Lute.scenario.viewport.profile(name)` gives the viewport of a [named device profile](api.md#robloxdeviceprofiles): `phone_portrait`, `phone_landscape`, `desktop`, `console` or `handheld`. The simulated engine applies the same profile with `Roblox.deviceProfiles.apply`, so a headless test and a Studio run mean the same device by one name. `Lute.scenario.viewport.source(view)`, `.check(view)` and `.reset(view)` produce equivalent setup, camera assertion and simulator stop commands for host tools.
+The host supplies `{ commit, tree, clean, digest }` for the loaded build. Verify reserves `root/runId` exclusively. Use a plain filename starting with a letter, digit, underscore or hyphen. Invalid setup, attachment, place or preparation raises. The [checkpoint driver](execution.md#checkpoint-viewport) handles viewport readback, capture and cleanup. The viewport names a Studio simulator device id. `width` and `height` are the camera size that Studio reports, which can be smaller than the requested resolution. The `hd_1080` device reports 1919 by 1080 for a 1920 by 1080 request. `Lute.scenario.viewport.profile(name)` gives the viewport of a [named device profile](api.md#robloxdeviceprofiles). The simulated engine applies the same profile with `Roblox.deviceProfiles.apply`, so a headless test and a Studio run mean the same device by one name. `Lute.scenario.viewport.source(view)`, `.check(view)` and `.reset(view)` produce equivalent setup, camera assertion and simulator stop commands for host tools.
 
 After close, `judge` receives the outcome and directory, including on a failed drive. It can enrich `outcome.result` before writing and return optional JSON fields and a `metrics` string. Keep field names distinct from the standard receipt fields. The return value of `record` is `{ ok, path, outcome }`. Inspect `path` for `run.json`, which records run, scenario, build, Studio, viewport, elapsed seconds, drive status, checkpoints, recordings, warnings, missing images, unobserved pauses, stop, reset, cleanup, seal issues and the evidence path. A failed judge, missing expected image, missing requested result, failed cleanup, lost lock or seal issue prevents acceptance. Use `requiredImages` for additional image names and `requireClips = true` to require at least one request and all clips complete. Otherwise clip warnings remain diagnostic.
 
@@ -116,6 +120,6 @@ Use a replay to repeat an exact input sequence against another build, viewport o
 
 ## A complete example
 
-The [Studio scenario example](../examples/studio-scenario.luau) has both halves. The [tour](../examples/studio-scenario/tour.luau) is the place side: it arms the run, walks a route, holds two checkpoints and publishes leg timings. The [recorder](../examples/studio-scenario/record.luau) is the host side: it sweeps three device profiles, records a clip from the first checkpoint to the last and judges the published metrics against its own limits.
+The [Studio scenario example](../examples/studio-scenario.luau) has both halves. The [tour](../examples/studio-scenario/tour.luau) is the place side: it arms the run, walks a route, holds two checkpoints, measures each leg's motion and each checkpoint frame, and publishes the figures. It publishes a failed result when a checkpoint was not acknowledged. The [recorder](../examples/studio-scenario/record.luau) is the host side: it sweeps three device profiles, records a clip from the first checkpoint to the last and judges the published metrics against its own limits.
 
 `lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames and clips are placeholders. Give `record` a real attachment and place to capture a run in Studio.

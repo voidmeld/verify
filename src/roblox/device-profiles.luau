@@ -11,6 +11,8 @@ export type Profile = {
 	read orientation: string?,
 	read width: number,
 	read height: number,
+	read requestWidth: number?,
+	read requestHeight: number?,
 	read displaySize: DeviceCatalog.DisplaySize,
 	read preferredInput: string,
 	read touch: boolean,
@@ -30,7 +32,6 @@ local SOURCES: { [string]: { device: string, orientation: string? } } = {
 	phone_landscape = { device = "iphone_14", orientation = "LandscapeLeft" },
 	desktop = { device = "hd_1080" },
 	console = { device = "xbox" },
-	handheld = { device = "generic_handheld_720" },
 }
 local NAMES: { string } = {}
 for name in SOURCES do
@@ -53,12 +54,15 @@ end
 
 local function get(name: string): Profile
 	local device, id, orientation = facts(name)
+	local request = DeviceCatalog.request(id, orientation)
 	return table.freeze {
 		name = name,
 		device = id,
 		orientation = orientation,
 		width = device.viewport[1],
 		height = device.viewport[2],
+		requestWidth = if request then request[1] else nil,
+		requestHeight = if request then request[2] else nil,
 		displaySize = device.displaySize,
 		preferredInput = device.preferredInput,
 		touch = device.touch,

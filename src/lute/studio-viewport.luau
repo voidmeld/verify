@@ -149,7 +149,9 @@ local function profile(name: string): Viewport
 		width = named.width,
 		height = named.height,
 		orientation = named.orientation,
-		deviceResolution = true,
+		requestWidth = named.requestWidth,
+		requestHeight = named.requestHeight,
+		deviceResolution = if named.requestWidth == nil then true else nil,
 	}
 end
 

@@ -68,7 +68,7 @@ describe("consumer surface", function()
 		expect(type(Lute.scenario.viewport.source)):toBe "function"
 		expect(type(Scenario.player.walk)):toBe "function"
 		expect(type(Scenario.readback.write)):toBe "function"
-		expect(Scenario.walkTraversal(3).travelSeconds(3, 3) > 1):toBe(true)
+		expect(Scenario.walkTraversal.travelSeconds(3, 3, 3) > 1):toBe(true)
 		expect(type(Core.scenarioResult.review)):toBe "function"
 		expect(type(Core.captureStream.collect)):toBe "function"
 		expect(SimulatedPlayers.actor(2)):toBe "client-2"

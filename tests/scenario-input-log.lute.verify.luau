@@ -63,6 +63,9 @@ describe("scenario input logs", function()
 		expect(rows[8]):toBe ""
 		expect(Log.decode(text, Lute.parse)):toEqual(EVENTS)
 		expect(Log.decode(string.gsub(text, "\n", "\r\n\r\n"), Lute.parse)):toEqual(EVENTS)
+		local ok, reason: unknown = pcall(Log.decode, rows[1] .. "\n\n\n" .. rows[2] .. "\nbroken\n", Lute.parse)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toContain "line 5 is not JSON"
 		expect({ Log.FORMAT, Log.VERSION }):toEqual { "verify-input-log", 1 }
 	end)
 

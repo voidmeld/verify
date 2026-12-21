@@ -345,6 +345,10 @@ with scalar keys. The scenario reads these copies with `session.view(player)` an
 observations with `session.facts()`. Simulation gives no evidence of native input, rendering,
 network timing or engine replication.
 
+A scenario is `{ id, name, world, run, timeoutSeconds?, limitations? }`. `world()` returns a fresh authority and `run(session)` drives it.
+An authority is `{ name, players, prepare, act, serve, project, facts, now, lifecycle? }`. Every field but `lifecycle` is required. `players` is the seat count.
+A session is `{ context, players, act, serve, lifecycle, view, facts, note }`. `context` is the ordinary case context. `note(name, value)` keeps a number or string in `run.notes[id]` and attaches the notes to the case.
+
 An optional authority callback `lifecycle(player, transition)` owns respawn policy and state
 restoration. Return false without mutating state to refuse a transition. An accepted
 `session.lifecycle(player, "disconnect")` drops the view and stops projections for that seat.
@@ -1268,7 +1272,7 @@ Runtime defaults preserve methods configured before runtime creation. `environme
 
 `bridge.placeEngine()` returns one cached engine for runtime and boot. The engine uses the bridge environment and reflection metadata. It owns a DataModel. Its service lookup creates only reflected services. Script construction restrictions still apply. The boot report keeps source diagnostics and observed roots. No separate diagnostic adapter is necessary.
 
-The optional `client = { name, userId, viewport = { x, y } }` creates a Player, PlayerGui and camera. Viewport dimensions must be positive and finite. This sets `runtime.localPlayer` and `Players.LocalPlayer`. It does not start scripts or create a character. `runtime.step(seconds)` advances the scheduler and simulated RunService frame events. It calls `beforeRender()` before render events. Hosts can use `bridge.layout.step` there. Reader errors stop execution before render publication. These frames do not prove native rendering or physics. `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for `iphone_14`, `xbox`, `hd_1080` and `generic_handheld_720`. `GetDeviceAsync()` returns that id and raises `unsupported_method` before a device is set. [`Roblox.deviceProfiles`](#robloxdeviceprofiles) names these devices. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
+The optional `client = { name, userId, viewport = { x, y } }` creates a Player, PlayerGui and camera. Viewport dimensions must be positive and finite. This sets `runtime.localPlayer` and `Players.LocalPlayer`. It does not start scripts or create a character. `runtime.step(seconds)` advances the scheduler and simulated RunService frame events. It calls `beforeRender()` before render events. Hosts can use `bridge.layout.step` there. Reader errors stop execution before render publication. These frames do not prove native rendering or physics. `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for `iphone_14`, `xbox`, `hd_1080` and `generic_handheld_720`. `GetDeviceAsync()` returns that id. It raises `unsupported_method` before a device is set and again after `StopSimulationAsync` restores the client viewport. [`Roblox.deviceProfiles`](#robloxdeviceprofiles) names the first three devices. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
 
 ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure.
 
@@ -1328,7 +1332,9 @@ Source: [src/roblox/place-boot.luau](../src/roblox/place-boot.luau).
 
 Returns: A bounded boot report with stages, diagnostics and observed roots.
 
-Failures: Invalid configuration raises. Boot operation errors propagate. The returned report retains recorded source diagnostics.
+Failures: Invalid configuration raises. Boot operation errors propagate, so a missing project file raises the file host's error and returns no report. The returned report retains recorded source diagnostics.
+
+[Headless place boot](experience.md#headless-place-boot) describes the configuration, the dependencies, the report and cleanup. The [place boot example](../examples/place-boot.luau) is a complete program.
 
 ```luau
 local boot = Roblox.bootPlace(bootConfig, bootDependencies)
@@ -2011,17 +2017,17 @@ The [scenario guide](scenarios.md) walks through one complete run.
 
 Source: [src/lute/studio-scenario.luau](../src/lute/studio-scenario.luau).
 
-`run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ScenarioReadbackNames, runId: string, fields: ScenarioReadbackFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
+`run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ReadbackNames, runId: string, fields: CheckpointFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
 
-Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome }`, where `path` names `run.json`. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names.
+Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome }`, where `path` names `run.json`. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. That viewport requests the profile's resolution where one is recorded and otherwise keeps the device's own size.
 
 Failures: A missing Studio id, a refused attachment, a place mismatch and a `prepare` error raise after the attachment closes. `record` also raises for an empty identity, a run id that is not a plain filename, a run directory that already exists and a lock that the owner does not hold. A failed drive, judge, cleanup or seal does not raise. It returns a receipt with `ok = false`. `sweep` raises before it attaches for an empty viewport list, a repeated viewport name and a repeated run id. An unknown profile name raises with the list of names.
 
-`ScenarioPlace` is `{ placeId, localFile }`. A published place matches its id. A local build must report place id `0` and the exact file name.
+[Checkpoint viewport](execution.md#checkpoint-viewport) owns the `ScenarioViewport` fields. `ScenarioPlace` is `{ placeId, localFile }`. A published place matches its id. A local build must report place id `0` and the exact file name.
 `ScenarioRecordOptions` is `{ attach, place, root, runId, scenarioId, prepare, judge, lock?, actor?, device?, requiredImages?, requireClips? }`.
 `prepare(session, directory)` returns the [checkpoint options](execution.md#checkpoint-captures) and the build `{ commit, tree, clean, digest }`. `judge(outcome, directory)` returns `{ ok, fields?, metrics? }`.
-`ScenarioReadbackNames` is `{ folder, run, results, done }`, the names of a folder in ReplicatedStorage and its three values.
-`ScenarioReadbackFields` is `{ STATE_ATTRIBUTE, HELD_STATE, CHECKPOINT_ATTRIBUTE, LAST_CHECKPOINT_ATTRIBUTE, ACK_ATTRIBUTE }`, the attribute names of the checkpoint handshake on that folder.
+`ReadbackNames` and `CheckpointFields` are the `Scenario` root types, shared with the place side. `ReadbackNames` is `{ folder, run, results, done }`, the names of a folder in ReplicatedStorage and its three values.
+`CheckpointFields` is `{ STATE_ATTRIBUTE, HELD_STATE, CHECKPOINT_ATTRIBUTE, LAST_CHECKPOINT_ATTRIBUTE, ACK_ATTRIBUTE, RUNNING_STATE? }`, the attribute names and states of the checkpoint handshake on that folder.
 
 `ScenarioSweepOptions` is `{ attach, place, root, scenarioId, viewports, runId, prepare, judge, lock?, actor?, requiredImages?, requireClips?, stopAfterFailure? }`.
 `sweep` records the scenario once per viewport, in order, each as its own attachment and sealed run. `runId(viewport)` names each run. `prepare(session, directory, viewport)` and `judge(outcome, directory, viewport)` receive the viewport of that run. `sweep` sets the viewport of each drive and labels its evidence with the viewport name.
@@ -2060,37 +2066,39 @@ Source: [src/scenario/checkpoints.luau](../src/scenario/checkpoints.luau).
 
 `new(options: CheckpointOptions) -> CheckpointEmitter`; `attributesOf(holder) -> CheckpointAttributes`; `FIELDS: CheckpointFields`
 
-Returns: An emitter `{ hold, holding, passed, close }`. `hold(name, timeoutSeconds?)` pauses the scenario and returns `acknowledged`, `timed_out` or `closed`. `holding()` gives the held name or nil. `passed()` gives the names held so far, in order.
+Returns: An emitter `{ hold, holding, released, unacknowledged, close }`. `hold(name, timeoutSeconds?)` pauses the scenario and returns `acknowledged`, `timed_out` or `closed`. `holding()` gives the held name or nil. `released()` gives `{ name, outcome }` for every finished hold, in order. `unacknowledged()` gives the names whose outcome was not `acknowledged`.
 
-Failures: `hold` raises for an empty name, a name that this emitter already held, a hold inside another hold and a timeout that is not positive and finite. `new` raises for an invalid timeout or poll interval. An error from `wait`, `now` or `onHold` raises after the hold is released.
+Failures: `hold` raises for an empty name, a name that this emitter already held, a hold inside another hold and a timeout that is not positive and finite. `new` raises for an invalid timeout or poll interval. An error from the clock, an attribute write or `onHold` raises after the release attempt, and the emitter can hold again.
 
-This is the in-place half of the handshake that [`Lute.scenario.sources`](#lutescenario) polls. `hold` clears the acknowledgment, writes the checkpoint name and sets the state to held. It then waits until the acknowledgment equals that name. On every exit it records the name as passed and sets the state to running, so a driver that answers late finds the checkpoint released and not moved.
-`CheckpointOptions` is `{ attributes, now, wait, fields?, timeoutSeconds?, pollSeconds?, onHold?, onRelease? }`. `attributes` is `{ get(name), set(name, value) }`. `attributesOf(instance)` builds it from `GetAttribute` and `SetAttribute`. The timeout defaults to 30 seconds and the poll interval to 0.05 seconds.
-`FIELDS` holds the default attribute names and the `held` and `running` states. Pass the same table to `Lute.scenario.sources`. Run the emitter in the context that the driver polls, which is the client by default, because an attribute written on one side of the network boundary does not reach the other side's command.
+This is the in-place half of the handshake that [`Lute.scenario.sources`](#lutescenario) polls. `hold` clears the acknowledgment, writes the checkpoint name and sets the state to held. It then waits until the acknowledgment equals that name. On every exit it writes the name to the last-checkpoint attribute and sets the state to running, so a driver that answers late finds the checkpoint released and not moved.
+A released checkpoint is not a captured one. Only `acknowledged` means that the driver answered. Treat a `timed_out` hold in a driven run as a failure of that run.
+`CheckpointOptions` is `{ attributes, clock, fields?, timeoutSeconds?, pollSeconds?, onHold?, onRelease? }`. `clock` is the `Clock` of the `Scenario` root, `{ now, sleep }`. `attributes` is `{ get(name), set(name, value) }`. `attributesOf(instance)` builds it from `GetAttribute` and `SetAttribute`. The timeout defaults to 30 seconds and the poll interval to 0.05 seconds.
+`FIELDS` holds the default attribute names and the `held` and `running` states. Pass the same table to `Lute.scenario.sources`. A custom table may omit `RUNNING_STATE`, which defaults to `running`.
+Run the emitter in the data model that the driver polls. [The place side](scenarios.md#the-place-side) owns that rule.
 After `close()`, `hold` returns `closed` without writing, so the same scenario can run outside a drive.
 
 ```luau
 local emitter = Scenario.checkpoints.new {
     attributes = Scenario.checkpoints.attributesOf(runFolder),
-    now = waitOps.now,
-    wait = waitOps.sleep,
+    clock = waitOps,
 }
 local outcome = emitter.hold "entrance"
+assert(outcome == "acknowledged", "no driver captured the entrance")
 ```
 
 ### `Scenario.route`
 
 Source: [src/scenario/route.luau](../src/scenario/route.luau).
 
-`define<P>(waypoints: { Waypoint<P> }) -> Route<P>`; `run<P>(route: Route<P>, options: RouteOptions<P>) -> RouteResult`; `slice<P>(route: Route<P>, from: string?, to: string?) -> { Waypoint<P> }`; `traversal<P, Q, D>(precisionRadius: number, contextFor: (Waypoint<P>, number) -> WalkContext<Q, D>, limits: RouteLimits) -> (Waypoint<P>, number) -> (number, string)`; `ARRIVED: { [string]: boolean }`
+`define<P>(waypoints: { Waypoint<P> }) -> Route<P>`; `run<P>(route: Route<P>, options: RouteOptions<P>) -> RouteResult`; `slice<P>(route: Route<P>, from: string?, to: string?) -> { Waypoint<P> }`; `traversal<P, Q, D>(contextFor: (Waypoint<P>, number) -> WalkContext<Q, D>, options: WalkOptions) -> (Waypoint<P>, number) -> (number, string)`; `ARRIVED: { [string]: boolean }`; `ACKNOWLEDGED: string`
 
-Returns: `define` gives a frozen route. `run` gives `{ ok, legs, stoppedAt?, reason? }`. Each leg is `{ name, index, distance, reason, arrived, checkpoint?, held? }`. `traversal` gives a leg function that walks with [`Scenario.walkTraversal`](#scenariowalktraversal).
+Returns: `define` gives a frozen route. `run` gives `{ ok, legs, unacknowledged, stoppedAt?, reason? }`. Each leg is `{ name, index, distance, reason, arrived, checkpoint?, held? }`. `traversal` gives a leg function that walks with [`Scenario.walkTraversal`](#scenariowalktraversal).
 
 Failures: `define` raises for an empty route, an empty or repeated waypoint name and a checkpoint name on two waypoints. `slice` and `run` raise for an unknown bound and for a `from` that comes after `to`. Leg and checkpoint errors propagate.
 
 A `Waypoint` is `{ name, point, checkpoint? }`. The point has any type that your leg understands. Verify holds no registry of places.
-`RouteOptions` is `{ leg, checkpoint?, from?, to?, onLeg? }`. `run` calls `leg(waypoint, index)` for each waypoint in order. A leg arrives when its reason is `arrived` or `destination_reached`. After an arrival at a waypoint with a checkpoint, `run` calls `checkpoint(name, waypoint)` and stores its return value in `held`. The first leg that does not arrive stops the route and holds nothing. `from` and `to` run a named part and keep the route positions in `index`.
-`RouteLimits` is `{ maxSeconds, tickWait, tolerance, arrivalPersistsAfterRelease? }`.
+`RouteOptions` is `{ leg, checkpoint?, from?, to?, onLeg? }`. `run` calls `leg(waypoint, index)` for each waypoint in order. The leg returns the remaining distance and a stop reason. A leg arrives when its reason is `arrived` or `destination_reached`. After an arrival at a waypoint with a checkpoint, `run` calls `checkpoint(name, waypoint)` and stores the outcome that it returns in `held`. Each checkpoint whose outcome is not `acknowledged` is listed in `unacknowledged`. `ok` reports the walk alone, so check both. The first leg that does not arrive stops the route and holds nothing. `from` and `to` run a named part and keep the route positions in `index`.
+`traversal` takes the same options as `Scenario.walkTraversal.run`.
 
 ```luau
 local route = Scenario.route.define {
@@ -2098,11 +2106,12 @@ local route = Scenario.route.define {
     { name = "tower", point = towerPosition },
 }
 local result = Scenario.route.run(route, {
-    leg = Scenario.route.traversal(3, walkContextFor, { maxSeconds = 20, tickWait = 0.1, tolerance = 1.5 }),
+    leg = Scenario.route.traversal(walkContextFor, { precisionRadius = 3, maxSeconds = 20, tickWait = 0.1, tolerance = 1.5 }),
     checkpoint = function(name)
         return emitter.hold(name)
     end,
 })
+assert(result.ok and #result.unacknowledged == 0, result.reason)
 ```
 
 ### `Scenario.pixels`
@@ -2137,7 +2146,7 @@ Failures: A nonfinite coordinate, value or time raises. Sample times that do not
 
 A `MotionSample` is `{ time, position }` and a `MotionContact` adds `planted`. Positions use `X`, `Y` and `Z`, with `Y` up. Sample one joint, such as a foot or a hand, at each frame of a clip.
 `smoothness` takes finite differences between consecutive samples, so uneven sample times are allowed. Constant velocity gives zero acceleration and jerk.
-`footSlide` sums horizontal movement between consecutive planted samples. A contact is one unbroken planted run. `maxContactSlide` is the largest sum within one contact, `maxStep` the largest single step and `lift` the largest vertical change while planted. The caller decides when a foot counts as planted.
+`footSlide` sums horizontal movement between consecutive planted samples. A contact is one unbroken planted run. `slide` and `maxContactSlide` are accumulated path lengths, not net displacement, so a foot that jitters in place still adds up. `maxContactSlide` is the largest such sum within one contact and `maxStep` the largest single horizontal step. `lift` is the largest vertical change between two consecutive planted samples, not the total rise of a contact. The caller decides when a foot counts as planted.
 The units are the caller's units. Verify sets no limit on any of these values.
 
 ```luau
@@ -2165,7 +2174,8 @@ The format is line-delimited JSON. The first line is the header `{"format":"veri
 | `touch` | `x`, `y`, `down` | One touch in screen pixels. |
 | `mark` | `name` | A label, such as a checkpoint. It sends no input. |
 
-A reader refuses a version that it does not know. A later version will keep the header line.
+Version 1 covers exactly what the `Scenario.player` device can send: key presses, controller buttons and one touch point. It has no mouse buttons or movement, no analog stick or trigger values, no second touch and no text input, because that device has no call for them.
+A reader refuses a version that it does not know. A later version keeps the header line, raises `version` and may add kinds or fields. When the device contract gains an input, the format gains a version with it.
 `replay` sleeps until each event is due and sends it to the [`Scenario.player`](#scenarioplayer) device. `speed` divides the times. `onMark(name, t)` runs at each mark. Inputs that the log leaves down are released in reverse order when the replay ends, and their names are in `released`.
 `recorder` wraps a device. It forwards each call and records it with the elapsed time, so a scenario can save the inputs that it sent.
 To replay into a booted place, bind the device to your input host, take `now` from `engine.environment.scheduler.clock` and step the runtime in `sleep`. A replay repeats inputs, not outcomes. It proves nothing about a build whose timing or layout changed.
@@ -2227,17 +2237,21 @@ local _, began, ended = Scenario.contact.observe(onTouchBegan, onTouchEnded, tap
 
 Source: [src/scenario/walk-traversal.luau](../src/scenario/walk-traversal.luau).
 
-`walkTraversal(precisionRadius: number) -> { run, travelSeconds }`; `run<P, D>(context: WalkContext<P, D>, maxSeconds: number, tickWait: number, tolerance: number, arrivalPersistsAfterRelease: boolean?) -> (number, string)`; `travelSeconds(studs: number, speedStudsPerSecond: number) -> number`
+`run<P, D>(context: WalkContext<P, D>, options: WalkOptions) -> (number, string)`; `travelSeconds(studs: number, speedStudsPerSecond: number, precisionRadius: number) -> number`
 
 Returns: `run` gives the remaining distance and a stop reason: `arrived`, `destination_reached`, `overshot`, `stalled`, `recovery_replan`, `settled_outside` or `timeout`. `travelSeconds` estimates the time for a leg, with pulsed steering inside the precision radius.
 
-Failures: A context error raises after `release` runs. A cleanup failure is appended to the first error. Invalid distances and speeds raise.
+Failures: A context error raises after `release` runs. A cleanup failure is appended to the first error. Invalid distances, speeds and precision radii raise.
 
-`WalkContext` is `{ now, wait, sample, position, advance, steer, retry, release, replanAfterRetry?, destinationReached?, continuousSteering? }`. `sample()` returns `{ position, direction, distance, pulse?, overshot? }` or nil. `run` steers on each sample and asks `retry(direction, index)` after a stall. Inside the precision radius it pulses short presses and lets the walker settle. It releases on every exit and corrects one settled overshoot within two seconds.
+`WalkOptions` is `{ precisionRadius, maxSeconds, tickWait, tolerance, arrivalPersistsAfterRelease? }`. `WalkContext` is `{ now, wait, sample, position, advance, steer, retry, release, replanAfterRetry?, destinationReached?, continuousSteering? }`. `sample()` returns `{ position, direction, distance, pulse?, overshot? }` or nil. `run` steers on each sample and asks `retry(direction, index)` after a stall. Inside the precision radius it pulses short presses and lets the walker settle. It releases on every exit and corrects one settled overshoot within two seconds.
 
 ```luau
-local traversal = Scenario.walkTraversal(3)
-local remaining, reason = traversal.run(walkContext, 20, 0.1, 1.5)
+local remaining, reason = Scenario.walkTraversal.run(walkContext, {
+    precisionRadius = 3,
+    maxSeconds = 20,
+    tickWait = 0.1,
+    tolerance = 1.5,
+})
 ```
 
 ### `Scenario.walkArrival`
@@ -3011,22 +3025,23 @@ Source: [src/roblox/device-profiles.luau](../src/roblox/device-profiles.luau).
 
 `get(name: string) -> DeviceProfile`; `apply(engine: PlaceRuntimeEngine, name: string) -> DeviceProfile`; `fakes(name: string, datatypes: DatatypeLibrary) -> Options`; `NAMES: { string }`
 
-Returns: `get` gives a frozen `{ name, device, orientation?, width, height, displaySize, preferredInput, touch, keyboard, mouse, gamepad, tenFoot }`. `apply` sets that device on the simulated `StudioDeviceSimulatorService` of a place runtime with a client and returns the profile. `fakes` gives the options for [`Roblox.deviceFakes.configure`](#robloxdevicefakes).
+Returns: `get` gives a frozen `{ name, device, orientation?, width, height, requestWidth?, requestHeight?, displaySize, preferredInput, touch, keyboard, mouse, gamepad, tenFoot }`. `apply` sets that device on the simulated `StudioDeviceSimulatorService` of a place runtime with a client and returns the profile. `fakes` gives the options for [`Roblox.deviceFakes.configure`](#robloxdevicefakes).
 
 Failures: An unknown name raises with the list of names. `apply` raises `unsupported_method` when the runtime has no client device.
 
-A profile is a stable name for one captured Studio simulator device and orientation. `width` and `height` are the camera size that Studio reports for it, with no resolution override.
+A profile is a stable name for one Studio simulator device and orientation. Its sizes come from the device facts that the simulated engine already holds. `width` and `height` are the camera size recorded for that device. `requestWidth` and `requestHeight` are the resolution whose request was recorded to give that size, and are absent where no request was recorded.
 
-| Name | Device | Orientation | Camera size |
-| --- | --- | --- | --- |
-| `phone_portrait` | `iphone_14` | `Portrait` | 389 by 762 |
-| `phone_landscape` | `iphone_14` | `LandscapeLeft` | 749 by 389 |
-| `desktop` | `hd_1080` | | 1919 by 1080 |
-| `console` | `xbox` | | 1919 by 1080 |
-| `handheld` | `generic_handheld_720` | | 1279 by 720 |
+| Name | Device | Orientation | Camera size | Requested resolution |
+| --- | --- | --- | --- | --- |
+| `phone_portrait` | `iphone_14` | `Portrait` | 389 by 762 | none recorded |
+| `phone_landscape` | `iphone_14` | `LandscapeLeft` | 749 by 389 | 844 by 390 |
+| `desktop` | `hd_1080` | | 1919 by 1080 | 1920 by 1080 |
+| `console` | `xbox` | | 1919 by 1080 | 1920 by 1080 |
 
-One name means the same device in the simulator and in Studio. `apply` and `fakes` configure the simulated engine. [`Lute.scenario.viewport.profile(name)`](#lutescenario) gives the Studio viewport, which selects the same device and orientation and checks the same camera size.
-There is no tablet profile, because Verify holds no captured tablet facts and invents no device dimensions. Use an explicit [checkpoint viewport](execution.md#checkpoint-viewport) for any other device.
+The desktop and console widths are 1919 as recorded, one pixel under the requested 1920.
+One name selects the same device on both hosts. `apply` and `fakes` configure the simulated engine. [`Lute.scenario.viewport.profile(name)`](#lutescenario) gives the Studio viewport. It requests the recorded resolution and checks the recorded camera size. `phone_portrait` has no recorded request, so its viewport sets the device and orientation only and waits for the recorded size.
+The Studio viewport fails its readback when Studio reports another size, so a profile never passes on a size that it did not observe. The recorded sizes describe the Studio version that produced them. Verify does not claim that a later Studio reports the same sizes.
+There is no tablet profile, because Verify holds no tablet facts and invents no device dimensions. `generic_handheld_720` has no profile name. Use an explicit [checkpoint viewport](execution.md#checkpoint-viewport) for any other device.
 A profile describes the Studio device simulator. It proves nothing about a physical device.
 
 ```luau
