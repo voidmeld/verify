@@ -180,7 +180,7 @@ The reference Player launcher supports macOS only. Windows launches several proc
 
 ## Capture native text metrics
 
-The committed text measurements retain their engine version and font face. The native gate compares each face with the current service and runs shared layout assertions. Coverage is limited to the declared text grammar and layout cases. New captures must be supplied by the consumer.
+The committed text measurements retain their engine version and font face. The native gate compares each face with the current service and runs shared layout assertions. Coverage is limited to the declared text grammar and layout cases. New captures must be supplied by the consumer. The native rich text case checks the [declared fallback](api.md#lutefixture) of a missing GUI family. A failure reports the first weight and size that differ and both measurements. It lists each probed SourceSansPro, BuilderSans and Arimo weight that agrees for Regular, Bold and Heavy.
 
 The smallest positive token width at size 1 sets `pixelScale` (default 1 for older facts). Capture converts widths to raster pixels before computing advances, pair adjustments and boundary corrections. RobotoMono Regular/Normal uses fractional advances with nearest-pixel rounding and no boundary corrections. Other faces round raster width up. The model multiplies the rounded width by `pixelScale` and returns float32. Each size retains its native line height. Validation requires exact native widths.
 

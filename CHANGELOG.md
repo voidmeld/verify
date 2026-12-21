@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+- The native rich text raster case names what a missing GUI family resolves to. When the family stops matching the
+  declared SourceSansPro fallback, the failure gives the first weight, size, width and wrapping that differ, both
+  measurements, and every probed SourceSansPro, BuilderSans and Arimo weight that agrees with the Regular, Bold and
+  Heavy fallback at every probed size. Before, it reported only that the metrics differed. The simulated fallback is
+  unchanged.
+
 ## 0.19.0
 
 - `Scenario` (`src/scenario`) and `SimulatedPlayers` (`src/simulated-players.luau`) are package exports. `Lute.scenario`
