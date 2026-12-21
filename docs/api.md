@@ -2019,7 +2019,7 @@ Source: [src/lute/studio-scenario.luau](../src/lute/studio-scenario.luau).
 
 `run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ReadbackNames, runId: string, fields: CheckpointFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
 
-Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome }`, where `path` names `run.json`. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. That viewport requests the profile's resolution and expects exactly that size. A profile without a request keeps the device's own size.
+Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome }`, where `path` names `run.json`. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. The desktop and console viewports request their resolution and expect exactly that size. The phone viewports keep the device's own size.
 
 Failures: A missing Studio id, a refused attachment, a place mismatch and a `prepare` error raise after the attachment closes. `record` also raises for an empty identity, a run id that is not a plain filename, a run directory that already exists and a lock that the owner does not hold. A failed drive, judge, cleanup or seal does not raise. It returns a receipt with `ok = false`. `sweep` raises before it attaches for an empty viewport list, a repeated viewport name and a repeated run id. An unknown profile name raises with the list of names.
 
@@ -3029,18 +3029,19 @@ Returns: `get` gives a frozen `{ name, device, orientation?, width, height, requ
 
 Failures: An unknown name raises with the list of names. `apply` raises `unsupported_method` when the runtime has no client device.
 
-A profile is a stable name for one Studio simulator device and orientation. `width` and `height` are the camera size that the simulated engine holds for that device. `requestWidth` and `requestHeight` are the resolution that the Studio viewport requests, and are absent where the simulated engine holds no request rule.
+A profile is a stable name for one Studio simulator device and orientation. `width` and `height` are the camera size that the simulated engine holds for that device. `requestWidth` and `requestHeight` are the resolution that the Studio viewport requests, and are absent for the phone profiles.
 
-| Name | Device | Orientation | Simulated camera size | Studio request and expected size |
-| --- | --- | --- | --- | --- |
-| `phone_portrait` | `iphone_14` | `Portrait` | 389 by 762 | no request, 389 by 762 |
-| `phone_landscape` | `iphone_14` | `LandscapeLeft` | 749 by 389 | 844 by 390 |
-| `desktop` | `hd_1080` | | 1919 by 1080 | 1920 by 1080 |
-| `console` | `xbox` | | 1919 by 1080 | 1920 by 1080 |
+| Name | Device | Orientation | Simulated camera size | Studio request | Studio expected size |
+| --- | --- | --- | --- | --- | --- |
+| `phone_portrait` | `iphone_14` | `Portrait` | 389 by 762 | none | 389 by 762 |
+| `phone_landscape` | `iphone_14` | `LandscapeLeft` | 749 by 389 | none | 749 by 389 |
+| `desktop` | `hd_1080` | | 1919 by 1080 | 1920 by 1080 | 1920 by 1080 |
+| `console` | `xbox` | | 1919 by 1080 | 1920 by 1080 | 1920 by 1080 |
 
 One name selects the same device and orientation on both hosts. `apply` and `fakes` configure the simulated engine. [`Lute.scenario.viewport.profile(name)`](#lutescenario) gives the Studio viewport.
-A Studio viewport with a request sends it through `SetResolutionAsync` and expects the camera to report exactly the requested size. `phone_portrait` has no request, so its viewport sets the device and orientation only and expects the simulated size.
-The two size columns differ where the simulated engine trims a request. Studio reports the requested size for a console request, so do not compare pixel sizes between a simulated run and a Studio run of one profile.
+The desktop and console viewports send their request through `SetResolutionAsync` and expect the camera to report exactly that size. Studio honours that request for both devices.
+Studio keeps its own camera size for the phone device whatever resolution is requested. The phone viewports therefore set the device and orientation only and expect the simulated size, which matches what Studio reports.
+The desktop and console sizes differ between the hosts by one pixel, because the simulated engine trims that request. Do not compare pixel sizes of those two profiles between a simulated run and a Studio run.
 The Studio viewport fails its readback when Studio reports another size, so a profile never passes on a size that it did not observe.
 There is no tablet profile, because Verify holds no tablet facts and invents no device dimensions. `generic_handheld_720` has no profile name. Use an explicit [checkpoint viewport](execution.md#checkpoint-viewport) for any other device.
 A profile describes the Studio device simulator. It proves nothing about a physical device.

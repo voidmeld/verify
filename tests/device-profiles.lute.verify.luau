@@ -81,9 +81,14 @@ describe("named device profiles", function()
 		expect(Viewport.profile "phone_landscape"):toEqual {
 			name = "phone_landscape",
 			device = "iphone_14",
-			width = 844,
-			height = 390,
+			width = 749,
+			height = 389,
 			orientation = "LandscapeLeft",
+			deviceResolution = true,
+		}
+		expect({ Profiles.get("phone_landscape").requestWidth, Profiles.get("desktop").requestWidth }):toEqual {
+			nil,
+			1920,
 		}
 		for _, name in Profiles.NAMES do
 			local view = Viewport.profile(name)
@@ -148,7 +153,7 @@ describe("named device profiles", function()
 		expect(runtime.device().id):toBe "desktop"
 	end)
 
-	it("reads back the device-resolution profile when its Studio commands run in the simulated place", function(own)
+	it("reads back the device-resolution profiles when their Studio commands run in the simulated place", function(own)
 		local place = boot(own)
 		local scheduler = place.engine.environment.scheduler
 		local function run(view: Lute.ScenarioViewport): (boolean, unknown)
@@ -172,6 +177,13 @@ describe("named device profiles", function()
 		local ok, reply = run(portrait)
 		expect(ok):toBe(true)
 		expect(reply):toBe(Viewport.marker(portrait))
+		expect(place.runtime.device().viewport):toEqual(SIZES.phone_portrait)
+		local landscape = Viewport.profile "phone_landscape"
+		local landscapeOk, landscapeReply = run(landscape)
+		expect(landscapeOk):toBe(true)
+		expect(landscapeReply):toBe(Viewport.marker(landscape))
+		expect(place.runtime.device().viewport):toEqual(SIZES.phone_landscape)
+		expect(run(portrait)):toBe(true)
 		expect(place.runtime.device().viewport):toEqual(SIZES.phone_portrait)
 
 		local wrong = table.clone(portrait)

@@ -27,11 +27,11 @@ type Engine = {
 	datatypes: Datatypes.Library,
 }
 
-local SOURCES: { [string]: { device: string, orientation: string? } } = {
+local SOURCES: { [string]: { device: string, orientation: string?, requests: boolean? } } = {
 	phone_portrait = { device = "iphone_14", orientation = "Portrait" },
 	phone_landscape = { device = "iphone_14", orientation = "LandscapeLeft" },
-	desktop = { device = "hd_1080" },
-	console = { device = "xbox" },
+	desktop = { device = "hd_1080", requests = true },
+	console = { device = "xbox", requests = true },
 }
 local NAMES: { string } = {}
 for name in SOURCES do
@@ -40,7 +40,7 @@ end
 table.sort(NAMES)
 table.freeze(NAMES)
 
-local function facts(name: string): (DeviceCatalog.Device, string, string?)
+local function facts(name: string): (DeviceCatalog.Device, string, string?, boolean)
 	local source = SOURCES[name]
 	if source == nil then
 		error(("unknown device profile %s; use %s"):format(tostring(name), table.concat(NAMES, ", ")), 0)
@@ -49,12 +49,12 @@ local function facts(name: string): (DeviceCatalog.Device, string, string?)
 	if source.orientation ~= nil then
 		device = DeviceCatalog.oriented(device, source.orientation)
 	end
-	return device, source.device, source.orientation
+	return device, source.device, source.orientation, source.requests == true
 end
 
 local function get(name: string): Profile
-	local device, id, orientation = facts(name)
-	local request = DeviceCatalog.request(id, orientation)
+	local device, id, orientation, requests = facts(name)
+	local request = if requests then DeviceCatalog.request(id, orientation) else nil
 	return table.freeze {
 		name = name,
 		device = id,
