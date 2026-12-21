@@ -136,8 +136,12 @@ describe("scenario checkpoint emitter", function()
 		local writes = #state.writes
 		expect(emitter.hold "exit"):toBe "closed"
 		expect(#state.writes):toBe(writes)
-		expect(emitter.released()):toEqual { { name = "entry", outcome = "closed" } }
-		expect(emitter.unacknowledged()):toEqual { "entry" }
+		expect(emitter.released()):toEqual {
+			{ name = "entry", outcome = "closed" },
+			{ name = "exit", outcome = "closed" },
+		}
+		expect(emitter.unacknowledged()):toEqual { "entry", "exit" }
+		expect((pcall(emitter.hold, "exit", nil))):toBe(false)
 	end)
 
 	it("stays usable when an attribute write raises while it starts a hold", function()

@@ -83,6 +83,9 @@ local function new(options: Options): Emitter
 		assert(current == nil, "checkpoint " .. tostring(current) .. " is still held")
 		assert(not seen[name], "checkpoint " .. name .. " was already held in this run")
 		if closed then
+			seen[name] = true
+			local skipped: Release = { name = name, outcome = "closed" }
+			table.insert(releases, skipped)
 			return "closed"
 		end
 		local timeout = bounded(timeoutSeconds or defaultTimeout, "checkpoint timeout")

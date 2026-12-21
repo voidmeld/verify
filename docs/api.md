@@ -2075,7 +2075,7 @@ A released checkpoint is not a captured one. Only `acknowledged` means that the 
 `CheckpointOptions` is `{ attributes, clock, fields?, timeoutSeconds?, pollSeconds?, onHold?, onRelease? }`. `clock` is the `Clock` of the `Scenario` root, `{ now, sleep }`. `attributes` is `{ get(name), set(name, value) }`. `attributesOf(instance)` builds it from `GetAttribute` and `SetAttribute`. The timeout defaults to 30 seconds and the poll interval to 0.05 seconds.
 `FIELDS` holds the default attribute names and the `held` and `running` states. Pass the same table to `Lute.scenario.sources`. A custom table may omit `RUNNING_STATE`, which defaults to `running`.
 Run the emitter in the data model that the driver polls. [The place side](scenarios.md#the-place-side) owns that rule.
-After `close()`, `hold` returns `closed` without writing, so the same scenario can run outside a drive.
+After `close()`, `hold` returns `closed` without writing or waiting, so the same scenario can run outside a drive. Such a hold is still listed in `released()` and `unacknowledged()` with the outcome `closed`.
 
 ```luau
 local emitter = Scenario.checkpoints.new {
@@ -2165,7 +2165,7 @@ Returns: `decode` and `validate` give checked events. `encode` gives the log tex
 
 Failures: `decode` raises for a missing header, another version, a line that is not a JSON object, an unknown kind, a missing or mistyped field and a time that goes backwards. Each message names the line. `replay` raises for a speed that is not positive and finite. A device error raises after every held input is released.
 
-The format is line-delimited JSON. The first line is the header `{"format":"verify-input-log","version":1}`. Each later line is one event with `t`, the seconds since the start of the log, and a `kind`.
+The format is line-delimited JSON. Lines end with a line feed, a carriage return and line feed, or a bare carriage return, and blank lines are skipped but counted. The first line is the header `{"format":"verify-input-log","version":1}`. Each later line is one event with `t`, the seconds since the start of the log, and a `kind`.
 
 | Kind | Fields | Meaning |
 | --- | --- | --- |

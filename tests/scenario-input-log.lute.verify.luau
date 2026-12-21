@@ -66,6 +66,14 @@ describe("scenario input logs", function()
 		local ok, reason: unknown = pcall(Log.decode, rows[1] .. "\n\n\n" .. rows[2] .. "\nbroken\n", Lute.parse)
 		expect(ok):toBe(false)
 		expect(tostring(reason)):toContain "line 5 is not JSON"
+		expect(Log.decode(string.gsub(text, "\n", "\r"), Lute.parse)):toEqual(EVENTS)
+		local crlf, crlfReason: unknown =
+			pcall(Log.decode, rows[1] .. "\r\n\r\n" .. rows[2] .. "\r\nbroken\r\n", Lute.parse)
+		expect(crlf):toBe(false)
+		expect(tostring(crlfReason)):toContain "line 4 is not JSON"
+		local bare, bareReason: unknown = pcall(Log.decode, rows[1] .. "\r" .. rows[2] .. "\rbroken", Lute.parse)
+		expect(bare):toBe(false)
+		expect(tostring(bareReason)):toContain "line 3 is not JSON"
 		expect({ Log.FORMAT, Log.VERSION }):toEqual { "verify-input-log", 1 }
 	end)
 

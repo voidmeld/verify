@@ -12,7 +12,7 @@ export type Event = {
 	read down: boolean?,
 	read name: string?,
 }
-export type Clock = { read now: () -> number, read sleep: (seconds: number) -> () }
+export type Clock = Player.Clock
 export type ReplayOptions = { read speed: number?, read onMark: ((name: string, t: number) -> ())? }
 export type Replay = { dispatched: number, marks: { string }, released: { string }, seconds: number }
 export type Recorder = { device: Player.Device, mark: (name: string) -> (), events: () -> { Event } }
@@ -97,7 +97,8 @@ local function decode(source: string, decodeJson: (text: string) -> unknown): { 
 	local previous = 0
 	local line = 0
 	local headed = false
-	for row in string.gmatch(source .. "\n", "([^\n]*)\n") do
+	local normalized = string.gsub(string.gsub(source, "\r\n", "\n"), "\r", "\n")
+	for row in string.gmatch(normalized .. "\n", "([^\n]*)\n") do
 		line += 1
 		if string.match(row, "%S") == nil then
 			continue
