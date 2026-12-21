@@ -656,7 +656,7 @@ it("the device simulator applies captured Studio device facts", function()
 	expect(pads "xbox"):toEqual(xboxPads)
 	expect(pads "iphone_14"):toEqual(phonePads)
 	local switch = method(fixture.runtime.requireInstance(fixture.module("Switch", "switch.luau")))
-	local xbox: { unknown } = { true, "Gamepad", false, true, 58, 1919, 0, 1919, 1080 }
+	local xbox: { unknown } = { true, "Gamepad", false, true, 58, 1920, 0, 1920, 1080 }
 	local phone: { unknown } = { false, "Touch", true, false, 58, 749, -47, 749, 389 }
 	expect(switch "xbox"):toEqual(xbox)
 	expect(switch "iphone_14"):toEqual(phone)
@@ -665,7 +665,7 @@ it("the device simulator applies captured Studio device facts", function()
 	local captured: { unknown } = {
 		"389,762 [0,-105,389,738] [0,0,389,704] Portrait",
 		"295,843 [-47,-58,342,785] [0,0,295,785] LandscapeLeft",
-		"799,600 [0,-58,799,542] [0,0,799,542] LandscapeLeft",
+		"800,600 [0,-58,800,542] [0,0,800,542] LandscapeLeft",
 		false,
 		false,
 	}

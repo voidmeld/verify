@@ -12,7 +12,7 @@ local simulator = game:GetService("StudioDeviceSimulatorService")
 local playerGui = game.Players.LocalPlayer:WaitForChild("PlayerGui")
 local expected = {
 	iphone_14 = { None = { -47, -58, 843, 389 }, CoreUISafeInsets = { 0, 0, 749, 331 }, DeviceSafeInsets = { 0, -58, 749, 389 }, TopbarSafeInsets = { 164, -58, 585, 58 } },
-	hd_1080 = { None = { 0, -58, 1919, 1080 }, CoreUISafeInsets = { 0, 0, 1919, 1022 }, DeviceSafeInsets = { 0, -58, 1919, 1080 }, TopbarSafeInsets = { 164, -58, 1755, 58 } },
+	hd_1080 = { None = { 0, -58, 1920, 1080 }, CoreUISafeInsets = { 0, 0, 1920, 1022 }, DeviceSafeInsets = { 0, -58, 1920, 1080 }, TopbarSafeInsets = { 164, -58, 1756, 58 } },
 }
 for _, id in { "iphone_14", "hd_1080" } do
 	simulator:SetDeviceAsync(id)

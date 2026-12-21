@@ -43,7 +43,7 @@ local profiles: { [string]: Profile } = {
 		mouse = true,
 		gamepad = false,
 		tenFoot = false,
-		shapes = { fixed = { viewport = { 1919, 1080 }, trim = { 1, 0 }, notch = { 0, 0, 0, 0 } } },
+		shapes = { fixed = { viewport = { 1920, 1080 }, trim = { 0, 0 }, notch = { 0, 0, 0, 0 } } },
 	},
 	iphone_14 = {
 		displaySize = "Small",
@@ -68,7 +68,7 @@ local profiles: { [string]: Profile } = {
 		mouse = false,
 		gamepad = true,
 		tenFoot = true,
-		shapes = { fixed = { viewport = { 1919, 1080 }, trim = { 1, 0 }, notch = { 0, 0, 0, 0 } } },
+		shapes = { fixed = { viewport = { 1920, 1080 }, trim = { 0, 0 }, notch = { 0, 0, 0, 0 } } },
 	},
 	generic_handheld_720 = {
 		displaySize = "Small",

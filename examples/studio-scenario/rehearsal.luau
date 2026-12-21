@@ -144,18 +144,7 @@ local function create(directory: string): Rehearsal
 		end)
 	end
 
-	local scripted: { [string]: string } = {}
-	for _, name in Lute.scenario.viewport.PROFILES do
-		local view = Lute.scenario.viewport.profile(name)
-		scripted[Lute.scenario.viewport.source(view)] = Lute.scenario.viewport.marker(view)
-		scripted[Lute.scenario.viewport.reset(view)] = "viewport-reset"
-	end
-
 	local function execute(code: string): Lute.StudioExchange
-		local device = scripted[code]
-		if device ~= nil then
-			return { status = "answered", result = text(device) }
-		end
 		local finished, ok, reply: unknown = false, false, nil
 		scheduler.spawn(function()
 			ok, reply = pcall(function(): unknown
