@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.20.0
+
 - A missing GUI font family at Heavy weight now follows engine 0.751, which draws it with SourceSansPro Heavy. Before,
   the simulated engine used SourceSansPro Bold, which the engine no longer does. Verify holds no captured metrics for
   SourceSansPro Heavy, so the simulated engine raises
