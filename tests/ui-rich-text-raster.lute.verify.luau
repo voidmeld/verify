@@ -60,15 +60,25 @@ local function run(own: (() -> ()) -> (), source: string): (boolean, { string },
 	return complete, scheduler.failures, #engine.diagnostics
 end
 
+local CAPTURED = 'local fallbackOrder = {"Regular", "Bold"}'
+
 it("rich text preserves native raster bounds and line spacing", function(own)
-	local complete, failures, diagnostics = run(own, probe)
+	local complete, failures, diagnostics =
+		run(own, replace(probe, 'local fallbackOrder = {"Regular", "Bold", "Heavy"}', CAPTURED))
 	expect(diagnostics):toBe(0)
 	expect(failures):toEqual {}
 	expect(complete):toBe(true)
 end)
 
+it("the missing-family Heavy fallback is refused without captured SourceSansPro Heavy metrics", function(own)
+	expect(function()
+		run(own, probe)
+	end):toThrow "unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal"
+end)
+
 it("a different missing-family fallback reports the measurement and the faces that agree", function(own)
-	local source = replace(probe, 'Heavy = "Bold"', 'Heavy = "Regular"')
+	local source = replace(probe, 'local fallbackOrder = {"Regular", "Bold", "Heavy"}', CAPTURED)
+	source = replace(source, 'Bold = "Bold"', 'Bold = "Regular"')
 	source = replace(source, '{"SourceSansPro", "BuilderSans", "Arimo"}', '{"SourceSansPro", "BuilderSans"}')
 	source = replace(
 		source,
@@ -79,8 +89,8 @@ it("a different missing-family fallback reports the measurement and the faces th
 	expect(complete):toBe(false)
 	expect(#failures):toBe(1)
 	local message = failures[1]
-	expect(message):toContain "the missing GUI family uses SourceSansPro/Regular metrics Heavy/7/40/false/false: measured "
-	expect(message):toContain "; probed faces that agree at every size: Regular = SourceSansPro/Regular; Bold = SourceSansPro/Bold; Heavy = SourceSansPro/Bold"
+	expect(message):toContain "the missing GUI family uses SourceSansPro/Regular metrics Bold/7/40/false/false: measured "
+	expect(message):toContain "; probed faces that agree at every size: Regular = SourceSansPro/Regular; Bold = SourceSansPro/Bold\n"
 end)
 
 return nil

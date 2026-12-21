@@ -5,11 +5,16 @@ release may change a public contract.
 
 ## Unreleased
 
-- The native rich text raster case names what a missing GUI family resolves to. When the family stops matching the
-  declared SourceSansPro fallback, the failure gives the first weight, size, width and wrapping that differ, both
-  measurements, and every probed SourceSansPro, BuilderSans and Arimo weight that agrees with the Regular, Bold and
-  Heavy fallback at every probed size. Before, it reported only that the metrics differed. The simulated fallback is
-  unchanged.
+- A missing GUI font family at Heavy weight now follows current Studio, which draws it with SourceSansPro Heavy.
+  Before, the simulated engine used SourceSansPro Bold, which Studio no longer does. Verify holds no captured metrics
+  for SourceSansPro Heavy, so the simulated engine raises
+  `unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal` for that label. Regular
+  and Bold fall back to SourceSansPro Regular and Bold as before.
+- The native rich text raster case names what a missing GUI family resolves to. A failure gives the first weight,
+  size, width and wrapping that differ, both measurements, and every probed SourceSansPro, BuilderSans and Arimo
+  weight that agrees with each fallback at every probed size. Before, it reported only that the metrics differed.
+- Migration: a simulated GUI check that measures a missing font family at Heavy weight now fails with
+  `unsupported_text_metrics`. Give the label a family that exists, or a weight other than Heavy.
 
 ## 0.19.0
 

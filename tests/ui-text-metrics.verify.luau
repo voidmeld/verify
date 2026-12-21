@@ -346,14 +346,15 @@ it("uniform font weights preserve native Heavy selection and nested weight scope
 	end
 end)
 
-it("the captured missing family fails in the service and uses the native GUI fallback", function()
-	local measure, truncate, height = NativeMetrics.create(), NativeMetrics.truncator(), NativeMetrics.heights()
-	for _, weight in { "Regular", "Bold", "Heavy" } do
-		local parameters: Values.TextParameters = {
+it(
+	"the captured missing family fails in the service, uses the native GUI fallback and refuses its uncaptured Heavy face",
+	function()
+		local measure, truncate, height = NativeMetrics.create(), NativeMetrics.truncator(), NativeMetrics.heights()
+		local heavy: Values.TextParameters = {
 			Font = Values.font(
 				Roblox.datatypes.Font.new(
 					"rbxasset://fonts/families/DoesNotExist.json",
-					Roblox.datatypes.Enum.FontWeight[weight]
+					Roblox.datatypes.Enum.FontWeight.Heavy
 				)
 			),
 			Size = 14,
@@ -361,32 +362,62 @@ it("the captured missing family fails in the service and uses the native GUI fal
 			Text = "Unknown family text",
 		}
 		expect(function()
-			measure(parameters)
+			measure(heavy)
 		end):toThrow "Temp read failed."
-		parameters.Gui = true
-		local expected = table.clone(parameters)
-		expected.Font = Values.font(
-			Roblox.datatypes.Font.new(
-				"rbxasset://fonts/families/SourceSansPro.json",
-				Roblox.datatypes.Enum.FontWeight[if weight == "Heavy" then "Bold" else weight]
+		heavy.Gui = true
+		for _, rich in { false, true } do
+			heavy.RichText = rich
+			local refusal = "unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal"
+			expect(function()
+				measure(heavy)
+			end):toThrow(refusal)
+			expect(function()
+				height(heavy, 3, 1.2)
+			end):toThrow(refusal)
+			expect(function()
+				truncate(heavy, "AtEnd", 1, false)
+			end):toThrow(refusal)
+		end
+		for _, weight in { "Regular", "Bold" } do
+			local parameters: Values.TextParameters = {
+				Font = Values.font(
+					Roblox.datatypes.Font.new(
+						"rbxasset://fonts/families/DoesNotExist.json",
+						Roblox.datatypes.Enum.FontWeight[weight]
+					)
+				),
+				Size = 14,
+				Width = 0,
+				Text = "Unknown family text",
+			}
+			expect(function()
+				measure(parameters)
+			end):toThrow "Temp read failed."
+			parameters.Gui = true
+			local expected = table.clone(parameters)
+			expected.Font = Values.font(
+				Roblox.datatypes.Font.new(
+					"rbxasset://fonts/families/SourceSansPro.json",
+					Roblox.datatypes.Enum.FontWeight[weight]
+				)
 			)
-		)
-		for _, size in { 7, 14, 28 } do
-			parameters.Size, expected.Size = size, size
-			for _, width in { 0, 40, 120 } do
-				parameters.Width, expected.Width = width, width
-				for _, rich in { false, true } do
-					parameters.RichText, expected.RichText = rich, rich
-					expect(measure(parameters)):toEqual(measure(expected))
-					expect(height(parameters, 3, 1.2)):toBe(height(expected, 3, 1.2))
-					if width > 0 then
-						expect(truncate(parameters, "AtEnd", 1, false)):toBe(truncate(expected, "AtEnd", 1, false))
+			for _, size in { 7, 14, 28 } do
+				parameters.Size, expected.Size = size, size
+				for _, width in { 0, 40, 120 } do
+					parameters.Width, expected.Width = width, width
+					for _, rich in { false, true } do
+						parameters.RichText, expected.RichText = rich, rich
+						expect(measure(parameters)):toEqual(measure(expected))
+						expect(height(parameters, 3, 1.2)):toBe(height(expected, 3, 1.2))
+						if width > 0 then
+							expect(truncate(parameters, "AtEnd", 1, false)):toBe(truncate(expected, "AtEnd", 1, false))
+						end
 					end
 				end
 			end
 		end
 	end
-end)
+)
 
 it("text measurements refuse unmodeled shaping and split narrow words", function(own)
 	local bridge = Lute.fixture.bridge()

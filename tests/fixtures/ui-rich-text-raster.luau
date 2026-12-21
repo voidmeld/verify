@@ -111,7 +111,8 @@ params.Font, params.Text = Font.new(missingFamily), "Unknown family text"
 local measured, failure = pcall(function() return game.TextService:GetTextBoundsAsync(params) end)
 assert(not measured and tostring(failure):find("Temp read failed.", 1, true), "the missing family fails in the service: " .. tostring(failure))
 local fallbackFamily = "rbxasset://fonts/families/SourceSansPro.json"
-local fallbackWeights = {Regular = "Regular", Bold = "Bold", Heavy = "Bold"}
+local fallbackWeights = {Regular = "Regular", Bold = "Bold", Heavy = "Heavy"}
+local fallbackOrder = {"Regular", "Bold", "Heavy"}
 local probedFamilies = {"SourceSansPro", "BuilderSans", "Arimo"}
 local probedWeights = {"Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Heavy"}
 local probes = {}
@@ -162,7 +163,7 @@ local function agreeingFaces(weight)
  end
  return weight .. " = " .. (if #agreeing == 0 then "none" else table.concat(agreeing, ", "))
 end
-for _, weight in {"Regular", "Bold", "Heavy"} do
+for _, weight in fallbackOrder do
  for _, probe in probes do
   local subject = fallbackLabel(Font.new(missingFamily, Enum.FontWeight[weight]), probe)
   local expected = fallbackLabel(Font.new(fallbackFamily, Enum.FontWeight[fallbackWeights[weight]]), probe)
@@ -173,7 +174,9 @@ for _, weight in {"Regular", "Bold", "Heavy"} do
    local wanted = tostring(expected.TextBounds) .. " in " .. tostring(expected.AbsoluteSize) .. " fits " .. tostring(expected.TextFits)
    subject:Destroy()
    expected:Destroy()
-   error("the missing GUI family uses SourceSansPro/" .. fallbackWeights[weight] .. " metrics " .. tag .. ": measured " .. seen .. " against " .. wanted .. "; probed faces that agree at every size: " .. agreeingFaces("Regular") .. "; " .. agreeingFaces("Bold") .. "; " .. agreeingFaces("Heavy"), 0)
+   local agreeing = {}
+   for _, other in fallbackOrder do table.insert(agreeing, agreeingFaces(other)) end
+   error("the missing GUI family uses SourceSansPro/" .. fallbackWeights[weight] .. " metrics " .. tag .. ": measured " .. seen .. " against " .. wanted .. "; probed faces that agree at every size: " .. table.concat(agreeing, "; "), 0)
   end
   assert(subject.FontFace.Family == missingFamily, "fallback preserves the assigned FontFace")
   subject:Destroy()

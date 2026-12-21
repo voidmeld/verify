@@ -258,9 +258,6 @@ local function modelFor(parameters: Values.TextParameters): (Metrics.Model, numb
 		text, weight = plain(text, weight)
 	end
 	local family = if missing then "rbxasset://fonts/families/SourceSansPro.json" else font.Family
-	if missing and weight == "Heavy" then
-		weight = "Bold"
-	end
 	local key = resolved(family .. "/" .. weight .. "/" .. Values.enumName(font.Style, "FontStyle"))
 	local model = load(key)
 	if model ~= nil and parameters.RichText then
