@@ -18,6 +18,8 @@ local Spy = require "@self/spy"
 local Attachment = require "@self/attachment"
 local Transport = require "@self/transport"
 local Types = require "@self/types"
+local ScenarioResult = require "@self/scenario-result"
+local CaptureStream = require "@self/capture-stream"
 
 export type OperationRequest = Operations.Request
 export type CaseHost = Operations.Host
@@ -96,6 +98,8 @@ return {
 	progress = Progress,
 	performance = Performance,
 	steps = Steps,
+	scenarioResult = ScenarioResult,
+	captureStream = CaptureStream,
 	shape = {
 		record = Shape.record,
 		finite = Shape.finite,

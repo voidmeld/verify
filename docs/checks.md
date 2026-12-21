@@ -39,6 +39,50 @@ Rules also accept `allMatches = true` to report every occurrence and `exempt[pat
 
 Portable source checks are available at `src/checks/silent-fallbacks`, `src/checks/register-limit`, `src/checks/call-scanner` and `src/checks/source-scan`. Use `src/roblox/attribute-access` for Instance attribute policy. Adopters provide their own roots, policy and host operations.
 
+## A worked boundary policy
+
+This example keeps a portable package free of host imports. It allows one adapter file a single justified exception, and it lets existing violations only shrink.
+The policy lives in your repository. Verify supplies the scan, the allowance index and the baseline.
+
+```luau
+local Checks = require "@verify/src/checks"
+
+local RULES = {
+    { category = "host", pattern = "@std/", plain = true, why = "portable code takes host services as arguments" },
+    { category = "engine", pattern = "game:GetService", plain = true, why = "portable code receives its services" },
+}
+local allowed = Checks.exemptions({
+    {
+        path = "src/portable/clock.luau",
+        category = "host",
+        limit = 1,
+        reason = "The default clock adapter reads the host time once.",
+    },
+}, 20)
+
+local counts: { [string]: number } = {}
+for _, file in Checks.walk.files("src/portable", { ".luau" }) do
+    for _, rule in RULES do
+        local scanRule = { pattern = rule.pattern, plain = rule.plain, why = rule.why, allMatches = true }
+        for _ in Checks.denylist.scan(file.path, file.contents, { scanRule }) do
+            local key = file.path .. ":" .. rule.category
+            local allowance = allowed[key] or 0
+            if allowance > 0 then
+                allowed[key] = allowance - 1
+            else
+                counts[key] = (counts[key] or 0) + 1
+            end
+        end
+    end
+end
+
+local limits = Checks.countBaseline.read "tools/boundary-counts.json"
+assert(Checks.countBaseline.check(counts, limits, print) == 0, "remove the new boundary violations")
+```
+
+`category` names a rule, so one file holds a separate count for each rule. The exemption is a permanent, reviewed exception with a reason. The baseline is debt that a later change removes.
+[Per-file counts](#per-file-counts) owns the rules for keys, limits, reasons and baseline files. Use `Checks.boundary` alone when the tree is already clean and needs neither.
+
 ## Per-file counts
 
 To introduce a rule where violations already exist, count its findings by exact path. For independent rules,

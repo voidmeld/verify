@@ -1,6 +1,28 @@
-# Terms
+# Documentation
 
-See the [Verify README](../README.md) to select a task.
+The [Verify README](../README.md#documentation) routes each task to its guide. This page lists the runnable examples and defines the shared terms.
+
+## Examples
+
+Each program under [examples](../examples) runs from the repository root with `lute run`.
+
+| Example | Shows |
+| --- | --- |
+| [quickstart.luau](../examples/quickstart.luau) | One case and its report. |
+| [bdd.verify.luau](../examples/bdd.verify.luau) | `describe` and `it` registration. |
+| [steps.luau](../examples/steps.luau) | Dependent steps that keep every failure. |
+| [experience.luau](../examples/experience.luau) | One case bound to a simulated host. |
+| [attachments.luau](../examples/attachments.luau) | Text attachments saved beside a report. |
+| [evidence-provenance.luau](../examples/evidence-provenance.luau) | Sealed evidence and its validation. |
+| [gate.luau](../examples/gate.luau) | A declarative gate with several producers. |
+| [benchmark.luau](../examples/benchmark.luau) | A benchmark case with limits. |
+| [multiplayer.luau](../examples/multiplayer.luau) | One case across coordinated clients, simulated or in Studio. |
+| [simulated-players.luau](../examples/simulated-players.luau) | Three simulated clients over one server authority. |
+| [place-boot.luau](../examples/place-boot.luau) | A Rojo project booted headless, with a server and a client script. |
+| [scenario.luau](../examples/scenario.luau) | A portable scenario that walks, faces a target and taps a control. |
+| [studio-scenario.luau](../examples/studio-scenario.luau) | Both halves of a recorded Studio scenario: checkpoints, a route, a viewport sweep, clips and a judge. |
+
+## Terms
 
 | Term | Meaning |
 | --- | --- |

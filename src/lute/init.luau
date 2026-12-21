@@ -28,6 +28,7 @@ local Processes = require "@self/studio-processes"
 local TypePolicy = require "@self/type-policy"
 local Hash = require "@self/hash"
 local Bounded = require "@self/bounded"
+local Scenario = require "@self/studio-scenario"
 
 export type CloudGroup = CloudChecks.Group
 export type CloudBatch = CloudChecks.Batch
@@ -79,6 +80,16 @@ export type StudioLaunched = Launch.Launched
 export type StudioProcess = Processes.Studio
 export type StudioProcessListing = Processes.Listing
 export type StudioProcessInventory = Processes.Inventory
+export type ScenarioPlace = Scenario.Place
+export type ScenarioRecordOptions = Scenario.RecordOptions
+export type ScenarioReceipt = Scenario.Receipt
+export type ScenarioSweepOptions = Scenario.SweepOptions
+export type ScenarioSweep = Scenario.Sweep
+export type ScenarioSweepEntry = Scenario.SweepEntry
+export type ScenarioJudgment = Scenario.Judgment
+export type ScenarioLock = Scenario.Lock
+export type ScenarioViewport = Scenario.Viewport
+export type ScenarioClip = Scenario.Clip
 
 return {
 	platform = Platform,
@@ -88,6 +99,7 @@ return {
 	evidenceStore = EvidenceStore,
 	player = Player,
 	studio = Studio,
+	scenario = Scenario,
 	openCloud = OpenCloud,
 	cloudChecks = CloudChecks,
 	fixture = Fixture,

@@ -1,12 +1,10 @@
 --!strict
-export type Names = { folder: string, run: string, results: string, done: string }
-export type Fields = {
-	read STATE_ATTRIBUTE: string,
-	read HELD_STATE: string,
-	read CHECKPOINT_ATTRIBUTE: string,
-	read LAST_CHECKPOINT_ATTRIBUTE: string,
-	read ACK_ATTRIBUTE: string,
-}
+local Checkpoints = require "../scenario/checkpoints"
+local Readback = require "../scenario/readback"
+
+export type Names = Readback.Names
+export type Fields = Checkpoints.Fields
+
 local function lines(rows: { string }): string
 	return table.concat(rows, "\n")
 end

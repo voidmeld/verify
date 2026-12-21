@@ -27,6 +27,8 @@ First, run one case with the [quickstart](docs/quickstart.md).
 | Simulated engine | Instances, properties, signals, datatypes, reflection, UI layout and style, input and spatial queries, with no Roblox process | [Simulated environment](docs/api.md#simulated-environment) |
 | Roblox hosts | Running cases in Studio and Open Cloud, and launching published Player tests that answer through `Roblox.playerEntry` | [Host adapters](docs/api.md#host-adapters) |
 | Gates and evidence | Declarative gates with verdicts, and evidence that records its source, host and review | [Declarative gates](docs/api.md#declarative-gates), [Evidence provenance](docs/api.md#evidence-provenance) |
+| Scenarios | Portable input, walking, aiming and frame measurement for a play session, and recorded Studio runs with checkpoint frames and clips | [Scenarios](docs/api.md#scenarios) |
+| Simulated players | Several simulated clients acting through one server authority | [`SimulatedPlayers.run`](docs/api.md#simulatedplayersrun) |
 | Benchmarks | Benchmark cases, samples and paired comparisons for time and retained memory | [Benchmarks](docs/api.md#benchmarks) |
 | Memory | Retained-heap measurement that is stable across garbage collector timing | [`Lute.memory`](docs/api.md#lutememory) |
 | Repository checks | Reusable checks for a Luau repository: types, lint, public surface, leaked secrets, provenance | [Repository checks](docs/api.md#repository-checks) |
@@ -71,6 +73,8 @@ in Studio through a Roblox host and produce the same report shape.
 | `Consumer` | [`src/consumer`](src/consumer) | Any Luau | Diagnostics for a consumer's specifications |
 | `AgentEval` | [`src/agent-eval`](src/agent-eval) | Lute | Saved coding-agent runs, transcripts and judging |
 | `Checks` | [`src/checks`](src/checks) | Lute | Repository checks |
+| `Scenario` | [`src/scenario`](src/scenario) | Any Luau | Scenario input, movement, camera aim, frame samples and readback |
+| `SimulatedPlayers` | [`src/simulated-players.luau`](src/simulated-players.luau) | Any Luau | Simulated clients over one server authority |
 
 Require one of these roots. Modules under `src` that the API reference does not list are
 internal. Core has no engine dependency.
@@ -112,7 +116,8 @@ through adopting it in a repository. To work on this repository, install the too
 | Run cases and check this repository | [Run guide](docs/running.md) |
 | Use plans, workers, gates and external hosts | [Execution](docs/execution.md) |
 | Use Roblox hosts, simulation and benchmarks | [Experience verification](docs/experience.md) |
-| Read shared technical names | [Terms](docs/README.md) |
+| Drive and record a Studio scenario | [Studio scenarios](docs/scenarios.md) |
+| Find a runnable example or a shared technical name | [Examples and terms](docs/README.md) |
 | Read the lifecycle and evidence rules | [Verification laws](docs/laws.md) |
 | Configure repository checks | [Repository checks](docs/checks.md) |
 | Check consumer code | [Lint policy](docs/lint.md) |

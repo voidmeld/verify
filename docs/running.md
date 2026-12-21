@@ -101,7 +101,7 @@ Run `lute run examples/gate.luau` for a combined gate. Append producer IDs to se
 lute run tools/gate.luau --tier fast
 ```
 
-The fast tier selects `static` and `behavior`. It accepts an uncommitted tree and excludes fresh-clone and native checks. Run `lute run tools/gate.luau` for the full portable gate. Add `--native` to include Studio checks on the reference host.
+The fast tier selects `static` and `behavior`. It accepts an uncommitted tree and excludes fresh-clone and native checks. Run `lute run tools/gate.luau` for the full portable gate. Add `--native` to include Studio checks on the reference host. They include a readback of every [named device profile](api.md#robloxdeviceprofiles), twice in sorted order, in one launched Studio.
 
 ## Gate command line
 

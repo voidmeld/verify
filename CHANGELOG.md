@@ -5,6 +5,56 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.19.0
+
+- `Scenario` (`src/scenario`) and `SimulatedPlayers` (`src/simulated-players.luau`) are package exports. `Lute.scenario`
+  holds `run`, `record`, `sweep`, `checkLock`, `matches`, `missingImages`, `sources` and `viewport`.
+  `Core.scenarioResult` and `Core.captureStream` hold the report review and the console capture collector. Before,
+  the guides named module paths that the package did not export.
+- `Scenario.checkpoints` is the place half of the checkpoint handshake that `Lute.scenario.sources` polls. `hold(name)`
+  pauses until the driver acknowledges that name, releases on a timeout or an error, and refuses a repeated name.
+  `released()` and `unacknowledged()` report each outcome, so a hold that timed out is never taken for a capture.
+  `FIELDS` gives both halves one set of attribute names. Before, each place wrote this handshake by hand.
+- `Roblox.deviceProfiles` names simulator devices: `phone_portrait`, `phone_landscape`, `desktop` and `console`.
+  `apply` sets one on the simulated device service, `fakes` builds `Roblox.deviceFakes` options, and
+  `Lute.scenario.viewport.profile(name)` gives the Studio viewport, so one name selects one device on every host. The
+  `desktop` and `console` viewports send `SetResolutionAsync` with 1920 by 1080 and expect the camera to report
+  exactly that size. Studio keeps its own camera size for the phone device, so `phone_landscape` and `phone_portrait`
+  send no request: their viewports take the new `deviceResolution = true` and expect 749 by 389 and 389 by 762. The
+  simulated engine reports 1919 by 1080 for the desktop and console profiles, one pixel under Studio. The simulated
+  `StudioDeviceSimulatorService` answers `GetDeviceAsync`. The native conformance run reads back every profile twice
+  in sorted order and reports every result.
+- `Lute.scenario.sweep` records one scenario across a list of viewports and returns every receipt with the names that
+  failed.
+- `Scenario.route` runs named waypoints in order over a caller-supplied leg, holds each waypoint checkpoint after
+  arrival and lists the checkpoints that were not acknowledged. `traversal` builds the leg from
+  `Scenario.walkTraversal`.
+- `Scenario.pixels` measures luminance, contrast, chroma and saturation of a decoded frame and the difference between
+  two frames. `Scenario.motion` measures range, speed, acceleration, jerk and planted-foot slide over sampled poses.
+  They return measurements; the caller sets every limit.
+- `Scenario.inputLog` defines version 1 of a line-delimited JSON input log for keys, controller buttons and one touch
+  point, and reads, writes, records and replays it. A replay releases every input that the log left held.
+- New examples run in the gate: `examples/place-boot.luau`, `examples/simulated-players.luau` and
+  `examples/studio-scenario.luau`, which rehearses both halves of a recorded scenario against a scripted Studio
+  session. The documentation index lists every guide and example. The laws, the agent evaluation guide and the checks
+  guide gain worked material.
+
+Migration:
+
+- `src/scenario/walk-traversal` changed shape as it became public. It was a function, called as
+  `require(path)(precisionRadius).run(context, maxSeconds, tickWait, tolerance, arrivalPersistsAfterRelease)`. It is
+  now a table: call `Scenario.walkTraversal.run(context, { precisionRadius, maxSeconds, tickWait, tolerance,
+  arrivalPersistsAfterRelease })` and `Scenario.walkTraversal.travelSeconds(studs, speed, precisionRadius)`. The walk
+  itself is unchanged. This affects only code that required that module path directly.
+- Nothing else is removed or renamed. The module paths `src/lute/studio-scenario`, `src/lute/scenario-readback`, the
+  other `src/scenario/*` modules, `src/core/scenario-result` and `src/core/capture-stream` still load with unchanged
+  functions; prefer the roots above. The `Names` and `Fields` types of `src/lute/scenario-readback` are now the
+  `Scenario` root types and accept the same tables.
+- `src/benchmark-case.luau`, `-check`, `-store` and `-types` stay as compatibility shims for `src/benchmark`; require
+  the `Benchmark` root in new code.
+- A simulated place that called `StudioDeviceSimulatorService:GetDeviceAsync()` got `unsupported_method` before and
+  now gets the device id while a device is set.
+
 ## 0.18.2
 
 - On macOS and Linux, Verify now stops the timeout timer when a bounded command finishes early. Large test runs no longer leave idle timer processes running until their deadlines.

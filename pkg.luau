@@ -3,7 +3,7 @@
 return {
 	package = {
 		name = "voidmeld/verify",
-		version = "0.18.2",
+		version = "0.19.0",
 		files = {
 			"/src/**",
 			"/tools/**",
@@ -30,6 +30,8 @@ return {
 				Consumer = "src/consumer",
 				AgentEval = "src/agent-eval",
 				Checks = "src/checks",
+				Scenario = "src/scenario",
+				SimulatedPlayers = "src/simulated-players.luau",
 			},
 		},
 		dependencies = {},

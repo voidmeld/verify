@@ -33,6 +33,9 @@ target tools/gate.luau
 target src/core/init.luau
 target tests/adapters.lute.verify.luau
 target tools/agentic.policy
+target docs/scenarios.md
+target src/scenario/init.luau
+target tests/scenario-checkpoints.lute.verify.luau
 target tests/execution.verify.luau
 target src/evidence/init.luau
 target tests/evidence-provenance.lute.verify.luau

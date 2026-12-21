@@ -2,6 +2,7 @@
 
 local TeleportFakes = require "@self/teleport-fakes"
 local DeviceFakes = require "@self/device-fakes"
+local DeviceProfiles = require "@self/device-profiles"
 
 local PlaceBoot = require "@self/place-boot"
 local PlaceRuntime = require "@self/place-runtime"
@@ -76,6 +77,7 @@ export type VirtualScheduler = Scheduler.Scheduler
 export type VirtualTask<A... = ...unknown, R... = ...unknown> = Scheduler.Task<A..., R...>
 export type VirtualCallback<A... = ...unknown, R... = ...unknown> = Scheduler.Callback<A..., R...>
 
+export type DeviceProfile = DeviceProfiles.Profile
 export type PlaceBootStage = PlaceBoot.Stage
 export type PlaceRuntimeEngine = PlaceRuntime.Engine
 export type PlaceRuntime = PlaceRuntime.Runtime
@@ -89,6 +91,7 @@ return {
 		setLocalPlayerTeleportData = TeleportFakes.setLocalPlayerTeleportData,
 	},
 	deviceFakes = DeviceFakes,
+	deviceProfiles = DeviceProfiles,
 	contentFacts = ContentFacts,
 	bootPlace = PlaceBoot.run,
 	buildPlaceTree = PlaceBoot.buildTree,

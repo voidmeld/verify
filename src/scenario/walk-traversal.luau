@@ -22,6 +22,13 @@ export type Context<P, D> = {
 	destinationReached: (() -> boolean)?,
 	continuousSteering: boolean?,
 }
+export type Options = {
+	read precisionRadius: number,
+	read maxSeconds: number,
+	read tickWait: number,
+	read tolerance: number,
+	read arrivalPersistsAfterRelease: boolean?,
+}
 
 local function configure(precisionRadius: number)
 	local PRECISION_PRESS_SECONDS = 0.025
@@ -188,4 +195,24 @@ local function configure(precisionRadius: number)
 
 	return { run = run, travelSeconds = travelSeconds }
 end
-return configure
+
+local function radius(value: number): number
+	assert(value >= 0 and value < math.huge, "walk precision radius must be finite and nonnegative")
+	return value
+end
+
+local function run<P, D>(context: Context<P, D>, options: Options): (number, string)
+	return configure(radius(options.precisionRadius)).run(
+		context,
+		options.maxSeconds,
+		options.tickWait,
+		options.tolerance,
+		options.arrivalPersistsAfterRelease
+	)
+end
+
+local function travelSeconds(studs: number, speedStudsPerSecond: number, precisionRadius: number): number
+	return configure(radius(precisionRadius)).travelSeconds(studs, speedStudsPerSecond)
+end
+
+return table.freeze { run = run, travelSeconds = travelSeconds }

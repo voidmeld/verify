@@ -310,6 +310,16 @@ local function install<B>(
 				end
 				apply(DeviceCatalog.oriented(device "StudioDeviceSimulatorService.SetOrientationAsync", name))
 			end,
+			GetDeviceAsync = function(): string
+				local active = device "StudioDeviceSimulatorService.GetDeviceAsync"
+				if active.id == "desktop" then
+					error(
+						"unsupported_method: StudioDeviceSimulatorService.GetDeviceAsync has no captured value without a simulated device",
+						0
+					)
+				end
+				return active.id
+			end,
 			GetOrientationAsync = function(): unknown
 				local orientation = device("StudioDeviceSimulatorService.GetOrientationAsync").orientation
 				return engine.datatypes.Enum.ScreenOrientation:FromName(orientation or "LandscapeLeft")

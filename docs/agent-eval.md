@@ -2,6 +2,40 @@
 
 Verify reads saved coding-agent runs, decodes transcripts, plans suites and compares captured screenshots. Consumers own agent execution, hidden checks, credentials, evidence destinations and acceptance policy. The package is [`src/agent-eval`](../src/agent-eval).
 
+## Workflow
+
+An evaluation compares arms, such as a baseline and a treatment, over the same tasks, agents and seeds. Verify fixes the order and the file shapes. Your repository runs the agents.
+
+1. Write a suite file. It names the tasks, the arms, the agents, the seeds and the evidence directory.
+2. Write one directory per task with its brief, its optional starter files, its hidden checks and its budgets.
+3. Decode the suite and plan it. Each planned run has an `id`, a `path` under the evidence directory, a `seed`, an `order` and a `digest` of its inputs.
+4. Execute each planned run in your own harness. Give the agent the brief and never the hidden checks. Run the checks after the agent exits.
+5. Save one `result.json` per run under its `path`, and an `index.json` that lists every run path.
+6. Load the saved runs, build the comparisons, judge them and apply your thresholds.
+
+```luau
+local loader = AgentEval.lute.loader()
+local suite = AgentEval.decodeSuite(loader.decodeJson(loader.files.read(suitePath)), suitePath, loader)
+for _, spec in AgentEval.plan(suite, loader) do
+    runAgent(spec)
+end
+local results = AgentEval.load(evidenceDirectory, loader.files, loader.decodeJson)
+local comparisons = AgentEval.judge.comparisons(suite, results)
+```
+
+`runAgent` belongs to your repository. A changed brief, check or budget changes the digest of every run that uses it, so a saved result cannot be reused for different inputs.
+The [fixtures](../examples/agent-eval/fixtures) hold one baseline and one treatment run of a small task, with stamped transcripts and an interface dump.
+
+## What a result claims
+
+| Field | Meaning | Limit |
+| --- | --- | --- |
+| `status` | How the run ended: `completed`, `failed`, `timed_out`, `unsupported`, `blocked` or `provision_failed`. | Completion says nothing about correctness. |
+| `checksPassed` | Whether every required hidden check passed after the agent exited. | It covers only the checks that the task declares. |
+| `exceeded` | The budgets that the run went over. | A run inside its budgets can still fail its checks. |
+| `passed` | The verdict that your harness saved for the run. | Verify reads it and does not recompute it. One run is one sample. |
+| `captures` | The screenshots that the judge compares, each with a device, a label, a path and a hash. | A capture records pixels. The judgment is separate evidence. |
+
 ## Saved runs
 
 `AgentEval.decodeSuite(value, path, loader)` validates suite and task schemas. `AgentEval.plan(suite, loader)` produces the deterministic task, arm, agent and seed order. `AgentEval.lute.loader()` provides file, JSON and hashing helpers.

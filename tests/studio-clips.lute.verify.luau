@@ -22,6 +22,7 @@ type Fake = {
 	startReply: Lute.StudioExchange?,
 	stopText: ((recording: number) -> string)?,
 	source: string,
+	replies: { [string]: string },
 }
 
 local function text(value: string): unknown
@@ -38,6 +39,7 @@ local function fake(directory: string, states: { string }): Fake
 		startReply = nil,
 		stopText = nil,
 		source = directory .. "/studio-recording.mp4",
+		replies = {},
 		transport = {
 			call = function(): Lute.StudioExchange
 				return { status = "unsent", detail = "unset" }
@@ -65,6 +67,10 @@ local function fake(directory: string, states: { string }): Fake
 				end
 				if arguments.code == "page" then
 					return { status = "answered", result = text '{"score":1}' }
+				end
+				local scripted = self.replies[tostring(arguments.code)]
+				if scripted ~= nil then
+					return { status = "answered", result = text(scripted) }
 				end
 				if arguments.code == "poll" then
 					index = math.min(index + 1, #self.states)
@@ -241,6 +247,121 @@ describe("recorded Studio scenarios", function()
 		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
 		expect(#Wire.array(run.sealIssues)):toBe(1)
 		expect(Wire.decode(fs.readFileToString(root .. "/sample-1/evidence.json")).failed):toBe(1)
+	end)
+end)
+
+describe("scenario viewport sweeps", function()
+	local Viewport = Scenario.viewport
+	local function sweepOptions(self: Fake, root: string, viewports: { Scenario.Viewport }): Scenario.SweepOptions
+		local base = settings(self, root)
+		for _, view in viewports do
+			self.replies[Viewport.reset(view)] = "viewport-reset"
+		end
+		return {
+			attach = base.attach,
+			place = base.place,
+			root = root,
+			scenarioId = "visit",
+			viewports = viewports,
+			runId = function(view: Scenario.Viewport): string
+				return "visit-" .. view.name
+			end,
+			prepare = function(session, directory, _view)
+				return base.prepare(session, directory)
+			end,
+			judge = function(outcome, directory, view)
+				local judgment = base.judge(outcome, directory)
+				judgment.fields = { width = view.width }
+				return judgment
+			end,
+		}
+	end
+
+	it("records one sealed run per named viewport and merges the receipts", function(_, context)
+		local root = temporary(context, "verify-sweep")
+		local self = fake(root, { held "entry", DONE, held "entry", DONE })
+		local desktop, phone = Viewport.profile "desktop", Viewport.profile "phone_portrait"
+		self.replies[Viewport.source(desktop)] = Viewport.marker(desktop)
+		self.replies[Viewport.source(phone)] = Viewport.marker(phone)
+		local swept = Scenario.sweep(sweepOptions(self, root, { desktop, phone }))
+		expect(swept.ok):toBe(true)
+		expect(swept.failed):toEqual {}
+		expect(#swept.entries):toBe(2)
+		for index, name in { "desktop", "phone_portrait" } do
+			local entry = swept.entries[index]
+			expect({ entry.viewport, entry.runId, entry.ok }):toEqual { name, "visit-" .. name, true }
+			local run = Wire.record(Wire.parse(fs.readFileToString(assert(entry.receipt).path)))
+			expect(run.viewport):toBe(name)
+			expect(run.width):toBe(Viewport.profile(name).width)
+			local report = Wire.decode(fs.readFileToString(root .. "/visit-" .. name .. "/evidence.json"))
+			local artifact = assert(report.results[1].evidence).checkpoints[1].artifacts[1]
+			expect(assert(artifact.provenance).device):toBe(name)
+		end
+		local kinds = labels(self)
+		expect(table.find(kinds, Viewport.source(desktop)) ~= nil):toBe(true)
+		expect(table.find(kinds, Viewport.reset(phone)) ~= nil):toBe(true)
+	end)
+
+	it("leaves a drive table that prepare reuses for every viewport untouched", function(_, context)
+		local root = temporary(context, "verify-sweep-shared")
+		local self = fake(root, { held "entry", DONE, held "entry", DONE })
+		local desktop, console = Viewport.profile "desktop", Viewport.profile "console"
+		self.replies[Viewport.source(desktop)] = Viewport.marker(desktop)
+		self.replies[Viewport.source(console)] = Viewport.marker(console)
+		local options = sweepOptions(self, root, { desktop, console })
+		local base = settings(self, root)
+		local shared: Checkpoints.Options? = nil
+		options.prepare = function(session, directory, _view)
+			local drive, build = base.prepare(session, directory)
+			local reused = shared or drive
+			shared = reused
+			reused.directory = drive.directory
+			return reused, build
+		end
+		local swept = Scenario.sweep(options)
+		expect(swept.ok):toBe(true)
+		expect(assert(shared).viewport):toBe(nil)
+		local run = Wire.record(Wire.parse(fs.readFileToString(assert(swept.entries[2].receipt).path)))
+		expect(run.viewport):toBe "console"
+	end)
+
+	it("keeps a failed viewport in the merged result and can stop the remaining ones", function(_, context)
+		local root = temporary(context, "verify-sweep-failed")
+		local desktop, phone, console =
+			Viewport.profile "desktop", Viewport.profile "phone_portrait", Viewport.profile "console"
+		local self = fake(root, { held "entry", DONE })
+		self.replies[Viewport.source(desktop)] = "viewport|desktop|800x600"
+		self.replies[Viewport.source(phone)] = Viewport.marker(phone)
+		self.replies[Viewport.source(console)] = Viewport.marker(console)
+		local swept = Scenario.sweep(sweepOptions(self, root, { desktop, phone }))
+		expect(swept.ok):toBe(false)
+		expect(swept.failed):toEqual { "desktop" }
+		expect(swept.entries[1].detail):toContain "viewport readback mismatch"
+		expect(swept.entries[2].ok):toBe(true)
+
+		local stopping = sweepOptions(fake(root, { DONE }), root, { console, phone })
+		stopping.stopAfterFailure = true
+		stopping.runId = function(view: Scenario.Viewport): string
+			return "stopped-" .. view.name
+		end
+		local stopped = Scenario.sweep(stopping)
+		expect(stopped.failed):toEqual { "console" }
+		expect(stopped.skipped):toEqual { "phone_portrait" }
+		expect(#stopped.entries):toBe(1)
+	end)
+
+	it("refuses an empty sweep and repeated viewport names or run ids before it attaches", function(_, context)
+		local root = temporary(context, "verify-sweep-invalid")
+		local self = fake(root, { DONE })
+		local desktop = Viewport.profile "desktop"
+		expect((pcall(Scenario.sweep, sweepOptions(self, root, {})))):toBe(false)
+		expect((pcall(Scenario.sweep, sweepOptions(self, root, { desktop, desktop })))):toBe(false)
+		local sameIds = sweepOptions(self, root, { desktop, Viewport.profile "console" })
+		sameIds.runId = function(): string
+			return "same"
+		end
+		expect((pcall(Scenario.sweep, sameIds))):toBe(false)
+		expect(#self.events):toBe(0)
 	end)
 end)
 

@@ -167,4 +167,13 @@ local function desktop(width: number, height: number, displaySize: DisplaySize?)
 	}
 end
 
-return { device = device, oriented = oriented, resized = resized, desktop = desktop }
+local function request(id: string, orientation: string?): { number }?
+	local _, shape = shapeOf(id, orientation)
+	local trim = shape.trim
+	if trim[1] == nil then
+		return nil
+	end
+	return { shape.viewport[1] + trim[1], shape.viewport[2] + trim[2] }
+end
+
+return { device = device, oriented = oriented, resized = resized, desktop = desktop, request = request }

@@ -16,6 +16,13 @@ local packages = {
 		end,
 	},
 	{
+		prefix = "Scenario",
+		entry = "src/scenario/init.luau",
+		load = function(): unknown
+			return require "../src/scenario"
+		end,
+	},
+	{
 		prefix = "Core",
 		entry = "src/core/init.luau",
 		load = function(): unknown

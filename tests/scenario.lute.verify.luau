@@ -103,7 +103,7 @@ Test.describe("scenario components", function()
 		end, function()
 			error "acted"
 		end))
-		assert(Aim.signedYawDelta(179, -179) == 2 and Traversal(3).travelSeconds(3, 3) > 1)
+		assert(Aim.signedYawDelta(179, -179) == 2 and Traversal.travelSeconds(3, 3, 3) > 1)
 		assert(Arrival.advance(Arrival.begin(12), 3, 12).kind == "retry")
 	end)
 	Test.it("keeps slow rendered frames over budget even with inexpensive work", function()
