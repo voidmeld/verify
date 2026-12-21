@@ -10,6 +10,8 @@ local ENGINE_MOUNTABLE: { [string]: boolean } = {
 	["src/consumer"] = true,
 	["src/core"] = true,
 	["src/roblox"] = true,
+	["src/scenario"] = true,
+	["src/simulated-players.luau"] = true,
 }
 
 local LUTE_ONLY = "src/lute"
@@ -19,6 +21,8 @@ local ENTRY_POINTS = {
 	"src/bdd.luau",
 	"src/roblox/init.luau",
 	"src/consumer/init.luau",
+	"src/scenario/init.luau",
+	"src/simulated-players.luau",
 }
 
 local function isInit(path: string): boolean

@@ -6,6 +6,7 @@ local Provenance = require "../core/provenance"
 local Attach = require "./studio-attach"
 local Checkpoints = require "./studio-checkpoints"
 local Files = require "./files"
+local Readback = require "./scenario-readback"
 local Receipt = require "./studio-receipt"
 local Viewport = require "./studio-viewport"
 
@@ -44,6 +45,9 @@ export type Viewport = Viewport.Viewport
 export type Clip = Checkpoints.Clip
 export type Judgment = Receipt.Judgment
 export type Lock = { path: string, owner: string }
+export type Receipt = Receipt.Receipt
+export type ReadbackNames = Readback.Names
+export type ReadbackFields = Readback.Fields
 export type RecordOptions = {
 	attach: Attach.Options,
 	place: Place,
@@ -111,4 +115,5 @@ return {
 	checkLock = checkLock,
 	viewport = Viewport,
 	missingImages = Receipt.missingImages,
+	sources = Readback.sources,
 }

@@ -1,0 +1,21 @@
+{
+  "name": "VerifyPlaceBoot",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Greeting": { "$path": "src/shared/greeting.luau" }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Welcome": { "$path": "src/server/welcome.server.luau" }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Hud": { "$path": "src/client/hud.client.luau" }
+      }
+    }
+  }
+}

@@ -87,6 +87,29 @@ Opt in to these test endpoints only in an authorized development or staging sess
 
 The [native visibility example](../examples/roblox-experience.luau) binds an injected target and optional collectors. The [hierarchy conformance example](../examples/hierarchy-experience.luau) accepts a native Folder factory or the simulated environment and checks the same authored observations.
 
+## Headless place boot
+
+`Roblox.bootPlace(config, dependencies)` mounts a Rojo project in the simulated engine and runs its scripts through bounded stages: `server`, `player`, `client`, `viewport`, `character` and `settled`.
+Use it to check that a place starts without diagnostics, that its client mounts the expected interface roots and that server and client scripts reach each other.
+
+- `config` gives the project path, the place identity, the joining subject, the require aliases and the first and final viewport sizes.
+- `dependencies` gives the engine factory from `Lute.fixture.bridge().placeEngine`, the file host and files from `Lute.fixture`, and a cache from `Roblox.createPlaceCache`.
+- `config.observe(stage, view)` runs at each stage with the engine, the runtime and the player once it exists.
+- The report holds `lines` for warnings and errors, `roots` for the interface roots under PlayerGui, the script names that ran, and `step()` to advance one more frame.
+
+Call every function in `report.runtime.closeHandlers`, then close the bridge.
+The [place boot example](../examples/place-boot.luau) boots a small [project](../examples/place-boot/default.project.json), reads the interface that its client script built and checks that the server received the client event.
+[Mounted place sources](api.md#mounted-place-sources) lists what the simulated services model. A headless boot shows that the scripts run to a settled state in that model. Rendering, input delivery and replication need a native host.
+
+## Simulated players
+
+`SimulatedPlayers.run(scenarios, clock?)` runs one server authority with several simulated clients in a plain Luau process.
+Write the authority once: `act` applies a client action, `serve` applies a server action, `project` returns what one client may see and `facts` returns what only the server knows.
+Each scenario then acts as `client-1` through `client-N` and reads back per-client views, so a rule such as "one client's delivery reaches every view" is checked through the same authority that the place uses.
+
+The [relay example](../examples/simulated-players.luau) shares one goal across three clients and takes one of them through disconnect and rejoin.
+Use [coordinated native clients](#coordinated-native-clients) when the claim needs real clients, input or replication. The [reference entry](api.md#simulatedplayersrun) defines the lifecycle rules.
+
 ## Performance observations
 
 `Core.performance.summarize({ samples, unit, context, threshold?, percentiles?, series? })` validates dense samples that are finite and nonnegative. It keeps the environment, the signal and the timing label (`observed` or `simulated`). It computes count, mean, extrema and nearest-rank p50, p95 and p99 in the given unit. An empty observation keeps absent metrics. An optional threshold counts the samples that are strictly above it.

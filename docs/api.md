@@ -17,6 +17,8 @@ Use sessions, plans and host adapters to coordinate sources or collect observati
 | Judge observations that a host collected | [Host observations](#host-observations) |
 | Prove that evidence is current, intact, reviewed and complete | [Evidence provenance](#evidence-provenance) |
 | Plan captures or move reports from a native host | [Host adapters](#host-adapters) |
+| Drive, record or measure a Studio scenario | [Scenarios](#scenarios) |
+| Run several simulated clients against one authority | [`SimulatedPlayers.run`](#simulatedplayersrun) |
 | Test engine-facing logic without Roblox | [Simulated environment](#simulated-environment) |
 | Compose reflection, UI fakes and the engine seam | [Reflection and explicit UI fakes](#reflection-and-explicit-ui-fakes) |
 | Capture native models, meshes and animations for the engine double | [Native content facts](#native-content-facts) |
@@ -44,6 +46,8 @@ Types not aliased by a root remain in their defining modules.
 | `Consumer` | `src/consumer` | Any |
 | `AgentEval` | `src/agent-eval` | Lute |
 | `Checks` | `src/checks` | Lute |
+| `Scenario` | `src/scenario` | Any |
+| `SimulatedPlayers` | `src/simulated-players.luau` | Any |
 
 Examples use the package names in this table. Bind the packages that each example uses.
 For a file under this checkout's `examples` directory, use:
@@ -60,6 +64,8 @@ local Benchmark = require "../src/benchmark"
 local Consumer = require "../src/consumer"
 local AgentEval = require "../src/agent-eval"
 local Checks = require "../src/checks"
+local Scenario = require "../src/scenario"
+local SimulatedPlayers = require "../src/simulated-players"
 ```
 
 These are fragments unless the text says otherwise.
@@ -326,9 +332,9 @@ local selected = Core.runCases(namedCases, runOptions, now, { "first" })
 
 ### `SimulatedPlayers.run`
 
-Source [src/simulated-players.luau](../src/simulated-players.luau) and [example scenarios](../tests/simulated-players.verify.luau).
+Source: [src/simulated-players.luau](../src/simulated-players.luau). The [relay example](../examples/simulated-players.luau) is a complete program.
 
-Require `src/simulated-players` to drive one server authority with 1 to 64 simulated clients.
+Require the `SimulatedPlayers` root to drive one server authority with 1 to 64 simulated clients.
 `run(scenarios, clock?)` binds a fresh `world()` to each named case and returns its Core report and
 per-case notes. Use `SimulatedPlayers.failures(run)` for case IDs and failure messages.
 
@@ -1003,9 +1009,12 @@ print(Core.format(Gate.testCases(outcome)))
 A benchmark warms up work, records samples and evaluates explicit limits or a baseline.
 The [benchmark guide](experience.md#benchmarks) describes setup and measurement limits.
 
+Require the `Benchmark` root. `src/benchmark-case.luau`, `src/benchmark-check.luau`, `src/benchmark-store.luau` and `src/benchmark-types.luau` are compatibility shims.
+Each one returns the module of the same name under `src/benchmark` and adds nothing. They stay for callers that pinned those paths before the root existed.
+
 ### `Benchmark.check`
 
-Source: [src/benchmark-check.luau](../src/benchmark-check.luau).
+Source: [src/benchmark/check.luau](../src/benchmark/check.luau).
 
 `check(spec: Spec, owned: boolean?) -> ()`
 
@@ -1019,7 +1028,7 @@ Benchmark.check(benchmarkSpec)
 
 ### `Benchmark.checkCollection`
 
-Source: [src/benchmark-check.luau](../src/benchmark-check.luau).
+Source: [src/benchmark/check.luau](../src/benchmark/check.luau).
 
 `checkCollection(collection: Collection) -> ()`
 
@@ -1113,7 +1122,7 @@ local limits = Benchmark.limits(benchmarkSpec)
 
 ### `Benchmark.store`
 
-Source: [src/benchmark-store.luau](../src/benchmark-store.luau).
+Source: [src/benchmark/store.luau](../src/benchmark/store.luau).
 
 `store(name: string, results: { Result }) -> Stored`
 
@@ -1127,7 +1136,7 @@ local stored = Benchmark.store("candidate", { measured })
 
 ### `Benchmark.storeReport`
 
-Source: [src/benchmark-store.luau](../src/benchmark-store.luau).
+Source: [src/benchmark/store.luau](../src/benchmark/store.luau).
 
 `storeReport(name: string, report: Report) -> Stored`
 
@@ -1141,7 +1150,7 @@ local stored = Benchmark.storeReport("candidate", report)
 
 ### `Benchmark.decode`
 
-Source: [src/benchmark-store.luau](../src/benchmark-store.luau).
+Source: [src/benchmark/store.luau](../src/benchmark/store.luau).
 
 `decode(value: unknown) -> Stored`
 
@@ -1155,7 +1164,7 @@ local baseline = Benchmark.decode(savedBaseline)
 
 ### `Benchmark.compare`
 
-Source: [src/benchmark-store.luau](../src/benchmark-store.luau).
+Source: [src/benchmark/store.luau](../src/benchmark/store.luau).
 
 `compare(baseline: Stored, candidate: Stored, options: CompareOptions) -> Report`
 
@@ -1169,7 +1178,7 @@ local comparison = Benchmark.compare(baseline, stored, comparisonOptions)
 
 ### `Benchmark.spread`
 
-Source: [src/benchmark-store.luau](../src/benchmark-store.luau).
+Source: [src/benchmark/store.luau](../src/benchmark/store.luau).
 
 `spread(runs: { Stored }, options: SpreadOptions?) -> SpreadSummary`
 
@@ -1427,6 +1436,41 @@ local fields = Core.shape.record({ count = 1 }, "input")
 assert(Core.shape.finite(fields.count))
 assert(not Core.shape.nonnegativeInteger(-1))
 assert(Core.shape.denseRows({ "first" }, 1))
+```
+
+### `Core.scenarioResult`
+
+Source: [src/core/scenario-result.luau](../src/core/scenario-result.luau).
+
+`review(report: Report, caseId: string, requiredActors: { string }, steps: { string }?) -> (CaseResult?, { [string]: number }?, string?, string?)`
+
+Returns: The selected case, the observation count for each actor, and the stage and reason of the first refusal. Stage and reason are nil when the case passed and every required actor observed.
+
+Failures: None raise. A report that does not hold exactly the named case returns stage `case`. An unsupported case returns stage `unsupported` with its missing capabilities. A missing actor returns stage `actors`.
+
+A scenario runner calls it before it records its own receipt. Give `steps` to name the steps whose refusal should be reported first.
+
+```luau
+local result, counts, stage, reason = Core.scenarioResult.review(report, caseId, { "server", "client" }, stepNames)
+if stage then
+    print(stage, reason)
+end
+```
+
+### `Core.captureStream`
+
+Source: [src/core/capture-stream.luau](../src/core/capture-stream.luau).
+
+`collect(bytes: string, marker: string, streamMarker: string, decodeSegment: (string) -> unknown, capture: (payload: string, source: string) -> (), observeLine: (string) -> ()) -> ()`
+
+Returns: No value. It calls `capture` for each JSON object that follows `marker` on one line, and for each complete hex-encoded stream that `streamMarker` lines carry. `source` holds the original lines.
+
+Failures: A segment that does not decode, an incomplete stream and odd or non-hex digits yield no capture. Callback errors propagate.
+
+Use it for results carried in console output. `observeLine` sees every line, so a caller can keep its own witnesses.
+
+```luau
+Core.captureStream.collect(consoleOutput, "OBS=", "FRAME|", decodeSegment, acceptCapture, observeLine)
 ```
 
 ## Evidence provenance
@@ -1954,6 +1998,221 @@ Failures: Malformed syntax fails closed in the syntax policy. Quoted identifiers
 
 ```luau
 assert(#Lute.typePolicy.casts("--!strict\nlocal x = 1") == 0)
+```
+
+## Scenarios
+
+A scenario drives one play session through named checkpoints and judges what it observed.
+The `Scenario` root holds the portable parts. They run inside the place or in a plain Luau host and take every device, clock and instance operation from the caller.
+`Lute.scenario` attaches to Studio, drives the checkpoints and writes the receipt.
+The [scenario guide](scenarios.md) walks through one complete run.
+
+### `Lute.scenario`
+
+Source: [src/lute/studio-scenario.luau](../src/lute/studio-scenario.luau).
+
+`run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `checkLock(lock: ScenarioLock?) -> ()`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ScenarioReadbackNames, runId: string, fields: ScenarioReadbackFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker }`
+
+Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome }`, where `path` names `run.json`. `sources` gives the Luau command text that a checkpoint drive runs in the place. Each `viewport` function takes a `ScenarioViewport` and returns command text, and `marker` returns the reply that `source` must give.
+
+Failures: A missing Studio id, a refused attachment, a place mismatch and a `prepare` error raise after the attachment closes. `record` also raises for an empty identity, a run id that is not a plain filename, a run directory that already exists and a lock that the owner does not hold. A failed drive, judge, cleanup or seal does not raise. It returns a receipt with `ok = false`.
+
+`ScenarioPlace` is `{ placeId, localFile }`. A published place matches its id. A local build must report place id `0` and the exact file name.
+`ScenarioRecordOptions` is `{ attach, place, root, runId, scenarioId, prepare, judge, lock?, actor?, device?, requiredImages?, requireClips? }`.
+`prepare(session, directory)` returns the [checkpoint options](execution.md#checkpoint-captures) and the build `{ commit, tree, clean, digest }`. `judge(outcome, directory)` returns `{ ok, fields?, metrics? }`.
+`ScenarioReadbackNames` is `{ folder, run, results, done }`, the names of a folder in ReplicatedStorage and its three values.
+`ScenarioReadbackFields` is `{ STATE_ATTRIBUTE, HELD_STATE, CHECKPOINT_ATTRIBUTE, LAST_CHECKPOINT_ATTRIBUTE, ACK_ATTRIBUTE }`, the attribute names of the checkpoint handshake on that folder.
+
+The generated `poll` reports a checkpoint only while the folder's run value equals `runId`. `release(checkpoint)` writes the acknowledgment attribute. It raises `checkpoint_run_mismatch` for another run and `checkpoint_moved` when the scenario is neither held at that checkpoint nor past it. `result(offset, size)` reads one page of the results value and raises `scenario_result_missing` without it. `refusalSource` is optional Luau text that runs inside the poll before it answers.
+
+```luau
+local commands = Lute.scenario.sources(readbackNames, runId, readbackFields)
+local receipt = Lute.scenario.record(recordOptions)
+assert(receipt.ok, receipt.path)
+```
+
+### `Scenario.readback`
+
+Source: [src/scenario/readback.luau](../src/scenario/readback.luau).
+
+`write<N>(sink: ReadbackSink<N>, names: ReadbackNames, runId: string, payload: string?) -> N`
+
+Returns: The folder that the sink created.
+
+Failures: Sink errors propagate. Verify creates no instance itself.
+
+Call it with a nil payload to arm a run, and again with the encoded result to publish it. It clears the completion value before it changes the run id or the payload and sets completion last, so a poll never reads a finished flag beside an older payload. The sink is `{ createFolder(name), writeString(folder, name, value), writeBool(folder, name, value) }`.
+
+```luau
+local folder = Scenario.readback.write(readbackSink, readbackNames, runId, nil)
+Scenario.readback.write(readbackSink, readbackNames, runId, encodedResult)
+```
+
+### `Scenario.player`
+
+Source: [src/scenario/player.luau](../src/scenario/player.luau).
+
+`keyboard(device, code: string, clock: Clock, seconds: number) -> ()`; `gamepad(device, button: string, clock: Clock, seconds: number) -> ()`; `tap(device, x: number, y: number, clock: Clock, seconds: number) -> ()`; `walk<P>(points: { P }, leg: (P) -> (number, string)) -> (boolean, number?, string?)`; `act<T>(target: T, face: (T) -> boolean, interact: (T) -> ()) -> boolean`; `waitForControl`
+
+Returns: The press functions return no value. `walk` returns true, or false with the index and stop reason of the first leg that ended with a reason other than `arrived` or `destination_reached`. `act` returns false without interacting when `face` refuses. `waitForControl` is [`Core.awaitValue`](#coreawaitvalue).
+
+Failures: A device or clock error propagates after the release attempt. A negative or nonfinite duration raises.
+
+`Device` is `{ key(code, down), touch(x, y, down), gamepad(button, down) }`. Each function needs only the member it calls. `Clock` supplies `now` and `sleep`. Bind them to the host's virtual input and scheduler.
+
+```luau
+Scenario.player.keyboard(device, "E", waitOps, 0.05)
+local reached, index, reason = Scenario.player.walk(points, walkLeg)
+```
+
+### `Scenario.input`
+
+Source: [src/scenario/input.luau](../src/scenario/input.luau).
+
+`press(setDown: (boolean) -> (), pause: (number) -> (), seconds: number) -> ()`
+
+Returns: No value after one press, pause and release.
+
+Failures: A negative or nonfinite duration raises before the press. A press or pause error raises after the release attempt and includes a release failure when there is one.
+
+```luau
+Scenario.input.press(setButton, waitOps.sleep, 0.1)
+```
+
+### `Scenario.contact`
+
+Source: [src/scenario/contact.luau](../src/scenario/contact.luau).
+
+`observe<T>(onBegin: Subscribe, onEnd: Subscribe, act: () -> T) -> (T, number, number)`
+
+Returns: The result of `act` and the counts of begin and end events that fired while it ran.
+
+Failures: An error from `act` or from either disconnect raises after both subscriptions are released.
+
+A `Subscribe` function takes a listener and returns its disconnect function. Wrap a tap with it when a proof needs real contact events and not only a sent input.
+
+```luau
+local _, began, ended = Scenario.contact.observe(onTouchBegan, onTouchEnded, tapControl)
+```
+
+### `Scenario.walkTraversal`
+
+Source: [src/scenario/walk-traversal.luau](../src/scenario/walk-traversal.luau).
+
+`walkTraversal(precisionRadius: number) -> { run, travelSeconds }`; `run<P, D>(context: WalkContext<P, D>, maxSeconds: number, tickWait: number, tolerance: number, arrivalPersistsAfterRelease: boolean?) -> (number, string)`; `travelSeconds(studs: number, speedStudsPerSecond: number) -> number`
+
+Returns: `run` gives the remaining distance and a stop reason: `arrived`, `destination_reached`, `overshot`, `stalled`, `recovery_replan`, `settled_outside` or `timeout`. `travelSeconds` estimates the time for a leg, with pulsed steering inside the precision radius.
+
+Failures: A context error raises after `release` runs. A cleanup failure is appended to the first error. Invalid distances and speeds raise.
+
+`WalkContext` is `{ now, wait, sample, position, advance, steer, retry, release, replanAfterRetry?, destinationReached?, continuousSteering? }`. `sample()` returns `{ position, direction, distance, pulse?, overshot? }` or nil. `run` steers on each sample and asks `retry(direction, index)` after a stall. Inside the precision radius it pulses short presses and lets the walker settle. It releases on every exit and corrects one settled overshoot within two seconds.
+
+```luau
+local traversal = Scenario.walkTraversal(3)
+local remaining, reason = traversal.run(walkContext, 20, 0.1, 1.5)
+```
+
+### `Scenario.walkArrival`
+
+Source: [src/scenario/walk-arrival.luau](../src/scenario/walk-arrival.luau).
+
+`begin(initialDistanceStuds: number) -> WalkTracker`; `advance(state: WalkTracker, elapsedSec: number, distanceStuds: number, progressStuds: number?) -> Verdict`; `reached(distanceStuds: number, toleranceStuds: number) -> boolean`; `run(stepper: () -> number, sidestep: (sign: number) -> (), toleranceStuds: number, nowSec: () -> number) -> (number, number)`; `sidestepSign(retryIndex: number) -> number`; `steeringPoint(start: Point3, destination: Point3, here: Point3) -> Point3`; `segmentRemaining(start: Point3, destination: Point3, here: Point3, corridorRadiusStuds: number) -> (number, boolean)`; `passedWaypoint(waypointX: number, waypointZ: number, hereX: number, hereZ: number) -> boolean`; `standoffPoint(npcPosition: Point3, facingFrom: Point3, standoffDistanceStuds: number) -> Point3`; `slideStandoffClear(standoffPosition: Point3, npcPosition: Point3, obstacles: { Obstacle }, stepDegrees: number?) -> Point3?`; `horizontalStandoffForSphere(promptRangeStuds: number, marginStuds: number, verticalDifferenceStuds: number, explicitStandoffDistanceStuds: number?) -> number?`; `arrivalVerticalDifference(walkerY: number, walkerFloorY: number?, npcY: number, npcFloorY: number?) -> number`; `footprintRadiusForSize(sizeX: number, sizeZ: number) -> number`; `formatFailure(label: string, remainingStuds: number) -> string`
+
+Returns: `advance` gives `{ kind, state, retryIndex? }`, where `kind` is `continue`, `retry` or `fail`. `run` gives the final distance and the retries used. The geometry functions give points and distances on the horizontal plane.
+
+Failures: A progress threshold that is not positive and finite raises.
+
+The tracker asks for a retry when the distance falls by less than `STALL_PROGRESS_STUDS` within `STALL_WINDOW_SEC`, and fails after `MAX_RETRIES`. The module also exports `SIDESTEP_SEC`, `STEERING_LOOKAHEAD_STUDS`, `PATH_AGENT_RADIUS_STUDS` and `PATH_WAYPOINT_TOLERANCE_STUDS`.
+
+```luau
+local tracker = Scenario.walkArrival.begin(12)
+local verdict = Scenario.walkArrival.advance(tracker, 3, 12)
+assert(verdict.kind == "retry")
+```
+
+### `Scenario.cameraAim`
+
+Source: [src/scenario/camera-aim.luau](../src/scenario/camera-aim.luau).
+
+`aimAtPoint(context: AimContext, label: string) -> boolean`; `aimPitchAtPoint(context: AimPitchContext, label: string) -> boolean`; `aimWithRecovery(recovery: Recovery, record: ((string) -> ())?) -> boolean`; `panInSteps(context: AimPanContext, units: number) -> ()`; `signedYawDelta(fromDegrees: number, toDegrees: number) -> number`; `measuredResponse(deltaDegrees: number?, pixels: number, fallbackPerPixel: number) -> number`; `restoreDrag(deltaDegrees: number, degreesPerPixel: number, pass: number) -> number?`; `yawDegreesOfLook(lookX: number, lookZ: number) -> number?`; `bearingDegreesOfReach(reachX: number, reachZ: number, fallback: number?) -> number?`; `pitchDegreesOfLook(lookX: number, lookY: number, lookZ: number) -> number?`; `elevationDegreesOfReach(reachX: number, reachY: number, reachZ: number, fallback: number?) -> number?`
+
+Returns: The aim functions return whether the camera rests on the target before the deadline while `holds()` stays true. The angle functions return degrees, or nil for a direction too short to measure.
+
+Failures: Context errors propagate. An expired deadline returns false.
+
+`AimContext` is `{ holds, pan, wait, yawDegrees, bearingDegrees, deadline?, clock?, log? }`. The pitch context reads `pitchDegrees` and `elevationDegrees` instead. The aim calibrates one pan against the angle it observes, then pans in bounded passes until the camera rests inside `DEAD_ZONE_DEGREES`. `aimWithRecovery` retries `RECOVERY_ATTEMPTS` times and calls `zoomOut` and `settle` between attempts. The step, pass, rest and calibration constants are exported by name.
+
+```luau
+assert(Scenario.cameraAim.signedYawDelta(179, -179) == 2)
+local aimed = Scenario.cameraAim.aimAtPoint(aimContext, "display")
+```
+
+### `Scenario.guiActivation`
+
+Source: [src/scenario/gui-activation.luau](../src/scenario/gui-activation.luau).
+
+`activationRoute(selected: boolean, isButton: boolean) -> "keyboard" | "pointer" | "refuse"`; `awaitCompletion(verify: () -> boolean, now: () -> number, pause: (number) -> (), pollSeconds: number, timeoutSeconds: number) -> boolean`; `beforeSelection(completed: boolean, attached: boolean) -> "complete" | "select" | "retired"`; `needsPointerFallback(isButton: boolean, activated: boolean, completed: boolean) -> boolean`; `needsPointerRetry(completed: boolean, attached: boolean) -> boolean`; `fallbackAfterSettle(settled: boolean, pending: boolean) -> "complete" | "click" | "unsettled"`
+
+Returns: The next step of a control activation as a plain decision. `awaitCompletion` returns whether `verify` passed before the timeout.
+
+Failures: `needsPointerRetry` raises when the control left the tree before its expected outcome.
+
+These functions hold the decisions only. The caller selects, presses and clicks with its own input host.
+
+```luau
+local route = Scenario.guiActivation.activationRoute(isSelected, isButton)
+```
+
+### `Scenario.frameSamples`
+
+Source: [src/scenario/frame-samples.luau](../src/scenario/frame-samples.luau).
+
+`new(label: string, setupPhase: string) -> FrameChannel`; `observe(channel: FrameChannel, dt: number, paused: boolean, phaseName: string, phaseStartedAt: number, startedAt: number, clockNow: () -> number, threshold: number, cap: number) -> ()`
+
+Returns: A channel `{ label, samples, phaseSamples, longFrames, longFrameDropped, heldSamples, skipNext }`. `observe` returns no value.
+
+Failures: None raise. Invalid deltas are kept as samples and never recorded as long frames.
+
+Call `observe` once per frame with the delta in seconds. A paused frame is counted in `heldSamples` and left out of the samples. Set `skipNext` when a hold ends, so the interval that spans the hold is also left out. Frames longer than `threshold` seconds are kept up to `cap`. Later ones only raise `longFrameDropped`.
+
+```luau
+local channel = Scenario.frameSamples.new("render", "setup")
+Scenario.frameSamples.observe(channel, frameDelta, isHeld, phaseName, phaseStartedAt, startedAt, now, 0.05, 20)
+```
+
+### `Scenario.frameTiming`
+
+Source: [src/scenario/frame-timing.luau](../src/scenario/frame-timing.luau).
+
+`summarize(values: { number }, elapsedSec: number) -> FrameSummary`; `sampleElapsed(values: { number }) -> number`; `configure(measuredPhases: { string }, durationPhases: { string }, minimumDuration: number, p95LimitMs: number) -> (report: FrameReport, wholeRoute: boolean?) -> Evaluation`
+
+Returns: `summarize` gives `{ sampleCount, invalidSampleCount, elapsedSec, p50Ms, p95Ms, p99Ms, maxMs, over50MsCount, over50MsRatio }` from deltas in seconds. `configure` gives an evaluator. Its `Evaluation` is `{ ok, detail, signal, attribution, environmentUnhealthy, renderFrameHealth }` plus the limits it applied.
+
+Failures: None raise. Negative, NaN and infinite deltas count as invalid samples and leave the percentiles.
+
+A `FrameReport` is a summary with `signal`, per-phase summaries, long frames and optional `render` and `work` reports. The evaluator checks each measured phase against the caller's p95 limit and against fixed sample-count, p99, maximum and long-frame ratio limits. It returns them in the evaluation. `attribution` is `none`, `workload`, `throttled` or `unmeasured`. A slow `setup` phase reports `environment_unhealthy` and fails the run whatever the other phases measured.
+
+```luau
+local summary = Scenario.frameTiming.summarize(frameDeltas, Scenario.frameTiming.sampleElapsed(frameDeltas))
+local evaluate = Scenario.frameTiming.configure({ "tour" }, { "tour" }, 2, 33)
+```
+
+### `Scenario.metrics`
+
+Source: [src/scenario/metrics.luau](../src/scenario/metrics.luau).
+
+`reduce(values: { number }, threshold: number?) -> MetricSummary`; `reduceAll(series: { [string]: { number } }, thresholds: { [string]: number }?) -> { [string]: MetricSummary }`; `judge(name: string, summary: MetricSummary, bar: MetricBar?) -> (boolean, string?)`; `report(summaries: unknown, bars: { [string]: MetricBar }?) -> { lines: { string }, ok: boolean, failures: { string } }`; `line(name: string, summary: MetricSummary) -> string`; `extract(detail: unknown) -> { string }`; `format(rows: { { check: string, lines: { string } } }) -> string?`; `PREFIX: string`; `FIELDS: { string }`
+
+Returns: `reduce` gives `{ count, mean, p90, max, over }`, where `over` counts values above the optional threshold. `report` gives one `metric|name|count|mean|p90|max|over` line per series and the failures against the caller's bars. `format` gives a Markdown table, or nil without rows.
+
+Failures: None raise. An empty series reduces to zeros. `report` skips malformed summaries and fails a bar whose series was not measured.
+
+A `MetricBar` is `{ mean?, p90?, max?, over? }`. Verify sets no bar. `extract` reads metric lines back out of a detail string, so a host can carry them through console output.
+
+```luau
+local summaries = Scenario.metrics.reduceAll({ settle = { 0.2, 0.4 } }, { settle = 0.3 })
+local judged = Scenario.metrics.report(summaries, { settle = { max = 0.5 } })
+assert(judged.ok, table.concat(judged.failures, "\n"))
 ```
 
 ## Codecs
@@ -3430,25 +3689,6 @@ Types are declared beside their implementation. Root packages expose selected al
 For example, `Lute` exports `PlatformOptions`; `src/lute/studio.luau` declares `Options` and `HostOptions`.
 Use a defining module only when its type is absent from the public root.
 See the [terms](README.md#terms) for shared technical names.
-
-### Review a single scenario report
-
-A scenario runner can check the selected case, retrieve actor observation counts and explain the first refusal before recording its own receipt. Pass required actors and an optional list of named steps.
-
-```luau
-local Scenario = require("@verify/src/core/scenario-result")
-local result, counts, stage, reason = Scenario.review(report, caseId, { "server", "client" }, steps)
-if stage then
-	print(stage, reason)
-end
-```
-
-For smoke results carried in console output, collect individual JSON objects and complete hex-encoded transport streams with their original source lines. Supply the two literal markers and a segment decoder. The line observer can retain application-specific witnesses.
-
-```luau
-local Stream = require("@verify/src/core/capture-stream")
-Stream.collect(output, "OBS=", "FRAME|", decodeSegment, acceptCapture, observeLine)
-```
 
 ### `Checks.specSource`
 

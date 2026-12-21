@@ -35,6 +35,10 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 | Run the same case locally and in Roblox | [One case model](../../../docs/experience.md#one-case-model). Do not create a second case authoring model. |
 | Test Roblox UI or engine code under Lute | [Reflection snapshots](../../../docs/api.md#reflection-snapshots) and [datatypes](../../../docs/api.md#datatypes). Supply a captured snapshot from Studio. Load code under test with `Lute.loader`, which gives it the datatype `typeof`. |
 | Assert on a built model or place | [Model files](../../../docs/api.md#lutemodel). Build the XML format. |
+| Drive or record a Studio scenario | [Scenarios](../../../docs/scenarios.md) |
+| Boot a Rojo project headless | [Mounted place sources](../../../docs/api.md#mounted-place-sources) |
+| Coordinate native clients | [Multiplayer](../../../docs/running.md#multiplayer) |
+| Simulate several players | [`SimulatedPlayers.run`](../../../docs/api.md#simulatedplayersrun) |
 | Implement a host | [Host boundary](../../../docs/execution.md#host-boundary) |
 | Seal or judge host observations | [Host observations](../../../docs/api.md#host-observations) and [evidence provenance](../../../docs/api.md#evidence-provenance) |
 | Read a report or its claim | [API](../../../docs/api.md) and [laws](../../../docs/laws.md) |

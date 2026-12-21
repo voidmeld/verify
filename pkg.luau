@@ -30,6 +30,8 @@ return {
 				Consumer = "src/consumer",
 				AgentEval = "src/agent-eval",
 				Checks = "src/checks",
+				Scenario = "src/scenario",
+				SimulatedPlayers = "src/simulated-players.luau",
 			},
 		},
 		dependencies = {},
