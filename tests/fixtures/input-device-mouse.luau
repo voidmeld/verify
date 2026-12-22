@@ -1,5 +1,6 @@
 --!strict
---!nolint DeprecatedApi
+
+local engineGlobals = require "../../src/roblox/engine-globals/read"
 
 type InputObject = {
 	Position: { X: number, Y: number },
@@ -16,8 +17,8 @@ export type Device = {
 	read wheel: (number, number, number) -> (),
 }
 
-return function(device: Device): boolean
-	local globals = getfenv(0)
+return function(device: Device): { string }
+	local globals = engineGlobals()
 	local game, task, Instance, UDim2 = globals.game, globals.task, globals.Instance, globals.UDim2
 	local input, gui = game:GetService "UserInputService", game:GetService "GuiService"
 	local screen = Instance.new "ScreenGui"
@@ -112,7 +113,6 @@ return function(device: Device): boolean
 	screen:Destroy()
 	local expected: { string } = {
 		"world buttons",
-		"InputChanged MouseMovement 50,400 false",
 		"InputBegan MouseButton3 50,400 false",
 		"InputChanged MouseMovement 50,400 false",
 		"InputEnded MouseButton3 50,400 false",
@@ -120,26 +120,27 @@ return function(device: Device): boolean
 		"InputBegan MouseButton2 50,400 false",
 		"InputChanged MouseMovement 50,400 false",
 		"InputEnded MouseButton2 50,400 false",
+		"InputChanged MouseMovement 50,400 false",
 		"drag off a button",
-		"button.MouseEnter",
-		"InputChanged MouseMovement 150,140 true",
 		"button.MouseButton1Down",
 		"InputBegan MouseButton1 150,140 true",
+		"button.MouseEnter",
+		"InputChanged MouseMovement 150,140 true",
 		"InputChanged MouseMovement 150,160 true",
 		"button.MouseLeave",
 		"InputChanged MouseMovement 50,400 false",
-		"InputChanged MouseMovement 50,400 false",
 		"InputEnded MouseButton1 50,400 false",
+		"InputChanged MouseMovement 50,400 false",
 		"click",
-		"button.MouseEnter",
-		"InputChanged MouseMovement 150,140 true",
 		"button.MouseButton1Down",
 		"InputBegan MouseButton1 150,140 true",
+		"button.MouseEnter",
 		"InputChanged MouseMovement 150,140 true",
 		"button.MouseButton1Click",
 		"button.MouseButton1Up",
 		"button.Activated",
 		"InputEnded MouseButton1 150,140 true",
+		"InputChanged MouseMovement 150,140 true",
 		"wheel",
 		"button.MouseLeave",
 		"InputChanged MouseMovement 500,200 false",
@@ -153,6 +154,5 @@ return function(device: Device): boolean
 			table.insert(wrong, `{index}: observed {rows[index]} expected {expected[index]}`)
 		end
 	end
-	assert(#wrong == 0, "mouse rows differ: " .. table.concat(wrong, "; "))
-	return true
+	return wrong
 end

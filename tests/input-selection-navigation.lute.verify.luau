@@ -249,9 +249,9 @@ it("a hot-plugged virtual controller connects, takes primacy on pad input and di
 	}
 	input.pointer { x = 10, y = 10, button = "left", down = true }
 	input.pointer { x = 10, y = 10, button = "left", down = false }
-	expect(changes[4]):toBe "Enum.UserInputType.MouseMovement"
-	expect(changes[5]):toBe "Enum.UserInputType.MouseButton1"
-	expect(env.method(service, "GetLastInputType")(service)):toBe(library.Enum.UserInputType.MouseButton1)
+	expect(changes[4]):toBe "Enum.UserInputType.MouseButton1"
+	expect(changes[5]):toBe "Enum.UserInputType.MouseMovement"
+	expect(env.method(service, "GetLastInputType")(service)):toBe(library.Enum.UserInputType.MouseMovement)
 end)
 
 it("gamepad state publication keeps authored geometry revisions for callback writes", function(own)

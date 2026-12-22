@@ -32,6 +32,14 @@ release may change a public contract.
   keeps its script context.
 - Fixed: `UserInputService:IsGamepadButtonDown` reports held buttons of the simulated controller. Before, it was always
   false. `Scale` and `Vector2Scale` of an InputBinding now apply to a simulated thumbstick.
+- `src/roblox/native-input.luau` is a small module with the Studio input driver, its `Scenario` device and
+  `screenCenter`. It needs 4 files and 509 lines. The input host before needed 78 files and 20,383 lines, because it
+  also loaded the simulated engine. A mounted game script, a Studio tool command that refuses `getfenv`, headless Lute
+  and each isolated client of a multiplayer place can load it.
+- Fixed: `Roblox.inputHost.native()` and `screenCenter` work where `getfenv` is not available.
+- Fixed: simulated virtual mouse input follows Studio. A sent button or move reaches the place after the Heartbeat
+  handlers of the frame. Buttons keep their order. Moves of one frame become one move, which arrives last. A press at a
+  new position changes `GetMouseLocation` and fires no `MouseEnter` before the pointer moves.
 
 Migration:
 
@@ -39,6 +47,8 @@ Migration:
   callbacks raised before without a trace. Fix the script, or expect the line.
 - A place test that relied on a cancelled task still running must stop cancelling it.
 - `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
+- A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first. A test
+  that expected a `MouseEnter` from a press must move the pointer first.
 - Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
 
 ## 0.20.0

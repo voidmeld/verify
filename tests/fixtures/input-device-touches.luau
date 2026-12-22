@@ -1,5 +1,6 @@
 --!strict
---!nolint DeprecatedApi
+
+local engineGlobals = require "../../src/roblox/engine-globals/read"
 
 type InputObject = {
 	Position: { X: number, Y: number },
@@ -16,8 +17,8 @@ export type Device = {
 	read wheel: (number, number, number) -> (),
 }
 
-return function(device: Device): boolean
-	local globals = getfenv(0)
+return function(device: Device): { string }
+	local globals = engineGlobals()
 	local game, task, Instance, UDim2, Enum = globals.game, globals.task, globals.Instance, globals.UDim2, globals.Enum
 	local input, gui = game:GetService "UserInputService", game:GetService "GuiService"
 	local screen = Instance.new "ScreenGui"
@@ -120,6 +121,5 @@ return function(device: Device): boolean
 			table.insert(wrong, `{index}: observed {rows[index]} expected {expected[index]}`)
 		end
 	end
-	assert(#wrong == 0, "touch rows differ: " .. table.concat(wrong, "; "))
-	return true
+	return wrong
 end

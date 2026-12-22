@@ -17,7 +17,11 @@ local function drive(name, body)
 	harness:case(name, function(check)
 		local driver = assert(Roblox.inputHost.native(), "UserInputService:CreateVirtualInput is unavailable")
 		check:defer(driver.close)
-		check:expect(body(Roblox.inputHost.device(driver))):toBe(true)
+		local wrong = body(Roblox.inputHost.device(driver))
+		if #wrong > 0 then
+			check:attach("differences.txt", "text/plain", table.concat(wrong, "\n"))
+		end
+		check:expect(#wrong):toBe(0)
 	end)
 end
 drive("native device mouse", require(fixtures["input-device-mouse"]))
@@ -55,6 +59,11 @@ return function()
 	assert(result.status == "returned", result.detail)
 	local report = Core.decode(result.report)
 	print(Core.format(report))
+	for _, case in report.results do
+		for _, artifact in case.artifacts do
+			print(case.name .. "\n  " .. string.gsub(artifact.content or "", "\n", "\n  "))
+		end
+	end
 	assert(
 		report.total == #FIXTURES and report.passed == #FIXTURES,
 		"the native input driver differs from the simulated one"

@@ -71,23 +71,26 @@ local function action(client: Client, code: string, kind: string, binding: { [un
 end
 
 describe("input driver shared with Studio", function()
-	local REPOSITORY = {
-		ReplicatedStorage = {
-			["$className"] = "ReplicatedStorage",
-			VerifyModules = {
-				["$className"] = "Folder",
-				src = {
+	local function repository(path: string): { [string]: unknown }
+		return {
+			ReplicatedStorage = {
+				["$className"] = "ReplicatedStorage",
+				VerifyModules = {
 					["$className"] = "Folder",
-					core = { ["$path"] = "src/core" },
-					roblox = { ["$path"] = "src/roblox" },
+					src = { ["$className"] = "Folder", roblox = { ["$path"] = "src/roblox" } },
+					tests = {
+						["$className"] = "Folder",
+						fixtures = { ["$className"] = "Folder", Shared = { ["$path"] = path } },
+					},
 				},
 			},
-		},
-	}
+		}
+	end
 	local VIRTUAL = [[
 		local modules = game:GetService("ReplicatedStorage"):WaitForChild("VerifyModules")
-		local Input = require(modules.src.roblox["input-host"])
-		return function(body)
+		local Input = require(modules.src.roblox["native-input"])
+		local body = require(modules.tests.fixtures.Shared)
+		return function()
 			local driver = Input.native()
 			local passed = body(Input.device(driver))
 			driver.close()
@@ -99,24 +102,20 @@ describe("input driver shared with Studio", function()
 			it(case.name .. (if native then " through VirtualInput" else " through the simulated driver"), function(own)
 				local place = boot(
 					own,
-					{
-						["shared/Shared.luau"] = Lute.fixture.host.readFile(case.path),
-						["shared/Virtual.luau"] = VIRTUAL,
-					},
+					{ ["shared/Virtual.luau"] = VIRTUAL },
 					{ clients = { { name = "Ada", userId = 1, device = case.device } } },
-					if native then REPOSITORY else nil
+					repository(case.path)
 				)
 				local ada = place.client "client-1"
 				local storage = ada.engine.service "ReplicatedStorage"
 				local function load(name: string): (...unknown) -> ...unknown
-					local value = ada.runtime.requireInstance(assert(storage:FindFirstChild(name)))
+					local value = ada.runtime.requireInstance(assert(storage:FindFirstChild(name, true)))
 					assert(type(value) == "function")
 					return value
 				end
 				expect((ada.run(function(): unknown
-					local body = load "Shared"
-					return if native then (load "Virtual"(body)) else (body(ada.device))
-				end, 30))):toBe(true)
+					return if native then (load "Virtual"()) else (load "Shared"(ada.device))
+				end, 30))):toEqual {}
 			end)
 		end
 	end

@@ -1,8 +1,8 @@
 --!strict
---!nolint DeprecatedApi
 
 local Vm = require "./value"
 local Audit = require "./ui-audit-dump"
+local engineGlobals = require "./engine-globals/read"
 
 export type Options = {
 	game: unknown?,
@@ -153,7 +153,7 @@ local function collect(options: Options?): Audit.Dump
 	local given: Options = options or {}
 	local game = given.game
 	if game == nil then
-		game = getfenv(0).game
+		game = engineGlobals().game
 	end
 	local guiService = service(game, "GuiService")
 	local players = service(game, "Players")

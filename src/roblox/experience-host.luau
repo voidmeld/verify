@@ -1,9 +1,9 @@
 --!strict
---!nolint DeprecatedApi
 
 local Shape = require "../core/shape"
 local Experience = require "../core/operations"
 local Types = require "../core/types"
+local engineGlobals = require "./engine-globals/read"
 
 export type Context = "server" | "client"
 export type Engine = {
@@ -69,7 +69,7 @@ type DataModel = {
 type Globals = { game: DataModel?, version: (() -> string)? }
 
 local function nativeEngine(): Engine
-	local globals: Globals = getfenv(0)
+	local globals: Globals = engineGlobals()
 	local dataModel = globals.game
 	local version = globals.version
 	assert(dataModel ~= nil and version ~= nil, "experience-host: Roblox engine is unavailable")

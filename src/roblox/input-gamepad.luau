@@ -1,74 +1,11 @@
 --!strict
 
+local Controls = require "./input-controls"
 local Environment = require "./environment"
 local Datatypes = require "./datatypes"
 local EnumTypes = require "./datatypes/enum"
 
 type Instance = Environment.Instance
-local buttons: { [string]: string } = {
-	Two = "DPadLeft",
-	Three = "DPadDown",
-	Four = "DPadRight",
-	Seven = "ButtonY",
-	Eight = "ButtonX",
-	Nine = "ButtonA",
-	Zero = "ButtonB",
-	Q = "ButtonSelect",
-	R = "ButtonL1",
-	O = "ButtonR1",
-	E = "ButtonL2",
-	P = "ButtonR2",
-	F = "ButtonL3",
-	H = "ButtonR3",
-}
-local sticks: { [string]: string } = {
-	W = "Thumbstick1",
-	A = "Thumbstick1",
-	S = "Thumbstick1",
-	D = "Thumbstick1",
-	I = "Thumbstick2",
-	J = "Thumbstick2",
-	K = "Thumbstick2",
-	L = "Thumbstick2",
-}
-local controls = {
-	"ButtonStart",
-	"ButtonA",
-	"ButtonSelect",
-	"ButtonB",
-	"ButtonX",
-	"ButtonY",
-	"ButtonL1",
-	"ButtonR1",
-	"ButtonL2",
-	"ButtonR2",
-	"ButtonL3",
-	"ButtonUp",
-	"ButtonR3",
-	"ButtonLeft",
-	"DPadUp",
-	"DPadDown",
-	"DPadLeft",
-	"DPadRight",
-	"Thumbstick1",
-	"Thumbstick2",
-	"ButtonCenter",
-	"ButtonBack",
-	"ButtonDown",
-	"ButtonRight",
-}
-
-local STICKS: { [string]: boolean } = { Thumbstick1 = true, Thumbstick2 = true }
-local TRIGGERS: { [string]: boolean } = { ButtonL2 = true, ButtonR2 = true }
-local STICK_KEYS: { [string]: { right: string, left: string, up: string, down: string } } = {
-	Thumbstick1 = { right = "D", left = "A", up = "W", down = "S" },
-	Thumbstick2 = { right = "L", left = "J", up = "I", down = "K" },
-}
-local BUTTON_KEYS: { [string]: string } = {}
-for key, control in buttons do
-	BUTTON_KEYS[control] = key
-end
-
 local function create(
 	env: Environment.Environment,
 	library: Datatypes.Library,
@@ -87,7 +24,7 @@ local function create(
 		local entries = states[name]
 		if entries == nil then
 			entries = {}
-			for _, code in controls do
+			for _, code in Controls.CONTROLS do
 				local object = input(kind)
 				env.publish(object, "KeyCode", library.Enum.KeyCode:FromName(code))
 				env.publish(object, "UserInputState", library.Enum.UserInputState.End)
@@ -116,7 +53,7 @@ local function create(
 		end
 		env.publish(target, "Position", library.Vector3.new(x, y, z))
 		env.publish(target, "Delta", library.Vector3.new(x - beforeX, y - beforeY, z - beforeZ))
-		local analog, trigger = STICKS[control] == true, TRIGGERS[control] == true
+		local analog, trigger = Controls.STICKS[control] == true, Controls.TRIGGERS[control] == true
 		local ended = x == 0 and y == 0 and z == 0
 		if trigger then
 			env.publish(target, "UserInputState", library.Enum.UserInputState.Change)
@@ -145,12 +82,12 @@ local function create(
 		if code == "U" then
 			error("unsupported_simulated_input: virtual controller system menu", 0)
 		end
-		local control = buttons[code] or sticks[code]
+		local control = Controls.BUTTONS[code] or Controls.STICK_AXES[code]
 		local value = if down then 1 else 0
-		if control == nil or (sticks[code] == nil and (held[code] or 0) == value) then
+		if control == nil or (Controls.STICK_AXES[code] == nil and (held[code] or 0) == value) then
 			return
 		end
-		held[code] = if sticks[code] then (held[code] or 0) + (if down then 1 else -1) else value
+		held[code] = if Controls.STICK_AXES[code] then (held[code] or 0) + (if down then 1 else -1) else value
 		local x, y, z = 0, 0, if down then 1 else 0
 		if control == "Thumbstick1" then
 			x, y, z = axis("D", "A"), axis("W", "S"), 0
@@ -170,11 +107,4 @@ local function create(
 	}
 end
 
-return {
-	create = create,
-	STICKS = STICKS,
-	TRIGGERS = TRIGGERS,
-	CONTROLS = controls,
-	STICK_KEYS = STICK_KEYS,
-	BUTTON_KEYS = BUTTON_KEYS,
-}
+return { create = create }

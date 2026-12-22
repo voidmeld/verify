@@ -1,0 +1,3 @@
+{
+  "globals": ["game", "Enum", "Instance", "UDim2", "Vector2", "task", "version"]
+}
