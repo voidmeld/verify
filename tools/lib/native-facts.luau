@@ -21,7 +21,7 @@ export type Options = {
 	directory: string,
 	log: (line: string) -> (),
 	faces: { Faces.Face }?,
-	tokens: ((face: Faces.Face) -> { string })?,
+	characters: { string }?,
 	texts: { string }?,
 	labels: { Labels.Case }?,
 	devices: { string }?,
@@ -68,7 +68,7 @@ local MEASURE = [==[
   local value = service:GetTextBoundsAsync(params)
   return value.X, value.Y
  end
- local probe, stable = table.concat(request.tokens), 0
+ local probe, stable = table.concat(request.characters), 0
  local last = bounds(probe, 100, 0)
  while stable < request.settle do
   task.wait(0.25)
@@ -90,7 +90,7 @@ local MEASURE = [==[
 
 local CAPTURE = [==[
  local Capture = require(root.tools.lib["text-capture"])
- local captured = Capture.capture(host, request.tokens, request.texts)
+ local captured = Capture.capture(host, request.characters, request.texts)
  captured.probe = last
  check:attach("facts.json", "application/json", http:JSONEncode(captured))
 ]==]
@@ -134,6 +134,25 @@ local function engineVersion(report: Core.Report?): string
 	return version
 end
 
+local DISPLAY_SCALE = [==[
+local params = Instance.new("GetTextBoundsParams")
+params.Font, params.Size, params.Width = Font.new("rbxasset://fonts/families/BuilderSans.json"), 1, 0
+local step = math.huge
+for copies = 1, 64 do
+ params.Text = string.rep("i", copies)
+ local width = game:GetService("TextService"):GetTextBoundsAsync(params).X
+ if width > 0 then step = math.min(step, width) end
+end
+params:Destroy()
+return "display-scale:" .. 1 / step
+]==]
+
+local function displayScale(session: Session): (number?, string?)
+	local reply = session.execute("Client", DISPLAY_SCALE)
+	local scale = tonumber(string.match(reply.text or "", "^display%-scale:([%d%.]+)$"))
+	return scale, reply.detail or reply.text
+end
+
 local function wrapped(version: string, facts: string): json.Object
 	return json.object { engineVersion = version, facts = json.deserialize(facts) }
 end
@@ -164,7 +183,7 @@ local function measureFace(session: Session, options: Options, face: Faces.Face,
 		family = face.family,
 		weight = face.weight,
 		style = face.style,
-		tokens = (options.tokens or Faces.tokens)(face),
+		characters = options.characters or Faces.CHARACTERS,
 		texts = options.texts or Faces.TEXTS,
 		settle = 4,
 	}
@@ -310,6 +329,11 @@ local function capture(session: Session, options: Options): { string }
 		result.failed("play", detail)
 		return result.failures
 	end
+	local scale, unmeasured = displayScale(session)
+	if scale == nil then
+		result.failed("display scale", unmeasured)
+		return result.failures
+	end
 	for _, face in options.faces or Faces.faces do
 		local path, label = `{options.directory}/faces/{face.name}.json`, "text " .. face.name
 		if fs.exists(path) then
@@ -325,9 +349,9 @@ local function capture(session: Session, options: Options): { string }
 		fs.writeStringToFile(path, json.serialize(captured))
 		local facts = assert(json.asObject(captured.facts))
 		log(
-			("%s: grid %s px, %d tokens, %d kerned pairs, %d lone differences, probe %s, %.0f s"):format(
+			("%s: display scale %s, %d tokens, %d kerned pairs, %d texts apart from their neighbours, probe %s, %.0f s"):format(
 				label,
-				tostring(facts.pixelScale),
+				tostring(facts.displayScale),
 				#assert(json.asArray(facts.tokens)),
 				#assert(json.asArray(facts.pairs)),
 				#assert(json.asArray(facts.lone)),
@@ -344,6 +368,7 @@ local function capture(session: Session, options: Options): { string }
 		if captured == nil then
 			result.failed("labels", problem)
 		else
+			captured.displayScale = scale
 			fs.writeStringToFile(labelPath, json.serialize(captured))
 			log(("labels: %d readings"):format(#assert(json.asArray(captured.facts))))
 		end
@@ -356,6 +381,7 @@ local function capture(session: Session, options: Options): { string }
 	local before = #result.failures
 	local captured = captureDevices(session, options.devices, log, result)
 	if captured ~= nil and #result.failures == before then
+		captured.displayScale = scale
 		fs.writeStringToFile(devicePath, json.serialize(captured))
 	end
 	return result.failures
@@ -375,6 +401,7 @@ end
 return {
 	capture = capture,
 	session = session,
+	displayScale = displayScale,
 	compareFace = compareFace,
 	captureLabels = captureLabels,
 	captureDevices = captureDevices,

@@ -11,26 +11,44 @@ local Conformance = require "../tools/lib/text-conformance"
 local Faces = require "../tools/lib/text-faces"
 local Record = require "../tools/lib/text-record"
 
-local TOKENS = { " ", "A", "V", "e", "f", "i", ".", "ff", "fi", "é", "ú", "—", Capture.SEPARATOR }
-local UNITS = { 250, 610, 580, 500, 300, 240, 260, 610, 560, 500, 540, 900, 700 }
-local KERNS = { { 2, 3, -70 }, { 3, 2, -70 }, { 3, 7, -110 }, { 1, 3, -20 }, { 5, 7, -31 }, { 6, 5, 7 } }
-local TEXTS = { "AV Ve fi f. éú ", "  iff AVAV — ▣i V." }
+local CHARACTERS = { " ", "A", "H", "V", "e", "f", "i", ".", "é", "ú", "—", "…", "東", Capture.SEPARATOR }
+local LIGATURES = { "ff", ".A", "fi", "ffi" }
+local UNITS = { 250, 610, 640, 580, 500, 300, 240, 260, 500, 540, 900, 700, 1000, 700, 570, 840, 510, 790 }
+local KERNS = {
+	{ "A", "V", -70 },
+	{ "V", "A", -70 },
+	{ "V", ".", -110 },
+	{ " ", "V", -20 },
+	{ "e", ".", -31 },
+	{ "ff", "e", 7 },
+	{ "f", "f", 9 },
+	{ "—", "V", -40 },
+}
+local TEXTS = { "AV Ve fi f. éú ", "  iff AVAV — ▣i V.", "—V .A AV.A effi東A東" }
 local FACE = Faces.named "SourceSansPro-Heavy-Normal"
 
+local TOKENS = table.clone(CHARACTERS)
+for _, ligature in LIGATURES do
+	table.insert(TOKENS, ligature)
+end
+
 local function build(change: ((row: Metrics.Row, size: number) -> ())?): Metrics.Face
-	local pairs: { { number } } = {}
-	for _, kern in KERNS do
-		table.insert(pairs, { kern[1], kern[2] })
+	local pairs: { { number } }, units: { number } = {}, {}
+	for index, kern in KERNS do
+		local left, right, adjustment = kern[1], kern[2], kern[3]
+		assert(type(adjustment) == "number")
+		pairs[index] = { assert(table.find(TOKENS, tostring(left))), assert(table.find(TOKENS, tostring(right))) }
+		units[index] = adjustment
 	end
 	local sizes: { Metrics.Row } = {}
 	for size = 1, 100 do
-		local scale = (size + 1) / 1257
+		local scale = 64 * (size + 1) / 1257
 		local advances: { number }, adjustments: { number } = {}, {}
-		for index, units in UNITS do
-			advances[index] = math.round(units * scale * 64) / 64
+		for index, width in UNITS do
+			advances[index] = math.round(width * scale)
 		end
-		for index, kern in KERNS do
-			adjustments[index] = math.floor(kern[3] * scale * 64) / 64
+		for index, adjustment in units do
+			adjustments[index] = math.floor(adjustment * scale)
 		end
 		local row: Metrics.Row = { advances = advances, adjustments = adjustments, height = size }
 		if change ~= nil then
@@ -38,7 +56,7 @@ local function build(change: ((row: Metrics.Row, size: number) -> ())?): Metrics
 		end
 		sizes[size] = row
 	end
-	return { tokens = TOKENS, pairs = pairs, sizes = sizes, rounding = "nearest" }
+	return { tokens = TOKENS, pairs = pairs, sizes = sizes, unit = 1 / 64 }
 end
 
 local function hostOf(face: Metrics.Face, scale: number?): Capture.Host
@@ -53,35 +71,46 @@ local function hostOf(face: Metrics.Face, scale: number?): Capture.Host
 end
 
 local function recorded(face: Metrics.Face): Metrics.Face
-	local capture = Capture.capture(hostOf(face), TOKENS, TEXTS)
+	local capture = Capture.capture(hostOf(face), CHARACTERS, TEXTS)
 	local packed = Archive.pack { face = Record.face(capture, FACE, "9.9.9.9") }
 	local decoded, key = NativeMetrics.decode(Archive.open(packed).face())
 	expect(key):toBe "rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal"
 	return decoded
 end
 
-local function adjustmentOf(face: Metrics.Face, left: number, right: number, size: number): number
+local function indexOf(face: Metrics.Face, token: string): number
+	return assert(table.find(face.tokens, token), token)
+end
+
+local function adjustmentOf(face: Metrics.Face, left: string, right: string, size: number): number
+	local first, second = indexOf(face, left), indexOf(face, right)
 	for index, pair in face.pairs do
-		if pair[1] == left and pair[2] == right then
-			return face.sizes[size].adjustments[index] * (face.unit or 1)
+		if pair[1] == first and pair[2] == second then
+			return face.sizes[size].adjustments[index]
 		end
 	end
 	return 0
 end
 
 describe("text capture", function()
-	it("recovers every advance, pair adjustment and height from measured bounds alone", function()
+	it("recovers every ligature, advance, pair adjustment and height from measured bounds alone", function()
 		local live = build()
 		local face = recorded(live)
-		expect(face.tokens):toEqual(TOKENS)
-		for size, row in live.sizes do
-			for index, advance in row.advances do
-				expect(face.sizes[size].advances[index] / 64):toBe(advance)
+		local expected, found = table.clone(TOKENS), table.clone(face.tokens)
+		table.sort(expected)
+		table.sort(found)
+		expect(found):toEqual(expected)
+		local truth, read = Metrics.create(live), Metrics.create(face)
+		for _, size in { 1, 2, 23, 57, 100 } do
+			local row = live.sizes[size]
+			for index, token in TOKENS do
+				expect(face.sizes[size].advances[indexOf(face, token)]):toBe(row.advances[index])
 			end
 			expect(face.sizes[size].height):toBe(size)
-			for left in TOKENS do
-				for right in TOKENS do
-					expect(adjustmentOf(face, left, right, size)):toBe(adjustmentOf(live, left, right, size))
+			for _, left in TOKENS do
+				for _, right in TOKENS do
+					local text = left .. right
+					expect({ text, (read.wrap(text, size, 0)) }):toEqual { text, (truth.wrap(text, size, 0)) }
 				end
 			end
 		end
@@ -90,25 +119,26 @@ describe("text capture", function()
 	it("measures a pair by itself when its adjustment does not follow the pairs that agree at size 100", function()
 		local live = build(function(row: Metrics.Row, size: number)
 			if size == 23 then
-				row.adjustments[2] -= 3 / 64
+				row.adjustments[2] -= 3
 			end
 		end)
 		local face = recorded(live)
-		expect(adjustmentOf(face, 3, 2, 23)):toBe(live.sizes[23].adjustments[2])
-		expect(adjustmentOf(face, 2, 3, 23)):toBe(live.sizes[23].adjustments[1])
+		expect(adjustmentOf(face, "V", "A", 23)):toBe(live.sizes[23].adjustments[2])
+		expect(adjustmentOf(face, "A", "V", 23)):toBe(live.sizes[23].adjustments[1])
 	end)
 
 	it("finds no difference between a recorded face and the engine that it came from", function()
 		local live = build()
-		local same = Conformance.compare(hostOf(live), Metrics.create(recorded(live)), TOKENS, TEXTS)
+		local face = recorded(live)
+		local same = Conformance.compare(hostOf(live), Metrics.create(face), CHARACTERS, TEXTS)
 		expect(same.differing):toBe(0)
 		expect(same.compared > 20000):toBe(true)
 		local changed = build(function(row: Metrics.Row, size: number)
 			if size == 57 then
-				row.advances[4] += 1
+				row.advances[5] += 64
 			end
 		end)
-		local different = Conformance.compare(hostOf(changed), Metrics.create(recorded(live)), TOKENS, TEXTS)
+		local different = Conformance.compare(hostOf(changed), Metrics.create(face), CHARACTERS, TEXTS)
 		expect(different.differing > 0):toBe(true)
 		expect(different.samples[1].size):toBe(57)
 		expect(Conformance.describe(different)):toContain(
@@ -118,7 +148,7 @@ describe("text capture", function()
 
 	it("replays recorded readings against a model without an engine", function()
 		local live = build()
-		local capture = Capture.capture(hostOf(live), TOKENS, TEXTS)
+		local capture = Capture.capture(hostOf(live), CHARACTERS, TEXTS)
 		local model = Metrics.create(recorded(live))
 		local same = Conformance.replay(model, capture.texts, capture.readings)
 		expect({ same.compared, same.differing }):toEqual { #TEXTS * 100 * 5, 0 }
@@ -126,41 +156,46 @@ describe("text capture", function()
 		expect(Conformance.replay(model, capture.texts, capture.readings).differing):toBe(1)
 	end)
 
-	it("refuses a scaled display and an engine whose lone tokens are wider than their advance", function()
-		local scaled = Capture.capture(hostOf(build(), 2 / 3), TOKENS, TEXTS)
+	it("refuses a scaled display and an engine that the text model does not reproduce", function()
+		local scaled = Capture.capture(hostOf(build(), 2 / 3), CHARACTERS, TEXTS)
+		expect(scaled.displayScale):toBe(1.5)
 		expect(function()
 			Record.face(scaled, FACE, "9.9.9.9")
-		end):toThrow "capture on a display at 100% scale"
+		end):toThrow "was measured on a display at scale 1.5"
 		local plain = hostOf(build())
-		local padded: Capture.Host = {
-			bounds = function(text: string, size: number, limit: number): (number, number)
-				local width, height = plain.bounds(text, size, limit)
-				return if text == "A" then width + 1 else width, height
-			end,
-			pause = plain.pause,
-		}
+		local function padded(wanted: string): Capture.Capture
+			return Capture.capture({
+				bounds = function(text: string, size: number, limit: number): (number, number)
+					local width, height = plain.bounds(text, size, limit)
+					return if text == wanted then width + 1 else width, height
+				end,
+				pause = plain.pause,
+			}, CHARACTERS, TEXTS)
+		end
 		expect(function()
-			Record.face(Capture.capture(padded, TOKENS, TEXTS), FACE, "9.9.9.9")
-		end):toThrow 'lone texts differ from their advances; first "A" at size 1'
+			Record.face(padded "V", FACE, "9.9.9.9")
+		end):toThrow '"V" at size 1, limit 0: recorded 1 x 1, native 2 x 1'
+		expect(function()
+			Record.face(padded(TEXTS[2]), FACE, "9.9.9.9")
+		end):toThrow "the text model does not reproduce its own capture"
 	end)
 
-	it("lists every recorded face once with a token for every sample text", function()
+	it("lists every recorded face and character once, with a character for every sample text", function()
 		local seen: { [string]: boolean } = {}
+		local split = Capture.tokenizer(Faces.CHARACTERS)
+		for _, text in Faces.TEXTS do
+			for _, line in string.split(text, "\n") do
+				expect(table.concat(split(line))):toBe(line)
+			end
+		end
+		local once: { [string]: boolean } = {}
+		for _, character in Faces.CHARACTERS do
+			expect(once[character]):toBe(nil)
+			once[character] = true
+		end
 		for _, face in Faces.faces do
 			expect(seen[face.name]):toBe(nil)
 			seen[face.name] = true
-			local tokens = Faces.tokens(face)
-			local split = Capture.tokenizer(tokens)
-			for _, text in Faces.TEXTS do
-				for _, line in string.split(text, "\n") do
-					expect(table.concat(split(line))):toBe(line)
-				end
-			end
-			local once: { [string]: boolean } = {}
-			for _, token in tokens do
-				expect(once[token]):toBe(nil)
-				once[token] = true
-			end
 		end
 		expect(seen["SourceSansPro-Heavy-Normal"]):toBe(true)
 		expect(function()

@@ -30,6 +30,17 @@ local function versionOf(capture: json.Object, path: string): string
 	return version
 end
 
+local shared: { path: string, scale: number }? = nil
+local function sameScale(value: json.Value, path: string)
+	assert(type(value) == "number", path .. " names no display scale")
+	local first = shared or { path = path, scale = value }
+	shared = first
+	assert(
+		first.scale == value,
+		`{first.path} was captured at display scale {first.scale} and {path} at {value}; capture every fact on one display`
+	)
+end
+
 local faces: { [string]: json.Object } = {}
 local readings: json.Object = json.object {}
 local count = 0
@@ -41,16 +52,19 @@ for _, face in Faces.faces do
 	)
 	local capture = read(path)
 	local facts = TextRecord.decode(capture.facts, face.name)
+	sameScale(facts.displayScale, path)
 	faces[face.name] = TextRecord.face(facts, face, versionOf(capture, path))
 	readings[face.name] = TextRecord.readings(facts)
 	count += 1
 end
 local labels = read "labels.json"
 versionOf(labels, "labels.json")
+sameScale(labels.displayScale, "labels.json")
 local labelled = #assert(json.asArray(labels.facts), "labels.json holds no label readings")
 
 local devices = read "devices.json"
 local version = versionOf(devices, "devices.json")
+sameScale(devices.displayScale, "devices.json")
 local client = assert(json.asObject(devices.client), "devices.json holds no client readings")
 local profiles: { [string]: DeviceFacts.Profile } = {}
 local ids = DeviceRecord.names(client)

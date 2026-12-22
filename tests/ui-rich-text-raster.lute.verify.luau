@@ -60,37 +60,27 @@ local function run(own: (() -> ()) -> (), source: string): (boolean, { string },
 	return complete, scheduler.failures, #engine.diagnostics
 end
 
-local CAPTURED = 'local fallbackOrder = {"Regular", "Bold"}'
-
-it("rich text preserves native raster bounds and line spacing", function(own)
-	local complete, failures, diagnostics =
-		run(own, replace(probe, 'local fallbackOrder = {"Regular", "Bold", "Heavy"}', CAPTURED))
+it("rich text preserves native raster bounds, line spacing and the missing-family fallback", function(own)
+	local complete, failures, diagnostics = run(own, probe)
 	expect(diagnostics):toBe(0)
 	expect(failures):toEqual {}
 	expect(complete):toBe(true)
 end)
 
-it("the missing-family Heavy fallback is refused without captured SourceSansPro Heavy metrics", function(own)
-	expect(function()
-		run(own, probe)
-	end):toThrow "unsupported_text_metrics: font rbxasset://fonts/families/SourceSansPro.json/Heavy/Normal"
-end)
-
 it("a different missing-family fallback reports the measurement and the faces that agree", function(own)
-	local source = replace(probe, 'local fallbackOrder = {"Regular", "Bold", "Heavy"}', CAPTURED)
-	source = replace(source, 'Bold = "Bold"', 'Bold = "Regular"')
+	local source = replace(probe, 'Heavy = "Heavy"', 'Heavy = "Regular"')
 	source = replace(source, '{"SourceSansPro", "BuilderSans", "Arimo"}', '{"SourceSansPro", "BuilderSans"}')
 	source = replace(
 		source,
 		'{"Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Heavy"}',
-		'{"Regular", "SemiBold", "Bold"}'
+		'{"Regular", "SemiBold", "Bold", "Heavy"}'
 	)
 	local complete, failures = run(own, source)
 	expect(complete):toBe(false)
 	expect(#failures):toBe(1)
 	local message = failures[1]
-	expect(message):toContain "the missing GUI family uses SourceSansPro/Regular metrics Bold/7/40/false/false: measured "
-	expect(message):toContain "; probed faces that agreed within the probe window: Regular = SourceSansPro/Regular; Bold = SourceSansPro/Bold\n"
+	expect(message):toContain "the missing GUI family uses SourceSansPro/Regular metrics Heavy/7/40/false/false: measured "
+	expect(message):toContain "; probed faces that agreed within the probe window: Regular = SourceSansPro/Regular; Bold = SourceSansPro/Bold; Heavy = SourceSansPro/Heavy\n"
 end)
 
 return nil

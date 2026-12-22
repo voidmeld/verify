@@ -19,6 +19,13 @@ local function recorded(path: string): json.Object
 end
 
 local function checkProfiles(session: Facts.Session, result: Facts.Outcome)
+	local first = Viewport.profile(Viewport.PROFILES[1])
+	local current = session.execute("Edit", Viewport.scaling(first))
+	local mode = Viewport.scalingMode(current.text)
+	if mode == nil then
+		result.failed("device simulator scaling mode", current.text or current.detail)
+		return
+	end
 	for round = 1, 2 do
 		for _, name in Viewport.PROFILES do
 			local view = Viewport.profile(name)
@@ -36,7 +43,7 @@ local function checkProfiles(session: Facts.Session, result: Facts.Outcome)
 			print(`{label}: {view.width}x{view.height}`)
 		end
 	end
-	local reset = session.execute("Edit", Viewport.reset(Viewport.profile(Viewport.PROFILES[1])))
+	local reset = session.execute("Edit", Viewport.reset(first, mode))
 	if not reset.ok or reset.text ~= "viewport-reset" then
 		result.failed("device simulator reset", reset.text or reset.detail)
 	end
@@ -46,6 +53,21 @@ local function checkAll(session: Facts.Session, result: Facts.Outcome)
 	local entered, detail = Facts.enter(session, "Client")
 	if not entered then
 		result.failed("play", detail)
+		return
+	end
+	local wantedLabels, wantedDevices =
+		recorded(FIXTURES .. "text-label-readings.json"), recorded(FIXTURES .. "device-readings.json")
+	local scale, unmeasured = Facts.displayScale(session)
+	if scale ~= wantedLabels.displayScale or scale ~= wantedDevices.displayScale then
+		result.failed(
+			"display scale",
+			if scale == nil
+				then unmeasured
+				else ("the recorded facts hold at display scale %s and this display is at %s; Studio must run on such a display"):format(
+					tostring(wantedLabels.displayScale),
+					tostring(scale)
+				)
+		)
 		return
 	end
 	local options: Facts.Options = { directory = DATA, log = function() end }
@@ -65,17 +87,15 @@ local function checkAll(session: Facts.Session, result: Facts.Outcome)
 	if labels == nil then
 		result.failed("native text labels", problem)
 	else
-		local wanted = recorded(FIXTURES .. "text-label-readings.json")
-		for _, difference in Check.compared("native text labels", wanted.facts, labels.facts) do
+		for _, difference in Check.compared("native text labels", wantedLabels.facts, labels.facts) do
 			result.failed("native text labels", difference)
 		end
 		print(`native text labels: {#assert(json.asArray(labels.facts))} readings compared`)
 	end
 	local devices = Facts.captureDevices(session, nil, function() end, result)
 	if devices ~= nil then
-		local wanted = recorded(FIXTURES .. "device-readings.json")
-		devices.engineVersion = wanted.engineVersion
-		for _, difference in Check.compared("native devices", wanted, devices) do
+		devices.engineVersion, devices.displayScale = wantedDevices.engineVersion, scale
+		for _, difference in Check.compared("native devices", wantedDevices, devices) do
 			result.failed("native devices", difference)
 		end
 		print "native devices: every built-in simulator device compared"

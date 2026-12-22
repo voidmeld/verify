@@ -126,7 +126,7 @@ return table.freeze {
 	"tests/terrain-fakes.lute.verify.luau",
 	"tests/text-capture.lute.verify.luau",
 	"tests/text-metrics-archive.lute.verify.luau",
-	"tests/text-metrics-scale.lute.verify.luau",
+	"tests/text-metrics-model.lute.verify.luau",
 	"tests/tween-fakes.lute.verify.luau",
 	"tests/type-policy.lute.verify.luau",
 	"tests/ui-aspect-automatic.lute.verify.luau",

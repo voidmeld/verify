@@ -14,7 +14,8 @@ export type Difference = {
 export type Comparison = { compared: number, differing: number, samples: { Difference } }
 export type Random = (low: number, high: number) -> number
 
-local RANDOM_TEXTS = 40
+local RANDOM_TEXTS = 60
+local PRINTABLE = 95
 local LONGEST = 60
 local SHARES = { 0.2, 0.37, 0.5, 0.83 }
 local PAIR_SIZES = { 7, 14, 24, 57, 100 }
@@ -55,10 +56,11 @@ local function compare(host: Capture.Host, model: Model, tokens: { string }, tex
 	end
 	local random = generator(527)
 	local strings = table.clone(texts)
-	for _ = 1, RANDOM_TEXTS do
+	for text = 1, RANDOM_TEXTS do
 		local parts: { string } = {}
+		local pool = if text % 2 == 0 then #tokens else math.min(PRINTABLE, #tokens)
 		for index = 1, random(1, LONGEST) do
-			parts[index] = if random(1, 6) == 1 then " " else tokens[random(1, #tokens)]
+			parts[index] = if random(1, 6) == 1 then " " else tokens[random(1, pool)]
 		end
 		table.insert(strings, table.concat(parts))
 	end
@@ -97,6 +99,34 @@ local function replay(model: Model, texts: { string }, readings: { Capture.Readi
 	return result
 end
 
+local function alone(model: Model, capture: Capture.Capture): Comparison
+	local result: Comparison = { compared = 0, differing = 0, samples = {} }
+	local apart: { [string]: number } = {}
+	for _, entry in capture.lone do
+		apart[table.concat(table.move(entry, 3, #entry, 1, {}), " ") .. " at " .. entry[1]] = entry[2]
+	end
+	local function check(indices: { number }, size: number, units: number)
+		local parts: { string } = {}
+		for _, index in indices do
+			table.insert(parts, capture.tokens[index])
+		end
+		local measured = apart[table.concat(indices, " ") .. " at " .. size] or math.round(units / Capture.COPIES)
+		record(result, model, table.concat(parts), size, 0, measured, capture.heights[size])
+	end
+	for index, widths in capture.advances do
+		for size, units in widths do
+			check({ index }, size, units)
+		end
+	end
+	for _, pair in capture.pairs do
+		for _, size in Capture.EDGES do
+			local first, second = capture.advances[pair[1]][size], capture.advances[pair[2]][size]
+			check({ pair[1], pair[2] }, size, first + second + capture.kerns[pair[3]][size])
+		end
+	end
+	return result
+end
+
 local function describe(comparison: Comparison): string
 	local lines = {
 		("%d of %d measurements differ from the live engine"):format(comparison.differing, comparison.compared),
@@ -118,4 +148,4 @@ local function describe(comparison: Comparison): string
 	return table.concat(lines, "\n")
 end
 
-return { compare = compare, replay = replay, describe = describe }
+return { compare = compare, replay = replay, alone = alone, describe = describe }

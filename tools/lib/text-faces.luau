@@ -16,32 +16,7 @@ local FAMILIES: { { family: string, weights: { string } } } = {
 
 local EXTENDED = "°·×ßàáäçèéêëíðñóôöúüþĝĥŞşţŵÑÉṽ–—’“”•…›−→←↑↓≡⇧⌘⌫■□▢▣▲▶▸▼▾◀◆◇◉○◎●◩★☆☰♡♥♦⚡⛓✓⬡〜"
 	.. "東京速度制限標識と設定画面😀"
-local SHARED = { "e\u{301}", "👨\u{200D}👩\u{200D}👧", "ff", "fi", "fl", "ffi", "ffl" }
-local LIGATURES: { [string]: { string } } = {
-	BuilderSans = { "->", "-^", "–>", "–^", "—>", "—^", "<-", "<–", "<—", "^-", "^–", "^—" },
-	Guru = {
-		".D",
-		".H",
-		".L",
-		".M",
-		".N",
-		".R",
-		".S",
-		".T",
-		".d",
-		".h",
-		".l",
-		".m",
-		".n",
-		".r",
-		".s",
-		".t",
-		".LL",
-		".RR",
-		".ll",
-		".rr",
-	},
-}
+local CLUSTERS = { "e\u{301}", "👨\u{200D}👩\u{200D}👧" }
 
 local faces: { Face } = {}
 for _, entry in FAMILIES do
@@ -64,22 +39,15 @@ local function named(name: string): Face
 	error(`unknown text face {name}; tools/lib/text-faces.luau lists the recorded faces`, 0)
 end
 
-local function tokens(face: Face): { string }
-	local result: { string } = {}
-	for codepoint = 32, 126 do
-		table.insert(result, utf8.char(codepoint))
-	end
-	for _, codepoint in utf8.codes(EXTENDED) do
-		table.insert(result, utf8.char(codepoint))
-	end
-	for _, token in SHARED do
-		table.insert(result, token)
-	end
-	local family = string.match(face.name, "^(%w+)%-") or ""
-	for _, token in LIGATURES[family] or {} do
-		table.insert(result, token)
-	end
-	return result
+local CHARACTERS: { string } = {}
+for codepoint = 32, 126 do
+	table.insert(CHARACTERS, utf8.char(codepoint))
+end
+for _, codepoint in utf8.codes(EXTENDED) do
+	table.insert(CHARACTERS, utf8.char(codepoint))
+end
+for _, cluster in CLUSTERS do
+	table.insert(CHARACTERS, cluster)
 end
 
 local TEXTS = {
@@ -91,9 +59,11 @@ local TEXTS = {
 	"W.n W.m .LL -> <- —^ ",
 	"one\ntwo words\n three ",
 	"MMMMM iiiii WWWWW",
+	"“To” (AV) re-roll W.A.V.E. or A/B",
+	"1,250 fly offices; waffles, shuffle & afford ",
 	"速度制限標識と設定画面",
 	"東京 速度 設定",
 	"→ ▶ ◉ ⛓ ⚡",
 }
 
-return { faces = faces, named = named, tokens = tokens, TEXTS = TEXTS }
+return { faces = faces, named = named, CHARACTERS = CHARACTERS, TEXTS = TEXTS }

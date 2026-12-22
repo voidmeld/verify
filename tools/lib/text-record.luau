@@ -1,7 +1,9 @@
 --!strict
 
 local json = require "@std/json"
+local Metrics = require "../../src/roblox/text-metrics"
 local Capture = require "./text-capture"
+local Conformance = require "./text-conformance"
 local Faces = require "./text-faces"
 
 local function numbers(values: { number }): json.Array
@@ -12,57 +14,69 @@ local function numbers(values: { number }): json.Array
 	return result
 end
 
+local function metrics(capture: Capture.Capture): Metrics.Face
+	local pairs: { { number } }, sizes: { Metrics.Row } = {}, {}
+	for index, pair in capture.pairs do
+		pairs[index] = { pair[1], pair[2] }
+	end
+	for size = 1, Capture.SIZES do
+		local advances: { number }, adjustments: { number } = {}, {}
+		for index, widths in capture.advances do
+			advances[index] = widths[size]
+		end
+		for index, pair in capture.pairs do
+			adjustments[index] = capture.kerns[pair[3]][size]
+		end
+		sizes[size] = { advances = advances, adjustments = adjustments, height = capture.heights[size] }
+	end
+	return { tokens = capture.tokens, pairs = pairs, sizes = sizes, unit = 1 / Capture.COPIES }
+end
+
 local function face(capture: Capture.Capture, identity: Faces.Face, engineVersion: string): json.Object
 	assert(
-		capture.pixelScale == 1,
-		("%s was measured on a display whose text grid is %s pixels; capture on a display at 100%% scale"):format(
+		capture.displayScale == 1,
+		("%s was measured on a display at scale %s; the text model holds at display scale 1 only"):format(
 			identity.name,
-			tostring(capture.pixelScale)
+			tostring(capture.displayScale)
 		)
 	)
-	if #capture.lone > 0 then
-		local first = capture.lone[1]
-		local text = capture.tokens[first[3]] .. (if first[4] == nil then "" else capture.tokens[first[4]])
-		error(
-			("%s: %d lone texts differ from their advances; first %q at size %d is %d wide"):format(
-				identity.name,
-				#capture.lone,
-				text,
-				first[1],
-				first[2]
-			),
-			0
+	local recorded = metrics(capture)
+	local model = Metrics.create(recorded)
+	for _, comparison in
+		{
+			Conformance.alone(model, capture),
+			Conformance.replay(model, capture.texts, capture.readings),
+		}
+	do
+		assert(
+			comparison.differing == 0,
+			`{identity.name}: the text model does not reproduce its own capture; {Conformance.describe(comparison)}`
 		)
 	end
-	local tokens: json.Array = {}
-	for _, token in capture.tokens do
+	local tokens: json.Array, pairs: json.Array, sizes: json.Array = {}, {}, {}
+	for _, token in recorded.tokens do
 		table.insert(tokens, token)
 	end
-	local pairs: json.Array = {}
-	for _, pair in capture.pairs do
-		table.insert(pairs, numbers { pair[1], pair[2] })
+	for _, pair in recorded.pairs do
+		table.insert(pairs, numbers(pair))
 	end
-	local sizes: json.Array = {}
-	for size = 1, Capture.SIZES do
-		local advances: json.Array, adjustments: json.Array = {}, {}
-		for _, widths in capture.advances do
-			table.insert(advances, widths[size])
-		end
-		for _, pair in capture.pairs do
-			table.insert(adjustments, capture.kerns[pair[3]][size])
-		end
+	for _, row in recorded.sizes do
 		table.insert(
 			sizes,
-			json.object { height = capture.heights[size], advances = advances, adjustments = adjustments }
+			json.object {
+				height = row.height,
+				advances = numbers(row.advances),
+				adjustments = numbers(row.adjustments),
+			}
 		)
 	end
 	return json.object {
 		engineVersion = engineVersion,
+		displayScale = capture.displayScale,
 		family = identity.family,
 		weight = identity.weight,
 		style = identity.style,
-		unit = 1 / Capture.COPIES,
-		rounding = "nearest",
+		unit = recorded.unit,
 		tokens = tokens,
 		pairs = pairs,
 		sizes = sizes,
@@ -84,8 +98,13 @@ local function readings(capture: Capture.Capture): json.Object
 	return json.object { texts = texts, readings = rows }
 end
 
-local function decode(value: json.Value, label: string): Capture.Capture
-	local root = assert(json.asObject(value), label .. " holds no facts")
+type Fields = {
+	row: (entry: json.Value) -> { number },
+	rows: (key: string) -> { { number } },
+	strings: (key: string) -> { string },
+}
+
+local function fieldsOf(root: json.Object, label: string): Fields
 	local function list(key: string): json.Array
 		return assert(json.asArray(root[key]), `{label} holds no {key}`)
 	end
@@ -112,10 +131,22 @@ local function decode(value: json.Value, label: string): Capture.Capture
 		end
 		return result
 	end
-	local scale = root.pixelScale
-	assert(type(scale) == "number", label .. " holds no pixelScale")
+	return { row = row, rows = rows, strings = strings }
+end
+
+local function sample(value: json.Value, label: string): { texts: { string }, readings: { Capture.Reading } }
+	local fields = fieldsOf(assert(json.asObject(value), label .. " holds no readings"), label)
+	return { texts = fields.strings "texts", readings = fields.rows "readings" }
+end
+
+local function decode(value: json.Value, label: string): Capture.Capture
+	local root = assert(json.asObject(value), label .. " holds no facts")
+	local fields = fieldsOf(root, label)
+	local row, rows, strings = fields.row, fields.rows, fields.strings
+	local scale = root.displayScale
+	assert(type(scale) == "number", label .. " holds no displayScale")
 	return {
-		pixelScale = scale,
+		displayScale = scale,
 		tokens = strings "tokens",
 		heights = row(root.heights),
 		advances = rows "advances",
@@ -127,4 +158,4 @@ local function decode(value: json.Value, label: string): Capture.Capture
 	}
 end
 
-return { face = face, readings = readings, decode = decode }
+return { metrics = metrics, face = face, readings = readings, sample = sample, decode = decode }

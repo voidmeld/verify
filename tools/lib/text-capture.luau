@@ -4,7 +4,7 @@ export type Bounds = (text: string, size: number, limit: number) -> (number, num
 export type Host = { bounds: Bounds, pause: () -> () }
 export type Reading = { number }
 export type Capture = {
-	pixelScale: number,
+	displayScale: number,
 	tokens: { string },
 	heights: { number },
 	advances: { { number } },
@@ -20,6 +20,9 @@ local COPIES = 64
 local LEAD = 8
 local SEPARATOR = "▣"
 local GROUP = 8
+local LETTER = "H"
+local SEQUENCES = 24
+local LONGEST = 5
 local SWEEP = { 57, 23, 11 }
 local EDGES = { 100, 57 }
 
@@ -47,24 +50,100 @@ local function tokenizer(tokens: { string }): (text: string) -> { string }
 	end
 end
 
-local function pixelScale(host: Host, tokens: { string }): number
-	local smallest = math.huge
-	for _, token in tokens do
-		local width = host.bounds(token, 1, 0)
+local function displayScale(host: Host): number
+	local step = math.huge
+	for copies = 1, COPIES do
+		local width = host.bounds(string.rep(SEPARATOR, copies), 1, 0)
 		if width > 0 then
-			smallest = math.min(smallest, width)
+			step = math.min(step, width)
 		end
 	end
-	assert(smallest < math.huge, "the face has no measurable token at size 1")
-	return smallest
+	assert(step < math.huge, "the separator has no width at size 1")
+	return 1 / step
 end
 
-local function capture(host: Host, tokens: { string }, texts: { string }): Capture
-	assert(table.find(tokens, SEPARATOR) ~= nil, "the capture tokens need the separator " .. SEPARATOR)
-	local scale = pixelScale(host, tokens)
+local function ligatures(host: Host, tokens: { string }): { string }
+	local _, line = host.bounds(LETTER, SIZES, 0)
+	local characters: { string } = {}
+	local split: (text: string) -> { string } = tokenizer(tokens)
+	for _, token in tokens do
+		if token ~= " " then
+			table.insert(characters, token)
+		end
+	end
+	local known = table.clone(tokens)
+	local found: { string } = {}
+	local function units(sequences: { string }): number
+		local parts: { string } = {}
+		for _, sequence in sequences do
+			table.insert(parts, LETTER .. " " .. sequence .. " ")
+		end
+		host.pause()
+		local _, height = host.bounds(table.concat(parts), SIZES, 1)
+		return math.round(height / line) - 1 - #sequences
+	end
+	local function expected(sequences: { string }): number
+		local count = 0
+		for _, sequence in sequences do
+			count += #split(sequence)
+		end
+		return count
+	end
+	local function search(sequences: { string }): { string }
+		local joined: { string } = {}
+		for start = 1, #sequences, SEQUENCES do
+			local group = table.move(sequences, start, math.min(start + SEQUENCES - 1, #sequences), 1, {})
+			if units(group) == expected(group) then
+				continue
+			end
+			for _, sequence in group do
+				if units { sequence } == 1 and expected { sequence } > 1 then
+					table.insert(joined, sequence)
+				end
+			end
+		end
+		return joined
+	end
+	local fresh: { string } = {}
+	for _, first in characters do
+		for _, second in characters do
+			table.insert(fresh, first .. second)
+		end
+	end
+	for _ = 2, LONGEST do
+		local joined = search(fresh)
+		for _, sequence in joined do
+			table.insert(found, sequence)
+			table.insert(known, sequence)
+		end
+		split = tokenizer(known)
+		fresh = {}
+		local queued: { [string]: boolean } = {}
+		for _, sequence in joined do
+			for _, character in characters do
+				for _, longer in { sequence .. character, character .. sequence } do
+					if not queued[longer] then
+						queued[longer] = true
+						table.insert(fresh, longer)
+					end
+				end
+			end
+		end
+	end
+	assert(#fresh == 0, ("the face joins more than %d characters"):format(LONGEST))
+	return found
+end
+
+local function capture(host: Host, characters: { string }, texts: { string }): Capture
+	assert(table.find(characters, SEPARATOR) ~= nil, "the capture tokens need the separator " .. SEPARATOR)
+	local scale = displayScale(host)
+	local tokens = table.clone(characters)
+	for _, sequence in ligatures(host, characters) do
+		table.insert(tokens, sequence)
+	end
 	local function pixels(text: string, size: number): number
 		host.pause()
-		return math.round(host.bounds(text, size, 0) / scale)
+		return math.round(host.bounds(text, size, 0) * scale)
 	end
 	local function sixtyFourths(text: string, size: number, copies: number?): number
 		return pixels(string.rep(text, LEAD + (copies or COPIES)), size) - pixels(string.rep(text, LEAD), size)
@@ -187,7 +266,7 @@ local function capture(host: Host, tokens: { string }, texts: { string }): Captu
 		end
 	end
 	return {
-		pixelScale = scale,
+		displayScale = scale,
 		tokens = tokens,
 		heights = heights,
 		advances = advances,
@@ -199,4 +278,12 @@ local function capture(host: Host, tokens: { string }, texts: { string }): Captu
 	}
 end
 
-return { capture = capture, tokenizer = tokenizer, SEPARATOR = SEPARATOR, SIZES = SIZES, COPIES = COPIES }
+return {
+	capture = capture,
+	displayScale = displayScale,
+	tokenizer = tokenizer,
+	SEPARATOR = SEPARATOR,
+	SIZES = SIZES,
+	COPIES = COPIES,
+	EDGES = EDGES,
+}
