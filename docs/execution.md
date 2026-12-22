@@ -249,7 +249,7 @@ For single-client runs, `finalCapture = true` saves the final active Studio view
 
 ## Attached Studio
 
-`Lute.studio.attach(options)` uses a Studio that the developer already has open, through the official Studio MCP. It returns `session, refusal`. `options` is `{ authorize, studioId?, match?, transport?, mcpExecutable?, directory?, mode?, callSeconds?, runSeconds?, cleanupSeconds?}`.
+`Lute.studio.attach(options)` uses a Studio that the developer already has open, through the official Studio MCP. It returns `session, refusal`. `options` is `{ authorize, studioId?, match?, transport?, mcpExecutable?, directory?, mode?, callSeconds?, runSeconds?, cleanupSeconds?, now? }`.
 
 Discovery lists the open Studios (`list_roblox_studios`). It selects the Studio with `studioId`, or the Studio for which `match({ id, name, file })` is true, or both. `name` is the place file name when Studio reports one in `file`, and the name that Studio reports when it does not. Some Studio builds put the DataModel name in `name` and the place file name in `file`. A missing selector, no match (`absent`) or several matches (`ambiguous`) is a refusal that names the candidates. Verify never picks implicitly.
 
@@ -278,7 +278,7 @@ Verify never retries a call that may have been sent. A caller must not repeat a 
 
 `close()` has its own `cleanupSeconds` (default 30). If the play mode changed or became unknown, `close()` sends a play toggle. This returns Studio to the declared previous `mode`. The default `mode` is `edit`. It is `play` if the Studio was already playing. `close()` then closes the transport and returns `{ acknowledged, restored, mode, detail?}`. It never closes or kills Studio and sends only that toggle. It reports an unacknowledged cleanup, for example when the consumer refused the stop. It does not hide it. Verify cannot query the mode of the Studio, so it trusts the declared `mode`.
 
-`transport` replaces the MCP process with `{ call(tool, argumentsJson, deadline) -> exchange, close() }`. An exchange is `answered`, `unsent` or `unanswered`. `close` must abort an in-flight call. A later `call` must work again. Tests use a simulated transport. The default starts Studio MCP and replaces it after process loss under the [native execution retry rules](#native-studio-execution). A call deadline does not repeat a mutation that might have been sent.
+`transport` replaces the MCP process with `{ call(tool, argumentsJson, deadline) -> exchange, close() }`. An exchange is `answered`, `unsent` or `unanswered`. `close` must abort an in-flight call. A later `call` must work again. Tests use a simulated transport. `now` replaces the clock of every session deadline, including the `deadline` that the transport receives. It needs a `transport`, because the default one measures time with `os.clock`. The default starts Studio MCP and replaces it after process loss under the [native execution retry rules](#native-studio-execution). A call deadline does not repeat a mutation that might have been sent.
 
 `Lute.studio.run`, `Lute.studio.host` and `Lute.platform.run({ host = "studio", attach = ... })` accept `attach`. They run the same engine code and report path as a launched run:
 

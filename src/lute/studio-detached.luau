@@ -96,6 +96,7 @@ export type Options = {
 	code: string,
 	runId: string,
 	deadline: number,
+	now: (() -> number)?,
 	pollSeconds: number?,
 	segmentBytes: number?,
 	onPoll: (() -> ())?,
@@ -442,6 +443,7 @@ local function fetch(options: Options, prefix: string, status: { [string]: unkno
 end
 
 local function run(options: Options): Outcome
+	local now = options.now or os.clock
 	local prefix = prefixFor(options.runId)
 	local started = if options.runner == true
 		then options.execute(options.datamodel, waitSource(prefix), true)
@@ -455,7 +457,7 @@ local function run(options: Options): Outcome
 		and started.ok
 		and started.text ~= nil
 		and string.find(started.text, "waiting", 1, true) ~= nil
-		and os.clock() < options.deadline
+		and now() < options.deadline
 	do
 		started = options.execute(options.datamodel, waitSource(prefix), true)
 	end
@@ -477,7 +479,7 @@ local function run(options: Options): Outcome
 		if options.onPoll ~= nil then
 			pcall(options.onPoll)
 		end
-		if os.clock() >= options.deadline then
+		if now() >= options.deadline then
 			return {
 				status = "timed_out",
 				detail = "the Studio run did not complete before its deadline"
@@ -546,7 +548,7 @@ local function run(options: Options): Outcome
 				problem = nil
 			end
 		end
-		local remaining = options.deadline - os.clock()
+		local remaining = options.deadline - now()
 		if remaining > 0 then
 			task.wait(math.min(if inputPolling then 0.02 else options.pollSeconds or POLL_SECONDS, remaining))
 		end
