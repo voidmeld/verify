@@ -203,6 +203,21 @@ it("checks public surface detects undocumented stale failed and nested exports",
 		expect(#Checks.publicSurface { docs = root .. "/api.md", packages = packages }):toBe(0)
 		write(root, "api.md", "### `Sample.stale`\n")
 		expect(#Checks.publicSurface { docs = root .. "/api.md", packages = packages }):toBe(2)
+		write(root, "api.md", "### `Sample.run`\n")
+		write(root, "more.md", "### `Sample.stop`\n")
+		packages[1].load = function(): unknown
+			return { run = function() end, stop = function() end }
+		end
+		local pages = { root .. "/api.md", root .. "/more.md" }
+		expect(Checks.publicSurface { docs = pages, packages = packages }):toEqual {}
+		expect(Checks.publicSurface { docs = root .. "/api.md", packages = packages }):toEqual {
+			"Sample.stop is exported but undocumented",
+		}
+		write(root, "more.md", "### `Sample.stop`\n### `Sample.run`\n")
+		expect(Checks.publicSurface { docs = pages, packages = packages }):toEqual {
+			`Sample.run is documented in {pages[1]} and {pages[2]}`,
+		}
+		expect((pcall(Checks.publicSurface, { docs = {}, packages = packages }))):toBe(false)
 		write(root, "api.md", "`Sample.nested.call` `Sample.Item`\n")
 		packages[1].load = function(): unknown
 			return { nested = { call = function() end } }

@@ -19,7 +19,7 @@ Author every host with `harness:case(name, options)` and the ordinary `Core.Cont
 
 ### Attachments
 
-A case can attach text that it produced in the engine with `context:attach(name, mediaType, text)`. The text travels with the report. The report transport is the same on each host, and Studio returns it in digest-checked segments. These hosts carry attachments: the simulator, Lute workers, launched Studio and attached Studio. Player and Open Cloud runs report each attachment as unsupported in the `verify:attachments` case. They do not drop it silently. See [inline attachments](api.md#inline-attachments) for names, limits and the host step.
+A case can attach text that it produced in the engine with `context:attach(name, mediaType, text)`. The text travels with the report. The report transport is the same on each host, and Studio returns it in digest-checked segments. These hosts carry attachments: the simulator, Lute workers, launched Studio and attached Studio. Player and Open Cloud runs report each attachment as unsupported in the `verify:attachments` case. They do not drop it silently. See [inline attachments](api/core.md#inline-attachments) for names, limits and the host step.
 
 ### Binding a host
 
@@ -99,11 +99,11 @@ Use it to check that a place starts without diagnostics, that its client mounts 
 
 Call every function in `report.runtime.closeHandlers`, then close the bridge. Close the bridge when the boot raises too, because a raised boot returns no report.
 The [place boot example](../examples/place-boot.luau) boots a small [project](../examples/place-boot/default.project.json), reads the interface that its client script built and checks that the server received the client event.
-[Mounted place sources](api.md#mounted-place-sources) lists what the simulated services model. A headless boot shows that the scripts run to a settled state in that model. Rendering, input delivery and replication need a native host.
+[Mounted place sources](api/roblox-place.md#mounted-place-sources) lists what the simulated services model. A headless boot shows that the scripts run to a settled state in that model. Rendering, input delivery and replication need a native host.
 
 ## Simulated players
 
-Use `SimulatedPlayers.run` to check a multi-client rule in a plain Luau process, through the same server authority that the place uses. The [reference entry](api.md#simulatedplayersrun) owns the authority contract and the lifecycle rules.
+Use `SimulatedPlayers.run` to check a multi-client rule in a plain Luau process, through the same server authority that the place uses. The [reference entry](api/simulated-players.md#simulatedplayersrun) owns the authority contract and the lifecycle rules.
 The [relay example](../examples/simulated-players.luau) shares one goal across three clients and takes one of them through disconnect and rejoin.
 Use [coordinated native clients](#coordinated-native-clients) when the claim needs real clients, input or replication.
 
@@ -153,7 +153,7 @@ The native backend uses real virtual input.
 
 The current modeled subset is rectangular ScreenGui geometry, left-button press/release, right-button press/release with click events on buttons, hover events and repeated activation. Global and Sibling ordering, clipping, hidden ancestry and non-interactable ancestry are modeled. InputObject and VirtualInput use engine-owned objects in the same environment. InputObject positions exclude the GUI inset; mouse event coordinates include it. Virtual mouse movement has zero Delta, including explicit moves to the same coordinates. Button Delta is the screen displacement since the previous button event. Held button objects keep their position until the next button event. This subset starts with a warmed MouseMovement Change state. It does not model the initial Begin state observed in a fresh Studio process. Closing cancels retained input without activating a target and releases owned input Objects. It also disconnects heartbeat reconciliation and disposes its scoped method overrides. Later method owners remain installed. This is modeled cleanup, not a native input cancellation claim.
 
-Explicit activation counts, cross-target releases, equal DisplayOrder across ScreenGuis, keyboard, text, touch, gamepad, drag detectors, input contexts and unsupported layout mechanisms raise outside the rules in the [input host reference](api.md#input-actions-from-device-input). GuiState-driven visual feedback and native rendering are not established. Scene changes update hit testing and silently invalidate retained hover on a modeled frame. They do not emit hover or input events without explicit pointer input. Record these limitations; do not register a native input capability.
+Explicit activation counts, cross-target releases, equal DisplayOrder across ScreenGuis, keyboard, text, touch, gamepad, drag detectors, input contexts and unsupported layout mechanisms raise outside the rules in the [input host reference](api/roblox-fakes.md#input-actions-from-device-input). GuiState-driven visual feedback and native rendering are not established. Scene changes update hit testing and silently invalidate retained hover on a modeled frame. They do not emit hover or input events without explicit pointer input. Record these limitations; do not register a native input capability.
 
 ## Benchmarks
 

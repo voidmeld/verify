@@ -87,7 +87,7 @@ Studio reads newer VerifyProgress Logger events for the run token during detache
 
 ## Attachments
 
-Use `context:attach(name, mediaType, text)` to attach text. `Lute.platform.run` writes it to `<output>/attachments/<case id>/<name>`. It replaces inline content with an artifact that contains `size` and `sha256`. Give `attachmentSink` to change storage. Give `attachments = { maxBytes?, maxCount?, maxTotalBytes? }` to change limits. The simulator and both Studio modes support attachments. Player and Open Cloud fail `verify:attachments`. See the [example](../examples/attachments.luau) and [attachment contract](api.md#inline-attachments).
+Use `context:attach(name, mediaType, text)` to attach text. `Lute.platform.run` writes it to `<output>/attachments/<case id>/<name>`. It replaces inline content with an artifact that contains `size` and `sha256`. Give `attachmentSink` to change storage. Give `attachments = { maxBytes?, maxCount?, maxTotalBytes? }` to change limits. The simulator and both Studio modes support attachments. Player and Open Cloud fail `verify:attachments`. See the [example](../examples/attachments.luau) and [attachment contract](api/core.md#inline-attachments).
 
 ## Gates and benchmarks
 
@@ -101,7 +101,7 @@ Run `lute run examples/gate.luau` for a combined gate. Append producer IDs to se
 lute run tools/gate.luau --tier fast
 ```
 
-The fast tier selects `static` and `behavior`. It accepts an uncommitted tree and excludes fresh-clone and native checks. Run `lute run tools/gate.luau` for the full portable gate. Add `--native` to include Studio checks on the reference host. They include a readback of every [named device profile](api.md#robloxdeviceprofiles), twice in sorted order, in one launched Studio.
+The fast tier selects `static` and `behavior`. It accepts an uncommitted tree and excludes fresh-clone and native checks. Run `lute run tools/gate.luau` for the full portable gate. Add `--native` to include Studio checks on the reference host. They compare every [recorded native fact](#record-native-facts) and read back each [named device profile](api/roblox-fakes.md#robloxdeviceprofiles) twice, in one launched Studio.
 
 ## Gate command line
 
@@ -148,7 +148,7 @@ The caller module owns credentials and policy. The example reads a process key a
 
 ## Mounting and custom hosts
 
-Use `Lute.place.bundle({ roots, modules?, rootName?, aliases? })` for an XML module tree. Use `Lute.place.build({ output, roots, modules?, clientSource?, serverSource?, rootName?, basePlace?, aliases? })` for a fixture. The builder follows literal relative, `@self`, explicit `aliases` and local `.luaurc` alias imports. Dynamic and unresolved external imports fail. A bundle installs no instances and starts no Studio. The caller must give any required client bootstrap. See [place mounting](api.md#host-adapters) for host APIs and the builder types in [source](../src/lute/place.luau).
+Use `Lute.place.bundle({ roots, modules?, rootName?, aliases? })` for an XML module tree. Use `Lute.place.build({ output, roots, modules?, clientSource?, serverSource?, rootName?, basePlace?, aliases? })` for a fixture. The builder follows literal relative, `@self`, explicit `aliases` and local `.luaurc` alias imports. Dynamic and unresolved external imports fail. A bundle installs no instances and starts no Studio. The caller must give any required client bootstrap. See [place mounting](api/lute.md#host-adapters) for host APIs and the builder types in [source](../src/lute/place.luau).
 
 An ordinary `a/b.luau` resolves `./c` to `a/c`, `../c` to `c` and `@self/c` to `a/b/c`. In `a/b/init.luau`, `./c` resolves to `a/c`, `../c` to a sibling of `a`, and `@self/c` to `a/b/c`. This builder does not compile arbitrary package systems or replace application builds. `moduleExpression(path, rootName?)` references a mounted module. Existing fixtures normally use `ReplicatedStorage.VerifyModules`.
 
@@ -178,14 +178,24 @@ The reference Player launcher supports macOS only. Windows launches several proc
 | Player | Roblox.app, `open`, `pgrep`, `ps`, `lsof` | No reference backend | `backend` |
 | Run directories | `/tmp/verify-studio`, `/tmp/verify-studio-attach`, `/tmp/verify-studio-launch` | Same directory names under the system temporary root | `directory` |
 
-## Capture native text metrics
+## Record native facts
 
-The committed text measurements retain their engine version and font face. The native gate compares each face with the current service and runs shared layout assertions. Coverage is limited to the declared text grammar and layout cases. New captures must be supplied by the consumer. The native rich text case checks the [declared fallback](api.md#lutefixture) of a missing GUI family. A failure reports the first weight and size that differ and both measurements. It lists each probed SourceSansPro, BuilderSans and Arimo weight that agreed within the probe window.
+The simulated engine answers text, label and device questions from facts that Studio reported. One capture measures all of them, and one pack step writes them into the repository. Record again when the native gate reports a difference.
 
-The smallest positive token width at size 1 sets `pixelScale` (default 1 for older facts). Capture converts widths to raster pixels before computing advances, pair adjustments and boundary corrections. RobotoMono Regular/Normal uses fractional advances with nearest-pixel rounding and no boundary corrections. Other faces round raster width up. The model multiplies the rounded width by `pixelScale` and returns float32. Each size retains its native line height. Validation requires exact native widths.
+| Fact | Recorded in | Native reading |
+| --- | --- | --- |
+| Token advances, pair adjustments and line heights of each [text face](../tools/lib/text-faces.luau) at sizes 1 to 100 | `src/lute/fixtures/text/metrics.json` | `TextService:GetTextBoundsAsync` |
+| Bounds of sample texts, unwrapped and at four wrap widths | `tests/fixtures/text-readings.json` | `TextService:GetTextBoundsAsync` |
+| Bounds, fit and size of each [label case](../tests/fixtures/text-label-cases.luau) | `tests/fixtures/text-label-readings.json` | `TextLabel` and `TextService:GetTextSize` |
+| Camera size, insets, input and display class of every built-in simulator device | `src/roblox/device-facts.luau`, `tests/fixtures/device-readings.json` | `StudioDeviceSimulatorService`, `GuiService` and `UserInputService` |
 
-Caller-supplied exact symbol measurements cover the declared strings at every captured size. The new `measurements` map and `measurementHeights` store direct native bounds, with `measurementEngineVersion` identifying their engine. The committed measurements are from engine 0.751. On that engine, a symbol that a family lacks takes its width from SourceSansPro at the requested weight. It adds no inferred advances or pairs. See the [measured text contract](api.md#lutefixture) for the grammar limits.
+1. Run `lute run tools/capture-native-facts.luau <capture-directory>` on a Mac or PC with a signed-in Studio and a display at 100% scale. It launches one disposable Studio, prints one line per fact and ends with `native facts: complete in <capture-directory>`.
+2. If it ends with `INCOMPLETE`, read the `FAILED` lines, correct the cause and run the same command again. Facts that are already in the directory are kept.
+3. Run `lute run tools/pack-native-facts.luau <capture-directory>` and review the difference.
+4. Run `lute run tools/gate.luau`, then `lute run tools/gate.luau --native` to compare every recorded fact with Studio.
 
-The native gate compares every recorded symbol measurement before it fails a face. The failure gives the count, the first string and size with both readings, and each string that differs. `lute run tools/capture-text-measurements.luau <capture-directory>` measures the recorded strings again in Studio. It writes every face to a new directory with the native widths, heights and engine version. It keeps advances and pairs, and refuses a face whose strings differ in height at one size.
+An advance is the width of one token without its neighbours. A pair adjustment is the kerning between two adjacent tokens. Studio places glyphs on a grid of 1/64 pixel, so the archive holds both as whole numbers of 1/64 pixel. The capture finds them from the difference between long repetitions of a token, and checks every pair again in groups at three sizes. A width is the sum rounded to a pixel. A wrapped line is as wide as the difference between the rounded positions of its ends in the paragraph.
 
-To update the default fixtures, put the validated capture JSON files in one directory, then run `lute run tools/pack-text-metrics.luau <out.json> <capture-directory>`. Replace `src/lute/fixtures/text/metrics.json` with the output. The archive shares identical columns across sizes and faces without rounding values. It retains tokens, pairs, heights, scale and capture metadata. Keep font source and outlines out of fixtures.
+The pack step refuses a capture from a scaled display, a token whose own width differs from its advance and a capture that lacks a face. The native gate measures each face again with the recorded tokens, sample texts and random strings, and compares every label case and device. It fails on any difference and prints the recorded and native value. To add a face or a token, edit [the face list](../tools/lib/text-faces.luau) and record again. Keep font source and outlines out of fixtures.
+
+The native rich text case also checks the [declared fallback](api/lute.md#lutefixture) of a missing GUI family. A failure lists each probed SourceSansPro, BuilderSans and Arimo weight that agreed within the probe window.

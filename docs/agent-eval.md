@@ -6,12 +6,13 @@ Verify reads saved coding-agent runs, decodes transcripts, plans suites and comp
 
 An evaluation compares arms, such as a baseline and a treatment, over the same tasks, agents and seeds. Verify fixes the order and the file shapes. Your repository runs the agents.
 
-1. Write a suite file. It names the tasks, the arms, the agents, the seeds and the evidence directory.
+1. Write a suite file and a thresholds file. The suite names the tasks, the arms, the agents, the seeds and the evidence directory. Commit both before the first run.
 2. Write one directory per task with its brief, its optional starter files, its hidden checks and its budgets.
 3. Decode the suite and plan it. Each planned run has an `id`, a `path` under the evidence directory, a `seed`, an `order` and a `digest` of its inputs.
-4. Execute each planned run in your own harness. Give the agent the brief and never the hidden checks. Run the checks after the agent exits.
+4. Execute each planned run in your own harness. Give the agent the brief and never the hidden checks. Run the checks after the agent exits. Write screenshots to `{captures}/<device>/<screen>.png` and interface dumps from `Roblox.uiAudit.collect` to `{outputs}`.
 5. Save one `result.json` per run under its `path`, and an `index.json` that lists every run path.
 6. Load the saved runs, build the comparisons, judge them and apply your thresholds.
+7. Report the verdict, the paired task count, the calibration and the limitations. A `PASS` covers the corpus, not every task.
 
 ```luau
 local loader = AgentEval.lute.loader()
@@ -58,4 +59,4 @@ The [fixtures](../examples/agent-eval/fixtures) hold one baseline and one treatm
 
 `Roblox.uiAudit.collect` observes an interface tree. `Roblox.uiAudit.decode` validates saved dumps and `analyze` computes rule findings. These observations do not prove rendering, input quality or visual judgment.
 
-See the [API reference](api.md#agent-evaluation) for the remaining exports and the [verification laws](laws.md) for evidence limits.
+See the [API reference](api/agent-eval.md#agent-evaluation) for the remaining exports and the [verification laws](laws.md) for evidence limits.

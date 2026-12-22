@@ -9,12 +9,13 @@ local function viewport()
  return {size.X, size.Y}
 end
 local function settle()
- local limit, last, since = os.clock() + 10, "", os.clock()
+ local began = os.clock()
+ local last, since = "", began
  repeat
   task.wait(0.05)
   local size = table.concat(viewport(), "x")
   if size ~= last then last, since = size, os.clock() end
- until os.clock() - since >= 0.4 or os.clock() >= limit
+ until os.clock() - since >= 0.5 and os.clock() - began >= 0.75 or os.clock() - began >= 10
 end
 local function answer(name, ...)
  local ok, value = pcall(function(...) return simulator[name](simulator, ...) end, ...)
