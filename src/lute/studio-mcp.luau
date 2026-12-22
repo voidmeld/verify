@@ -27,7 +27,8 @@ export type Connection = {
 local EXITED = "studio_mcp_exited"
 local CLOSE_SECONDS = 3
 local LONGEST_WRITE_SECONDS = 3600
-local WRITE = 'exec 3<>"$2" 4>"$2" 3<&-; exec cat "$1" >&4'
+local UNOPENED = 64
+local WRITE = '[ -p "$2" ] && [ -w "$2" ] && [ -r "$1" ] || exit 64; exec 3<>"$2" 4>"$2" 3<&-; exec cat "$1" >&4'
 local LIVENESS_SECONDS = 0.5
 
 local META =
@@ -38,7 +39,7 @@ local function record(value: unknown): { [string]: unknown }
 	return Wire.record(value)
 end
 
-type Written = { status: "sent" | "unsent" | "uncertain", detail: string? }
+type Written = { status: "sent" | "unsent" | "uncertain", detail: string?, broken: boolean? }
 type Pipe = {
 	alive: () -> boolean,
 	send: (line: string, limit: number) -> Written,
@@ -76,8 +77,11 @@ local function posixPipe(executable: string, directory: string, output: string, 
 				return { status = "unsent", detail = "no process group could be created for the pipe write" }
 			elseif sent.timedOut then
 				return { status = "uncertain", detail = "the pipe write did not finish before the deadline" }
+			elseif sent.exitcode == UNOPENED then
+				return { status = "unsent", detail = "the request pipe cannot be opened", broken = true }
 			elseif not sent.ok then
-				return { status = "uncertain", detail = "the pipe write failed: " .. sent.stderr }
+				local detail = if sent.stderr == "" then EXITED else EXITED .. ": " .. sent.stderr
+				return { status = "uncertain", detail = detail, broken = true }
 			end
 			return { status = "sent" }
 		end,
@@ -220,7 +224,11 @@ local function connectOnce(executable: string, directory: string, deadline: numb
 			return { status = "unsent", detail = EXITED, lost = true }
 		end
 		local written = send(line, limit)
-		if written.status == "uncertain" then
+		if written.broken then
+			close()
+			local status: "unsent" | "unanswered" = if written.status == "unsent" then "unsent" else "unanswered"
+			return { status = status, detail = written.detail, lost = true }
+		elseif written.status == "uncertain" then
 			local exited = not pipe.alive()
 			close()
 			if exited then
