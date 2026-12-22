@@ -300,15 +300,15 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 
 `Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
 
-`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, viewport?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
+`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, observers?, viewport?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
 2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused?}`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
-3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused.
+3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused. A release that answers `late|<checkpoint>` sets `late = true` on that checkpoint: its hold had ended, so the frame may show a scene that moved on.
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault, a refusal or a timeout.
 
-The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?}`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, observations, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?, late? }`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
 
 ### Checkpoint viewport
 
@@ -330,6 +330,18 @@ Set `clips` to record short videos around checkpoints with the session's `video`
 One recording runs at a time. A clip whose start pauses during another recording is skipped. Two clips cannot share a `from` or a `name`. Invalid requests fault the run before `arm` and Play. If the scenario finishes during a tail, Verify waits out the tail, within the deadline. Verify stops a recording that is still running before it reads the console and stops Play. That clip is `partial`.
 
 Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeconds, status, path?, recordingId?, startedAt?, stoppedAt?, seconds?, warnings, detail?}`. `status` is `completed`, `partial`, `failed` or `skipped`. `seconds` is the time on the host clock from the answered start to the answered stop. `warnings` holds the capture warnings that Studio returned. A clip failure never changes the run `status`. It adds a line, prefixed with `clip <name>:`, to the outcome `warnings`. Failures include a start or stop that fails, a missing `.mp4`, a `partial` capture, a session without `video` and a checkpoint that never pauses. A start that may have been sent gets one stop request without a saved clip, unless the session was lost. Verify never repeats a start or stop. `partial` from Studio means only that the capture ended early, for example at its duration limit. It does not mean that play ended. `now` and `wait` replace the clock and the sleep in tests. They default to `os.clock` and `task.wait`.
+
+### Checkpoint observers
+
+Set `observers` to run your own Luau in the running place next to the scenario: a monitor that must watch from the first moment, or a fact that only the server knows. Each observer is `{ name, read, context?, install?, at? }`.
+
+1. After the first readable poll, Verify waits until the data model of every observer answers, then runs each `install` once in `context`. `context` is `Client` or `Server` and defaults to the polling context. The first checkpoint stays held until then.
+2. When the checkpoint `at` pauses, Verify saves its frame, runs `read` and then releases it.
+3. An observer without `at` is read after the result and before Play stops. This also happens after a refusal, a timeout or a fault, unless the session was lost.
+
+`read` is Luau text whose returned value is the observation. For a value longer than one reply, supply a function of `offset` and `size` that returns the text for one page, as for `result`. An observer keeps its state in the place, for example in an attribute, because `install` and `read` are separate commands. To read one monitor twice, install it in one observer and read it in two.
+
+Each entry of `observations` is `{ name, context, at?, status, installedAt?, readAt?, text?, detail? }`, in the declared order. `status` is `read`, `failed` when `install` or `read` raised, or `skipped` when it was never read. Verify never repeats an install, because half of it may have run. A failed or skipped observer does not change the run `status`. It adds a line, prefixed with `observer <name>:`, to `warnings`, and it fails a [recorded scenario](scenarios.md#record-a-run). An invalid observer, such as a repeated name, faults the run before Play.
 
 ## Launched Studio session
 

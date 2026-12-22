@@ -1431,11 +1431,11 @@ local evaluation = Core.performance.evaluate(summary, { unit = "ms", minimumSamp
 
 Source: [src/core/init.luau](../src/core/init.luau).
 
-`finite(value) -> boolean`; `finiteNonnegative(value) -> boolean`; `nonnegativeInteger(value) -> boolean`; `denseRows(value, count: number) -> boolean`
+`finite(value) -> boolean`; `finiteNonnegative(value) -> boolean`; `nonnegativeInteger(value) -> boolean`; `denseRows(value, count: number) -> boolean`; `record(value, label: string) -> { [string]: unknown }`; `strings(value, label: string) -> { string }`
 
 Returns: A predicate result without coercion. `denseRows` checks an exact dense array and permits JSON marker keys.
 
-`record(value, label)` copies the string keys of a plain table. It raises a labeled error for other values or a table with a metatable.
+`record(value, label)` copies the string keys of a plain table. It raises a labeled error for other values or a table with a metatable. `strings(value, label)` copies a dense array of strings and raises a labeled error for anything else.
 
 ```luau
 local fields = Core.shape.record({ count = 1 }, "input")
@@ -2019,21 +2019,23 @@ Source: [src/lute/studio-scenario.luau](../src/lute/studio-scenario.luau).
 
 `run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ReadbackNames, runId: string, fields: CheckpointFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
 
-Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome }`, where `path` names `run.json`. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. The desktop and console viewports request their resolution and expect exactly that size. The phone viewports keep the device's own size.
+Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome, detail?, checks? }`, where `path` names `run.json`, `detail` says why a run failed and `checks` holds the check rows. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. The desktop and console viewports request their resolution and expect exactly that size. The phone viewports keep the device's own size.
 
-Failures: A missing Studio id, a refused attachment, a place mismatch and a `prepare` error raise after the attachment closes. `record` also raises for an empty identity, a run id that is not a plain filename, a run directory that already exists and a lock that the owner does not hold. A failed drive, judge, cleanup or seal does not raise. It returns a receipt with `ok = false`. `sweep` raises before it attaches for an empty viewport list, a repeated viewport name and a repeated run id. An unknown profile name raises with the list of names.
+Failures: A missing Studio id, a refused attachment, a place mismatch and a `prepare` error raise after the attachment closes. `record` also raises for an empty identity, a run id that is not a plain filename, a run directory that already exists and a lock that the owner does not hold. From the lock check on, it writes [the reason](scenarios.md#a-run-that-never-started) to `run.json` before it raises. A failed drive, judge, cleanup or seal does not raise. It returns a receipt with `ok = false`. `sweep` raises before it attaches for an empty viewport list, an axis without values, a repeated viewport, axis or value and a repeated run id. An unknown profile name raises with the list of names.
 
 [Checkpoint viewport](execution.md#checkpoint-viewport) owns the `ScenarioViewport` fields. `ScenarioPlace` is `{ placeId, localFile }`. A published place matches its id. A local build must report place id `0` and the exact file name.
-`ScenarioRecordOptions` is `{ attach, place, root, runId, scenarioId, prepare, judge, lock?, actor?, device?, requiredImages?, requireClips? }`.
-`prepare(session, directory)` returns the [checkpoint options](execution.md#checkpoint-captures) and the build `{ commit, tree, clean, digest }`. `judge(outcome, directory)` returns `{ ok, fields?, metrics? }`.
+`ScenarioRecordOptions` is `{ attach, place, root, runId, scenarioId, prepare, judge, lock?, actor?, device?, case?, checks?, requiredImages?, requireClips? }`. `case` is a table of names and values that the receipt repeats, such as `{ hour = 22 }`. `checks` is a [declaration](#scenariochecks).
+`prepare(session, directory)` returns the [checkpoint options](execution.md#checkpoint-captures) and the build `{ commit, tree, clean, digest }`.
+`judge(outcome, directory)` returns a `ScenarioJudgment`, `{ ok, fields?, metrics?, measurements?, rows? }`. `measurements` holds [metric summaries](#scenariometrics) by name and `rows` holds reported checks. [Declare the checks](scenarios.md#declare-the-checks) explains both.
 `ReadbackNames` and `CheckpointFields` are the `Scenario` root types, shared with the place side. `ReadbackNames` is `{ folder, run, results, done }`, the names of a folder in ReplicatedStorage and its three values.
 `CheckpointFields` is `{ STATE_ATTRIBUTE, HELD_STATE, CHECKPOINT_ATTRIBUTE, LAST_CHECKPOINT_ATTRIBUTE, ACK_ATTRIBUTE, RUNNING_STATE? }`, the attribute names and states of the checkpoint handshake on that folder.
 
-`ScenarioSweepOptions` is `{ attach, place, root, scenarioId, viewports, runId, prepare, judge, lock?, actor?, requiredImages?, requireClips?, stopAfterFailure? }`.
-`sweep` records the scenario once per viewport, in order, each as its own attachment and sealed run. `runId(viewport)` names each run. `prepare(session, directory, viewport)` and `judge(outcome, directory, viewport)` receive the viewport of that run. `sweep` sets the viewport of each drive and labels its evidence with the viewport name.
-Each entry is `{ viewport, runId, ok, receipt?, detail? }`. An error that `record` would raise becomes an entry with `ok = false` and the message in `detail`. `failed` lists the viewport names that did not pass. With `stopAfterFailure`, the viewports after the first failure are not run and appear in `skipped`.
+`ScenarioSweepOptions` is `{ attach, place, root, scenarioId, viewports, axes?, runId, prepare, judge, checks?, lock?, actor?, requiredImages?, requireClips?, stopAfterFailure? }`.
+`sweep` records the scenario once per case, in order, each as its own attachment and sealed run. A case is one viewport and one value of every axis. `ScenarioAxis` is `{ name, values }` with string or number values, and `ScenarioCase` is `{ name, viewport, values }`. Without `axes`, there is one case per viewport and it has the viewport name.
+`runId(viewport, case)` names each run. `prepare(session, directory, viewport, case)` and `judge(outcome, directory, viewport, case)` receive the case of that run, and `checks(viewport, case)` returns its declaration. `sweep` sets the viewport of each drive and labels its evidence with the viewport name.
+Each entry is `{ viewport, case, runId, ok, receipt?, detail? }`. An error that `record` would raise becomes an entry with `ok = false` and the message in `detail`. Its receipt is missing only when the run directory could not be reserved. `failed` lists the case names that did not pass. With `stopAfterFailure`, the cases after the first failure are not run and appear in `skipped`.
 
-The generated `poll` reports a checkpoint only while the folder's run value equals `runId`. `release(checkpoint)` writes the acknowledgment attribute. It raises `checkpoint_run_mismatch` for another run and `checkpoint_moved` when the scenario is neither held at that checkpoint nor past it. `result(offset, size)` reads one page of the results value and raises `scenario_result_missing` without it. `refusalSource` is optional Luau text that runs inside the poll before it answers.
+The generated `poll` reports a checkpoint only while the folder's run value equals `runId`. `release(checkpoint)` writes the acknowledgment attribute and returns `released|<checkpoint>`, or `late|<checkpoint>` when that hold had already ended without an acknowledgment. It raises `checkpoint_run_mismatch` for another run and `checkpoint_moved` when the scenario is neither held at that checkpoint nor past it. `result(offset, size)` reads one page of the results value and raises `scenario_result_missing` without it. `refusalSource` is optional Luau text that runs inside the poll before it answers.
 
 ```luau
 local commands = Lute.scenario.sources(readbackNames, runId, Scenario.checkpoints.FIELDS)
@@ -2066,7 +2068,7 @@ Source: [src/scenario/checkpoints.luau](../src/scenario/checkpoints.luau).
 
 `new(options: CheckpointOptions) -> CheckpointEmitter`; `attributesOf(holder) -> CheckpointAttributes`; `FIELDS: CheckpointFields`
 
-Returns: An emitter `{ hold, holding, released, unacknowledged, close }`. `hold(name, timeoutSeconds?)` pauses the scenario and returns `acknowledged`, `timed_out` or `closed`. `holding()` gives the held name or nil. `released()` gives `{ name, outcome }` for every finished hold, in order. `unacknowledged()` gives the names whose outcome was not `acknowledged`.
+Returns: An emitter `{ hold, holding, released, unacknowledged, activeNow, close }`. `hold(name, timeoutSeconds?)` pauses the scenario and returns `acknowledged`, `timed_out` or `closed`. `holding()` gives the held name or nil. `released()` gives `{ name, outcome }` for every finished hold, in order. `unacknowledged()` gives the names whose outcome was not `acknowledged`.
 
 Failures: `hold` raises for an empty name, a name that this emitter already held, a hold inside another hold and a timeout that is not positive and finite. `new` raises for an invalid timeout or poll interval. An error from the clock, an attribute write or `onHold` raises after the release attempt, and the emitter can hold again.
 
@@ -2075,6 +2077,7 @@ A released checkpoint is not a captured one. Only `acknowledged` means that the 
 `CheckpointOptions` is `{ attributes, clock, fields?, timeoutSeconds?, pollSeconds?, onHold?, onRelease? }`. `clock` is the `Clock` of the `Scenario` root, `{ now, sleep }`. `attributes` is `{ get(name), set(name, value) }`. `attributesOf(instance)` builds it from `GetAttribute` and `SetAttribute`. The timeout defaults to 30 seconds and the poll interval to 0.05 seconds.
 `FIELDS` holds the default attribute names and the `held` and `running` states. Pass the same table to `Lute.scenario.sources`. A custom table may omit `RUNNING_STATE`, which defaults to `running`.
 Run the emitter in the data model that the driver polls. [The place side](scenarios.md#the-place-side) owns that rule.
+`activeNow()` is the clock without the time spent in holds, `onHold` and `onRelease` included. It stands still during a hold. Use it to time what the scenario does, so that a slow capture does not lengthen a measurement.
 After `close()`, `hold` returns `closed` without writing or waiting, so the same scenario can run outside a drive. Such a hold is still listed in `released()` and `unacknowledged()` with the outcome `closed`.
 
 ```luau
@@ -2343,18 +2346,47 @@ local evaluate = Scenario.frameTiming.configure({ "tour" }, { "tour" }, 2, 33)
 
 Source: [src/scenario/metrics.luau](../src/scenario/metrics.luau).
 
-`reduce(values: { number }, threshold: number?) -> MetricSummary`; `reduceAll(series: { [string]: { number } }, thresholds: { [string]: number }?) -> { [string]: MetricSummary }`; `judge(name: string, summary: MetricSummary, bar: MetricBar?) -> (boolean, string?)`; `report(summaries: unknown, bars: { [string]: MetricBar }?) -> { lines: { string }, ok: boolean, failures: { string } }`; `line(name: string, summary: MetricSummary) -> string`; `extract(detail: unknown) -> { string }`; `format(rows: { { check: string, lines: { string } } }) -> string?`; `PREFIX: string`; `FIELDS: { string }`
+`reduce(values: { number }, threshold: number?) -> MetricSummary`; `reduceAll(series: { [string]: { number } }, thresholds: { [string]: number }?) -> { [string]: MetricSummary }`; `judge(name: string, summary: MetricReading, bar: MetricBar?) -> (boolean, string?)`; `report(summaries: unknown, bars: { [string]: MetricBar }?) -> { lines: { string }, ok: boolean, failures: { string } }`; `decode(summaries: unknown, prefix: string?) -> { [string]: MetricSummary }`; `readings(summaries: unknown) -> { [string]: MetricReading }`; `line(name: string, summary: MetricReading) -> string`; `extract(detail: unknown) -> { string }`; `format(rows: { { check: string, lines: { string } } }) -> string?`; `PREFIX: string`; `FIELDS: { string }`
 
-Returns: `reduce` gives `{ count, mean, p90, max, over }`, where `over` counts values above the optional threshold. `report` gives one `metric|name|count|mean|p90|max|over` line per series and the failures against the caller's bars. `format` gives a Markdown table, or nil without rows.
+Returns: `reduce` gives `{ count, mean, p90, max, over, min }`, where `over` counts values above the optional threshold. `report` gives one `metric|name|count|mean|p90|max|over|min` line per series and the failures against the caller's bars. `decode` gives checked summaries with `prefix` before each name, and `readings` gives the well-formed ones. `format` gives a Markdown table, or nil without rows.
 
-Failures: None raise. An empty series reduces to zeros. `report` skips malformed summaries and fails a bar whose series was not measured.
+Failures: `decode` raises for a value that is not a table and for a malformed summary, which it names. Nothing else raises. `report` skips malformed summaries and fails a bar whose series was not measured.
 
-A `MetricBar` is `{ mean?, p90?, max?, over? }`. Verify sets no bar. `extract` reads metric lines back out of a detail string, so a host can carry them through console output.
+A `MetricBar` is `{ mean?, p90?, max?, over?, min?, count? }`. `min` is the lowest value that a sample may have and `count` is the number of samples that the series needs. The others are upper limits. Verify sets no bar.
+`count` defaults to 1, so an empty series fails every bar, `{}` included. Set `count = 0` for a series that may be empty. An absent series fails even then, because nothing shows that its sampler ran.
+A sample that is not a number fails every bar. A `MetricReading` is a summary that an older place published without `min`. Only a bar with `min` refuses it.
+`extract` reads metric lines back out of a detail string, so a host can carry them through console output.
 
 ```luau
 local summaries = Scenario.metrics.reduceAll({ settle = { 0.2, 0.4 } }, { settle = 0.3 })
-local judged = Scenario.metrics.report(summaries, { settle = { max = 0.5 } })
+local judged = Scenario.metrics.report(summaries, { settle = { min = 0.1, max = 0.5, count = 2 } })
 assert(judged.ok, table.concat(judged.failures, "\n"))
+```
+
+### `Scenario.checks`
+
+Source: [src/scenario/checks.luau](../src/scenario/checks.luau).
+
+`define(declaration: CheckDeclaration) -> DeclaredChecks`; `judge(declared: DeclaredChecks, measurements: unknown, rows: { ReportedCheck }?) -> CheckVerdict`
+
+Returns: `define` gives a frozen declaration with its sorted `names`. `judge` gives `{ ok, rows, unreported, failures }`. `rows` has one `{ name, ok, detail }` per declared check in name order. `unreported` lists the checks that nothing answered. `failures` has one `name: detail` line per failed row.
+
+Failures: `define` raises for a declaration without checks, a check without limits, an unknown limit name, a limit that is not finite, a `min` above its `max`, a `count` that is not a whole number and a repeated reported name. `judge` never raises for what a run measured. It returns a failed row.
+
+`CheckDeclaration` is `{ limits?, reported? }`. `limits` maps a check name to its metrics and the [`MetricBar`](#scenariometrics) of each. `reported` lists the checks that other host code decides. Each of those needs exactly one `ReportedCheck`, `{ name, ok, detail? }`. A name in both needs its limits to hold and its row to pass.
+A check fails when a metric is absent, when a limit is broken, when its row is missing, repeated or failed, and when a row arrives for a name that `reported` does not list. The module only compares numbers and rows, so a specification can feed it any run.
+
+```luau
+local declared = Scenario.checks.define {
+    limits = { lamp_lights_the_door = { doorLuma = { min = 0.2, count = 2 } } },
+    reported = { "console_is_clean" },
+}
+local verdict = Scenario.checks.judge(
+    declared,
+    Scenario.metrics.reduceAll { doorLuma = { 0.31, 0.28 } },
+    { { name = "console_is_clean", ok = true } }
+)
+assert(verdict.ok, table.concat(verdict.failures, "\n"))
 ```
 
 ## Codecs

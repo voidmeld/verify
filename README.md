@@ -73,7 +73,7 @@ in Studio through a Roblox host and produce the same report shape.
 | `Consumer` | [`src/consumer`](src/consumer) | Any Luau | Diagnostics for a consumer's specifications |
 | `AgentEval` | [`src/agent-eval`](src/agent-eval) | Lute | Saved coding-agent runs, transcripts and judging |
 | `Checks` | [`src/checks`](src/checks) | Lute | Repository checks |
-| `Scenario` | [`src/scenario`](src/scenario) | Any Luau | Scenario input, movement, camera aim, frame samples and readback |
+| `Scenario` | [`src/scenario`](src/scenario) | Any Luau | Scenario input, movement, checkpoints, declared checks, measurements and readback |
 | `SimulatedPlayers` | [`src/simulated-players.luau`](src/simulated-players.luau) | Any Luau | Simulated clients over one server authority |
 
 Require one of these roots. Modules under `src` that the API reference does not list are

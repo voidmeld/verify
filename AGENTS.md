@@ -13,6 +13,7 @@ Verify is a testing library for Luau. It owns host-neutral cases, execution and 
 | [Run host checks](docs/running.md) · [source](src/lute/init.luau), [check](tests/loader.lute.verify.luau) | `rg -n "evidenceStore|player" src/lute/init.luau` |
 | [Inspect engine observations](docs/experience.md) · [source](src/roblox/init.luau), [check](tests/ui-audit.verify.luau) | `rg -n "bootPlace|buildPlaceTree" src/roblox/init.luau` |
 | [Drive scenarios](docs/scenarios.md) · [source](src/scenario/init.luau), [check](tests/scenario-checkpoints.lute.verify.luau) | `rg -n "hold|sweep" src/scenario/checkpoints.luau src/lute/studio-scenario.luau` |
+| [Declare scenario checks](docs/scenarios.md#declare-the-checks) · [source](src/scenario/checks.luau), [check](tests/scenario-checks.verify.luau) | `rg -n "define|judge" src/scenario/checks.luau` |
 | [Check repository rules](docs/checks.md) · [source](src/checks/init.luau), [check](tests/checks.lute.verify.luau) | `rg -n "require" src/checks/init.luau` |
 | Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/verify/SKILL.md), [task index](README.md) | `ls examples` |
 | Change contributor instructions · [policy](tools/agentic.policy), [check](src/checks/agentic.luau) | `lute run tools/check-agentic.luau tools/agentic.policy` |

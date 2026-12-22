@@ -72,11 +72,10 @@ local ok, problem: unknown = pcall(function()
 		)
 	end
 	assert(clean.ok, "the clean sweep failed: " .. table.concat(clean.failed, ", "))
-	local planted: { [Rehearsal.Fault]: string } = { jump = "visitor_never_jumps", mute = "frames_keep_their_contrast" }
-	for fault, check in planted do
-		local caught = failedChecks(sweep(fault, fault))
-		print(("planted %-16s failed %s"):format(fault, caught))
-		assert(caught == check, ("the fault %s should fail only %s"):format(fault, check))
+	for _, planted in PLANTED do
+		local caught = failedChecks(sweep(planted.fault, planted.fault))
+		print(("planted %-16s failed %s"):format(planted.fault, caught))
+		assert(caught == planted.check, ("the fault %s should fail only %s"):format(planted.fault, planted.check))
 	end
 end)
 fs.removeDirectory(root, { recursive = true })
