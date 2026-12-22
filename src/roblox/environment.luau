@@ -337,7 +337,18 @@ local function create(options: Options?): Environment
 		end
 	end
 
+	local held: { () -> () }? = nil
 	local function changed(object: Instance, state: State, property: string)
+		if held and publishing then
+			publishing = false
+			published += 1
+			table.insert(held, function()
+				publishing = true
+				published -= 1
+				changed(object, state, property)
+			end)
+			return
+		end
 		local writes = memberWrites[property]
 		if writes ~= nil then
 			local current = if #writes > 1 then table.clone(writes) else writes
@@ -1345,6 +1356,18 @@ local function create(options: Options?): Environment
 		publishing = true
 		environment.poke(object, key, value)
 		publishing = false
+	end
+	environment.publishTogether = function(publish: () -> ())
+		local signals: { () -> () } = {}
+		held = signals
+		local ok, problem = pcall(publish)
+		held = nil
+		for _, signal in signals do
+			signal()
+		end
+		if not ok then
+			error(problem, 0)
+		end
 	end
 	environment.withhold = function(object: Instance, key: string, reason: string)
 		local state = stateOf(object)

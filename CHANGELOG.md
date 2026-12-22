@@ -3,6 +3,13 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- A layout pass writes every size and position [before the first signal fires](docs/api/roblox-fakes.md). Before, a
+  handler could read the new size of a parent with the old size of its child. If it wrote a size from both, the layout
+  could change on every pass and never end.
+- A layout that a handler changes on every pass stops after 64 passes and goes on in the next frame.
+
 ## 0.21.0
 
 - A command that a signal killed no longer counts as passed. From 0.1.0 to 0.20.0, `Lute.bounded` and the gate read exit
