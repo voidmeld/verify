@@ -187,7 +187,7 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 		options.sleep(0.02)
 	end
 	local actorContexts: { [string]: Native.Context } = { server = "server" }
-	local capabilities = { "native-multiplayer" }
+	local capabilities = { if options.engine.simulated then "simulated-multiplayer" else "native-multiplayer" }
 	for actor, caps in ready do
 		actorContexts[actor] = "client"
 		for _, cap in caps do

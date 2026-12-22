@@ -1,6 +1,7 @@
 --!strict
 
 local Environment = require "./environment-types"
+local Hidden = require "./hidden-state"
 
 export type Entry = { Key: string?, Source: string?, Context: string?, Values: { [string]: string }? }
 export type Translator = {
@@ -33,9 +34,12 @@ local function format(text: string, arguments: { [string | number]: unknown }?):
 	)
 end
 
+local attachTables = Hidden.registry<<{ Entry }>>("localization entries", function(entries: { Entry }): { Entry }
+	return table.clone(entries)
+end)
+
 local function attach(environment: Environment.Environment)
-	local tables: { [Environment.Instance]: { Entry } } = {}
-	setmetatable(tables, { __mode = "ks" })
+	local tables = attachTables(environment)
 	local empty: { Entry } = {}
 	local function entriesOf(object: Environment.Instance): { Entry }
 		local stored = tables[object]
@@ -48,6 +52,7 @@ local function attach(environment: Environment.Environment)
 			table.insert(stored, copyEntry(entry))
 		end
 		tables[object] = stored
+		environment.hiddenChanged(object, "localization entries")
 	end)
 	environment.fake("LocalizationTable.GetEntries", function(object: Environment.Instance): { Entry }
 		local result: { Entry } = {}

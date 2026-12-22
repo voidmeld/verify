@@ -502,13 +502,14 @@ local function named(engine: Engine, className: string, name: string, parent: In
 	return object
 end
 
-local function mountEngineProvided(engine: Engine, player: Instance, provided: boolean)
-	if provided then
-		local contexts = named(engine, "Folder", "InputContexts", player)
-		local character = named(engine, "InputContext", "CharacterContext", contexts)
-		named(engine, "InputAction", "MoveAction", character)
-		named(engine, "InputAction", "JumpAction", character)
-	end
+local function mountCharacterInput(engine: Engine, player: Instance)
+	local contexts = named(engine, "Folder", "InputContexts", player)
+	local character = named(engine, "InputContext", "CharacterContext", contexts)
+	named(engine, "InputAction", "MoveAction", character)
+	named(engine, "InputAction", "JumpAction", character)
+end
+
+local function mountTextChat(engine: Engine)
 	local textChat = engine.service "TextChatService"
 	if textChat:FindFirstChild "ChatWindowConfiguration" == nil then
 		named(engine, "ChatWindowConfiguration", "ChatWindowConfiguration", textChat)
@@ -647,7 +648,10 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 	backpack.Parent = player
 	engine.environment.poke(players, "LocalPlayer", player)
 	runtime.localPlayer = player
-	mountEngineProvided(engine, player, config.engineProvidedInput)
+	if config.engineProvidedInput then
+		mountCharacterInput(engine, player)
+	end
+	mountTextChat(engine)
 	player.Parent = players
 	engine.environment.fire(players, "PlayerAdded", player)
 
@@ -769,6 +773,10 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 	}
 end
 
+local function createRuntime<B>(engine: Engine, mounted: Mounted, options: PlaceRuntime.Options<B>): Runtime
+	return PlaceRuntime.create(engine, mounted, options)
+end
+
 return {
 	COMMIT_TOKEN = COMMIT_TOKEN,
 	FRAME_SECONDS = FRAME_SECONDS,
@@ -777,7 +785,10 @@ return {
 	scriptClass = scriptClass,
 	buildTree = buildTree,
 	createCache = PlaceRuntime.createCache,
-	createRuntime = PlaceRuntime.create,
+	createRuntime = createRuntime,
+	mountCharacterInput = mountCharacterInput,
+	mountTextChat = mountTextChat,
+	named = named,
 	resolveAlias = PlaceRuntime.resolveAlias,
 	run = run,
 }

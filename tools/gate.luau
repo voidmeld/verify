@@ -103,6 +103,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("example-benchmark", { "lute", "run", "examples/benchmark.luau" }, "behavior"),
 	check("example-gate", { "lute", "run", "examples/gate.luau" }, "behavior"),
 	check("example-steps", { "lute", "run", "examples/steps.luau" }, "behavior"),
+	check("example-multiplayer-place", { "lute", "run", "examples/multiplayer-place.luau", "simulator" }, "behavior"),
 	check("example-place-boot", { "lute", "run", "examples/place-boot.luau" }, "behavior"),
 	check("example-simulated-players", { "lute", "run", "examples/simulated-players.luau" }, "behavior"),
 	check("example-studio-scenario", { "lute", "run", "examples/studio-scenario.luau" }, "behavior"),
@@ -129,6 +130,13 @@ local producers: { Gate.ProducerDraft } = {
 		requires = { "native-studio" },
 		tier = "native",
 	},
+	{
+		id = "native-multiplayer-place",
+		kind = "native",
+		argv = { "lute", "run", "examples/multiplayer-place.luau", "studio" },
+		requires = { "native-studio" },
+		tier = "native",
+	},
 }
 
 local deferrals: { [string]: string } = {}
@@ -148,6 +156,7 @@ end
 
 if not native then
 	deferrals["native-conformance"] = "the portable gate does not run the reference Studio host; use --native"
+	deferrals["native-multiplayer-place"] = "the portable gate does not run the reference Studio host; use --native"
 	deferrals["native-multiplayer"] = "the portable gate does not run the reference Studio host; use --native"
 end
 

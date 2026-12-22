@@ -13,6 +13,7 @@ export type Engine = {
 	gameId: number,
 	version: string,
 	now: () -> number,
+	simulated: boolean?,
 }
 export type Endpoint = {
 	run: (payload: unknown, request: Experience.Request) -> unknown,
@@ -252,7 +253,11 @@ local function create(options: Options): Experience.Host
 	assert(finite(limit) and limit >= 1 and limit % 1 == 0, "experience-host: invalid in-flight limit")
 	local capabilities = table.clone(options.capabilities or {})
 	table.insert(capabilities, "roblox-" .. engine.context)
-	table.insert(capabilities, if engine.studio then "roblox-studio" else "roblox-player")
+	local hostName = if engine.simulated
+		then "roblox-simulator"
+		elseif engine.studio then "roblox-studio"
+		else "roblox-player"
+	table.insert(capabilities, hostName)
 	if options.capture ~= nil then
 		table.insert(capabilities, "capture")
 	end
@@ -284,7 +289,7 @@ local function create(options: Options): Experience.Host
 		assert(options.actors[actor] ~= nil, "experience-host: unknown actor " .. actor)
 	end
 	return {
-		name = if engine.studio then "roblox-studio" else "roblox-player",
+		name = hostName,
 		capabilities = capabilities,
 		environment = {
 			["roblox.context"] = engine.context,

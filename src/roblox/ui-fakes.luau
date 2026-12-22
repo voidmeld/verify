@@ -6,10 +6,34 @@ local Style = require "./ui-style"
 local Enum = require "./datatypes/enum"
 local Datatypes = require "./datatypes"
 
+local Hidden = require "./hidden-state"
+
 type Instance = Environment.Instance
-local function weaken<V>(values: { [Instance]: V })
-	setmetatable(values, { __mode = "ks" })
+type Map = (Instance) -> Instance?
+
+local function copyValues(values: { [string]: unknown }, map: Map): { [string]: unknown }
+	local copy: { [string]: unknown } = {}
+	for name, value in values do
+		copy[name] = if Environment.isInstance(value) then map(Environment.assertInstance(value)) else value
+	end
+	return copy
 end
+local function copyInstances(values: { Instance }, map: Map): { Instance }
+	local copy: { Instance } = {}
+	for _, value in values do
+		local mapped = map(value)
+		if mapped then
+			table.insert(copy, mapped)
+		end
+	end
+	return copy
+end
+local attachProperties = Hidden.registry<<{ [string]: unknown }>>("style properties", copyValues)
+local attachTransitions = Hidden.registry<<{ [string]: unknown }>>("style transitions", copyValues)
+local attachDerives = Hidden.registry<<{ Instance }>>("style derives", copyInstances)
+local attachPoints = Hidden.registry<<{ unknown }>>("path points", function(values: { unknown }): { unknown }
+	return table.clone(values)
+end)
 
 export type Options = {
 	measureText: (((text: string, size: number, font: Enum.EnumItem, bounds: Values.Vector) -> unknown) | false)?,
@@ -278,12 +302,12 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		)
 	end
 	local invalidateStyle: (Instance?) -> () = function() end
-	local properties: Style.Properties = {}
-	local transitions: Style.Properties = {}
-	local derives: { [Instance]: { Instance } } = {}
-	weaken(properties)
-	weaken(transitions)
-	weaken(derives)
+	local function restyled(object: Instance)
+		invalidateStyle(object)
+	end
+	local properties: Style.Properties = attachProperties(env, restyled)
+	local transitions: Style.Properties = attachTransitions(env, restyled)
+	local derives = attachDerives(env, restyled)
 	local function mapMethods(
 		prefix: string,
 		store: { [Instance]: { [string]: unknown } },
@@ -297,6 +321,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 			invalidateStyle(object)
 			store[object] = table.clone(values)
 			invalidateStyle(object)
+			env.hiddenChanged(object, if store == properties then "style properties" else "style transitions")
 		end)
 	end
 	mapMethods("StyleRule", properties, "GetProperties", "SetProperties")
@@ -315,6 +340,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		store[object] = values
 		values[name] = value
 		invalidateStyle(object)
+		env.hiddenChanged(object, if store == properties then "style properties" else "style transitions")
 	end
 	env.fake("StyleRule.SetProperty", function(object: Instance, name: string, value: unknown)
 		setValue(properties, object, name, value)
@@ -339,6 +365,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		invalidateStyle(object)
 		derives[object] = table.clone(values)
 		invalidateStyle(object)
+		env.hiddenChanged(object, "style derives")
 	end)
 	env.fake("VideoFrame.Play", function(object: Instance)
 		env.poke(object, "Playing", true)
@@ -348,10 +375,10 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		env.poke(object, "Playing", false)
 		env.fire(object, "Paused", env.propertyOf(object, "Video"))
 	end)
-	local points: { [Instance]: { unknown } } = {}
-	setmetatable(points, { __mode = "ks" })
+	local points = attachPoints(env)
 	env.fake("Path2D.SetControlPoints", function(object: Instance, values: { unknown })
 		points[object] = table.clone(values)
+		env.hiddenChanged(object, "path points")
 		env.fire(object, "ControlPointChanged")
 	end)
 	env.fake("Path2D.GetControlPoints", function(object: Instance): { unknown }
