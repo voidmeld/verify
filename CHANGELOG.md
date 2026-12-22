@@ -3,7 +3,7 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.21.0
 
 - A command that a signal killed no longer counts as passed. From 0.1.0 to 0.20.0, `Lute.bounded` and the gate read exit
   code 0 on macOS and Linux when their watchdog was killed, so a gate could pass although a command never finished. Such
