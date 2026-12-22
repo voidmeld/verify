@@ -181,6 +181,38 @@ it("shaped run wrapping matches the captured Studio fonts sizes and width bounda
 	expect(compared):toBe(420)
 end)
 
+it("a wrapped line is as wide as its rounded positions in the paragraph on engine 0.751", function()
+	local model = Metrics.create(NativeMetrics.decode(faces["RobotoMono-Regular-Normal"]()))
+	local texts = { "Hello world ", "The quick brown fox jumps over the lazy dog", "  Office staff affiliation  " }
+	for _, row in
+		{
+			{ 1, 8, 37, 24, 16 },
+			{ 1, 11, 59, 32, 22 },
+			{ 1, 13, 39, 39, 26 },
+			{ 2, 14, 63, 62, 70 },
+			{ 1, 16, 77, 47, 32 },
+			{ 2, 19, 71, 46, 171 },
+			{ 3, 20, 133, 125, 60 },
+			{ 2, 21, 192, 191, 63 },
+			{ 2, 25, 169, 165, 100 },
+			{ 2, 26, 63, 62, 234 },
+			{ 1, 27, 102, 77, 54 },
+			{ 3, 29, 182, 177, 87 },
+			{ 1, 30, 100, 84, 60 },
+			{ 2, 30, 186, 170, 120 },
+			{ 2, 33, 85, 78, 297 },
+			{ 1, 34, 105, 95, 68 },
+			{ 2, 35, 182, 163, 175 },
+			{ 2, 37, 128, 87, 333 },
+			{ 1, 41, 181, 114, 82 },
+			{ 1, 42, 128, 118, 84 },
+		}
+	do
+		local width, lines = model.wrap(texts[row[1]], row[2], row[3])
+		expect({ width, model.height(row[2], lines) }):toEqual { row[4], row[5] }
+	end
+end)
+
 it("Guru period-prefixed ligatures preserve native kerning and text boundaries", function()
 	local face = NativeMetrics.decode(faces["Guru-Regular-Normal"]())
 	local model = Metrics.create(face)

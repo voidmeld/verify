@@ -71,7 +71,8 @@ end
 
 local function create(face: Face): Model
 	assert(face.rounding == nil or face.rounding == "nearest", "unsupported text metric rounding")
-	local raster = if face.rounding == "nearest" then math.round else math.ceil
+	local nearest = face.rounding == "nearest"
+	local raster = if nearest then math.round else math.ceil
 	local unit = face.unit or 1
 	local pixelScale = face.pixelScale or 1
 	assert(pixelScale > 0 and pixelScale < math.huge, "invalid text metric pixel scale")
@@ -159,7 +160,7 @@ local function create(face: Face): Model
 			pen.first = pen.first or index
 			local previous = pen.previous
 			pen.total += row.advances[index] * unit
-			local startsLatin = face.rounding ~= "nearest" and not pen.latin and letter(matched)
+			local startsLatin = not nearest and not pen.latin and letter(matched)
 			if startsLatin and previous and row.starts then
 				pen.latinBoundary = row.starts[index] + (if row.ends then row.ends[previous] else 0)
 			end
@@ -259,6 +260,9 @@ local function create(face: Face): Model
 			local lineRaw = prefixes(paragraph, size, lineStart)
 			local wholeRaw = prefixes(paragraph, size, 1)
 			local function lineWidth(stop: number): number
+				if nearest and lineStart > 1 then
+					return scaled(raster(wholeRaw(stop)) - raster(wholeRaw(lineStart - 1)))
+				end
 				return rendered(paragraph, size, lineStart, stop, lineRaw)
 			end
 			local advanceWidth: number? = nil
