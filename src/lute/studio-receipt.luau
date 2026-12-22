@@ -23,11 +23,14 @@ export type Judgment = {
 	read rows: { read [number]: Checks.Reported }?,
 }
 export type Receipt = {
+	status: string,
 	ok: boolean,
 	path: string,
 	outcome: Checkpoints.Outcome,
 	detail: string?,
 	checks: { Checks.Row }?,
+	unreported: { string }?,
+	unusable: { string }?,
 	stage: Stage?,
 }
 export type Run = {
@@ -63,6 +66,7 @@ export type Stopped = {
 	outcome: Checkpoints.Outcome?,
 	cleanup: Attach.Cleanup?,
 }
+type Reasons = { all: { string }, unusable: { string } }
 type Decision = {
 	fields: { [string]: unknown },
 	markdown: string?,
@@ -71,6 +75,8 @@ type Decision = {
 	unreported: { string }?,
 }
 
+local STOPPED = "faulted"
+local REJECTED = "the judge rejected the run"
 local FIELDS: { [string]: boolean } = {
 	runId = true,
 	scenarioId = true,
@@ -94,6 +100,7 @@ local FIELDS: { [string]: boolean } = {
 	measurements = true,
 	checks = true,
 	unreported = true,
+	unusable = true,
 	sealIssues = true,
 	evidence = true,
 	ok = true,
@@ -190,43 +197,45 @@ local function report(
 	return result
 end
 
-local function driveReasons(run: Run, outcome: Checkpoints.Outcome, missing: { string }): { string }
-	local reasons: { string } = {}
-	local function refuse(reason: string)
-		table.insert(reasons, reason)
-	end
+local function refuse(reasons: Reasons, reason: string)
+	table.insert(reasons.all, reason)
+	table.insert(reasons.unusable, reason)
+end
+
+local function driveReasons(run: Run, outcome: Checkpoints.Outcome, missing: { string }): Reasons
+	local reasons: Reasons = { all = {}, unusable = {} }
 	if outcome.status ~= "done" then
-		refuse(outcome.detail or "the drive ended " .. outcome.status)
+		refuse(reasons, outcome.detail or "the drive ended " .. outcome.status)
 	end
 	if not outcome.stopped then
-		refuse "Play did not stop"
+		refuse(reasons, "Play did not stop")
 	end
 	if not outcome.reset then
-		refuse "the reset did not finish"
+		refuse(reasons, "the reset did not finish")
 	end
 	if not (run.cleanup.acknowledged and run.cleanup.restored) then
-		refuse("the attachment did not close cleanly: " .. (run.cleanup.detail or "no detail"))
+		refuse(reasons, "the attachment did not close cleanly: " .. (run.cleanup.detail or "no detail"))
 	end
 	if #missing > 0 then
-		refuse("no frame was saved for " .. table.concat(missing, ", "))
+		refuse(reasons, "no frame was saved for " .. table.concat(missing, ", "))
 	end
 	for _, row in outcome.checkpoints do
 		if row.late then
-			refuse(("the hold at %s ended before the driver released it"):format(row.name))
+			refuse(reasons, ("the hold at %s ended before the driver released it"):format(row.name))
 		end
 	end
 	for _, observation in outcome.observations do
 		if observation.status ~= "read" then
-			refuse(("observer %s: %s"):format(observation.name, observation.detail or observation.status))
+			refuse(reasons, ("observer %s: %s"):format(observation.name, observation.detail or observation.status))
 		end
 	end
 	if run.requireClips then
 		if #outcome.clips == 0 then
-			refuse "no clip was requested"
+			refuse(reasons, "no clip was requested")
 		end
 		for _, clip in outcome.clips do
 			if clip.status ~= "completed" or clip.path == nil then
-				refuse(("clip %s: %s"):format(clip.name, clip.detail or clip.status))
+				refuse(reasons, ("clip %s: %s"):format(clip.name, clip.detail or clip.status))
 			end
 		end
 	end
@@ -274,57 +283,63 @@ local function save(directory: string, receipt: { [string]: unknown }): string
 	return path
 end
 
-local function verdictOf(run: Run, judgment: Judgment, reasons: { string }): Decision
+local function verdictOf(run: Run, judgment: Judgment, reasons: Reasons): Decision
 	local ok, fields, markdown = judgment.ok, judgment.fields, judgment.markdown or judgment.metrics
 	local measurements, rows = judgment.measurements, judgment.rows
 	local decision: Decision = { fields = {} }
 	if ok == nil and run.checks == nil then
-		table.insert(reasons, "the judge returned no ok and the run declares no checks")
+		refuse(reasons, "the judge returned no ok and the run declares no checks")
 	elseif ok ~= nil and ok ~= true then
-		table.insert(reasons, "the judge rejected the run")
+		table.insert(reasons.all, REJECTED)
+		if run.checks ~= nil then
+			table.insert(reasons.unusable, REJECTED)
+		end
 	end
 	if type(fields) == "table" then
 		for key, value in fields do
 			if type(key) == "string" then
 				decision.fields[key] = value
 			else
-				table.insert(reasons, ("judgment fields has the key %s, which is not text"):format(tostring(key)))
+				refuse(reasons, ("judgment fields has the key %s, which is not text"):format(tostring(key)))
 			end
 		end
 	elseif fields ~= nil then
-		table.insert(reasons, "judgment fields is not a table")
+		refuse(reasons, "judgment fields is not a table")
 	end
 	if type(markdown) == "string" then
 		decision.markdown = markdown
 	elseif markdown ~= nil then
-		table.insert(reasons, "judgment markdown is not text; give metric summaries as measurements")
+		refuse(reasons, "judgment markdown is not text; give metric summaries as measurements")
 	end
 	if type(measurements) == "table" then
 		local summaries, malformed = MetricValues.summaries(measurements)
 		for _, name in malformed do
-			table.insert(reasons, ("measurement %s is not a metric summary"):format(name))
+			refuse(reasons, ("measurement %s is not a metric summary"):format(name))
 		end
 		decision.measurements = summaries
 	elseif measurements ~= nil then
-		table.insert(reasons, "judgment measurements is not a table")
+		refuse(reasons, "judgment measurements is not a table")
 	end
 	if run.checks ~= nil then
 		local verdict = Checks.judge(run.checks, measurements, rows)
 		for _, failure in verdict.failures do
-			table.insert(reasons, "check " .. failure)
+			table.insert(reasons.all, "check " .. failure)
+		end
+		for _, problem in verdict.problems do
+			table.insert(reasons.unusable, "check " .. problem)
 		end
 		decision.checks, decision.unreported = verdict.rows, verdict.unreported
 	elseif rows ~= nil then
 		local reported, problems = Rows.parse(rows)
 		for _, problem in problems do
-			table.insert(reasons, "check " .. problem)
+			refuse(reasons, "check " .. problem)
 		end
 		local checks: { Checks.Row } = {}
 		for _, row in reported do
 			local detail = row.detail or if row.ok then "" else "failed without a detail"
 			table.insert(checks, { name = row.name, ok = row.ok, detail = detail })
 			if not row.ok then
-				table.insert(reasons, ("check %s: %s"):format(row.name, detail))
+				table.insert(reasons.all, ("check %s: %s"):format(row.name, detail))
 			end
 		end
 		decision.checks = checks
@@ -332,7 +347,7 @@ local function verdictOf(run: Run, judgment: Judgment, reasons: { string }): Dec
 	return decision
 end
 
-local function judged(run: Run, outcome: Checkpoints.Outcome, reasons: { string }): Decision
+local function judged(run: Run, outcome: Checkpoints.Outcome, reasons: Reasons): Decision
 	local answered, judgment = pcall(function(): Judgment
 		local returned = run.judge(outcome, run.directory)
 		assert(type(returned) == "table", "the judge returned no judgment")
@@ -342,17 +357,17 @@ local function judged(run: Run, outcome: Checkpoints.Outcome, reasons: { string 
 		return verdictOf(run, judgment, reasons)
 	end
 	local problem = tostring(judgment)
-	table.insert(reasons, "the judge raised: " .. problem)
+	refuse(reasons, "the judge raised: " .. problem)
 	return verdictOf(run, { ok = if run.checks ~= nil then nil else true, fields = { judgeError = problem } }, reasons)
 end
 
-local function include(receipt: { [string]: unknown }, fields: { [string]: unknown }, reasons: { string })
+local function include(receipt: { [string]: unknown }, fields: { [string]: unknown }, reasons: Reasons)
 	for _, key in Shape.sortedKeys(fields) do
 		local encodable, problem = pcall(Wire.encode, fields[key])
 		if FIELDS[key] then
-			table.insert(reasons, "judge field " .. key .. " is already a receipt field")
+			refuse(reasons, "judge field " .. key .. " is already a receipt field")
 		elseif not encodable then
-			table.insert(reasons, ("judge field %s cannot be written: %s"):format(key, tostring(problem)))
+			refuse(reasons, ("judge field %s cannot be written: %s"):format(key, tostring(problem)))
 		else
 			receipt[key] = fields[key]
 		end
@@ -386,7 +401,7 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 	local reasons = driveReasons(run, outcome, missing)
 	local decision = judged(run, outcome, reasons)
 	if run.settings.result and (outcome.result == nil or outcome.result == "") then
-		table.insert(reasons, "the scenario published no result")
+		refuse(reasons, "the scenario published no result")
 	end
 	local observations, texts = saveDrive(directory, outcome)
 	local viewport = run.settings.viewport
@@ -422,7 +437,7 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 		if encodable then
 			receipt.measurements = measurements
 		else
-			table.insert(reasons, "the measurements cannot be written: " .. tostring(problem))
+			refuse(reasons, "the measurements cannot be written: " .. tostring(problem))
 		end
 		markdown = markdown
 			or Metrics.format { { check = run.scenarioId, lines = Metrics.report(measurements, nil).lines } }
@@ -431,7 +446,7 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 		fs.writeStringToFile(directory .. "/metrics.md", markdown .. "\n")
 	end
 	include(receipt, decision.fields, reasons)
-	local sealed = Store.seal(report(run, outcome, reasons, texts), {
+	local sealed = Store.seal(report(run, outcome, reasons.all, texts), {
 		runId = run.runId,
 		build = run.build,
 		device = if viewport then viewport.name else run.device or "unspecified",
@@ -439,7 +454,7 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 	})
 	local evidence = sealed.report
 	for _, issue in sealed.issues do
-		table.insert(reasons, ("evidence %s: %s"):format(issue.subject, issue.detail))
+		refuse(reasons, ("evidence %s: %s"):format(issue.subject, issue.detail))
 	end
 	if #sealed.issues > 0 and evidence.passed == 1 then
 		evidence.passed, evidence.failed = 0, 1
@@ -451,14 +466,24 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 			table.insert(result.failures, failure)
 		end
 	end
-	if evidence.passed ~= 1 and #reasons == 0 then
-		table.insert(reasons, "the evidence report did not pass")
+	if evidence.passed ~= 1 and #reasons.all == 0 then
+		refuse(reasons, "the evidence report did not pass")
 	end
 	fs.writeStringToFile(directory .. "/evidence.json", Wire.pretty(evidence))
-	local ok = #reasons == 0
-	local detail = if ok then nil else table.concat(reasons, "; ")
+	local ok = #reasons.all == 0
+	local detail = if ok then nil else table.concat(reasons.all, "; ")
 	receipt.sealIssues, receipt.ok, receipt.detail = sealed.issues, ok, detail
-	return { ok = ok, path = save(directory, receipt), outcome = outcome, detail = detail, checks = decision.checks }
+	receipt.unusable = reasons.unusable
+	return {
+		status = outcome.status,
+		ok = ok,
+		path = save(directory, receipt),
+		outcome = outcome,
+		detail = detail,
+		checks = decision.checks,
+		unreported = decision.unreported,
+		unusable = reasons.unusable,
+	}
 end
 
 local function unfinished(
@@ -466,9 +491,8 @@ local function unfinished(
 	status: string,
 	stage: Stage,
 	detail: string
-): ({ [string]: unknown }, { Checks.Row }?)
+): ({ [string]: unknown }, Checks.Verdict?)
 	local verdict = if run.checks then Checks.judge(run.checks, nil, nil) else nil
-	local rows = if verdict then verdict.rows else nil
 	return {
 		runId = run.runId,
 		scenarioId = run.scenarioId,
@@ -477,11 +501,11 @@ local function unfinished(
 		status = status,
 		stage = stage,
 		detail = detail,
-		checks = rows,
+		checks = if verdict then verdict.rows else nil,
 		unreported = if verdict then verdict.unreported else nil,
 		ok = false,
 	},
-		rows
+		verdict
 end
 
 local function begin(run: Identity)
@@ -489,7 +513,7 @@ local function begin(run: Identity)
 end
 
 local function stopped(run: Identity, stop: Stopped): Receipt
-	local receipt, checks = unfinished(run, "faulted", stop.stage, stop.detail)
+	local receipt, verdict = unfinished(run, STOPPED, stop.stage, stop.detail)
 	receipt.elapsedSeconds = stop.elapsedSeconds
 	local driven = stop.outcome
 	if driven ~= nil then
@@ -513,11 +537,13 @@ local function stopped(run: Identity, stop: Stopped): Receipt
 			warnings = {},
 		}
 	return {
+		status = STOPPED,
 		ok = false,
 		path = save(run.directory, receipt),
 		outcome = outcome,
 		detail = stop.detail,
-		checks = checks,
+		checks = if verdict then verdict.rows else nil,
+		unreported = if verdict then verdict.unreported else nil,
 		stage = stop.stage,
 	}
 end

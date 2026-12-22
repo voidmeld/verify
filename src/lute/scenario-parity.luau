@@ -4,6 +4,7 @@ local fs = require "@std/fs"
 local Checks = require "../scenario/checks"
 local Metrics = require "../scenario/metrics"
 local Parity = require "../scenario/parity"
+local RunRecord = require "../scenario/run-record"
 local Shape = require "../core/shape"
 local Files = require "./files"
 local Wire = require "./wire"
@@ -45,32 +46,38 @@ local function rowsOf(raw: unknown, path: string): { Checks.Row }
 	return rows
 end
 
+local function namesOf(raw: unknown, label: string): { string }
+	return if raw == nil then {} else Shape.copyStrings(raw, label)
+end
+
 local function read(path: string): Saved
 	local fields = Shape.record(Wire.parse(fs.readFileToString(path)), "the receipt " .. path)
-	local detail = text(fields.detail) or "no detail"
-	if text(fields.stage) ~= nil then
-		error(("%s stopped at %s and measured nothing: %s"):format(path, text(fields.stage) or "", detail), 0)
-	end
-	local rows = rowsOf(fields.checks, path)
-	local passed = true
-	for _, row in rows do
-		passed = passed and row.ok
-	end
-	if fields.ok ~= true and passed then
-		error(("%s failed outside its checks: %s"):format(path, detail), 0)
-	end
 	local case: { [string]: string } = {}
 	if type(fields.case) == "table" then
 		for name, value in fields.case do
 			case[tostring(name)] = tostring(value)
 		end
 	end
+	local run: Parity.Run = {
+		status = text(fields.status) or "without a status",
+		ok = fields.ok == true,
+		checks = rowsOf(fields.checks, path),
+		unreported = namesOf(fields.unreported, "unreported in " .. path),
+		unusable = namesOf(fields.unusable, "unusable in " .. path),
+		stage = text(fields.stage),
+		detail = text(fields.detail),
+		measurements = Metrics.decode(fields.measurements or {}),
+	}
+	local problem = RunRecord.refusal(run)
+	if problem ~= nil then
+		error(("%s: %s"):format(path, problem), 0)
+	end
 	return {
 		path = path,
 		scenarioId = text(fields.scenarioId),
 		viewport = text(fields.viewport),
 		case = case,
-		run = { checks = rows, measurements = Metrics.decode(fields.measurements or {}) },
+		run = run,
 	}
 end
 

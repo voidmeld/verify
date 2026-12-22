@@ -2,12 +2,10 @@
 
 local Checks = require "./checks"
 local Metrics = require "./metrics"
+local RunRecord = require "./run-record"
 local Shape = require "../core/shape"
 
-export type Run = {
-	read checks: { read [number]: Checks.Row }?,
-	read measurements: { read [string]: Metrics.Summary }?,
-}
+export type Run = RunRecord.Record & { read measurements: { read [string]: Metrics.Summary }? }
 export type Names = {
 	read checks: { read [string]: string }?,
 	read measurements: { read [string]: string }?,
@@ -48,6 +46,15 @@ local MINIMUM_REFERENCES = 2
 
 local function shown(value: number): string
 	return ("%.6g"):format(value)
+end
+
+local function checkUsable(runs: { read [number]: Run }, label: string)
+	for index, run in runs do
+		local problem = RunRecord.refusal(run)
+		if problem ~= nil then
+			error(("%s run %d is no evidence: %s"):format(label, index, problem), 0)
+		end
+	end
 end
 
 local function verdictsOf(runs: { read [number]: Run }, label: string): Verdicts
@@ -239,6 +246,8 @@ local function compare(reference: { read [number]: Run }, candidate: { read [num
 		"a parity report needs at least two reference runs, because their spread is the noise floor"
 	)
 	assert(#candidate >= 1, "a parity report needs at least one candidate run")
+	checkUsable(reference, "reference")
+	checkUsable(candidate, "candidate")
 	local noise = Shape.nonnegativeNumber(if settings.noise == nil then 1 else settings.noise, "parity noise")
 	local tolerance = Shape.nonnegativeNumber(settings.tolerance or 0, "parity tolerance")
 	local tolerances = settings.tolerances or {}

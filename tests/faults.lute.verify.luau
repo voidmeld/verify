@@ -8,6 +8,10 @@ local process = require "@std/process"
 local system = require "@std/system"
 local Core = require "../src/core"
 local temporary = require "./temporary"
+local Recorded = require "./recorded-scenario"
+local Scripted = require "./scripted-studio"
+local Place = require "../src/scenario"
+local Scenario = require "../src/lute/studio-scenario"
 local Lute = require "../src/lute"
 local Wire = require "../src/lute/wire"
 
@@ -41,8 +45,14 @@ local function bench(context: Core.Context): Bench
 					local slow = text:find("speed = 16", 1, true) == nil
 					local silent = text:find("sound = true", 1, true) == nil
 					return {
-						{ checks = { { name = "walks_fast", ok = not slow, detail = "" } } },
 						{
+							status = "done",
+							ok = not slow,
+							checks = { { name = "walks_fast", ok = not slow, detail = "" } },
+						},
+						{
+							status = "done",
+							ok = not silent,
 							checks = {
 								{ name = "steps_are_heard", ok = not silent, detail = "" },
 								{ name = "arrives_in_time", ok = not (slow and silent), detail = "" },
@@ -157,6 +167,8 @@ describe("planted faults", function()
 		local refused = outcomeOf(function(): { Lute.FaultRun }
 			return {
 				{
+					status = "faulted",
+					ok = false,
 					stage = "attach",
 					detail = "no Studio",
 					checks = { { name = "walks_fast", ok = false, detail = "nothing reported this check" } },
@@ -165,9 +177,86 @@ describe("planted faults", function()
 		end)
 		expect({ refused.status, refused.detail }):toEqual { "broken", "the run stopped at attach: no Studio" }
 		local empty = outcomeOf(function(): { Lute.FaultRun }
-			return { { detail = "no declaration" } }
+			return { { status = "done", ok = true, detail = "no declaration" } }
 		end)
 		expect(empty.detail):toBe "the run reported no checks: no declaration"
+	end)
+
+	it("judges the whole receipt of a real run, not only its checks", function(_, context)
+		local root = temporary(context, "verify-faults-receipts")
+		local count = 0
+		local function record(
+			states: { string },
+			verdict: boolean?,
+			change: ((Scripted.Fake, Scenario.RecordOptions) -> ())?
+		): Lute.FaultRun
+			count += 1
+			local studio = Scripted.fake(root, states)
+			local config = Recorded.settings(studio, root)
+			config.runId = "run-" .. count
+			config.checks = Place.checks.define { reported = { "walks_fast" } }
+			config.judge = function(): Scenario.Judgment
+				return if verdict == nil then {} else { rows = { { name = "walks_fast", ok = verdict } } }
+			end
+			if change ~= nil then
+				change(studio, config)
+			end
+			return Scenario.record(config)
+		end
+		local FINISHED = { Scripted.held "entry", Scripted.DONE }
+		local function graded(planted: Lute.FaultRun, clean: Lute.FaultRun?): Lute.FaultOutcome
+			local self = bench(context)
+			local options = self.options { slow() }
+			return Lute.faults.run {
+				worktree = options.worktree,
+				directory = options.directory,
+				faults = options.faults,
+				run = function(fault: Lute.Fault?): { read [number]: Lute.FaultRun }
+					return { if fault == nil then clean or record(FINISHED, true) else planted }
+				end,
+			}
+		end
+		local caught = graded(record(FINISHED, false))
+		expect({ caught.ok, caught.rows[1].status }):toEqual { true, "caught" }
+		local broken = {
+			{
+				run = record { Scripted.held "entry", Scripted.IDLE },
+				detail = "the drive ended timed_out: the scenario did not finish before its deadline",
+			},
+			{
+				run = record(FINISHED, nil, function(studio, config)
+					studio.errors.arm = "syntax error"
+					Recorded.driving(config, function(drive)
+						drive.arm = "arm"
+					end)
+				end),
+				detail = "the drive ended faulted: arm: syntax error (answered)",
+			},
+			{ run = record(FINISHED), detail = "nothing reported walks_fast" },
+			{
+				run = record({ Scripted.DONE }, false),
+				detail = "the run is no evidence: no frame was saved for entry",
+			},
+			{
+				run = record(FINISHED, nil, function(_, config)
+					config.judge = function(): Scenario.Judgment
+						return { ok = false, rows = { { name = "walks_fast", ok = false } } }
+					end
+				end),
+				detail = "the run is no evidence: the judge rejected the run",
+			},
+		}
+		for _, case in broken do
+			expect(case.run.ok):toBe(false)
+			local outcome = graded(case.run)
+			expect(outcome.ok):toBe(false)
+			expect(outcome.rows[1].status):toBe "broken"
+			expect(tostring(outcome.rows[1].detail)):toContain(case.detail)
+		end
+		local unclean = graded(record(FINISHED, false), record({ Scripted.DONE }, true))
+		expect(unclean.ok):toBe(false)
+		expect(unclean.detail):toBe "the clean run did not pass: the run is no evidence: no frame was saved for entry"
+		expect(unclean.rows):toEqual {}
 	end)
 
 	it(
@@ -266,7 +355,7 @@ describe("planted faults", function()
 		local runs = Lute.faults.fromSweep {
 			ok = false,
 			failed = { "desktop" },
-			skipped = {},
+			skipped = { "phone" },
 			entries = {
 				{
 					viewport = "desktop",
@@ -277,7 +366,10 @@ describe("planted faults", function()
 				},
 			},
 		}
-		expect(runs):toEqual { { stage = "reserve", detail = "cannot reserve" } }
+		expect(runs):toEqual {
+			{ status = "faulted", ok = false, stage = "reserve", detail = "cannot reserve" },
+			{ status = "skipped", ok = false, detail = "the case phone did not run" },
+		}
 	end)
 end)
 

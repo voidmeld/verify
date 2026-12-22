@@ -29,7 +29,11 @@ release may change a public contract.
   data when a later step fails. Before, such a run left an empty directory. A sweep entry for it now has a receipt, which
   names the step in `stage`.
 - Every checkpoint that a drive saw needs a frame. Before, a missed hold or a failed capture passed when `expected` did
-  not name the checkpoint.
+  not name the checkpoint. `Scenario.checkpoints` numbers its holds and the poll reports them, so a hold that began and
+  ended between two polls also fails the receipt.
+- `Scenario.runRecord.refusal` says why a receipt is no evidence: its drive did not finish, a check was not reported or
+  something other than a check failed. A receipt lists those last reasons in `unusable`. Fault runs, parity reports,
+  sweeps and `Lute.scenario.readRun` all use this function.
 - `detail` in a receipt and in a sweep entry lists every reason that a run failed. Before, a run that its judge rejected
   gave the detail `done`. A receipt returns its check rows in `checks`.
 - `Lute.scenario.sweep` takes `axes`, such as an hour or a character, and records every combination with the viewports.
@@ -57,14 +61,16 @@ release may change a public contract.
   Before, each place wrote its own functions for the folder and its values.
 - `Lute.faults.run` plants faults as edits to a worktree, one at a time, and requires that the named check fails and no
   unrelated check does. It starts with a clean run, restores the file whatever happens and lists the faults that
-  nothing caught. `Lute.faults.fromSweep` reads the runs of a scenario sweep.
+  nothing caught. A run that is no evidence is `broken` and never a catch. `Lute.faults.fromSweep` reads the runs of a
+  scenario sweep.
 - `Scenario.parity` compares repeated runs of two versions check by check and measurement by measurement. The spread of
   the reference runs is the noise floor. A check without a counterpart fails unless it is listed with a reason.
   `Lute.scenario.parity` does this for saved receipts, and `Lute.scenario.readRun` reads one.
-- `Scenario.pathWalk` walks a path that the caller computes. It plans again after a stall or when the target moves, asks
-  for shorter paths when a request times out, stops at a stand-off and keeps to a time budget.
+- `Scenario.pathWalk` walks a path that the caller computes. It plans again after a stall or when the target moves, stops
+  at a stand-off and keeps to a time budget. It asks for shorter paths when a request times out or when a far target is
+  unreachable, for example because its ground is not loaded yet.
 - `Scenario.control` presses a control only at a free, visible point once it rests, scrolls it into view and confirms
-  the effect. `hold` does the same for a prompt. `Roblox.guiTarget` reads the control from a GuiObject.
+  the effect. It reads the effect again before each press. `hold` does the same for a prompt. `Roblox.guiTarget` reads the control from a GuiObject.
 - `Lute.frames` reads a saved still or clip into pixel frames through a decoder that the caller supplies.
 
 Migration:
@@ -75,12 +81,14 @@ Migration:
   `over`, pass the threshold to `reduce` or `reduceAll`, and update the place and the host together.
 - `Judgment.metrics` is now `markdown`. The earlier name still works for text. `MetricBar` is now `MetricLimit`, and the
   earlier type name still works. Failure texts say `over the limit` instead of `over the bar`.
-- The receipt field names `stage`, `checks`, `unreported`, `case`, `observations` and `measurements` are now reserved. A
-  judge field with one of these names needs another name.
+- The receipt field names `stage`, `checks`, `unreported`, `unusable`, `case`, `observations` and `measurements` are now
+  reserved. A judge field with one of these names needs another name.
+- A hold that began and ended between two polls now fails the receipt, also when `expected` does not name it. Raise its
+  timeout, or do not hold where no frame is needed. A poll of your own reports these holds in `holds`.
 - `Scenario.metrics.line` and `report` add the minimum as a last field, `FIELDS` names it and the table of `format` has
   a `min` column. Code that splits these lines by position still finds the earlier fields in place.
-- Strict code that builds a `MetricSummary`, a `CheckpointEmitter` or a `StudioCheckpointOutcome` by hand must add `min`,
-  `activeNow` or `observations`.
+- Strict code that builds a `MetricSummary`, a `CheckpointEmitter`, a `StudioCheckpointOutcome` or a `ScenarioReceipt` by
+  hand must add `min`, `activeNow`, `observations` or `status`.
 - A run whose lock was refused now uses up its run id. Wait until `Lute.scenario.checkLock` passes before you call
   `record`, or choose a new run id for each attempt.
 - `Lute.scenario.sources(...).release` can answer `late|<checkpoint>`. A caller that drives without

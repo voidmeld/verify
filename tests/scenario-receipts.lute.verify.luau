@@ -226,6 +226,23 @@ describe("declared checks in a receipt", function()
 		expect(receipt.detail):toBe "the hold at entry ended before the driver released it; observer frames: read: monitor is gone (answered)"
 	end)
 
+	it("fails a run that missed a hold which nobody listed as expected", function(_, context)
+		local root = temporary(context, "verify-checks-missed-hold")
+		local states = { '{"checkpoint":"exit","held":true,"holds":["entry","exit"]}', DONE }
+		local config = settings(Scripted.fake(root, states), root)
+		driving(config, function(drive)
+			drive.expected = nil
+		end)
+		local receipt = Scenario.record(config)
+		expect(receipt.ok):toBe(false)
+		expect(receipt.detail):toBe "no frame was saved for entry; the hold at entry ended before the driver released it"
+		expect(receipt.unusable):toEqual {
+			"no frame was saved for entry",
+			"the hold at entry ended before the driver released it",
+		}
+		expect(readRun(receipt.path).unusable):toEqual(receipt.unusable)
+	end)
+
 	it("keeps the receipt when a judge field repeats a receipt field or cannot be written", function(_, context)
 		local root = temporary(context, "verify-checks-fields")
 		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)

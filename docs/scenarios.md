@@ -37,13 +37,15 @@ The [exhibit example](../examples/scenario.luau) walks two points, faces a displ
 
 `Scenario.pathWalk.run` walks a path of several legs to a target. You supply the path function and the leg, and it decides when to ask for another path. A leg that stalls leads to a new path from where the walker stands. A target that moved does too, without using up a replan. When a path request times out, it asks for half the distance, walks that part and doubles the next request.
 
+It shortens an `unreachable` path in the same way. On a streaming client the ground near a far target is not loaded yet, and walking part of the way loads it. The walk ends as `unreachable` after the third such answer for the target itself, and `shortened` says how often it tried less.
+
 Set `standoff` to stop on a ring around the target, for example at talking distance. If no path leads to the near side, it tries seven other sides. Give `budget` to derive the allowed time from the length of the first path, for example with `Scenario.walkTraversal.travelSeconds`. The [API entry](api.md#scenariopathwalk) lists every reason that ends a walk.
 
 ### Use a control or a prompt
 
 `Scenario.control.press` uses a control the way a player can. It waits until the control rests, takes the free point nearest to its center and scrolls toward it when no point is in view. It presses once and waits for your `confirm`. It never presses a control that is covered, disabled or still moving, and the outcome names which.
 
-`Scenario.control.hold` waits for a prompt to show, holds it a little longer than its duration and confirms in the same way. An effect that was there before the press gives `already_confirmed`, because the press proved nothing. Raise `attempts` only for a control that is safe to press twice.
+`Scenario.control.hold` waits for a prompt to show, holds it a little longer than its duration and confirms in the same way. An effect that was there before the press gives `already_confirmed`, also when it came while the control was awaited. Raise `attempts` only for a control that is safe to press twice.
 
 ## Measure
 
@@ -87,7 +89,7 @@ Give a sampler that may see no event a series with no samples and the limit `cou
 
 A check that never failed has proved little. `Lute.faults.run` plants one fault at a time as an edit to a worktree, runs your scenario and requires that the named check fails and that no unrelated check does. It restores the file whatever happens, also on the next run after a killed process.
 
-Plant a fault for each check that guards something you would ship by mistake. `uncaught` lists the faults that no check noticed. A build that breaks or a run that never reaches its end counts as `broken`, not as a catch. The [API entry](api.md#lutefaults) defines each status.
+Plant a fault for each check that guards something you would ship by mistake. `uncaught` lists the faults that no check noticed. A build that breaks, a run that never reaches its end and a run without its frames count as `broken`, not as a catch. The [API entry](api.md#lutefaults) defines each status.
 
 ## Record a run
 
@@ -125,7 +127,7 @@ The optional lock belongs to the caller. Acquire it exclusively before changing 
 
 The host supplies `{ commit, tree, clean, digest }` for the loaded build. Verify reserves `root/runId` exclusively. Use a plain filename starting with a letter, digit, underscore or hyphen, and a new run id for each attempt. The [checkpoint driver](execution.md#checkpoint-viewport) handles viewport readback, capture and cleanup. The viewport names a Studio simulator device id. `width` and `height` are the camera size that Studio must report. `Lute.scenario.viewport.profile(name)` gives the viewport of a [named device profile](api.md#robloxdeviceprofiles). The simulated engine applies the same profile with `Roblox.deviceProfiles.apply`, so a headless test and a Studio run select the same device and orientation by one name. `Lute.scenario.viewport.source(view)`, `.check(view)` and `.reset(view)` produce equivalent setup, camera assertion and simulator stop commands for host tools.
 
-After close, `judge` receives the outcome and directory, including on a failed drive. It can enrich `outcome.result` before writing and return optional JSON `fields` and a `markdown` string. The names of the standard receipt fields, such as `case`, `checks` and `stage`, are reserved. A field that uses a reserved name, a field that cannot be written as JSON and a malformed part of the judgment each fail the run with a reason. The rest of the receipt stays whole. Inspect `path` for `run.json`, which records run, scenario, build, Studio, viewport, case, elapsed seconds, drive status, checkpoints, recordings, observations, checks, measurements, warnings, missing images, unobserved pauses, stop, reset, cleanup, seal issues and the evidence path. A failed judge or check, a checkpoint without a frame, a hold that ended before its release, an observer that was not read, missing requested result, failed cleanup, lost lock or seal issue prevents acceptance. `detail` lists every reason. Use `requiredImages` for additional image names and `requireClips = true` to require at least one request and all clips complete. Otherwise clip warnings remain diagnostic.
+After close, `judge` receives the outcome and directory, including on a failed drive. It can enrich `outcome.result` before writing and return optional JSON `fields` and a `markdown` string. The names of the standard receipt fields, such as `case`, `checks` and `stage`, are reserved. A field that uses a reserved name, a field that cannot be written as JSON and a malformed part of the judgment each fail the run with a reason. The rest of the receipt stays whole. Inspect `path` for `run.json`, which records run, scenario, build, Studio, viewport, case, elapsed seconds, drive status, checkpoints, recordings, observations, checks, measurements, warnings, missing images, unobserved pauses, stop, reset, cleanup, seal issues and the evidence path. A failed judge or check, a checkpoint without a frame, a hold that ended before its release, an observer that was not read, missing requested result, failed cleanup, lost lock or seal issue prevents acceptance. `detail` lists every reason, and `unusable` those that are not a failed check. Use `requiredImages` for additional image names and `requireClips = true` to require at least one request and all clips complete. Otherwise clip warnings remain diagnostic.
 
 Verify writes `result.json`, `console.txt`, each observation as `observations/<name>.txt`, the `markdown` or a table of the measurements as `metrics.md` and a standard `evidence.json` report. [Evidence sealing](api.md#evidence-provenance) stores nonempty result, console and observation files, frames and saved recordings under `evidence/`. A recording belongs to its starting checkpoint. `actor` defaults to the polling context and device provenance uses the viewport name, explicit `device` label or `unspecified`. The report describes the host judgment. Sealing does not establish visual quality or independently attest the host's build or device labels. Validate required evidence against your own policy before release.
 
@@ -186,7 +188,7 @@ local report = Lute.scenario.parity {
 assert(report.ok, table.concat(report.failures, "\n"))
 ```
 
-Every check needs the same verdict and every measurement needs its count, mean, p90 and max inside the noise. A check without a counterpart fails the report unless `absent` gives the reason. Compare one viewport and case at a time. For receipts of another format, build the runs yourself and call `Scenario.parity.compare`.
+Every check needs the same verdict and every measurement needs its count, mean, p90 and max inside the noise. A check without a counterpart fails the report unless `absent` gives the reason. Every receipt must come from a [finished run](api.md#scenariorunrecord). Compare one viewport and case at a time. For receipts of another format, build the runs yourself and call `Scenario.parity.compare`.
 
 ## Judge saved frames
 

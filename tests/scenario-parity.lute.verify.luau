@@ -13,10 +13,17 @@ local Parity = Scenario.parity
 
 local function run(checks: { [string]: boolean }, measurements: { [string]: { number } }?): Scenario.ParityRun
 	local rows: { Scenario.CheckRow } = {}
+	local passed = true
 	for name, ok in checks do
+		passed = passed and ok
 		table.insert(rows, { name = name, ok = ok, detail = "" })
 	end
-	return { checks = rows, measurements = Scenario.metrics.reduceAll(measurements or {}) }
+	return {
+		status = "done",
+		ok = passed,
+		checks = rows,
+		measurements = Scenario.metrics.reduceAll(measurements or {}),
+	}
 end
 
 local function rowOf(report: Scenario.ParityReport, name: string): Scenario.ParityRow
@@ -149,11 +156,29 @@ describe("parity between repeated runs", function()
 			Parity.compare({ one, one }, { one }, { tolerances = { gap = 1 } })
 		end)):toContain "gap names no reference measurement"
 	end)
+
+	it("refuses a run that did not finish or whose verdict contradicts its checks", function()
+		local good = run { fast = true }
+		local timedOut: Scenario.ParityRun =
+			{ status = "timed_out", ok = false, checks = { { name = "fast", ok = false, detail = "" } } }
+		expect(refusal(function()
+			Parity.compare({ timedOut, timedOut }, { timedOut })
+		end)):toBe "reference run 1 is no evidence: the drive ended timed_out: no detail"
+		expect(refusal(function()
+			Parity.compare({ good, good }, { timedOut })
+		end)):toBe "candidate run 1 is no evidence: the drive ended timed_out: no detail"
+		expect(refusal(function()
+			Parity.compare({ good, good }, {
+				{ status = "done", ok = true, checks = { { name = "fast", ok = false, detail = "" } } },
+			})
+		end)):toContain "the run passed although these checks failed: fast"
+	end)
 end)
 
 local function save(root: string, name: string, change: { [string]: unknown }): string
 	local fields: { [string]: unknown } = {
 		ok = true,
+		status = "done",
 		scenarioId = "tour",
 		viewport = "desktop",
 		case = { hour = 13 },
@@ -199,8 +224,16 @@ describe("parity between saved receipts", function()
 		end
 		expect(refused(save(root, "night", { case = { hour = 22 } }))):toContain "ran at viewport desktop, hour 22"
 		expect(refused(save(root, "phone", { viewport = "phone" }))):toContain "ran at viewport phone, hour 13"
-		expect(refused(save(root, "stopped", { ok = false, stage = "attach", detail = "no Studio" }))):toContain "stopped at attach and measured nothing: no Studio"
+		expect(refused(save(root, "stopped", { ok = false, stage = "attach", detail = "no Studio" }))):toContain "stopped at attach: no Studio"
 		expect(refused(save(root, "drive", { ok = false, detail = "Play did not stop" }))):toContain "failed outside its checks: Play did not stop"
+		local failed = { { name = "fast", ok = false, detail = "nothing reported this check" } }
+		expect(refused(save(root, "silent", { ok = false, checks = failed, unreported = { "fast" } }))):toContain "nothing reported fast"
+		expect(refused(save(root, "late", { ok = false, checks = failed, unusable = { "Play did not stop" } }))):toContain "the run is no evidence: Play did not stop"
+		local late = save(root, "timed-out", { ok = false, status = "timed_out", checks = failed, detail = "too slow" })
+		expect(refused(late)):toContain "the drive ended timed_out: too slow"
+		expect(refusal(function()
+			Lute.scenario.readRun(late)
+		end)):toContain "the drive ended timed_out: too slow"
 		expect(refused(reference[1])):toContain "counts once"
 	end)
 end)

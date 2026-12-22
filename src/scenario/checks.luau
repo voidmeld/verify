@@ -16,7 +16,13 @@ export type Declared = {
 	read limits: { [string]: Limits },
 	read reported: { [string]: boolean },
 }
-export type Verdict = { ok: boolean, rows: { Row }, unreported: { string }, failures: { string } }
+export type Verdict = {
+	ok: boolean,
+	rows: { Row },
+	unreported: { string },
+	failures: { string },
+	problems: { string },
+}
 
 local UNREPORTED = "nothing reported this check"
 
@@ -60,7 +66,8 @@ local function judge(declared: Declared, measurements: unknown, rows: { read [nu
 		given[row.name] = list
 		table.insert(list, row)
 	end
-	local verdict: Verdict = { ok = #problems == 0, rows = {}, unreported = {}, failures = problems }
+	local verdict: Verdict =
+		{ ok = #problems == 0, rows = {}, unreported = {}, failures = table.clone(problems), problems = problems }
 	local function conclude(name: string, faults: { string }, note: string)
 		local ok = #faults == 0
 		table.insert(verdict.rows, { name = name, ok = ok, detail = if ok then note else table.concat(faults, "; ") })

@@ -18,6 +18,7 @@ local Pixels = require "@self/pixels"
 local Player = require "@self/player"
 local Readback = require "@self/readback"
 local Route = require "@self/route"
+local RunRecord = require "@self/run-record"
 local WalkArrival = require "@self/walk-arrival"
 local WalkTraversal = require "@self/walk-traversal"
 
@@ -72,6 +73,7 @@ export type ControlTiming = Control.Timing
 export type ControlPressOptions = Control.PressOptions
 export type ControlHoldOptions = Control.HoldOptions
 export type ControlOutcome = Control.Outcome
+export type RunRecord = RunRecord.Record
 export type ParityRun = Parity.Run
 export type ParityNames = Parity.Names
 export type ParityOptions = Parity.Options
@@ -113,4 +115,5 @@ return table.freeze {
 	control = Control,
 	parity = Parity,
 	route = Route,
+	runRecord = RunRecord,
 }

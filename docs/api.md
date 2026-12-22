@@ -1715,13 +1715,13 @@ Source: [src/lute/faults.luau](../src/lute/faults.luau).
 
 `run(options: FaultOptions) -> FaultOutcome`; `restore(directory: string) -> string?`; `fromSweep(sweep: ScenarioSweep) -> { FaultRun }`
 
-Returns: `run` gives `{ ok, rows, uncaught, recovered?, detail? }` and writes the same to `faults.json` in `directory`. Each row is `{ name, file, status, failed, missed, unrelated, detail? }`. `restore` undoes a fault that a killed process left planted and returns its name. `fromSweep` turns the entries of a sweep into runs.
+Returns: `run` gives `{ ok, rows, uncaught, recovered?, detail? }` and writes the same to `faults.json` in `directory`. Each row is `{ name, file, status, failed, missed, unrelated, detail? }`. `restore` undoes a fault that a killed process left planted and returns its name. `fromSweep` turns the entries of a sweep into runs. A case that `stopAfterFailure` skipped makes the fault `broken`, because nothing shows what else it broke.
 
 Failures: `run` raises for a repeated or empty fault name, a fault without a check to catch it, an edit that changes nothing and a file that is not relative. `restore`, and `run` through it, raise when the file changed while the fault was planted. They then leave the file alone.
 
 `FaultOptions` is `{ worktree, directory, faults, run }`. `Fault` is `{ name, file, find, replace, caught, allowed? }`. `file` is relative to `worktree` and `find` must occur in it exactly once.
-`run(fault?)` runs the checks and returns one `FaultRun`, `{ checks?, stage?, detail? }`, per receipt. The first call has no fault and must pass, or nothing is planted. Use a worktree that nothing else edits.
-`status` is `caught` when every check in `caught` failed and nothing else did. It is `uncaught` when one of them passed, and `unrelated` when a check outside `caught` and `allowed` failed too. It is `broken` when the edit did not apply, the run raised, a run stopped before its drive ended or a name in `caught` is not a check of the clean run.
+`run(fault?)` runs the checks and returns one `FaultRun` per receipt. A `FaultRun` is a [`RunRecord`](#scenariorunrecord), so a `ScenarioReceipt` is one too. The first call has no fault and must pass, or nothing is planted. Use a worktree that nothing else edits.
+`status` is `caught` when every check in `caught` failed and nothing else did. It is `uncaught` when one of them passed, and `unrelated` when a check outside `caught` and `allowed` failed too. It is `broken` when the edit did not apply, the run raised, a run is no evidence or a name in `caught` is not a check of the clean run.
 `directory` must lie outside the files that the run reads. It holds the original text while a fault is planted.
 
 ```luau
@@ -2084,7 +2084,7 @@ Source: [src/lute/studio-scenario.luau](../src/lute/studio-scenario.luau).
 
 `run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `readRun(path: string) -> ScenarioRun`; `parity(options: ScenarioParityOptions) -> ParityReport`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ReadbackNames, runId: string, fields: CheckpointFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
 
-Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome, detail?, checks?, stage? }`, where `path` names `run.json`, `detail` says why a run failed and `checks` holds the check rows. `stage` is set only when the run did not finish, and only a sweep entry returns such a receipt. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. The desktop and console viewports request their resolution and expect exactly that size. The phone viewports keep the device's own size.
+Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ status, ok, path, outcome, detail?, checks?, unreported?, unusable?, stage? }`, where `path` names `run.json`, `detail` says why a run failed and `checks` holds the check rows. The other fields are those of a [`RunRecord`](#scenariorunrecord). `stage` is set only when the run did not finish, and only a sweep entry returns such a receipt. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. The desktop and console viewports request their resolution and expect exactly that size. The phone viewports keep the device's own size.
 
 Failures: A missing Studio id, a refused attachment, a place mismatch and a `prepare` error raise after the attachment closes. `record` also raises for an empty identity, a run id that is not a plain filename, a run directory that already exists and a lock that the owner does not hold. From the lock check on, it writes [the reason](scenarios.md#a-run-that-did-not-finish) to `run.json` before it raises. A failed drive, judge, cleanup or seal does not raise. It returns a receipt with `ok = false`. `sweep` raises before it attaches for an empty viewport list, an axis without values, a repeated viewport, axis or value, a repeated run id and a case without its declared checks. An unknown profile name raises with the list of names.
 
@@ -2093,17 +2093,17 @@ Failures: A missing Studio id, a refused attachment, a place mismatch and a `pre
 `prepare(session, directory)` returns the [checkpoint options](execution.md#checkpoint-captures) and the build `{ commit, tree, clean, digest }`.
 `judge(outcome, directory)` returns a `ScenarioJudgment`, `{ ok?, fields?, markdown?, measurements?, rows? }`. A run without declared `checks` needs `ok`. `fields` adds JSON values to the receipt and `markdown` is the text of `metrics.md`. `measurements` holds [metric summaries](#scenariometrics) by name and `rows` holds reported checks. [Declare the checks](scenarios.md#declare-the-checks) explains both.
 `ReadbackNames` and `CheckpointFields` are the `Scenario` root types, shared with the place side. `ReadbackNames` is `{ folder, run, results, done }`, the names of a folder in ReplicatedStorage and its three values. Both types, and the limits, checks, observers and clips, accept frozen tables. In strict code, give a frozen map its type before `table.freeze`, for example `local LIMITS: Scenario.CheckLimits = { … }`.
-`CheckpointFields` is `{ STATE_ATTRIBUTE, HELD_STATE, CHECKPOINT_ATTRIBUTE, LAST_CHECKPOINT_ATTRIBUTE, ACK_ATTRIBUTE, RUNNING_STATE?, FAILURE_ATTRIBUTE? }`, the attribute names and states of the checkpoint handshake on that folder.
+`CheckpointFields` is `{ STATE_ATTRIBUTE, HELD_STATE, CHECKPOINT_ATTRIBUTE, LAST_CHECKPOINT_ATTRIBUTE, ACK_ATTRIBUTE, RUNNING_STATE?, FAILURE_ATTRIBUTE?, HOLD_ATTRIBUTE? }`, the attribute names and states of the checkpoint handshake on that folder.
 
 `ScenarioSweepOptions` is `{ attach, place, root, scenarioId, viewports, axes?, runId, prepare, judge, checks?, lock?, actor?, requiredImages?, requireClips?, stopAfterFailure? }`.
 `sweep` records the scenario once per case, in order, each as its own attachment and sealed run. A case is one viewport and one value of every axis. `ScenarioAxis` is `{ name, values }` with string or number values, and `ScenarioCase` is `{ name, viewport, values }`. Without `axes`, there is one case per viewport and it has the viewport name.
 `runId(viewport, case)` names each run. `prepare(session, directory, viewport, case)` and `judge(outcome, directory, viewport, case)` receive the case of that run, and `checks(viewport, case)` returns its declaration. `sweep` asks for every declaration before the first run. `sweep` sets the viewport of each drive and labels its evidence with the viewport name.
 Each entry is `{ viewport, case, runId, ok, receipt?, detail? }`. An error that `record` would raise becomes an entry with `ok = false` and the message in `detail`. Its receipt is missing only when the run directory could not be reserved. `failed` lists the case names that did not pass. With `stopAfterFailure`, the cases after the first failure are not run and appear in `skipped`.
 
-`readRun` gives `{ path, scenarioId?, viewport?, case, run }` from a saved `run.json`, where `run` is a [`ParityRun`](#scenarioparity). It raises for a run that stopped early or that failed for a reason other than its checks.
+`readRun` gives `{ path, scenarioId?, viewport?, case, run }` from a saved `run.json`, where `run` is a [`ParityRun`](#scenarioparity). It raises when `Scenario.runRecord.refusal` refuses the run.
 `ScenarioParityOptions` is `{ reference, candidate, directory? }` with lists of `run.json` paths, and the fields of `ParityOptions`. `parity` raises when a path repeats or when the runs differ in viewport or case. With `directory` it writes `parity.json` and `parity.md` there.
 
-The generated `poll` reports a checkpoint and a failed hold only while the folder's run value equals `runId`. `release(checkpoint)` writes the acknowledgment attribute and returns `released|<checkpoint>`, or `late|<checkpoint>` when that hold had already ended without an acknowledgment. It raises `checkpoint_run_mismatch` for another run and `checkpoint_moved` when the scenario is neither held at that checkpoint nor past it. `result(offset, size)` reads one page of the results value and raises `scenario_result_missing` without it. `refusalSource` is optional Luau text that runs inside the poll before it answers.
+The generated `poll` reports a checkpoint, every hold so far and a failed hold only while the folder's run value equals `runId`. `release(checkpoint)` writes the acknowledgment attribute and returns `released|<checkpoint>`, or `late|<checkpoint>` when that hold had already ended without an acknowledgment. It raises `checkpoint_run_mismatch` for another run and `checkpoint_moved` when the scenario is neither held at that checkpoint nor past it. `result(offset, size)` reads one page of the results value and raises `scenario_result_missing` without it. `refusalSource` is optional Luau text that runs inside the poll before it answers.
 
 ```luau
 local commands = Lute.scenario.sources(readbackNames, runId, Scenario.checkpoints.FIELDS)
@@ -2144,7 +2144,8 @@ Failures: `hold` raises for an empty name, a name that this emitter already held
 This is the in-place half of the handshake that [`Lute.scenario.sources`](#lutescenario) polls. `hold` clears the acknowledgment and calls `onHold(name)`. Only then does it write the checkpoint name and set the state to held, so a frame never shows a scene that `onHold` is still preparing. It then waits until the acknowledgment equals that name. On every exit it writes the name to the last-checkpoint attribute and sets the state to running, so a driver that answers late finds the checkpoint released and not moved.
 A released checkpoint is not a captured one. Only `acknowledged` means that the driver answered. Treat a `timed_out` hold in a driven run as a failure of that run.
 `CheckpointOptions` is `{ attributes, clock, fields?, timeoutSeconds?, pollSeconds?, onHold?, onRelease? }`. `clock` is the `Clock` of the `Scenario` root, `{ now, sleep }`, for example `os.clock` and `task.wait`. `attributes` is `{ get(name), set(name, value) }`. `attributesOf(instance)` builds it from `GetAttribute` and `SetAttribute`. The timeout defaults to 30 seconds and the poll interval to 0.05 seconds.
-`FIELDS` holds the default attribute names and the `held` and `running` states. Pass the same table to `Lute.scenario.sources`. A custom table may omit `RUNNING_STATE` and `FAILURE_ATTRIBUTE`, which then take their defaults. `new` clears the checkpoint, last-checkpoint and failure attributes that an earlier run left.
+`FIELDS` holds the default attribute names and the `held` and `running` states. Pass the same table to `Lute.scenario.sources`. A custom table may omit `RUNNING_STATE`, `FAILURE_ATTRIBUTE` and `HOLD_ATTRIBUTE`, which then take their defaults. `new` clears the checkpoint, last-checkpoint, hold and failure attributes that an earlier run left.
+Each hold also writes its name to a numbered attribute, `HOLD_ATTRIBUTE` followed by 1, 2 and so on. A driver therefore learns of a hold that began and ended between two polls. For an emitter of your own that writes no numbered attributes, the poll reports only the last checkpoint.
 Run the emitter in the data model that the driver polls. [The place side](scenarios.md#the-place-side) owns that rule.
 `activeNow()` is the clock without the time spent in holds, `onHold` and `onRelease` included. It stands still during a hold. Use it to time what the scenario does, so that a slow capture does not lengthen a measurement.
 After `close()`, `hold` returns `closed` without writing or waiting, so the same scenario can run outside a drive. Such a hold is still listed in `released()` and `unacknowledged()` with the outcome `closed`.
@@ -2334,12 +2335,13 @@ Source: [src/scenario/path-walk.luau](../src/scenario/path-walk.luau).
 
 Returns: `run` gives `{ ok, reason, detail?, remaining, planned, allowedSeconds, seconds, legs, requests, shortened, replans }`. `remaining` and `planned` are studs. `length` sums the straight lines through the steps.
 
-Failures: `run` raises for a tolerance or time that is not positive and for a negative stand-off, height, drift or budget. Anything that stops the walk is a `reason`.
+Failures: `run` raises for a tolerance or time that is not positive, a negative stand-off, height, drift or budget and a `maxUnreachable` that is not a positive whole number. Anything that stops the walk is a `reason`.
 
 `PathWalkContext` is `{ now, position, target, path, leg }`. `position()` and `target()` return a `Point3` or nil, and the target may move.
 `path(from, to, seconds)` returns a `PathAnswer`, `{ status, steps?, detail? }`, with the status `ok`, `unreachable` or `timed_out`. A `PathStep` is `{ point, action? }`.
 `leg(request)` walks one step and returns the distance and reason of [`walkTraversal`](#scenariowalktraversal). A `PathLeg` is `{ start, point, action?, index, final, seconds }`.
-`PathWalkOptions` is `{ tolerance, maxSeconds, budget?, standoff?, height?, drift?, maxReplans? }`. `budget(studs)` returns the seconds that the first planned path may take. `height` is the vertical distance that still counts as arrived, 8 studs by default. `drift` is how far the target may move before a new plan, and defaults to the tolerance. `maxReplans` defaults to 4.
+`PathWalkOptions` is `{ tolerance, maxSeconds, budget?, standoff?, height?, drift?, maxReplans?, maxUnreachable? }`. `budget(studs)` returns the seconds that the first planned path may take. `height` is the vertical distance that still counts as arrived, 8 studs by default. `drift` is how far the target may move before a new plan, and defaults to the tolerance. `maxReplans` defaults to 4.
+A path that is `timed_out` or `unreachable` leads to a request for half the distance, down to 8 studs. `shortened` counts these requests. `maxUnreachable` is how often the target itself may be `unreachable` before the walk ends with that reason. It defaults to 3, and 1 never shortens for it. An `unreachable` answer to a shortened request does not count.
 `reason` is `arrived`, `unreachable`, `path_timed_out`, `out_of_time`, `walker_lost`, `target_lost` or the reason of the leg that used the last replan.
 
 ```luau
@@ -2422,6 +2424,7 @@ A `ControlPointer` is `{ press, scroll? }`. `scroll(area, toward)` scrolls once 
 `ControlHoldOptions` is `{ prompt, press, timing, marginSeconds? }`. `prompt()` returns `{ shown, holdSeconds }` or nil, and `press(seconds)` holds the key or the touch. The margin, 0.2 seconds by default, is added to the hold.
 `ControlTiming` is `{ clock, confirm, timeoutSeconds?, confirmSeconds?, stillSeconds?, pollSeconds?, attempts? }`. The defaults are 10, 3, 0.1 and 0.05 seconds and one attempt.
 `reason` is `confirmed`, `unconfirmed`, `already_confirmed`, `absent`, `hidden`, `disabled`, `moving`, `covered` or `outside`. Only `confirmed` is `ok`.
+`confirm` runs again just before every press. An effect that came by itself gives `already_confirmed` and no press. An effect that an earlier attempt caused late gives `confirmed` and no further press.
 
 ```luau
 local outcome = Scenario.control.press {
@@ -2522,9 +2525,9 @@ Source: [src/scenario/parity.luau](../src/scenario/parity.luau).
 
 Returns: `compare` gives `{ ok, rows, failures }`. `format` gives a Markdown table with one line per check and per measured value.
 
-Failures: `compare` raises for fewer than two reference runs, no candidate run and reference runs without any check or measurement. It also raises for a check that appears twice in a run, two names with one counterpart, an empty reason and a tolerance for an unknown measurement.
+Failures: `compare` raises for fewer than two reference runs, no candidate run and reference runs without any check or measurement. It also raises for a check that appears twice in a run, two names with one counterpart, an empty reason and a tolerance for an unknown measurement. A run that [`Scenario.runRecord`](#scenariorunrecord) refuses raises with its place in the list.
 
-A `ParityRun` is `{ checks?, measurements? }`, with check rows and [metric summaries](#scenariometrics) as a receipt holds them.
+A `ParityRun` is a `RunRecord` with `measurements?`, the [metric summaries](#scenariometrics) as a receipt holds them.
 `ParityOptions` is `{ noise?, tolerance?, tolerances?, absent?, renamed? }`. For the count, mean, p90 and max of a measurement, the allowed range starts as the lowest and highest reference run. It grows on both sides by `noise` times that spread, 1 by default, or by `tolerance` times the reference mean, whichever is larger. `tolerances` replaces `tolerance` for a measurement by name. The candidate value is the mean of its runs.
 `absent` and `renamed` are `{ checks?, measurements? }`. `absent` maps a reference name to the reason that it has no counterpart, and `renamed` maps it to its new name.
 A row is `{ kind, name, counterpart?, status, detail, fields? }`. `status` is `same`, `differs`, `missing`, `excused` or `added`. `differs` and `missing` fail the report. A listed name that is no longer absent, or that the reference never had, fails it too.
@@ -2534,6 +2537,23 @@ local report = Scenario.parity.compare(oldRuns, newRuns, {
     absent = { checks = { lamp_is_warm = "the lamp was replaced" } },
 })
 assert(report.ok, table.concat(report.failures, "\n"))
+```
+
+### `Scenario.runRecord`
+
+Source: [src/scenario/run-record.luau](../src/scenario/run-record.luau).
+
+`refusal(run: RunRecord) -> string?`; `passed(run: RunRecord) -> boolean`
+
+Returns: `refusal` gives the reason that a run is no evidence, or nil for a run that finished and can be judged. A run whose checks failed can still be evidence. `passed` is true for a run that is evidence and has `ok = true`.
+
+A `RunRecord` is `{ status, ok, checks?, unreported?, unusable?, stage?, detail? }`. A `ScenarioReceipt` and a parsed `run.json` both have these fields.
+`refusal` refuses a run with a `stage`, a `status` other than `done`, an entry in `unusable` or `unreported`, and an `ok` that its checks contradict. `unusable` lists each reason that is not a failed check, such as a missing frame, a hold that nobody captured or a judge that rejected the run.
+Fault runs, parity reports, sweeps and `Lute.scenario.readRun` all decide with this function. Call it before you read `checks` or `measurements` from a receipt yourself.
+
+```luau
+local problem = Scenario.runRecord.refusal(receipt)
+assert(problem == nil, problem)
 ```
 
 ## Codecs

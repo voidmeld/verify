@@ -3,7 +3,7 @@
 local fs = require "@std/fs"
 local Paths = require "../core/path"
 local Shape = require "../core/shape"
-local Checks = require "../scenario/checks"
+local RunRecord = require "../scenario/run-record"
 local Files = require "./files"
 local Studio = require "./studio-scenario"
 local Wire = require "./wire"
@@ -16,11 +16,7 @@ export type Fault = {
 	read caught: { read [number]: string },
 	read allowed: { read [number]: string }?,
 }
-export type Run = {
-	read checks: { read [number]: Checks.Row }?,
-	read stage: string?,
-	read detail: string?,
-}
+export type Run = RunRecord.Record
 export type Status = "caught" | "uncaught" | "unrelated" | "broken"
 export type Row = {
 	name: string,
@@ -61,8 +57,8 @@ local function observe(runs: { read [number]: Run }): Observed
 		observed.problem = "the run returned no receipt"
 	end
 	for _, run in runs do
-		if run.stage ~= nil then
-			observed.problem = ("the run stopped at %s: %s"):format(run.stage, run.detail or "no detail")
+		observed.problem = RunRecord.refusal(run)
+		if observed.problem ~= nil then
 			break
 		end
 		local checks = run.checks or {}
@@ -250,12 +246,10 @@ local function fromSweep(sweep: Studio.Sweep): { Run }
 	local runs: { Run } = {}
 	for _, entry in sweep.entries do
 		local receipt = entry.receipt
-		table.insert(
-			runs,
-			if receipt ~= nil
-				then { checks = receipt.checks, stage = receipt.stage, detail = receipt.detail }
-				else { stage = "reserve", detail = entry.detail }
-		)
+		table.insert(runs, receipt or { status = "faulted", ok = false, stage = "reserve", detail = entry.detail })
+	end
+	for _, name in sweep.skipped do
+		table.insert(runs, { status = "skipped", ok = false, detail = ("the case %s did not run"):format(name) })
 	end
 	return runs
 end

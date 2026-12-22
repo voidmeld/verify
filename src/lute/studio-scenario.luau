@@ -12,6 +12,7 @@ local Receipt = require "./studio-receipt"
 local Shape = require "../core/shape"
 local Viewport = require "./studio-viewport"
 local Checks = require "../scenario/checks"
+local RunRecord = require "../scenario/run-record"
 
 export type Place = { read placeId: string, read localFile: string }
 
@@ -319,7 +320,8 @@ local function sweep(options: SweepOptions): Sweep
 		end)
 		local entry: SweepEntry = { viewport = view.name, case = case, runId = plan.runId, ok = false }
 		if ok then
-			entry.ok, entry.receipt, entry.detail = receipt.ok, receipt, receipt.detail
+			entry.ok, entry.receipt = RunRecord.passed(receipt), receipt
+			entry.detail = receipt.detail or RunRecord.refusal(receipt)
 		else
 			entry.detail = tostring(receipt)
 		end
