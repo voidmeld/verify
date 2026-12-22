@@ -1280,7 +1280,7 @@ The optional `client = { name, userId, viewport = { x, y } }` creates a Player, 
 
 The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it.
 
-ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure.
+ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure. Modules that require each other raise `Requested module was required recursively`; if one of them waits first, for example in `task.wait`, both requires hang without a message, as in Studio.
 
 ### `Roblox.buildPlaceTree`
 
@@ -3204,8 +3204,14 @@ In the simulated engine:
 
 - Each touch has its own InputObject and its own GUI press, so two fingers can hold two buttons. The first finger drives the touch input actions.
 - A trigger begins when it leaves zero and ends when it returns to zero. A stick reports `InputChanged` until it returns to zero, then `InputEnded`.
-- A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared.
+- A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared. This rule comes from the engine documentation, not from a measurement.
 - `Scale` and `Vector2Scale` multiply a full stick or trigger value.
+
+Stacked GuiObjects receive input as Studio 0.751 showed:
+
+- A mouse press reaches every object under the pointer in one ScreenGui, from the front to the first button. An Active object in front of a button does not block the button.
+- A touch enters every object, but `InputBegan`, `InputChanged` and `InputEnded` stop at the first Active object. The first button gets `MouseButton1Down` and `MouseButton1Up` also below an Active cover. It gets `Activated` and `MouseButton1Click` only if the touch reached it at the start and at the end.
+- An Active object keeps hover, presses and text focus from every ScreenGui behind its own, for mouse and touch.
 
 These raise `unsupported_simulated_input`, because their engine behaviour was not measured:
 
@@ -3251,6 +3257,8 @@ Measured in Studio 0.749:
 
 Known divergences from the measurements:
 
+- With two ScreenGuis under one pointer, each kind of event goes through both before the next kind. Measured: the ScreenGui in front gets all its events of that input first. After a mouse press on the front ScreenGui and a release over the one behind, the objects there also get `InputEnded`.
+- During a mouse drag with a UIDragDetector, `DragContinue` follows the hover events, and objects behind the dragged one get `InputBegan`. Measured: `DragContinue` comes first, hovered objects get no `InputChanged`, and the press stops at the dragged object.
 - Rates (`MouseWheel`, `TouchDelta`, `TouchPinch`) arrive on the next `environment.heartbeat` after the input, divided by that heartbeat's time, then 0 on the following heartbeat. Measured: they arrive in the frame of the input, then 0 the next frame.
 - A direction key held before a GuiObject is selected does not move the selection. Measured: the held direction key also moves native selection; how soon and how often was not measured.
 - The first wheel notch over a GuiObject arrives as `InputChanged`. Measured: the first notch arrives as `InputBegan` and later notches as `InputChanged`.

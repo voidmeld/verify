@@ -68,6 +68,63 @@ settle("began MouseButton1 520, deferred, changed MouseMovement 520, frame","mov
 device:SendMouseButton(target,Enum.UserInputType.MouseButton1,false,0)
 settle("ended MouseButton1 520, frame","last release")
 for _,connection in connections do connection:Disconnect() end
+table.clear(connections)
+outer:Destroy()
+local panel=make("Frame","panel",0,400,screen,false)
+panel.Position=UDim2.fromOffset(100,100)
+local function button(name,x)
+ local object=make("TextButton",name,x,100,panel,true)
+ for _,event in {"MouseButton1Down","MouseButton1Up","MouseButton1Click","Activated"} do
+  watch(object[event],function() table.insert(rows,name.." "..event) end)
+ end
+ return object
+end
+button("button",0)
+button("other",100)
+local cover=make("Frame","cover",0,50,panel,true)
+cover.ZIndex=2
+local box=Instance.new("TextBox")
+box.Position,box.Size,box.Parent=UDim2.fromOffset(200,0),UDim2.fromOffset(100,100),panel
+local left,right=Enum.UserInputType.MouseButton1,Enum.UserInputType.MouseButton2
+local function hover(x)
+ device:SendMousePosition(Vector2.new(x,110))
+ for _=1,3 do run.Heartbeat:Wait() end
+end
+local function send(kind,x,down,expected,label)
+ device:SendMouseButton(Vector2.new(x,110),kind,down,0)
+ settle(expected,label)
+end
+hover(110)
+table.clear(rows)
+send(left,110,true,"button MouseButton1Down, cover InputBegan, button InputBegan","press on an active cover")
+send(left,110,false,"button MouseButton1Click, button MouseButton1Up, button Activated, cover InputEnded, button InputEnded","release on an active cover")
+send(right,110,true,"cover InputBegan, button InputBegan","right press on an active cover")
+send(right,110,false,"cover InputEnded, button InputEnded","right release on an active cover")
+hover(170)
+table.clear(rows)
+send(left,170,true,"button MouseButton1Down, button InputBegan","press beside the cover")
+hover(210)
+table.clear(rows)
+send(left,210,false,"other MouseButton1Up, button InputEnded","release on another button")
+hover(60)
+local front=Instance.new("ScreenGui")
+front.IgnoreGuiInset,front.DisplayOrder,front.Parent=true,5,screen.Parent
+local shield=make("Frame","shield",0,400,front,true)
+shield.Position=UDim2.fromOffset(100,100)
+for _=1,3 do run.Heartbeat:Wait() end
+table.clear(rows)
+hover(110)
+settle("shield MouseMoved, shield MouseEnter, shield InputBegan","enter an active cover in front of the ScreenGui")
+send(left,110,true,"shield InputBegan","press on an active cover in front of the ScreenGui")
+send(left,110,false,"shield InputEnded","release on an active cover in front of the ScreenGui")
+hover(310)
+table.clear(rows)
+send(left,310,true,"shield InputBegan","press above a TextBox")
+send(left,310,false,"shield InputEnded","release above a TextBox")
+assert(input:GetFocusedTextBox()==nil,"an active cover in front of the ScreenGui keeps focus from a TextBox")
+hover(60)
+for _,connection in connections do connection:Disconnect() end
+front:Destroy()
 screen:Destroy()
 return true
 ]==]

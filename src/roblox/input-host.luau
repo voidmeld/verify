@@ -197,22 +197,48 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		return result
 	end
+	local function reachable(objects: { Instance }): { Instance }
+		local result: { Instance } = {}
+		local screen: Instance? = nil
+		local sunk = false
+		for _, object in objects do
+			local owner = object:FindFirstAncestorWhichIsA "LayerCollector"
+			if owner ~= screen then
+				if sunk then
+					break
+				end
+				screen = owner
+			end
+			table.insert(result, object)
+			sunk = sunk or read(object, "Active") == true
+		end
+		return result
+	end
 	local function recipients(objects: { Instance }): ({ Instance }, Instance?)
 		local result: { Instance } = {}
-		local barrier: Instance? = nil
-		for _, object in objects do
-			if barrier and not barrier:IsDescendantOf(object) then
-				continue
-			end
+		for _, object in reachable(objects) do
 			table.insert(result, object)
 			if button(object) then
 				return result, object
 			end
-			if read(object, "Active") == true then
-				barrier = object
-			end
 		end
 		return result, nil
+	end
+	local function touched(objects: { Instance }): Touch.Targets
+		local hovered = reachable(objects)
+		local received: { Instance } = {}
+		local first: Instance? = nil
+		local sunk = false
+		for _, object in hovered do
+			if not sunk then
+				table.insert(received, object)
+				sunk = read(object, "Active") == true
+			end
+			if first == nil and button(object) then
+				first = object
+			end
+		end
+		return { objects = objects, hovered = hovered, received = received, button = first, sunk = sunk }
 	end
 	local function processed(objects: { Instance }, isButton: boolean): boolean
 		for _, object in objects do
@@ -497,7 +523,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				env.fire(targetButton, "MouseButton1Down", at.X, at.Y)
 				bindings.pressButton(targetButton, true)
 			end
-			local clicked = editor.target(objects)
+			local clicked = editor.target(reachable(objects))
 			local cursor = if clicked and read(clicked, "TextEditable") ~= false
 				then editor.cursor(clicked, at)
 				else nil
@@ -521,7 +547,8 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if box and anchor and env.isAlive(box) and editor.focused() == box and box.SelectionStart == anchor then
 				env.poke(box, "SelectionStart", -1)
 			end
-			if dragging then
+			local dragged = dragging
+			if dragged then
 				dragTo(at, "DragEnd")
 				dragging = nil
 			end
@@ -529,9 +556,18 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if original and env.isAlive(original) then
 				bindings.pressButton(original, false)
 			end
-			if original and env.isAlive(original) and original == targetButton then
+			local clicked = original ~= nil and env.isAlive(original) and original == targetButton
+			if original and clicked then
 				env.fire(original, "MouseButton1Click")
-				env.fire(original, "MouseButton1Up", at.X, at.Y)
+			end
+			if
+				targetButton
+				and env.isAlive(targetButton)
+				and not (dragged and dragged.detector.Parent == targetButton)
+			then
+				env.fire(targetButton, "MouseButton1Up", at.X, at.Y)
+			end
+			if original and clicked and env.isAlive(original) then
 				if read(original, "Active") == true then
 					local previous = activations[original]
 					local released = env.now()
@@ -1069,7 +1105,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			env.scheduler.drain(100)
 		end
 		if at then
-			move(at, hits(at, "movement"))
+			move(at, reachable(hits(at, "movement")))
 		end
 	end
 	local function awaitMouse()
@@ -1203,14 +1239,11 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		createInput = input,
 		targets = function(at)
 			local inset = options.inset()
-			local objects = hits({ X = at.X + inset.X, Y = at.Y + inset.Y }, "button")
-			local targets, targetButton = recipients(objects)
-			return targets, targetButton, objects
+			return touched(hits({ X = at.X + inset.X, Y = at.Y + inset.Y }, "button"))
 		end,
 		scroll = function(objects, x, y)
 			return pointerController().drag(objects, x, y)
 		end,
-		processed = processed,
 		focus = function(clicked, object)
 			editor.focus(clicked, object)
 		end,
@@ -1437,7 +1470,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		local point = touchPoint(at)
 		local other = second
 		local objects = touchObjects(point)
-		local gameProcessed = processed((recipients(objects)), true)
+		local gameProcessed = touched(objects).sunk
 		if other == nil then
 			if not value.down then
 				unsupported "lifting an absent second finger"
@@ -1707,7 +1740,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		bindings.validate "movement"
 		press(current.button, at, current.down)
-		move(at, hits(at, "movement"))
+		move(at, reachable(hits(at, "movement")))
 	end
 	local function movePointer(value: Inputs.Point)
 		ensureOpen()
@@ -1716,7 +1749,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			unsupported "a mouse move in touch mode"
 		end
 		local at = { X = current.x, Y = current.y }
-		move(at, hits(at, "movement"))
+		move(at, reachable(hits(at, "movement")))
 	end
 	local function turnWheel(value: Inputs.Wheel)
 		ensureOpen()

@@ -92,6 +92,11 @@ release may change a public contract.
   server, with Immediate and with Deferred signals. The native gate runs it, so a change in the engine shows there.
 - `environment.connectFirst(signal, handler)` connects a handler that runs before the others, for a fake of an engine
   service.
+- Fixed: simulated input reaches stacked GuiObjects as in Studio. A mouse press goes through an Active cover to the
+  button behind it in the same ScreenGui. A touch gives nested and covered buttons their own events, and a click only to
+  a button that the touch reached at its start and its end. An Active object keeps hover, presses and text focus from
+  the ScreenGuis behind its own. `MouseButton1Up` fires on the button below the pointer. Before, an Active cover blocked
+  the button for the mouse, and a touch clicked a button through its Active child.
 
 Migration:
 
@@ -100,6 +105,8 @@ Migration:
 - A place test that relied on a cancelled task still running must stop cancelling it.
 - `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
 - A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first.
+- A simulated test that expects an Active Frame to block mouse clicks on a button of the same ScreenGui now sees the
+  click, as a player would. Put the cover in a ScreenGui with a higher `DisplayOrder`, or use a button as the cover.
 - Text that a test compares with `GetFullName`, or with the script name in a diagnostic, loses its `DataModel.` prefix.
 - `Signal:Wait()` resumes inside the fire. `PreRender:Wait()` followed by `Heartbeat:Wait()` now ends in the same frame.
   Wait for the same signal twice to reach the next frame.

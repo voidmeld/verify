@@ -64,7 +64,7 @@ return true
 		source = require "./fixtures/input-pointer-actions",
 	},
 	{
-		name = "sibling shields route clicks, wheel and touch scrolling as Studio 0.745 reports",
+		name = "sibling shields route clicks, taps, wheel and touch scrolling as Studio reports",
 		source = require "./fixtures/input-scroll-shield",
 		limitations = {
 			"One full-screen sibling shield in one ScreenGui; other overlay classes and DisplayOrder combinations are not measured.",
