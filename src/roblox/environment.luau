@@ -382,7 +382,7 @@ local function create(options: Options?): Environment
 		local current = FrameTypes.expect(state.values.CFrame, 1)
 		local given = VectorTypes.expect3(value, 1)
 		if key == "Position" then
-			return current + (given - current.Position)
+			return current.Rotation + given
 		elseif ANGLES[key] ~= nil then
 			return ANGLES[key].make(math.rad(given.X), math.rad(given.Y), math.rad(given.Z)) + current.Position
 		end
@@ -424,8 +424,7 @@ local function create(options: Options?): Environment
 				then basis:Inverse() * FrameTypes.expect(value, 1)
 				else FrameTypes.expect(state.values.CFrame, 1)
 			if key == "WorldPosition" then
-				local destination = basis:PointToObjectSpace(VectorTypes.expect3(value, 1))
-				localFrame += destination - localFrame.Position
+				localFrame = localFrame.Rotation + basis:PointToObjectSpace(VectorTypes.expect3(value, 1))
 			end
 			assign(object, state, "CFrame", localFrame)
 			changed(object, state, key)

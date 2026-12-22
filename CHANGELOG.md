@@ -97,6 +97,8 @@ release may change a public contract.
   a button that the touch reached at its start and its end. An Active object keeps hover, presses and text focus from
   the ScreenGuis behind its own. `MouseButton1Up` fires on the button below the pointer. Before, an Active cover blocked
   the button for the mouse, and a touch clicked a button through its Active child.
+- Fixed: a module that place code first requires inside its own `coroutine.wrap` or `coroutine.resume` loads at once, as
+  in Studio. Before, it arrived some frames later when the machine was busy.
 
 Migration:
 
@@ -119,8 +121,10 @@ Migration:
 - A simulated press at a new position arrives before the pointer moves, as in Studio. No `MouseMoved` or `MouseEnter`
   comes before it. Move the pointer first when the code under test needs the hover.
 - A test that defines its own `GuiObject` class must declare the events `MouseMoved` and `InputChanged`.
-- `task.wait` returns the time until the frame that resumed it. At 60 frames per second, `task.wait()` gives about 0.017
-  and not 0. A test that compared the result with the requested number must allow for one frame.
+- `task.wait` returns the simulated time until it resumed, and at least the time asked for. In a loop at 60 frames per
+  second, `task.wait()` gives about 0.017. A wait that ends in the frame in which it began, for example at the start of
+  a script or in `RenderStepped`, still gives 0. A test that compared the result with the requested number must allow
+  for one frame.
 - A simulated `DataStoreService` now remembers. A test that saves and then expects an empty store must use another name,
   `RemoveAsync` or a new place. `OnUpdate`, which did nothing, raises `unsupported_method`. `runtime.dataStore` is gone.
   Use `environment.fake("DataStoreService.GetDataStore", ...)` to give your own store.

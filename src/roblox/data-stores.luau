@@ -7,6 +7,9 @@ local Vm = require "./value"
 type Instance = Types.Instance
 type Refuse = (message: string) -> never
 
+local GAPS =
+	"unsupported_data_store_value: a table with gaps or mixed keys; store an array without nil, or a dictionary with string keys"
+
 local function named(value: unknown): string
 	local name = if type(value) == "number" then tostring(value) else value
 	assert(type(name) == "string" and #name > 0 and #name <= 50, "a data store name or key needs 1 to 50 characters")
@@ -25,12 +28,16 @@ local function copy(value: unknown, refuse: Refuse, path: { [unknown]: boolean }
 	local source, result: { [unknown]: unknown } = Vm.value(value), {}
 	assert(type(source) == "table")
 	path[value] = true
-	local length = rawlen(source)
+	local length, count = rawlen(source), 0
 	for key, item in next, source do
+		count += 1
 		if type(key) ~= (if length > 0 then "number" else "string") or type(key) == "number" and key > length then
-			refuse "unsupported_data_store_value: a table with gaps or mixed keys; store an array without nil, or a dictionary with string keys"
+			refuse(GAPS)
 		end
 		result[key] = copy(item, refuse, path)
+	end
+	if length > 0 and count ~= length then
+		refuse(GAPS)
 	end
 	path[value] = nil
 	return result
