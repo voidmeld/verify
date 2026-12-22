@@ -1266,6 +1266,10 @@ Runtime defaults preserve methods configured before runtime creation. `environme
 
 `MemoryStoreService:GetHashMap()` gives cached handles with native structure when the game ID is positive. Reads, writes, expiry, contention and sharing across servers need explicit injected behavior. Handle creation proves none of these operations.
 
+`DataStoreService` opens one store for each name, scope and kind, and keeps values until the place closes. `GetAsync`, `SetAsync`, `UpdateAsync`, `IncrementAsync` and `RemoveAsync` answer at once and copy every value. A value that the engine cannot store raises `104: Can't store ... in DataStore.` Tables with gaps or mixed keys and numbers that are not finite raise `unsupported_data_store_value`. Every other member raises `unsupported_method`. Budgets, failures, versions, metadata and other servers have no model. Use `environment.fake` for them.
+
+Signals call their handlers inside `Fire`. The `SignalBehavior` of the project changes nothing in this model.
+
 `Players:GetPlayers()`, `GetPlayerByUserId(id)` and `GetPlayerFromCharacter(character)` are simulated by default over the Player children of the service, with no place runtime. A configured fake or method double for any of them replaces the default; the other two still call `GetPlayers`.
 
 `Workspace:GetServerTimeNow()` follows the virtual scheduler clock, starting at simulated epoch zero. `UserInputService:GetLastInputType()` starts at `None` and follows dispatched input events; close handlers disconnect its listeners. These are controlled simulation inputs, not OS input or wall-clock synchronization. The mesh-part double keeps URI-backed `Content` and refuses empty or object-backed content; it performs no asset load and proves no asset access or appearance.

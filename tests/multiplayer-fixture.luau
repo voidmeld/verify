@@ -1,6 +1,7 @@
 --!strict
 
 local Lute = require "../src/lute"
+local Overlay = require "../examples/multiplayer-place/overlay"
 local Roblox = require "../src/roblox"
 
 export type Options = {
@@ -35,7 +36,6 @@ local function boot(
 	extraFiles: { [string]: string }?
 ): Roblox.MultiplayerPlace
 	local settings: Options = options or {}
-	local base = Lute.fixture.host
 	local files: { [string]: string } = table.clone(sources)
 	local additionalFiles: { [string]: string } = extraFiles or {}
 	for path, source in additionalFiles do
@@ -81,15 +81,8 @@ local function boot(
 		end
 	end
 	files["place.project.json"] = Lute.encode { name = "MultiplayerPlace", tree = root }
-	local host: Lute.FixturePlaceHost = {
-		readFile = function(path: string): string
-			return files[path] or base.readFile(path)
-		end,
-		compile = base.compile,
-		load = base.load,
-		encodeJson = base.encodeJson,
-		decodeJson = base.decodeJson,
-	}
+	local overlay = Overlay(files)
+	local host = overlay.host
 	local place = Roblox.bootMultiplayerPlace({
 		projectPath = "place.project.json",
 		identity = { universeId = 0, placeId = 0, placeVersion = 0 },
@@ -108,15 +101,7 @@ local function boot(
 		end,
 		cache = Roblox.createPlaceCache(host),
 		host = host,
-		files = {
-			exists = function(path: string): boolean
-				return files[path] ~= nil or Lute.fixture.files.exists(path)
-			end,
-			fileType = function(path: string): string
-				return if files[path] ~= nil then "file" else Lute.fixture.files.fileType(path)
-			end,
-			listDirectory = Lute.fixture.files.listDirectory,
-		},
+		files = overlay.files,
 	})
 	own(place.close)
 	if settings.keepLines ~= true then

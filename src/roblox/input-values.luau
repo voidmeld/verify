@@ -174,6 +174,7 @@ end
 
 return {
 	device = device,
+	fields = fields,
 	parse = {
 		key = key,
 		pointer = pointer,

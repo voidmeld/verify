@@ -7,8 +7,8 @@ local Types = require "./place-types"
 type Instance = Types.Instance
 export type Options = {
 	engine: Types.Engine,
-	mayRespawn: (player: Instance) -> boolean,
-	dressed: (copies: { Instance }) -> (),
+	mark: () -> number,
+	lead: (character: Instance, mark: number) -> (),
 }
 export type Characters = {
 	spawn: (player: Instance) -> Instance,
@@ -70,17 +70,14 @@ local function create(options: Options): Characters
 	local dressed: { [Instance]: boolean } = {}
 	setmetatable(dressed, { __mode = "ks" })
 
-	local function copy(source: Instance?, target: Instance, wanted: (Instance) -> boolean): { Instance }
-		local copies: { Instance } = {}
+	local function copy(source: Instance?, target: Instance, wanted: (Instance) -> boolean)
 		local children: { Instance } = if source then source:GetChildren() else {}
 		for _, child in children do
 			local made = if wanted(child) then child:Clone() else nil
 			if made then
 				made.Parent = target
-				table.insert(copies, made)
 			end
 		end
-		return copies
 	end
 
 	local function every(): boolean
@@ -88,7 +85,8 @@ local function create(options: Options): Characters
 	end
 
 	local function spawn(player: Instance): Instance
-		return CharacterFakes.load(engine, player, {
+		local mark: number? = nil
+		local character = CharacterFakes.load(engine, player, {
 			equip = function(character: Instance)
 				local backpack = environment.childWhichIsA(player, "Backpack")
 				if backpack then
@@ -114,9 +112,14 @@ local function create(options: Options): Characters
 					end
 					clearInterface(playerGui)
 				end
-				options.dressed(copy(starter, playerGui, if first then every else resets))
+				mark = options.mark()
+				copy(starter, playerGui, if first then every else resets)
 			end,
 		})
+		if mark then
+			options.lead(character, mark)
+		end
+		return character
 	end
 
 	local health = watchHealth(engine, function(humanoid)
@@ -133,7 +136,7 @@ local function create(options: Options): Characters
 		local owner = player
 		local seconds = players.RespawnTime
 		environment.scheduler.delay(if type(seconds) == "number" then seconds else DEFAULT_RESPAWN_SECONDS, function()
-			if options.mayRespawn(owner) and owner.Character == character then
+			if owner.Character == character then
 				spawn(owner)
 			end
 		end)

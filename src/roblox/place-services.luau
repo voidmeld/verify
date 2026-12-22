@@ -5,6 +5,7 @@ local Vm = require "./value"
 
 local Types = require "./place-types"
 local Environment = require "./environment"
+local DataStores = require "./data-stores"
 local DeviceCatalog = require "./device-catalog"
 local Datatypes = require "./datatypes"
 local EnumTypes = require "./datatypes/enum"
@@ -673,17 +674,15 @@ local function install<B>(
 				return map
 			end,
 		}
-		overrides.DataStoreService = {
-			GetDataStore = function(): unknown
-				return runtime.dataStore
-			end,
-			GetOrderedDataStore = function(): unknown
-				return runtime.dataStore
-			end,
-			GetGlobalDataStore = function(): unknown
-				return runtime.dataStore
-			end,
-		}
+		overrides.DataStoreService = DataStores.create(
+			engine,
+			if seat
+				then seat.refuse
+				else function(message: string): never
+					engine.record("error", message, engine.currentSource())
+					error(message, 0)
+				end
+		)
 		if seat then
 			for class, methods in seat.methods do
 				local existing = overrides[class]

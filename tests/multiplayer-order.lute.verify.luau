@@ -131,6 +131,67 @@ describe("the order of one frame in a multiplayer place", function()
 		expect(seen()):toEqual { "added A 3" }
 	end)
 
+	it("resolves an instance that left the client while its event was under way", function(own)
+		local place = boot(own, {
+			["server/a.server.luau"] = SERVER .. [[
+				event.OnServerEvent:Connect(function(_, stored, destroyed)
+					print(stored.Name, stored.Parent, destroyed.Name, destroyed.Parent)
+				end)
+			]],
+		})
+		local server, ada = place.server.engine, place.client("client-1").engine
+		local items: { [string]: Roblox.Instance } = {}
+		for _, name in { "Stored", "Destroyed" } do
+			local item = server.newInstance "Folder"
+			item.Name, item.Parent = name, server.service "Workspace"
+			items[name] = item
+		end
+		place.sleep(0.1)
+		local event = assert(ada.service("ReplicatedStorage"):FindFirstChild "Event")
+		local copies = ada.service "Workspace"
+		local stored, destroyed = copies:FindFirstChild "Stored", copies:FindFirstChild "Destroyed"
+		items.Stored.Parent = server.service "ServerStorage"
+		items.Destroyed:Destroy()
+		place.step()
+		ada.environment.method(event, "FireServer")(event, stored, destroyed)
+		place.sleep(0.1)
+		expect(printed(place, "server")):toEqual { "Stored ServerStorage Destroyed nil" }
+	end)
+
+	it("resolves what the server still holds and refuses what was destroyed long before", function(own)
+		local place, fire, seen = watched(own)
+		local server = place.server.engine
+		local held, gone = server.newInstance "Folder", server.newInstance "Folder"
+		held.Name, gone.Name = "Held", "Gone"
+		held.Parent, gone.Parent = server.service "Workspace", server.service "Workspace"
+		place.sleep(0.1)
+		local ada = place.client("client-1").engine
+		local copy = assert(ada.service("Workspace"):FindFirstChild "Gone")
+		held.Parent = nil
+		gone:Destroy()
+		fire("soon", gone)
+		seen()
+		place.sleep(30)
+		fire("late", held)
+		expect(seen()):toEqual { "event late Held nil nil" }
+		local function refused(body: () -> ())
+			body()
+			local ok, reason = pcall(function(): nil
+				place.sleep(0.1)
+				return nil
+			end)
+			expect(ok):toBe(false)
+			expect(tostring(reason)):toContain "unsupported_remote_argument: Gone was destroyed more than 1 second ago"
+		end
+		refused(function()
+			fire("late", gone)
+		end)
+		refused(function()
+			local event = assert(ada.service("ReplicatedStorage"):FindFirstChild "Event")
+			ada.environment.method(event, "FireServer")(event, copy)
+		end)
+	end)
+
 	it("sends in a step the work that was done before it", function(own)
 		local place, fire = watched(own)
 		local server = place.server.engine
@@ -139,6 +200,132 @@ describe("the order of one frame in a multiplayer place", function()
 		fire("now", item)
 		place.step()
 		expect(printed(place, "client-1")):toEqual { "added A nil", "event now A nil Workspace" }
+	end)
+
+	it("sends fresh starter copies after the character, and then what the server did with them", function(own)
+		local server = [[
+			local event = game:GetService("ReplicatedStorage").Event
+			game:GetService("Players").PlayerAdded:Connect(function(player)
+				local host, badge = Instance.new("ScreenGui"), Instance.new("TextLabel")
+				host.Name, host.ResetOnSpawn, badge.Name = "Host", false, "Badge"
+				badge.Parent = host
+				host.Parent = player:WaitForChild("PlayerGui")
+				player.CharacterAdded:Connect(function()
+					event:FireClient(player, "spawn", host)
+					task.defer(function()
+						local menu = player.PlayerGui.Menu
+						badge.Parent = menu
+						event:FireClient(player, "copy", menu)
+						event:FireClient(player, "badge", badge)
+						badge = badge:Clone()
+						badge.Parent = host
+					end)
+				end)
+			end)
+		]]
+		local client = [[
+			local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+			game:GetService("Players").LocalPlayer.CharacterAdded:Connect(function(character)
+				print("character", character.Parent)
+			end)
+			gui.ChildAdded:Connect(function(object)
+				print("added", object.Name)
+			end)
+			game:GetService("ReplicatedStorage").Event.OnClientEvent:Connect(function(label, object)
+				print(label, object and object.Name, object and object.Parent)
+			end)
+		]]
+		local place = boot(own, { ["server/b.server.luau"] = server, ["client/b.client.luau"] = client }, nil, {
+			ReplicatedStorage = { ["$className"] = "ReplicatedStorage", Event = { ["$className"] = "RemoteEvent" } },
+			StarterGui = { ["$className"] = "StarterGui", Menu = { ["$className"] = "ScreenGui" } },
+		})
+		place.settle()
+		local before = #printed(place, "client-1")
+		for _ = 1, 2 do
+			local player = place.client("client-1").serverPlayer
+			local environment = place.server.engine.environment
+			place.server.run(function()
+				environment.scheduler.wait()
+				environment.method(player, "LoadCharacterAsync")(player)
+			end)
+			place.settle()
+			place.sleep(0.1)
+		end
+		local lines = printed(place, "client-1")
+		local expected: { string } = {}
+		for _ = 1, 2 do
+			table.insert(expected, "spawn Host PlayerGui")
+			table.insert(expected, "character Workspace")
+			table.insert(expected, "added Menu")
+			table.insert(expected, "copy Menu PlayerGui")
+			table.insert(expected, "badge Badge Menu")
+		end
+		expect(table.move(lines, before + 1, #lines, 1, {})):toEqual(expected)
+	end)
+
+	it("moves an instance out of ReplicatedFirst with the children that the server has now", function(own)
+		local place = boot(own, {}, nil, {
+			ReplicatedFirst = {
+				["$className"] = "ReplicatedFirst",
+				Box = {
+					["$className"] = "Folder",
+					Gone = { ["$className"] = "Folder" },
+					Moved = { ["$className"] = "Folder" },
+					Stays = { ["$className"] = "Folder" },
+				},
+			},
+		})
+		local server, client = place.server.engine, place.client("client-1").engine
+		local box = assert(server.service("ReplicatedFirst"):FindFirstChild "Box")
+		local copy = assert(client.service("ReplicatedFirst"):FindFirstChild "Box")
+		expect(#copy:GetChildren()):toBe(3)
+		assert(box:FindFirstChild "Gone"):Destroy()
+		assert(box:FindFirstChild "Moved").Parent = server.service "ServerStorage"
+		local late = server.newInstance "Folder"
+		late.Name, late.Parent = "Late", box
+		place.sleep(0.1)
+		expect(#copy:GetChildren()):toBe(3)
+		box.Parent = server.service "Workspace"
+		place.sleep(0.1)
+		expect(client.service("ReplicatedFirst"):FindFirstChild "Box"):toBe(nil)
+		local arrived = assert(client.service("Workspace"):FindFirstChild "Box")
+		local names: { string } = {}
+		for _, child in arrived:GetChildren() do
+			table.insert(names, tostring(child.Name))
+		end
+		table.sort(names)
+		expect(names):toEqual { "Late", "Stays" }
+	end)
+
+	it("raises for modules that require each other, on every actor", function(own)
+		local check = [[
+			local shared = game:GetService("ReplicatedStorage")
+			print(pcall(require, shared.first))
+			print(pcall(require, shared.itself))
+			print(require(shared.caught))
+		]]
+		local place = boot(own, {
+			["shared/first.luau"] = "return { require(script.Parent.second) }",
+			["shared/second.luau"] = "return { require(script.Parent.first) }",
+			["shared/itself.luau"] = "return require(script)",
+			["shared/caught.luau"] = "return pcall(require, script.Parent.itself) and 'loaded' or 'refused'",
+			["server/a.server.luau"] = check,
+			["client/b.client.luau"] = check,
+		}, { keepLines = true })
+		for _, actor in { "server", "client-1", "client-2" } do
+			local lines = printed(place, actor)
+			expect(#lines):toBe(3)
+			expect(lines[1]):toContain "false Requested module experienced an error while loading"
+			expect(lines[2]):toContain "false Requested module experienced an error while loading"
+			expect(lines[3]):toBe "refused"
+			local raised = 0
+			for _, entry in place.diagnostics() do
+				if entry.actor == actor and entry.text == "Requested module was required recursively" then
+					raised += 1
+				end
+			end
+			expect(raised):toBe(2)
+		end
 	end)
 
 	it("destroys an old character one second after it left", function(own)

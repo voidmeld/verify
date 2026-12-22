@@ -1,6 +1,7 @@
 --!strict
 
 local Lute = require "../src/lute"
+local Overlay = require "../examples/multiplayer-place/overlay"
 local Roblox = require "../src/roblox"
 
 return function(
@@ -8,20 +9,12 @@ return function(
 	sources: { [string]: string }?,
 	tree: { [string]: unknown }?
 ): Roblox.PlaceBootView
-	local base = Lute.fixture.host
 	local files: { [string]: string } = table.clone(sources or {})
 	local root: { [string]: unknown } = table.clone(tree or {})
 	root["$className"] = "DataModel"
 	files["place.project.json"] = Lute.encode { name = "BootedPlace", tree = root }
-	local host: Lute.FixturePlaceHost = {
-		readFile = function(path: string): string
-			return assert(files[path], path)
-		end,
-		compile = base.compile,
-		load = base.load,
-		encodeJson = base.encodeJson,
-		decodeJson = base.decodeJson,
-	}
+	local overlay = Overlay(files)
+	local host = overlay.host
 	local bridge = Lute.fixture.bridge()
 	own(function()
 		bridge.close()
@@ -39,17 +32,7 @@ return function(
 		newEngine = bridge.placeEngine,
 		host = host,
 		cache = Roblox.createPlaceCache(host),
-		files = {
-			exists = function(path: string): boolean
-				return files[path] ~= nil
-			end,
-			fileType = function(): string
-				return "file"
-			end,
-			listDirectory = function()
-				return {}
-			end,
-		},
+		files = overlay.files,
 	})
 	own(function()
 		for index = #report.runtime.closeHandlers, 1, -1 do

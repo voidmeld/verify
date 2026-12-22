@@ -172,6 +172,17 @@ describe("datatype values", function()
 		end) ~= ""):toBe(true)
 	end)
 
+	it("keep their constructors readonly, as one place shares them between its actors", function()
+		local globals = environment(library())
+		for _, name in { "Vector3", "CFrame", "Color3", "UDim2", "Font", "TweenInfo" } do
+			local write = Lute.chunk.load(name .. ".extra = 1", { environment = globals })
+			expect(thrown(function(): unknown
+				write()
+				return nil
+			end)):toContain "readonly"
+		end
+	end)
+
 	it("share enum items between the snapshot defaults and the bound library", function()
 		local snapshot = Lute.fixture.load(SNAPSHOT)
 		local types = Roblox.reflectionSnapshot.library(snapshot)

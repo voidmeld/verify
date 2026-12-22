@@ -343,6 +343,30 @@ describe("remotes of a multiplayer place", function()
 		expect(call(place.server, "Ask", "InvokeClient", ada.serverPlayer, "b")):toBe "b!"
 	end)
 
+	it("stops a BindableFunction callback with the script that set it", function(own)
+		local place = boot(own, {
+			["server/a.server.luau"] = [[
+				local ask = Instance.new("BindableFunction")
+				ask.Name = "Ask"
+				ask.Parent = game:GetService("ServerStorage")
+				ask.OnInvoke = function(value)
+					return value + 1
+				end
+			]],
+			["server/b.server.luau"] = [[
+				local ask = game:GetService("ServerStorage"):WaitForChild("Ask")
+				print(ask:Invoke(1))
+				script.Parent.a:Destroy()
+				print(pcall(ask.Invoke, ask, 1))
+			]],
+		})
+		place.sleep(0.1)
+		local lines = printed(place, "server")
+		expect(#lines):toBe(2)
+		expect(lines[1]):toBe "2"
+		expect(lines[2]):toContain "Script that implemented this callback has been destroyed"
+	end)
+
 	it("fails a server invocation when its client disconnects", function(own)
 		local place = boot(own, {
 			["server/a.server.luau"] = REMOTES,
@@ -466,6 +490,34 @@ describe("network conditions of a multiplayer place", function()
 			})
 			place.sleep(2)
 			expect(printed(place, "client-1")):toEqual { "1", "2", "3", "4", "5", "6" }
+		end
+	end)
+
+	it("keeps the order of events that a client gets while it still loads", function(own)
+		for seed = 1, 8 do
+			local place = boot(own, {
+				["server/a.server.luau"] = REMOTES .. [[
+					local index = 0
+					game:GetService("RunService").Heartbeat:Connect(function()
+						index += 1
+						storage.Event:FireAllClients(index)
+					end)
+				]],
+				["client/b.client.luau"] = [[
+					local last = nil
+					game:GetService("ReplicatedStorage"):WaitForChild("Event").OnClientEvent:Connect(function(index)
+						if last and index ~= last + 1 then
+							print("got", index, "after", last)
+						end
+						last = index
+					end)
+				]],
+			}, {
+				clients = { { name = "Ada", userId = 1 } },
+				network = { seed = seed, delaySeconds = { minimum = 0, maximum = 0.2 } },
+			})
+			place.sleep(1)
+			expect(printed(place, "client-1")):toEqual {}
 		end
 	end)
 

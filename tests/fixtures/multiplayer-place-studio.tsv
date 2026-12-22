@@ -9,7 +9,7 @@ announcement on client 1	{{all} at score 2}
 announcement on client 2	{{all} at score 2}
 stored instance in an array	{3 items: 1, nil, 3, 2 items: 1, 2, nil, 2 items: after, stored, nil}
 destroyed instance in an array	{3 items: 1, Folder, 3, 3 items: 1, 2, Folder, 2 items: after, destroyed, nil}
-order of set after parent	{+OrderRenamed in Workspace with 0 children, late}
+order of set after parent	{character in Workspace, +OrderRenamed in Workspace with 0 children, late}
 order of child after parent	{+OrderB in Workspace with 0 children, nil, +OrderChild in OrderB with 0 children, nil}
 order of child after parent, then destroyed	{+OrderC in Workspace with 0 children, nil, +OrderChild in OrderC with 0 children, nil, -OrderC, -OrderChild}
 order of moved, then destroyed	{+OrderD in Workspace with 0 children, nil, -OrderD, +OrderD in Lobby with 0 children, nil, -OrderD}
@@ -23,10 +23,10 @@ order of out and back	{-OrderKept1, -OrderChild, +OrderKept1 in Workspace with 0
 order of set, then out and back	{-OrderKept15, -OrderChild, +OrderKept15 in Workspace with 0 children, new, +OrderChild in OrderKept15 with 0 children, nil}
 order of event, then destroyed	{event OrderKept2 in Workspace old nil false, -OrderKept2, -OrderChild}
 order of destroyed, then event	{-OrderKept3, -OrderChild, event OrderKept3 in nil old nil false}
-order of set, then destroyed	{-OrderKept4, -OrderChild}
 order of moved, event, moved back	{-OrderKept5, -OrderChild, +OrderKept5 in Lobby with 1 children, old, +OrderChild in OrderKept5 with 0 children, nil, event OrderKept5 in Lobby old nil false, -OrderKept5, -OrderChild, +OrderKept5 in Workspace with 1 children, old, +OrderChild in OrderKept5 with 0 children, nil}
 order of stored, then event	{-OrderKept6, -OrderChild, event OrderKept6 in nil old nil false}
-order of event with instances that left before	{stored OrderKept6 in nil old nil false, destroyed OrderKept3 in nil old nil false}
+order of set, then destroyed	{-OrderKept4, -OrderChild}
+order of event with instances that left before	{stored OrderKept6 in nil old nil false, destroyed OrderKept4 in nil old nil false}
 order of event with a child of a stored instance	{-OrderKept7, -OrderChild, event OrderChild in OrderKept7 nil nil false}
 order of stored instance returned with a change	{+OrderKept6 in Workspace with 0 children, new, +OrderChild in OrderKept6 with 0 children, nil}
 order of event, then set	{event OrderKept8 in Workspace old nil false, OrderKept8.Kind new}
@@ -38,6 +38,20 @@ order of event, then value	{event OrderText in Workspace empty}
 order of event, then tag	{event OrderKept12 in Workspace old nil false}
 order of child moved out, then parent destroyed	{-OrderKept13}
 order of new child, then parent stored	{+OrderGrandchild in OrderKept14 with 0 children, nil, -OrderKept14, -OrderChild, -OrderChild, -OrderGrandchild}
+order of taken out of the place	{-OrderKept12, -OrderChild}
+order of moved out of ReplicatedFirst	{+OrderEarly1 in Workspace with 1 children, nil, +OrderChild in OrderEarly1 with 0 children, nil}
+ReplicatedFirst when moved out of ReplicatedFirst	{OrderEarly2={OrderChild}, OrderEarly3={OrderChild}}
+order of changed in ReplicatedFirst	{}
+ReplicatedFirst when changed in ReplicatedFirst	{OrderEarly2={OrderChild}, OrderEarly3={OrderChild}}
+order of moved out of ReplicatedFirst after the change	{+OrderEarly2 in Workspace with 0 children, new, +OrderExtra in OrderEarly2 with 0 children, nil}
+ReplicatedFirst when moved out of ReplicatedFirst after the change	{OrderEarly3={OrderChild}}
+order of child moved out of ReplicatedFirst	{+OrderChild in Workspace with 0 children, nil}
+ReplicatedFirst when child moved out of ReplicatedFirst	{OrderEarly3={}}
+order of moved into ReplicatedFirst	{-OrderRenamed, -OrderChild}
+ReplicatedFirst when moved into ReplicatedFirst	{OrderEarly3={}}
+order of moved out of ReplicatedFirst again	{+OrderRenamed in Workspace with 0 children, old, +OrderChild in OrderRenamed with 0 children, nil}
+ReplicatedFirst when moved out of ReplicatedFirst again	{OrderEarly3={}}
+held copy that left ReplicatedFirst	{children={Mine, OrderChild}, parent=Workspace, same=true}
 argument table	{inherited=true, string list={1, 2}}
 argument local instance	nil
 argument instance key	{inherited=true, string <Instance> (Lobby)=true}
@@ -126,20 +140,25 @@ character events after RespawnTime	{own true}
 server order of a respawn after death	{CharacterRemoving, character parent nil, -Wand, +Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, -Greeting, -Reset, +Reset, character parent Workspace, -Marker}
 starter copies on their client after a death	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
 departures on the server	1
-server order of a leave	{CharacterRemoving, character parent nil, -Greeting, -Kept, -Reset, PlayerRemoving with parent Players and character in nil, player parent nil, -Marker}
+server order of a leave	{CharacterRemoving, character parent nil, -Greeting, -Kept, -Reset, PlayerRemoving with parent Players and no character, player parent nil, -Marker}
 departures on the other client	{other}
+order of a respawn with changes to its starter copies	{+OrderHost in PlayerGui with 0 children, nil, +OrderBadge in OrderHost with 0 children, nil, added OrderHost in PlayerGui nil nil false, character in Workspace, +OrderMenu in PlayerGui with 0 children, new, copy OrderMenu in PlayerGui new nil false, badge OrderBadge in OrderMenu nil nil false, OrderHost.Kind new, host OrderHost in PlayerGui new nil false}
 script in the first character	visit 1
 script in the second character	visit 2
 script moved to ServerStorage by the server, move 1	stopped
 script moved to the character by the server, move 2	visit 3
 script moved to nil by the server, move 3	stopped
 script moved to the character by the server, move 4	visit 4
-script moved to Workspace by the server, move 5	stopped
+script moved to out and back by the server, move 5	visit 5
+script moved to Workspace by the server, move 6	stopped
 script moved to nil by its client	stopped
-script moved to the character by its client	visit 6
+script moved to the character by its client	visit 7
+script moved to out and back by its client	visit 8
 script moved to Workspace by its client	stopped
 script of the server	visit 1
 script of the server moved to ServerStorage, move 1	stopped
 script of the server moved to Workspace, move 2	visit 2
 script of the server moved to nil, move 3	stopped
 script of the server moved to Workspace, move 4	visit 3
+script of the server moved to out and back, move 5	visit 4
+event with instances that left long before	{stored OrderKept7 in nil old nil false, taken out OrderKept12 in nil old nil true}

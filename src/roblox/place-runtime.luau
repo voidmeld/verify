@@ -151,8 +151,18 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 
 	local requirePath: (string) -> Vm.Value
 
+	local active: { Entry } = {}
+	local function begin(entry: Entry, body: () -> ())
+		table.insert(active, entry)
+		body()
+		table.remove(active)
+	end
+
 	local function awaitEntry(entry: Entry): Vm.Value
 		if entry.status == "loading" then
+			if table.find(active, entry) then
+				error("Requested module was required recursively", 0)
+			end
 			scheduler.block(function(thread: thread)
 				table.insert(entry.waiters, thread)
 			end)
@@ -196,11 +206,13 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 			end)
 			settle(entry, if ok then "done" else "failed", value)
 		end
-		if scheduler.nested() then
-			scheduler.spawn(run)
-		else
-			run()
-		end
+		begin(entry, function()
+			if scheduler.nested() then
+				scheduler.spawn(run)
+			else
+				run()
+			end
+		end)
 		return awaitEntry(entry)
 	end
 
@@ -284,16 +296,18 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 				engine.record("error", tostring(value), path)
 			end
 		end
-		if seat then
-			local scope = { context = seat.role, source = object:GetFullName() }
-			scheduler.scope(scope)
-			table.insert(moduleScopes, scope)
-			scheduler.spawnTagged(scope, run)
-		elseif scheduler.nested() then
-			scheduler.spawn(run)
-		else
-			run()
-		end
+		begin(entry, function()
+			if seat then
+				local scope = { context = seat.role, source = object:GetFullName() }
+				scheduler.scope(scope)
+				table.insert(moduleScopes, scope)
+				scheduler.spawnTagged(scope, run)
+			elseif scheduler.nested() then
+				scheduler.spawn(run)
+			else
+				run()
+			end
+		end)
 		return awaitEntry(entry)
 	end
 
@@ -313,23 +327,6 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	runtime.tagAdded = {}
 	runtime.tagRemoved = {}
 	runtime.guidCount = 0
-	runtime.dataStore = {
-		GetAsync = function(): unknown
-			return nil
-		end,
-		SetAsync = function(): unknown
-			return nil
-		end,
-		UpdateAsync = function(_self: unknown, _key: string, transform: (unknown) -> unknown): unknown
-			return transform(nil)
-		end,
-		RemoveAsync = function(): unknown
-			return nil
-		end,
-		OnUpdate = function(): { Disconnect: () -> () }
-			return { Disconnect = function() end }
-		end,
-	}
 
 	runtime.device, runtime.screenArea = installServices(engine, runtime, options, context, seat)
 

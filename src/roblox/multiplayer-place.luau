@@ -223,15 +223,8 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 	local ownership = Ownership.create(server)
 	local characters = Characters.create {
 		engine = server,
-		mayRespawn = function(player: Instance): boolean
-			for _, seat in seats do
-				if seat.link.player == player then
-					return true
-				end
-			end
-			return false
-		end,
-		dressed = tracker.postpone,
+		mark = tracker.mark,
+		lead = tracker.lead,
 	}
 	local function spawnCharacter(player: Instance)
 		characters.spawn(player)
@@ -272,6 +265,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		startedAt = 0,
 		random = Generator.generator(Generator.derive(seed, "server")),
 		methods = serverMethods,
+		refuse = serverSide.refuse,
 	})
 	local serverRunner = Scripts.create {
 		engine = server,
@@ -478,6 +472,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		sources = mounted.sources,
 		remotes = remotes,
 		post = tracker.post,
+		destroyedAt = tracker.destroyedAt,
 		ownership = ownership,
 		newBridge = newBridge,
 		identify = identify,

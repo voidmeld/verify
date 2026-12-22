@@ -233,6 +233,28 @@ describe("scripts of a single-client place", function()
 		expect(texts(engine)):toEqual { ("print %s: Immediate tasks ran in the measured order"):format(SUBJECT) }
 	end)
 
+	it("returns the time that passed from task.wait", function(own)
+		local made, engine = runtime(
+			own,
+			[[
+				local total, turns = 0, 0
+				while total < 1 do
+					total += task.wait()
+					turns += 1
+				end
+				print(turns >= 60 and turns <= 61, math.abs(total - 1) < 0.02)
+				print(math.round(task.wait(0.04) * 60), math.round(wait(0.49) * 60))
+			]]
+		)
+		for _ = 1, 120 do
+			made.step(1 / 60)
+		end
+		expect(texts(engine)):toEqual {
+			"print " .. SUBJECT .. ": true true",
+			"print " .. SUBJECT .. ": 3 30",
+		}
+	end)
+
 	it("cancels a scheduled task", function(own)
 		local made, engine = runtime(
 			own,

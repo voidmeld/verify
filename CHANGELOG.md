@@ -66,8 +66,17 @@ release may change a public contract.
   first and the loaded script went on outside the place.
 - Fixed: a callback such as `OnClientInvoke` runs in the context of the script that set it. When that script goes, the
   callback raises the message of the engine.
-- Fixed: `Orientation`, `Rotation` and `Position` of a part or an attachment stay in step with its `CFrame`. Before,
-  only `Position` did.
+- Fixed: `Orientation`, `Rotation` and `Position` of a part or an attachment stay in step with its `CFrame`, and
+  `Changed` names them in the order of the engine. Before, only `Position` did.
+- Fixed: modules that require each other raise `Requested module was required recursively`, as in Studio. Before, their
+  scripts stopped without a message.
+- Fixed: the datatype constructors, such as `Vector3` and `CFrame`, are readonly as in the engine. Before, one actor of
+  a place could change them for the others.
+- `DataStoreService` in a simulated place keeps what the code saves until the place closes, so a player who rejoins gets
+  the values that `PlayerRemoving` saved. Before, every read gave nil without a word. A value that cannot be stored and
+  every member without a model raise by name.
+- Fixed: `task.wait` and `wait` return the simulated time that passed, as in the engine. Before, they returned the
+  requested number, so `while t < 1 do t += task.wait() end` never ended.
 - Fixed: an old character is destroyed one second after a respawn, as in Studio. Before, it was destroyed at once.
 - Fixed: hovering with the mouse and moving a finger fire `MouseMoved`, `MouseEnter`, `InputBegan`, `InputChanged`,
   `InputEnded` and `MouseLeave` in the order of the engine. Before, `MouseMoved` never fired.
@@ -103,6 +112,14 @@ Migration:
 - A simulated press at a new position arrives before the pointer moves, as in Studio. No `MouseMoved` or `MouseEnter`
   comes before it. Move the pointer first when the code under test needs the hover.
 - A test that defines its own `GuiObject` class must declare the events `MouseMoved` and `InputChanged`.
+- `task.wait` returns the time until the frame that resumed it. At 60 frames per second, `task.wait()` gives about 0.017
+  and not 0. A test that compared the result with the requested number must allow for one frame.
+- A simulated `DataStoreService` now remembers. A test that saves and then expects an empty store must use another name,
+  `RemoveAsync` or a new place. `OnUpdate`, which did nothing, raises `unsupported_method`. `runtime.dataStore` is gone.
+  Use `environment.fake("DataStoreService.GetDataStore", ...)` to give your own store.
+- Code that adds a field to a datatype constructor, such as `Vector3.half = ...`, must keep it in its own table.
+- One write of `CFrame`, `Position`, `Orientation` or `Rotation` of a part now fires `Changed` for all four, as in
+  Studio. A write that changes nothing fires nothing. A handler that counts changes must check the name.
 - A test that read an old character right after a respawn must expect it to stay without a parent for one second.
 - A test that relied on the old frame order must follow the new one. A value that a bound render step writes is now
   ready in `RenderStepped`, `Stepped` and `Heartbeat` of the same frame. A hand-written engine that declares the events
@@ -111,7 +128,7 @@ Migration:
   run before another belongs in the same function. Joined messages of `handlerErrors = "raise"` follow the same order.
 - A `Changed` handler of an `IntValue`, `StringValue` or other value object gets the new value, not `"Value"`.
 - A test that writes more than 10,000 lines in one frame must step the place between them.
-- Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
+- Nothing else is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
 
 ## 0.20.0
 

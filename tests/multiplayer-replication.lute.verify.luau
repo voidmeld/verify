@@ -570,6 +570,24 @@ describe("client physics in a multiplayer place", function()
 		expect(x(copy)):toBe(0)
 	end)
 
+	it("keeps every side equal when the server moves a part out and back while a push is under way", function(own)
+		local place = boot(own, {}, { network = { delaySeconds = 0.05 } })
+		local ada, bo = place.client "client-1", place.client "client-2"
+		local cart = place.server.engine.newInstance "Part"
+		cart.Name, cart.Parent = "Cart", workspaceOf(place.server)
+		place.server.engine.environment.method(cart, "SetNetworkOwner")(cart, ada.serverPlayer)
+		place.sleep(0.2)
+		find(workspaceOf(ada), "Cart").CFrame = ada.engine.datatypes.CFrame.new(9, 0, 0)
+		place.step()
+		cart.Parent = place.server.engine.service "ServerStorage"
+		cart.Parent = workspaceOf(place.server)
+		place.sleep(0.3)
+		expect(x(cart)):toBe(0)
+		for _, client in { ada, bo } do
+			expect(x(find(workspaceOf(client), "Cart"))):toBe(0)
+		end
+	end)
+
 	it("lets a client keep moving a character that the server already replaced", function(own)
 		local place = boot(own, {}, { network = { delaySeconds = 0.1 } })
 		local ada = place.client "client-1"

@@ -28,11 +28,12 @@ local factory: Entry.Factory = function(host)
 	players.RespawnTime = 1
 	players.PlayerRemoving:Connect(function(player)
 		departures += 1
+		local character = player.Character
 		Probe.write(
 			player,
-			("PlayerRemoving with parent %s and character in %s"):format(
+			("PlayerRemoving with parent %s and %s"):format(
 				show(player.Parent),
-				show(if player.Character then player.Character.Parent else nil)
+				if character then "a character in " .. show(character.Parent) else "no character"
 			)
 		)
 	end)
@@ -126,6 +127,10 @@ local factory: Entry.Factory = function(host)
 		["move script"] = function(value: unknown): unknown
 			if value == "nil" then
 				body.Parent = nil
+			elseif value == "out and back" then
+				local parent = body.Parent
+				body.Parent = nil
+				body.Parent = parent
 			elseif value == "Workspace" or value == "ServerStorage" then
 				body.Parent = game:GetService(value)
 			else
@@ -312,6 +317,10 @@ local factory: Entry.Factory = function(host)
 			local origin = origins[value] or x
 			origins[value] = origin
 			return ("%d tens"):format(math.round((x - origin) / 10))
+		end,
+		["respawn with changes"] = function(value: unknown): unknown
+			Order.respawn(named(value))
+			return "respawned"
 		end,
 		respawn = function(value: unknown): unknown
 			named(value):LoadCharacterAsync()

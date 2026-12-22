@@ -2,7 +2,7 @@
 
 local Arguments = require "./remote-arguments"
 local Core = require "../core"
-local Native = require "./experience-host"
+local Registries = require "./experience-registry"
 local Types = require "./place-types"
 
 type Instance = Types.Instance
@@ -12,7 +12,7 @@ export type Options = {
 	environment: { [string]: string },
 	server: Actor,
 	clients: { Actor },
-	registryOf: (actor: Actor) -> Native.Registry?,
+	registryOf: (actor: Actor) -> Registries.Registry?,
 	resolve: (actor: string) -> Actor,
 	capabilities: { string },
 	capture: ((actor: string, checkpoint: string) -> { Core.Artifact })?,
@@ -27,9 +27,13 @@ end
 
 local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 	local capabilities = table.clone(options.capabilities)
-	local registries: { [Actor]: Native.Registry } = {}
+	local available: { [string]: true } = {}
+	for _, capability in capabilities do
+		available[capability] = true
+	end
+	local registries: { [Actor]: Registries.Registry } = {}
 	setmetatable(registries, { __mode = "ks" })
-	local function registryFor(actor: Actor): Native.Registry
+	local function registryFor(actor: Actor): Registries.Registry
 		local registry = registries[actor]
 		if registry == nil then
 			registry = options.registryOf(actor) or { actions = {}, queries = {} }
@@ -38,24 +42,21 @@ local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 		return registry
 	end
 	local function advertise(actor: Actor)
-		local registry = registryFor(actor)
-		local function add(kind: string, entries: { [string]: Native.Endpoint })
-			for name in entries do
-				for _, capability in { kind .. ":" .. name, actor.actor .. ":" .. kind .. ":" .. name } do
-					if not table.find(capabilities, capability) then
-						table.insert(capabilities, capability)
-					end
+		for _, name in Registries.capabilities(registryFor(actor)) do
+			for _, capability in { name, actor.actor .. ":" .. name } do
+				if not available[capability] then
+					available[capability] = true
+					table.insert(capabilities, capability)
 				end
 			end
 		end
-		add("action", registry.actions)
-		add("query", registry.queries)
 	end
 	advertise(options.server)
 	for _, client in options.clients do
 		advertise(client)
 	end
 	if options.capture then
+		available.capture = true
 		table.insert(capabilities, "capture")
 	end
 	table.sort(capabilities)
@@ -69,15 +70,11 @@ local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 		invoke = function(request: Core.OperationRequest): unknown
 			local actor = options.resolve(request.actor)
 			local registry = registryFor(actor)
-			local entries = if request.kind == "action" then registry.actions else registry.queries
-			local endpoint = entries[request.name]
-			if endpoint == nil then
-				error(("%s has no %s %s"):format(request.actor, request.kind, request.name), 0)
-			end
 			local payload = Arguments.pack(request.payload)
 			local result = Arguments.pack(actor.run(function(): unknown
-				local value = Arguments.unpack(payload, same)
-				return endpoint.run(value, request)
+				local copied = table.clone(request)
+				copied.payload = Arguments.unpack(payload, same)
+				return Registries.dispatch(registry, available, copied)
 			end, math.max(request.deadline - options.now(), options.frameSeconds)))
 			local value = Arguments.unpack(result, same)
 			return value
