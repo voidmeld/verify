@@ -26,7 +26,7 @@ declare extern type DataModel extends Instance with
 	function GetService(self, service: "ReplicatedStorage"): ReplicatedStorage
 end
 declare Instance: {
-	new: ((className: "Folder") -> Folder) & ((className: "StringValue") -> StringValue) & ((className: "BoolValue") -> BoolValue),
+	new: ((className: string, parent: Instance?) -> Instance),
 }
 declare game: DataModel
 declare task: {

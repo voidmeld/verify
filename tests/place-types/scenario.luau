@@ -23,26 +23,9 @@ local DECLARATION = table.freeze {
 local TIMES = table.freeze { 0.2, 0.3, 0.4 }
 local ROWS = table.freeze { table.freeze { name = "the_door_was_seen", ok = true } }
 
-local function sink(): Scenario.ReadbackSink<Folder>
-	return {
-		createFolder = function(name: string): Folder
-			local folder = Instance.new "Folder"
-			folder.Name = name
-			folder.Parent = ReplicatedStorage
-			return folder
-		end,
-		writeString = function(folder: Folder, name: string, value: string)
-			local entry = Instance.new "StringValue"
-			entry.Name, entry.Value, entry.Parent = name, value, folder
-		end,
-		writeBool = function(folder: Folder, name: string, value: boolean)
-			local entry = Instance.new "BoolValue"
-			entry.Name, entry.Value, entry.Parent = name, value, folder
-		end,
-	}
-end
+local SINK = Scenario.readback.instances(Instance.new, ReplicatedStorage)
 
-local folder = Scenario.readback.write(sink(), NAMES, "run-1", nil)
+local folder = Scenario.readback.write(SINK, NAMES, "run-1", nil)
 local names: Scenario.ReadbackNames = NAMES
 local fields: Scenario.CheckpointFields = FIELDS
 local emitter = Scenario.checkpoints.new {

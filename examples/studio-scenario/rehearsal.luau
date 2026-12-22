@@ -62,21 +62,7 @@ local function create(directory: string, visitorPath: string): Rehearsal
 	end
 	local frame: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = pixels }
 
-	local sink: Scenario.ReadbackSink<Roblox.Instance> = {
-		createFolder = function(name: string): Roblox.Instance
-			local folder = storage:FindFirstChild(name) or engine.newInstance "Folder"
-			folder.Name, folder.Parent = name, storage
-			return folder
-		end,
-		writeString = function(folder: Roblox.Instance, name: string, value: string)
-			local child = folder:FindFirstChild(name) or engine.newInstance "StringValue"
-			child.Name, child.Value, child.Parent = name, value, folder
-		end,
-		writeBool = function(folder: Roblox.Instance, name: string, value: boolean)
-			local child = folder:FindFirstChild(name) or engine.newInstance "BoolValue"
-			child.Name, child.Value, child.Parent = name, value, folder
-		end,
-	}
+	local sink = Scenario.readback.instances(engine.newInstance, storage)
 
 	local function walkContext(waypoint: Scenario.Waypoint<number>): Scenario.WalkContext<number, number>
 		local heading = 0

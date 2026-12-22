@@ -2117,15 +2117,16 @@ assert(swept.ok, table.concat(swept.failed, ", "))
 
 Source: [src/scenario/readback.luau](../src/scenario/readback.luau).
 
-`write<N>(sink: ReadbackSink<N>, names: ReadbackNames, runId: string, payload: string?) -> N`
+`write<N>(sink: ReadbackSink<N>, names: ReadbackNames, runId: string, payload: string?) -> N`; `instances<N>(create: (className: string, parent: nil) -> N, parent: N) -> ReadbackSink<N>`
 
-Returns: The folder that the sink created.
+Returns: `write` gives the folder that the sink created. `instances` gives a sink that keeps one folder of values under `parent`.
 
-Failures: Sink errors propagate. Verify creates no instance itself.
+Failures: Sink errors propagate. The sink of `instances` raises when an object of another class has one of the names.
 
-Call it with a nil payload to arm a run, and again with the encoded result to publish it. It clears the completion value before it changes the run id or the payload and sets completion last, so a poll never reads a finished flag beside an older payload. The sink is `{ createFolder(name), writeString(folder, name, value), writeBool(folder, name, value) }`.
+Call it with a nil payload to arm a run, and again with the encoded result to publish it. It clears the completion value before it changes the run id or the payload and sets completion last, so a poll never reads a finished flag beside an older payload. In a place, build the sink from `Instance.new`. A sink of your own is `{ createFolder(name), writeString(folder, name, value), writeBool(folder, name, value) }`.
 
 ```luau
+local readbackSink = Scenario.readback.instances(Instance.new, ReplicatedStorage)
 local folder = Scenario.readback.write(readbackSink, readbackNames, runId, nil)
 Scenario.readback.write(readbackSink, readbackNames, runId, encodedResult)
 ```

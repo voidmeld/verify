@@ -5,7 +5,6 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
 local Lute = require "../src/lute"
-local Roblox = require "../src/roblox"
 local Scenario = require "../src/scenario"
 local boot = require "./booted-place"
 
@@ -248,25 +247,36 @@ describe("scenario checkpoint emitter", function()
 		expect(emitter.activeNow()):toBeNear(6, 1e-9)
 	end)
 
+	it("keeps one run folder for every write and refuses a name that another object uses", function(own)
+		local engine = boot(own).engine
+		local storage = engine.service "ReplicatedStorage"
+		local sink = Scenario.readback.instances(engine.newInstance, storage)
+		local folder = Scenario.readback.write(sink, NAMES, "run-1", nil)
+		local function values(): { unknown }
+			local found: { unknown } = {}
+			for _, name in { NAMES.run, NAMES.results, NAMES.done } do
+				local child = assert(folder:FindFirstChild(name))
+				table.insert(found, { child.ClassName, child.Value })
+			end
+			return found
+		end
+		expect(values()):toEqual { { "StringValue", "run-1" }, { "StringValue", "" }, { "BoolValue", false } }
+		expect(Scenario.readback.write(sink, NAMES, "run-2", "[]") == folder):toBe(true)
+		expect(values()):toEqual { { "StringValue", "run-2" }, { "StringValue", "[]" }, { "BoolValue", true } }
+		expect(#folder:GetChildren()):toBe(3)
+		expect({ folder.Name, folder.ClassName, folder.Parent == storage }):toEqual { NAMES.folder, "Folder", true }
+		folder.Name = "Elsewhere"
+		local part = engine.newInstance "Part"
+		part.Name, part.Parent = NAMES.folder, storage
+		expect(function()
+			Scenario.readback.write(sink, NAMES, "run-3", nil)
+		end):toThrow("needs a Folder named " .. NAMES.folder .. ", but another object has that name")
+	end)
+
 	it("completes the handshake with the generated poll and release commands in a booted place", function(own)
 		local view = boot(own)
 		local engine = view.engine
-		local sink: Scenario.ReadbackSink<Roblox.Instance> = {
-			createFolder = function(name: string): Roblox.Instance
-				local storage = engine.service "ReplicatedStorage"
-				local folder = storage:FindFirstChild(name) or engine.newInstance "Folder"
-				folder.Name, folder.Parent = name, storage
-				return folder
-			end,
-			writeString = function(folder: Roblox.Instance, name: string, value: string)
-				local child = folder:FindFirstChild(name) or engine.newInstance "StringValue"
-				child.Name, child.Value, child.Parent = name, value, folder
-			end,
-			writeBool = function(folder: Roblox.Instance, name: string, value: boolean)
-				local child = folder:FindFirstChild(name) or engine.newInstance "BoolValue"
-				child.Name, child.Value, child.Parent = name, value, folder
-			end,
-		}
+		local sink = Scenario.readback.instances(engine.newInstance, engine.service "ReplicatedStorage")
 		local folder = Scenario.readback.write(sink, NAMES, "run-1", nil)
 		local commands = Lute.scenario.sources(NAMES, "run-1", Checkpoints.FIELDS)
 		local function execute(source: string): string

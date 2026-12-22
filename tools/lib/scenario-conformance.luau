@@ -15,19 +15,7 @@ if workspace:GetAttribute("VerifyScenarioStarted") == nil then
 	task.spawn(function()
 		local storage = game:GetService("ReplicatedStorage")
 		local Scenario = require(storage:WaitForChild(%q).src.scenario)
-		local function value(class, folder, name, content)
-			local child = folder:FindFirstChild(name) or Instance.new(class)
-			child.Name, child.Value, child.Parent = name, content, folder
-		end
-		local sink = {
-			createFolder = function(name)
-				local folder = storage:FindFirstChild(name) or Instance.new("Folder")
-				folder.Name, folder.Parent = name, storage
-				return folder
-			end,
-			writeString = function(folder, name, content) value("StringValue", folder, name, content) end,
-			writeBool = function(folder, name, content) value("BoolValue", folder, name, content) end,
-		}
+		local sink = Scenario.readback.instances(Instance.new, storage)
 		local names = { folder = %q, run = %q, results = %q, done = %q }
 		local folder = Scenario.readback.write(sink, names, %q, nil)
 		local emitter = Scenario.checkpoints.new({
