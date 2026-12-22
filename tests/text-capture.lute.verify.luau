@@ -180,6 +180,91 @@ describe("text capture", function()
 		end):toThrow "the text model does not reproduce its own capture"
 	end)
 
+	it("refuses a face whose borrowed characters came from another weight or from no fallback font", function()
+		local function captured(widths: { [string]: number }): Capture.Capture
+			local tokens: { string }, advances: { { number } } = {}, {}
+			for token, width in widths do
+				table.insert(tokens, token)
+				table.insert(advances, { width, width * 2 })
+			end
+			return {
+				displayScale = 1,
+				tokens = tokens,
+				advances = advances,
+				heights = {},
+				pairs = {},
+				kerns = {},
+				lone = {},
+				texts = {},
+				readings = {},
+			}
+		end
+		local function check(name: string, widths: { [string]: number })
+			local captures: { [string]: Capture.Capture } = {
+				["SourceSansPro-Regular-Normal"] = captured {
+					A = 11,
+					["◉"] = 21,
+					["✓"] = 31,
+					["⌫"] = 9,
+					["ṽ"] = 41,
+					["東"] = 70,
+					["→"] = 80,
+				},
+				["SourceSansPro-SemiBold-Normal"] = captured {
+					A = 12,
+					["◉"] = 22,
+					["✓"] = 32,
+					["⌫"] = 9,
+					["ṽ"] = 42,
+					["東"] = 70,
+				},
+				["SourceSansPro-Bold-Normal"] = captured {
+					A = 13,
+					["◉"] = 23,
+					["✓"] = 33,
+					["⌫"] = 9,
+					["ṽ"] = 43,
+					["東"] = 70,
+				},
+				["SourceSansPro-Heavy-Normal"] = captured {
+					A = 14,
+					["◉"] = 24,
+					["✓"] = 34,
+					["⌫"] = 44,
+					["ṽ"] = 45,
+					["東"] = 70,
+				},
+			}
+			captures[name] = captured(widths)
+			Record.fallback(captures, Faces.named(name))
+		end
+		check("Nunito-Medium-Normal", { A = 50, ["◉"] = 21, ["✓"] = 31, ["⌫"] = 51 })
+		check("BuilderSans-Heavy-Normal", { A = 50, ["◉"] = 24, ["✓"] = 34, ["⌫"] = 44 })
+		check("Nunito-Medium-Normal", { A = 50, ["ṽ"] = 52, ["東"] = 70 })
+		check("Guru-Regular-Normal", { A = 50, ["◉"] = 60, ["✓"] = 61, ["⌫"] = 62, ["ṽ"] = 63, ["東"] = 70 })
+		check("LegacyArial-Regular-Normal", { A = 50, ["◉"] = 60, ["東"] = 64 })
+		expect(function()
+			check("BuilderSans-Heavy-Normal", { A = 50, ["◉"] = 24, ["✓"] = 33, ["⌫"] = 44 })
+		end):toThrow 'BuilderSans-Heavy-Normal: "✓" was not measured with the fallback font at weight Heavy but with its weight Bold'
+		expect(function()
+			check("BuilderSans-Heavy-Normal", { A = 50, ["◉"] = 24, ["✓"] = 34, ["⌫"] = 9 })
+		end):toThrow '"⌫" was not measured with the fallback font at weight Heavy'
+		expect(function()
+			check("Nunito-Medium-Normal", { A = 50, ["◉"] = 51, ["✓"] = 31, ["⌫"] = 51 })
+		end):toThrow '"◉" was not measured with the fallback font at weight Regular but with another font'
+		for name, token in
+			{
+				["BuilderSans-Heavy-Normal"] = "ṽ",
+				["Guru-Regular-Normal"] = "東",
+				["Fondamento-Regular-Normal"] = "→",
+			}
+		do
+			expect(function()
+				check(name, { A = 50, [token] = 51 })
+			end):toThrow(`{name}: "{token}" was not measured with the fallback font`)
+		end
+	end)
+
 	it("lists every recorded face and character once, with a character for every sample text", function()
 		local seen: { [string]: boolean } = {}
 		local split = Capture.tokenizer(Faces.CHARACTERS)

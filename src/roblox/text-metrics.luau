@@ -2,9 +2,10 @@
 
 export type Row = { advances: { number }, adjustments: { number }, height: number }
 export type Face = { tokens: { string }, pairs: { { number } }, sizes: { Row }, unit: number }
+export type Shape = { whole: boolean, ink: number }
 export type Model = {
 	read height: (size: number, lines: number?, spacing: number?) -> number,
-	read wrap: (text: string, size: number, limit: number) -> (number, number),
+	read wrap: (text: string, size: number, limit: number) -> (number, number, Shape),
 	read fit: (text: string, size: number, limit: number) -> (number, number),
 	read truncate: (
 		text: string,
@@ -13,13 +14,14 @@ export type Model = {
 		lines: number,
 		mode: string,
 		wrapped: boolean
-	) -> number,
+	) -> (number, number),
+	read clip: (text: string, size: number, limit: number, lines: number) -> (number, number),
 }
 
 type Script = "Latin" | "Ideographic"
 type Token = { script: Script?, leads: boolean, space: boolean, ideograph: boolean }
 type Run = { count: number, indices: { number }, pairs: { [number]: number } }
-type Line = { first: number, stop: number, width: number }
+type Line = { first: number, stop: number, width: number, broken: boolean }
 
 local LATIN = {
 	{ 0x41, 0x5A },
@@ -34,6 +36,8 @@ local LATIN = {
 local IDEOGRAPHIC = { { 0x3041, 0x30FF }, { 0x3400, 0x9FFF } }
 local ELLIPSIS = "…"
 local REMEMBERED = 4096
+local LONGEST = 10922
+local DOUBT = 0.02
 
 local function within(ranges: { { number } }, codepoint: number): boolean
 	for _, range in ranges do
@@ -105,10 +109,12 @@ local function create(face: Face): Model
 	local function refuse(text: string, cursor: number): never
 		local decoded, code = pcall(utf8.codepoint, text, cursor, cursor)
 		error(
-			("unsupported_text_metrics: character U+%04X at byte %d"):format(
-				if decoded then code else string.byte(text, cursor),
-				cursor
-			),
+			if decoded
+				then ("unsupported_text_metrics: character U+%04X at byte %d"):format(code, cursor)
+				else ("unsupported_text_metrics: byte 0x%02X at byte %d is not valid UTF-8"):format(
+					string.byte(text, cursor),
+					cursor
+				),
 			0
 		)
 	end
@@ -140,6 +146,9 @@ local function create(face: Face): Model
 			previous, script = index, own or script
 			cursor += #face.tokens[index]
 		end
+		if count > LONGEST then
+			error(`unsupported_text_metrics: a text of {count} characters; the engine stops after {LONGEST}`, 0)
+		end
 		if remembered >= REMEMBERED then
 			table.clear(runs)
 			remembered = 0
@@ -150,6 +159,9 @@ local function create(face: Face): Model
 		return run
 	end
 	local function rowOf(size: number): Row
+		if size ~= size then
+			error("unsupported_text_metrics: a text size that is not a number", 0)
+		end
 		return assert(face.sizes[math.clamp(math.floor(size), 1, 100)], "the text face has no row for this size")
 	end
 	local function pixels(units: number): number
@@ -199,26 +211,26 @@ local function create(face: Face): Model
 				continue
 			end
 			if at == first then
-				table.insert(lines, { first = first, stop = first, width = 0 })
+				table.insert(lines, { first = first, stop = first, width = 0, broken = true })
 			elseif at > start then
-				if chance ~= nil and chance > start and edges[at + 1] - edges[chance] <= limit then
+				if chance ~= nil and edges[at + 1] - edges[chance] <= limit then
 					local width = edges[trimmed(run, edges, start, chance)] - edges[start]
-					table.insert(lines, { first = start, stop = chance, width = width })
+					table.insert(lines, { first = start, stop = chance, width = width, broken = true })
 					start = chance
 				else
-					table.insert(lines, { first = start, stop = at, width = edges[at] - edges[start] })
+					table.insert(lines, { first = start, stop = at, width = edges[at] - edges[start], broken = true })
 					start = at
 				end
 				chance = nil
 			end
 		end
 		local width = edges[stop] - edges[start]
-		if limit > 0 and width > limit then
+		if stop > run.count and limit > 0 and width > limit then
 			local ink = trimmed(run, edges, start, stop)
 			local shown = edges[ink] - edges[start]
 			width = if ink > start and shown <= limit then shown else width
 		end
-		table.insert(lines, { first = start, stop = stop, width = width })
+		table.insert(lines, { first = start, stop = stop, width = width, broken = false })
 	end
 	local function linesOf(run: Run, edges: { number }, limit: number): { Line }
 		local lines: { Line } = {}
@@ -240,10 +252,19 @@ local function create(face: Face): Model
 		return width
 	end
 
-	local function wrap(text: string, size: number, limit: number): (number, number)
+	local function splitsWord(run: Run, line: Line): boolean
+		return line.broken and line.stop > line.first and not breaksBefore(run, line.stop)
+	end
+	local function wrap(text: string, size: number, limit: number): (number, number, Shape)
 		local run = runOf(text)
-		local lines = linesOf(run, edgesOf(run, rowOf(size)), limit)
-		return widest(lines, #lines), #lines
+		local edges = edgesOf(run, rowOf(size))
+		local lines = linesOf(run, edges, limit)
+		local whole, ink = true, 0
+		for _, line in lines do
+			whole = whole and not splitsWord(run, line)
+			ink = math.max(ink, edges[trimmed(run, edges, line.first, line.stop)] - edges[line.first])
+		end
+		return widest(lines, #lines), #lines, { whole = whole, ink = ink }
 	end
 	local function compact(run: Run, edges: { number }, first: number, stop: number): number
 		local close = stop
@@ -269,38 +290,74 @@ local function create(face: Face): Model
 		end
 		return widest(lines, #lines), #lines
 	end
+	local function wordEndsAt(run: Run, at: number): boolean
+		return not spaceAt(run, at - 1) and (spaceAt(run, at) or described[run.indices[at]].ideograph)
+	end
+	local function extent(run: Run, row: Row, first: number, stop: number): number
+		local total = 0
+		for at = first, stop - 1 do
+			local pair = if at > first then run.pairs[at] else nil
+			total += row.advances[run.indices[at]] + (if pair ~= nil then row.adjustments[pair] else 0)
+		end
+		return total * face.unit
+	end
+	local function uncertain(reason: string): never
+		error("unsupported_text_metrics: TextTruncate " .. reason, 0)
+	end
 	local function cut(
 		run: Run,
+		row: Row,
 		edges: { number },
 		first: number,
 		stop: number,
 		limit: number,
-		mode: string,
-		dots: number
-	)
+		mode: string
+	): (number, number)
+		local dots, half = pixels(row.advances[mark]), limit / 2
 		local best = first
 		local word: number? = nil
 		for at = first + 1, stop do
-			local shown = edges[at] - edges[first] + dots
-			if shown > limit then
-				continue
-			end
-			best = at
-			if at < stop and spaceAt(run, at) and not spaceAt(run, at - 1) then
-				word = shown
+			if edges[at] - edges[first] + dots <= limit then
+				best = at
+				word = if at < stop and wordEndsAt(run, at) then at else word
 			end
 		end
-		if mode == "AtEnd" and word ~= nil and word >= limit / 2 then
-			return word
-		elseif best == first then
-			return if dots <= limit then dots else 0
-		elseif mode == "SplitWord" and best < stop and spaceAt(run, best) then
+		if best == first then
+			if first == 1 or run.indices[first - 1] == 0 then
+				return if dots <= limit then dots else 0, first
+			elseif utf8.len(face.tokens[run.indices[first]]) ~= 1 then
+				uncertain "on a line that starts with a ligature wider than its room"
+			end
+			return edges[first + 1] - edges[first], first
+		end
+		if mode == "AtEnd" then
+			local ellipsis = row.advances[mark] * face.unit
+			if word ~= nil then
+				local reach = extent(run, row, first, word) + ellipsis
+				if math.abs(reach - half) < limit * DOUBT then
+					uncertain "AtEnd where the last whole word ends near the middle of the line"
+				elseif reach >= half then
+					return edges[word] - edges[first] + dots, word
+				end
+			elseif ellipsis >= half then
+				uncertain "AtEnd where the ellipsis takes half of the line and no whole word fits"
+			end
+		elseif best < stop and spaceAt(run, best) then
 			while best < stop and spaceAt(run, best) do
 				best += 1
 			end
-			return edges[best] - edges[first]
+			return edges[best] - edges[first], best
 		end
-		return edges[best] - edges[first] + dots
+		return edges[best] - edges[first] + dots, best
+	end
+	local function paragraphEnd(run: Run, at: number): number
+		while at <= run.count and run.indices[at] ~= 0 do
+			at += 1
+		end
+		return at
+	end
+	local function tears(run: Run, line: Line): boolean
+		return line.broken and line.stop > line.first and not spaceAt(run, line.stop - 1)
 	end
 	local function truncate(
 		text: string,
@@ -309,23 +366,69 @@ local function create(face: Face): Model
 		count: number,
 		mode: string,
 		wrapped: boolean
-	): number
+	): (number, number)
 		local run, row = runOf(text), rowOf(size)
-		local edges, dots = edgesOf(run, row), pixels(row.advances[mark])
-		if not wrapped then
-			return cut(run, edges, 1, run.count + 1, limit, mode, dots)
+		local edges = edgesOf(run, row)
+		local lines = linesOf(run, edges, if wrapped then limit else 0)
+		local last: number? = nil
+		local torn = false
+		for index, line in lines do
+			local over = line.width > limit
+			if over and wrapped and line.stop <= run.count and spaceAt(run, line.stop - 1) then
+				uncertain "with TextWrapped where a character wider than the label comes before a space"
+			elseif over or wrapped and index >= count and line.broken then
+				if torn and not over and tears(run, line) then
+					uncertain "with TextWrapped after an earlier line that also ends without a space"
+				end
+				last = index
+				break
+			end
+			torn = line.broken and (torn or tears(run, line))
 		end
-		local lines = linesOf(run, edges, limit)
-		if count >= #lines then
-			return widest(lines, #lines)
+		if last == nil then
+			return widest(lines, #lines), if wrapped then math.clamp(count, 1, #lines) else #lines
 		end
-		local last = lines[count]
-		local shown = cut(run, edges, last.first, run.count + 1, limit, mode, dots)
-		local natural = edges[last.stop] - edges[last.first]
-		if mode == "AtEnd" or natural > limit then
-			natural = last.width
+		local line = lines[last]
+		local shown, reached = line.width, line.stop
+		if not wrapped or line.width <= limit then
+			shown, reached = cut(run, row, edges, line.first, paragraphEnd(run, line.stop), limit, mode)
 		end
-		return math.max(widest(lines, count - 1), shown, natural)
+		if wrapped then
+			local ink = trimmed(run, edges, line.first, line.stop)
+			if ink < line.stop and reached < ink then
+				shown = if mode == "AtEnd" then line.width else edges[line.stop] - edges[line.first]
+			end
+		end
+		return math.max(widest(lines, last - 1), shown),
+			if wrapped and last > count + 1 then math.max(count, 1) else last
+	end
+	local function clip(text: string, size: number, limit: number, count: number): (number, number)
+		local run, row = runOf(text), rowOf(size)
+		local edges = edgesOf(run, row)
+		local lines = linesOf(run, edges, 0)
+		local dots = pixels(row.advances[mark])
+		local width = 0
+		for index, line in lines do
+			local below = index > count
+			if
+				below
+				and (
+					line.stop == line.first
+					or line.width > limit and edges[line.first + 1] - edges[line.first] + dots > limit
+				)
+			then
+				error("unsupported_text_metrics: TextTruncate with RichText above an empty line that is out of view", 0)
+			end
+			local stop = line.stop
+			while edges[stop] - edges[line.first] > limit do
+				stop -= 1
+			end
+			width = math.max(width, edges[stop] - edges[line.first])
+			if below or stop < line.stop then
+				return width, math.min(index, count)
+			end
+		end
+		return width, #lines
 	end
 	local function height(size: number, lines: number?, spacing: number?): number
 		local strut = rowOf(size).height
@@ -335,7 +438,7 @@ local function create(face: Face): Model
 		end
 		return float(last + strut)
 	end
-	return table.freeze { height = height, wrap = wrap, fit = fit, truncate = truncate }
+	return table.freeze { height = height, wrap = wrap, fit = fit, truncate = truncate, clip = clip }
 end
 
 return table.freeze { create = create }

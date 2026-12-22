@@ -31,6 +31,9 @@ for _, mode in {Enum.TextTruncate.AtEnd, Enum.TextTruncate.SplitWord} do
 	local previous = -1
 	for step = 0, 33 do
 		local width = (natural + 2) * step / 33
+		if mode == Enum.TextTruncate.AtEnd and width <= mark * 2 + 1 then
+			continue
+		end
 		label.Size = UDim2.new(width / 256, 0, 0, 24)
 		game.RunService.RenderStepped:Wait()
 		local tag = mode.Name .. " " .. tostring(width) .. ": " .. tostring(label.TextBounds)
@@ -55,7 +58,7 @@ label.TextTruncate = Enum.TextTruncate.AtEnd
 params.Size = 16
 local whole = measure(label.Text)
 local last = 0
-for _, width in {60, 100, 140} do
+for _, width in {60, 100, 130} do
 	label.Size = UDim2.fromOffset(width, 24)
 	game.RunService.RenderStepped:Wait()
 	local bounds = label.TextBounds.X

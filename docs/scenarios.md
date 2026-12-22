@@ -95,6 +95,7 @@ local swept = Lute.scenario.sweep {
     viewports = {
         Lute.scenario.viewport.profile "desktop",
         Lute.scenario.viewport.profile "phone_portrait",
+        Lute.scenario.viewport.profile "tablet_landscape",
         Lute.scenario.viewport.profile "console",
     },
     runId = function(viewport)

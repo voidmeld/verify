@@ -24,6 +24,7 @@ export type Device = {
 type Shape = Facts.Shape
 type Profile = Facts.Profile
 
+local TURNED = "Portrait"
 local profiles = Facts.profiles
 
 local function build(id: string, profile: Profile, shape: Shape, width: number, height: number): Device
@@ -91,6 +92,9 @@ local function resized(current: Device, width: number, height: number): Device
 			0
 		)
 	end
+	if current.orientation == TURNED then
+		width, height = height, width
+	end
 	local result = build(current.id, profile, shape, width - trim[1], height - trim[2])
 	result.orientation = current.orientation
 	return result
@@ -121,7 +125,8 @@ local function request(id: string, orientation: string?): { number }?
 	if trim == nil then
 		return nil
 	end
-	return { shape.viewport[1] + trim[1], shape.viewport[2] + trim[2] }
+	local width, height = shape.viewport[1] + trim[1], shape.viewport[2] + trim[2]
+	return if orientation == TURNED then { height, width } else { width, height }
 end
 
 return { device = device, oriented = oriented, resized = resized, desktop = desktop, request = request }

@@ -16,6 +16,7 @@ type TextMeasurement = { X: number, Y: number, intrinsicX: number, intrinsicY: n
 type Rectangle = List.Rectangle
 type Turn = { x: number, y: number, angle: number }
 export type ProjectionHost = Projection.Host
+type Measure = (Values.TextParameters, number?) -> (unknown, ...Values.TextShape)
 export type Options = {
 	roots: () -> { Instance },
 	viewport: () -> Vector,
@@ -26,9 +27,9 @@ export type Options = {
 	read: ((Instance, string) -> unknown)?,
 	component: ((Instance, string, string) -> unknown)?,
 	vector: ((number, number) -> unknown)?,
-	measureBounds: ((Values.TextParameters, number?) -> unknown)?,
+	measureBounds: Measure?,
 	measureLineHeight: ((Values.TextParameters, number, number) -> number)?,
-	truncateBounds: ((Values.TextParameters, string, number, boolean) -> number?)?,
+	truncateBounds: ((Values.TextParameters, string, number, boolean) -> (number?, ...number))?,
 }
 export type Controller = {
 	step: () -> (),
@@ -211,11 +212,64 @@ local function attach(environment: Environment.Environment, options: Options): C
 			flexHeight = if scrolling and (automatic == "Y" or automatic == "XY") then rectangle.height else nil,
 		}
 	end
-	local function scaledBounds(object: Instance, rectangle: Rectangle): TextMeasurement
+	local function growthRoom(object: Instance, parent: Rectangle, alongX: boolean): number
+		local container = object.Parent
+		local automatic = if container and container:IsA "GuiObject"
+			then enum(container, "AutomaticSize", "None")
+			else "None"
+		if container and automatic == "None" and container:IsA "ScrollingFrame" then
+			automatic = enum(container, "AutomaticCanvasSize", "None")
+		end
+		if automatic == "XY" or automatic == (if alongX then "X" else "Y") then
+			unsupported(object, "TextScaled with AutomaticSize inside a parent that is automatic on the same axis")
+		end
+		local position = Values.dimensions(read(object, "Position"))
+		local anchors = Values.vector(read(object, "AnchorPoint"))
+		local across = if alongX then parent.width else parent.height
+		local start = dimension(if alongX then position.X else position.Y, across, parent.scale)
+		local anchor = if alongX then anchors.X else anchors.Y
+		local room = (1 - anchor) * (across - start) + anchor * start
+		local constraint = object:FindFirstChildWhichIsA "UISizeConstraint"
+		if constraint then
+			local maximum = Values.vector(read(constraint, "MaxSize"))
+			room = math.min(room, (if alongX then maximum.X else maximum.Y) * parent.scale)
+		end
+		return room
+	end
+	local function wordsFit(measure: Measure, text: string, font: Values.Font, size: number, width: number): boolean
+		for word in text:gmatch "[^ \n]+" do
+			local bounds = Values.vector((measure { Text = word, Font = font, Size = size, Width = 0, Gui = true }))
+			if bounds.X > width then
+				return false
+			end
+		end
+		return true
+	end
+	local function scaledBounds(
+		object: Instance,
+		parent: Rectangle,
+		rectangle: Rectangle,
+		intrinsic: boolean?,
+		fixedWidth: boolean?
+	): TextMeasurement
 		local measure = assert(options.measureBounds)
 		local automatic = enum(object, "AutomaticSize", "None")
-		local autoX, autoY = automatic == "X" or automatic == "XY", automatic == "Y" or automatic == "XY"
+		local autoX = (automatic == "X" or automatic == "XY") and not fixedWidth
+		local autoY = automatic == "Y" or automatic == "XY"
+		local rich = read(object, "RichText") == true
+		if rich and (autoX or autoY) then
+			unsupported(object, "TextScaled with RichText and AutomaticSize")
+		end
 		local content = inset(object, rectangle)
+		local function room(alongX: boolean, outer: number, inner: number): number
+			local available = growthRoom(object, parent, alongX) - outer + inner
+			if available <= 0 or available < inner then
+				unsupported(object, "TextScaled with AutomaticSize in a parent with less room than its own size")
+			end
+			return available
+		end
+		local width = if autoX then room(true, rectangle.width, content.width) else content.width
+		local height = if autoY then room(false, rectangle.height, content.height) else content.height
 		local smallest, largest = 1, 100
 		local limit = object:FindFirstChildWhichIsA "UITextSizeConstraint"
 		if limit then
@@ -224,47 +278,70 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end
 		local text, font = Values.string(read(object, "Text")), Values.font(read(object, "FontFace"))
 		local spacing = Float.f32(number(object, "LineHeight", 1))
-		local best: TextMeasurement? = nil
-		while smallest <= largest do
-			local points = (smallest + largest) // 2
-			local fitted, measured = pcall(function(): Vector
-				for word in text:gmatch "[^ \n]+" do
-					local bounds =
-						Values.vector(measure { Text = word, Font = font, Size = points, Width = 0, Gui = true })
-					if not autoX and bounds.X > content.width then
-						return { X = bounds.X, Y = math.huge }
-					end
-				end
-				return Values.vector(measure {
-					Text = text,
-					Font = font,
-					Size = points,
-					Width = if autoX then 0 else content.width,
-					Gui = true,
-				})
-			end)
-			if fitted and measured.Y < math.huge then
-				local strut = Values.vector(measure { Text = "", Font = font, Size = points, Width = 0, Gui = true }).Y
-				local lines = math.round(measured.Y / strut)
-				local height = if options.measureLineHeight
-					then options.measureLineHeight(
-						{ Text = text, Font = font, Size = points, Width = content.width, Gui = true },
-						lines,
-						spacing
-					)
-					else Float.f32(strut + Float.f32(spacing * strut) * (lines - 1))
-				if (autoX or measured.X <= content.width) and (autoY or height <= content.height) then
-					best = { X = measured.X, Y = height, intrinsicX = measured.X, intrinsicY = height, fits = true }
-					smallest = points + 1
-					continue
-				end
+		type Attempt = { width: number, ink: number, lines: number, whole: boolean, heightOf: (number) -> number }
+		local function attempt(size: number): Attempt
+			local parameters: Values.TextParameters =
+				{ Text = text, Font = font, Size = size, Width = width, RichText = rich, Gui = true }
+			local strut = Values.vector((measure { Text = "", Font = font, Size = size, Width = 0, Gui = true })).Y
+			local bounds, shape = measure(parameters)
+			local measured = Values.vector(bounds)
+			local whole = rich
+			if not rich then
+				whole = if shape then shape.whole else wordsFit(measure, text, font, size, width)
 			end
-			largest = points - 1
+			return {
+				width = measured.X,
+				ink = if shape then shape.ink else measured.X,
+				lines = math.round(measured.Y / strut),
+				whole = whole,
+				heightOf = function(count: number): number
+					if options.measureLineHeight then
+						return options.measureLineHeight(parameters, count, spacing)
+					end
+					return Float.f32(strut + Float.f32(spacing * strut) * (count - 1))
+				end,
+			}
 		end
-		return best or unsupported(object, "TextScaled text that does not fit at its smallest size")
+		local function fits(tried: Attempt): boolean
+			return tried.whole and tried.ink <= width and tried.heightOf(tried.lines) <= height
+		end
+		local low, high = smallest, largest
+		local chosen: number? = nil
+		while low <= high do
+			local middle = (low + high) // 2
+			if fits(attempt(middle)) then
+				chosen, low = middle, middle + 1
+			else
+				high = middle - 1
+			end
+		end
+		if chosen == 2 and smallest < 2 and largest > 2 and not rich then
+			chosen = 1
+		elseif rich and chosen == 100 then
+			unsupported(object, "TextScaled with RichText that still fits at size 100")
+		elseif chosen == nil and enum(object, "TextTruncate", "None") ~= "None" then
+			unsupported(object, "TextScaled with TextTruncate on text that does not fit at its smallest size")
+		end
+		local result = attempt(chosen or smallest)
+		local full = result.heightOf(result.lines)
+		local visible = result.lines
+		while visible > 1 and result.heightOf(visible) > height do
+			visible -= 1
+		end
+		if not intrinsic and (autoX and result.width > content.width or autoY and full > content.height) then
+			unsupported(object, "TextScaled with AutomaticSize in a size that the layout changed")
+		end
+		return {
+			X = result.width,
+			Y = result.heightOf(visible),
+			intrinsicX = result.width,
+			intrinsicY = full,
+			fits = result.width <= width and full <= height,
+		}
 	end
 	local function textBounds(
 		object: Instance,
+		parent: Rectangle,
 		rectangle: Rectangle,
 		intrinsic: boolean?,
 		fixedWidth: boolean?
@@ -273,7 +350,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			return nil
 		end
 		if read(object, "TextScaled") == true and read(object, "TextWrapped") == true then
-			return scaledBounds(object, rectangle)
+			return scaledBounds(object, parent, rectangle, intrinsic, fixedWidth)
 		end
 		local size = number(object, "TextSize", 14)
 		local rendered = math.floor(size * rectangle.scale)
@@ -311,35 +388,13 @@ local function attach(environment: Environment.Environment, options: Options): C
 			options.measureBounds { Text = "", Font = parameters.Font, Size = rendered, Width = 0, Gui = true }
 		)
 		local truncation = enum(object, "TextTruncate", "None")
-		local fitted, attempt =
-			pcall(options.measureBounds, parameters, if not wrapped and not intrinsic then content.width else nil)
-		if
-			not fitted
-			and wrapped
-			and truncation ~= "None"
-			and not intrinsic
-			and tostring(attempt):find("word exceeds wrap width", 1, true)
-			and content.height < strut.Y + Float.f32(Float.f32(number(object, "LineHeight", 1)) * strut.Y)
-		then
-			local truncate = options.truncateBounds
-			local shown = if truncate
-				then truncate({
-					Text = parameters.Text,
-					Font = parameters.Font,
-					Size = parameters.Size,
-					Width = content.width,
-					RichText = parameters.RichText,
-					Gui = true,
-				}, truncation, 1, true)
-				else nil
-			if shown == nil then
-				unsupported(object, "TextTruncate on text that does not fit")
-			end
-			return { X = assert(shown), Y = strut.Y, intrinsicX = assert(shown), intrinsicY = strut.Y, fits = false }
-		elseif not fitted then
-			error(attempt, 0)
-		end
-		local measured = Values.vector(attempt)
+		local truncated = truncation ~= "None" and not intrinsic
+		local measured = Values.vector(
+			options.measureBounds(
+				parameters,
+				if not wrapped and not intrinsic and not truncated then content.width else nil
+			)
+		)
 		local lines = math.round(measured.Y / strut.Y)
 		local step = Float.f32(Float.f32(number(object, "LineHeight", 1)) * strut.Y)
 		local function height(count: number): number
@@ -350,9 +405,10 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end
 		local fullHeight = height(lines)
 		local availableHeight = if intrinsic and autoY then maximumY else content.height
+		local rich = truncated and parameters.RichText == true
 		local visible = lines
-		if wrapped then
-			local low, high = 1, lines
+		if wrapped or rich then
+			local low, high = 0, lines
 			while low < high do
 				local middle = math.ceil((low + high) / 2)
 				if height(middle) <= availableHeight then
@@ -362,15 +418,16 @@ local function attach(environment: Environment.Environment, options: Options): C
 				end
 			end
 			visible = low
-		elseif not intrinsic and lines > 1 and fullHeight > content.height then
-			unsupported(object, "unwrapped multiline text exceeds available height")
 		end
 		local shownX = measured.X
-		local overflowing = if wrapped then visible < lines else lines == 1 and measured.X > content.width
-		if truncation ~= "None" and not intrinsic and overflowing then
+		local overflowing = visible < lines or measured.X > content.width
+		if rich and wrapped and (overflowing or lines > 1 and parameters.Text:find "  ") then
+			unsupported(object, "TextTruncate with RichText and TextWrapped on text that does not fit")
+		elseif truncated and overflowing then
 			local truncate = options.truncateBounds
-			local shown = if truncate
-				then truncate({
+			local shown, count = nil, nil
+			if truncate then
+				shown, count = truncate({
 					Text = parameters.Text,
 					Font = parameters.Font,
 					Size = parameters.Size,
@@ -378,12 +435,13 @@ local function attach(environment: Environment.Environment, options: Options): C
 					RichText = parameters.RichText,
 					Gui = true,
 				}, truncation, visible, wrapped)
-				else nil
+			end
 			if shown == nil then
 				unsupported(object, "TextTruncate on text that does not fit")
 			end
-			shownX = assert(shown)
+			shownX, visible = assert(shown), count or visible
 		end
+		visible = math.max(visible, 1)
 		return {
 			X = shownX,
 			Y = if wrapped and parameters.RichText and truncation == "None" then fullHeight else height(visible),
@@ -623,7 +681,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			end
 			gap = unit.Offset * scale
 		end
-		local bounds = textBounds(object, rectangle, true, widthOverride ~= nil)
+		local bounds = textBounds(object, parent, rectangle, true, widthOverride ~= nil)
 		local intrinsicWidth, intrinsicHeight, count =
 			if bounds then bounds.intrinsicX else 0,
 			if bounds then (if widthOverride ~= nil and autoY then bounds.intrinsicY else bounds.Y) else 0,
@@ -1070,8 +1128,8 @@ local function attach(environment: Environment.Environment, options: Options): C
 			end
 		end
 		local publications: { () -> () } = {}
-		local function queueFrame(object: Instance, rectangle: Rectangle, around: { Turn })
-			local bounds = textBounds(object, rectangle)
+		local function queueFrame(object: Instance, parent: Rectangle, rectangle: Rectangle, around: { Turn })
+			local bounds = textBounds(object, parent, rectangle)
 			table.insert(publications, function()
 				if bounds then
 					environment.publish(object, "TextBounds", vector(bounds.X, bounds.Y))
@@ -1139,7 +1197,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 						+ dimension(position.Y, parent.height, parent.scale)
 						- anchor.Y * rectangle.height
 				end
-				queueFrame(object, rectangle, around)
+				queueFrame(object, parent, rectangle, around)
 				local angle = number(object, "Rotation", 0)
 				if angle ~= 0 then
 					local inner = table.clone(around)
@@ -1151,7 +1209,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 					around = inner
 				end
 			elseif object:IsA "ScreenGui" or object:IsA "BillboardGui" then
-				queueFrame(object, rectangle, around)
+				queueFrame(object, parent, rectangle, around)
 			end
 			local basis = bases[object]
 			local content = inset(

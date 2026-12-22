@@ -6,6 +6,8 @@ local Capture = require "./text-capture"
 local Conformance = require "./text-conformance"
 local Faces = require "./text-faces"
 
+export type Capture = Capture.Capture
+
 local function numbers(values: { number }): json.Array
 	local result: json.Array = {}
 	for _, value in values do
@@ -83,6 +85,40 @@ local function face(capture: Capture.Capture, identity: Faces.Face, engineVersio
 	}
 end
 
+local function columns(capture: Capture.Capture): { [string]: string }
+	local result: { [string]: string } = {}
+	for index, token in capture.tokens do
+		result[token] = table.concat(capture.advances[index], " ")
+	end
+	return result
+end
+
+local function fallback(captures: { [string]: Capture.Capture }, identity: Faces.Face)
+	local fonts: { [string]: { [string]: string } } = {}
+	for _, face in Faces.faces do
+		if face.family == Faces.FALLBACK and face.style == identity.style then
+			fonts[face.weight] = columns(captures[face.name])
+		end
+	end
+	local weight = if fonts[identity.weight] ~= nil then identity.weight else "Regular"
+	local expected = fonts[weight]
+	for token, widths in columns(captures[identity.name]) do
+		if widths == expected[token] then
+			continue
+		end
+		local owner: string? = if table.find(identity.borrows, token) then "another font" else nil
+		for other, font in fonts do
+			if font[token] == widths then
+				owner = "its weight " .. other
+			end
+		end
+		assert(
+			owner == nil,
+			`{identity.name}: "{token}" was not measured with the fallback font at weight {weight} but with {owner}; that font was still loading, so capture the face again`
+		)
+	end
+end
+
 local READING_SIZES = { 1, 7, 9, 14, 18, 24, 28, 42, 61, 100 }
 
 local function readings(capture: Capture.Capture): json.Object
@@ -158,4 +194,4 @@ local function decode(value: json.Value, label: string): Capture.Capture
 	}
 end
 
-return { metrics = metrics, face = face, readings = readings, sample = sample, decode = decode }
+return { metrics = metrics, face = face, fallback = fallback, readings = readings, sample = sample, decode = decode }

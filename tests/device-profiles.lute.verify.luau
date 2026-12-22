@@ -13,13 +13,22 @@ local Viewport = Lute.scenario.viewport
 local SIZES: { [string]: { number } } = {
 	console = { 1920, 1080 },
 	desktop = { 1920, 1080 },
-	phone_landscape = { 749, 389 },
-	phone_portrait = { 389, 762 },
+	phone_landscape = { 750, 390 },
+	phone_portrait = { 390, 763 },
+	tablet_landscape = { 1180, 820 },
+	tablet_portrait = { 820, 1180 },
 }
 
 describe("named device profiles", function()
 	it("names captured simulator devices and refuses unknown names with the list", function()
-		expect(Profiles.NAMES):toEqual { "console", "desktop", "phone_landscape", "phone_portrait" }
+		expect(Profiles.NAMES):toEqual {
+			"console",
+			"desktop",
+			"phone_landscape",
+			"phone_portrait",
+			"tablet_landscape",
+			"tablet_portrait",
+		}
 		expect(Viewport.PROFILES):toBe(Profiles.NAMES)
 		for name, size in SIZES do
 			local profile = Profiles.get(name)
@@ -40,7 +49,7 @@ describe("named device profiles", function()
 		}
 		local ok, reason: unknown = pcall(Profiles.get, "tablet")
 		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "console, desktop, phone_landscape, phone_portrait"
+		expect(tostring(reason)):toContain "console, desktop, phone_landscape, phone_portrait, tablet_landscape, tablet_portrait"
 	end)
 
 	it("applies a profile to the simulated device service of a booted place", function(own)
@@ -70,19 +79,26 @@ describe("named device profiles", function()
 		local input, gui = engine.service "UserInputService", engine.service "GuiService"
 		expect(input.TouchEnabled):toBe(true)
 		expect(input.PreferredInput):toBe(types.Enum.PreferredInput.Touch)
-		expect(gui.TopbarInset):toBe(types.Rect.new(164, 0, 749, 58))
+		expect(gui.TopbarInset):toBe(types.Rect.new(164, 0, 750, 58))
 		expect(options.topLeft):toBe(types.Vector2.new(0, 58))
 		bridge.close()
 	end)
 
 	it("gives Studio the size that the simulated engine holds for every profile", function()
-		expect(Viewport.profile "desktop"):toEqual { name = "desktop", device = "hd_1080", width = 1920, height = 1080 }
+		expect(Viewport.profile "desktop"):toEqual {
+			name = "desktop",
+			device = "hd_1080",
+			width = 1920,
+			height = 1080,
+			scalingMode = "ActualResolution",
+		}
 		expect(Viewport.profile "phone_landscape"):toEqual {
 			name = "phone_landscape",
 			device = "iphone_14",
-			width = 749,
-			height = 389,
+			width = 750,
+			height = 390,
 			orientation = "LandscapeLeft",
+			scalingMode = "ActualResolution",
 			deviceResolution = true,
 		}
 		for _, name in Profiles.NAMES do
@@ -104,8 +120,12 @@ describe("named device profiles", function()
 
 		local view = Viewport.profile "phone_portrait"
 		expect(Viewport.source(view)):toContain 'SetOrientationAsync(Enum.ScreenOrientation["Portrait"])'
-		view.requestWidth = 390
+		view.requestWidth = 391
 		expect((pcall(Viewport.source, view))):toBe(false)
+		view.requestWidth, view.deviceResolution = nil, nil
+		expect(Viewport.source(view)):toContain "SetResolutionAsync(763, 390)"
+		view.requestWidth, view.requestHeight = 844, 390
+		expect(Viewport.source(view)):toContain "SetResolutionAsync(844, 390)"
 	end)
 
 	it("names the simulated device while one is set and default after it stops", function(own)
@@ -164,7 +184,7 @@ describe("named device profiles", function()
 		call("SetDeviceAsync", "iphone_14")
 		call("SetOrientationAsync", types.Enum.ScreenOrientation.Portrait)
 		expect(runtime.device().id):toBe "iphone_14"
-		expect(camera.ViewportSize):toBe(types.Vector2.new(389, 762))
+		expect(camera.ViewportSize):toBe(types.Vector2.new(390, 763))
 		call "StopSimulationAsync"
 		expect(call "GetDeviceAsync"):toBe "default"
 		expect((pcall(runtime.device))):toBe(false)
@@ -195,6 +215,11 @@ describe("named device profiles", function()
 			end
 			return ok, reply
 		end
+		local first = Viewport.profile "console"
+		local read, current = run(Viewport.scaling(first))
+		expect(read):toBe(true)
+		local mode = Viewport.scalingMode(tostring(current))
+		expect(mode):toBe "ScaleToPhysicalSize"
 		for _ = 1, 2 do
 			for _, name in Profiles.NAMES do
 				local view = Viewport.profile(name)
@@ -204,16 +229,21 @@ describe("named device profiles", function()
 				expect(place.runtime.device().viewport):toEqual(SIZES[name])
 			end
 		end
-		local reset, answer = run(Viewport.reset(Viewport.profile "console"))
+		local _, chosen = run(Viewport.scaling(first))
+		expect(Viewport.scalingMode(tostring(chosen))):toBe "ActualResolution"
+		local reset, answer = run(Viewport.reset(first, mode))
 		expect(answer):toBe "viewport-reset"
 		expect(reset):toBe(true)
+		local _, restored = run(Viewport.scaling(first))
+		expect(Viewport.scalingMode(tostring(restored))):toBe(mode)
+		run(Viewport.reset(first))
 		expect((pcall(place.runtime.device))):toBe(false)
 
 		local wrong = Viewport.profile "phone_portrait"
-		wrong.width = 390
+		wrong.width = 391
 		local mismatched, reason = run(Viewport.source(wrong))
 		expect(mismatched):toBe(false)
-		expect(tostring(reason)):toContain "viewport_device_mismatch requested 390x762 observed 389x762"
+		expect(tostring(reason)):toContain "viewport_device_mismatch requested 391x763 observed 390x763"
 	end)
 end)
 

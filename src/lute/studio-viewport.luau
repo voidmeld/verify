@@ -26,6 +26,9 @@ export type Viewport = {
 	hint: string?,
 }
 
+local ANY_DEVICE = "hd_1080"
+local SCALING = "viewport-scaling:"
+
 local function positive(n: number): number
 	assert(n > 0 and n < math.huge and n % 1 == 0, "viewport requires positive integers")
 	return n
@@ -112,9 +115,13 @@ end]]):format(
 			"a viewport at its device resolution takes no requested size or custom device"
 		)
 	else
+		local across, down = view.width, view.height
+		if view.orientation == "Portrait" then
+			across, down = down, across
+		end
 		setter(
 			"SetResolutionAsync",
-			("%d, %d"):format(positive(view.requestWidth or view.width), positive(view.requestHeight or view.height))
+			("%d, %d"):format(positive(view.requestWidth or across), positive(view.requestHeight or down))
 		)
 	end
 	table.insert(
@@ -133,12 +140,46 @@ assert(bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() en
 	return table.concat(lines, "\n")
 end
 
-local function reset(view: Viewport): string
+local function scaling(view: Viewport): string
 	return header(view.callSeconds or 6)
-		.. [[
+		.. ([[
+if bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == "default" then
+	bounded("SetDeviceAsync", function() simulator:SetDeviceAsync(%q) end)
+end
+local mode = bounded("GetScalingModeAsync", function() return simulator:GetScalingModeAsync() end)
+return %q .. mode.Name]]):format(ANY_DEVICE, SCALING)
+end
+
+local function scalingMode(reply: string?): string?
+	local text = reply or ""
+	if string.sub(text, 1, #SCALING) ~= SCALING then
+		return nil
+	end
+	local mode = string.match(text, "^%a+$", #SCALING + 1)
+	return mode
+end
+
+local function reset(view: Viewport, mode: string?): string
+	local lines = { header(view.callSeconds or 6) }
+	if mode ~= nil then
+		table.insert(
+			lines,
+			([[
+if bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == "default" then
+	bounded("SetDeviceAsync", function() simulator:SetDeviceAsync(%q) end)
+end
+bounded("SetScalingModeAsync", function() simulator:SetScalingModeAsync(Enum.DeviceSimulatorScalingMode[%q]) end)
+task.wait(0.2)]]):format(ANY_DEVICE, mode)
+		)
+	end
+	table.insert(
+		lines,
+		[[
 bounded("StopSimulationAsync", function() simulator:StopSimulationAsync() end)
 task.wait(0.2)
 return "viewport-reset"]]
+	)
+	return table.concat(lines, "\n")
 end
 
 local function profile(name: string): Viewport
@@ -149,6 +190,7 @@ local function profile(name: string): Viewport
 		width = named.width,
 		height = named.height,
 		orientation = named.orientation,
+		scalingMode = "ActualResolution",
 		deviceResolution = if named.requestWidth == nil then true else nil,
 	}
 end
@@ -156,6 +198,8 @@ end
 return {
 	source = source,
 	check = check,
+	scaling = scaling,
+	scalingMode = scalingMode,
 	reset = reset,
 	marker = marker,
 	profile = profile,

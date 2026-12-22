@@ -72,6 +72,10 @@ local function profile(id: string, reading: json.Object): Facts.Profile
 		shared = facts
 		local viewport = numbers(facts.viewport, label .. " viewport")
 		local inset, topbar = numbers(facts.guiInset, label .. " inset"), numbers(facts.topbar, label .. " topbar")
+		assert(
+			topbar[3] == viewport[1],
+			`{label} has a topbar that ends at {topbar[3]} in a viewport {viewport[1]} wide; capture the devices again in a fresh Play session`
+		)
 		local none = numbers(object(facts.areas, label .. " areas").None, label .. " full area")
 		result[orientation] = {
 			viewport = viewport,
@@ -86,6 +90,11 @@ local function profile(id: string, reading: json.Object): Facts.Profile
 		}
 	end
 	local facts = assert(shared, `{id} has no captured shape`)
+	local info = json.asObject(reading.info)
+	assert(
+		facts.gamepad == true or info == nil or info.form ~= "Console",
+		`{id} is a console without a gamepad; its virtual gamepad was still changing, so capture the devices again`
+	)
 	return {
 		orientation = if result[TURNED] then Values.string(reading.orientation) else nil,
 		displaySize = displaySize(facts.displaySize, id),
@@ -118,7 +127,7 @@ local function source(profiles: { [string]: Facts.Profile }, engineVersion: stri
 	table.sort(ids)
 	for _, id in ids do
 		local entry = profiles[id]
-		table.insert(lines, `{id} = \{`)
+		table.insert(lines, if string.match(id, "^[%a_][%w_]*$") then `{id} = \{` else ("[%q] = {"):format(id))
 		if entry.orientation ~= nil then
 			table.insert(lines, ("orientation = %q,"):format(entry.orientation))
 		end

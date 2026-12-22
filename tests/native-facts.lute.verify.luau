@@ -9,17 +9,20 @@ local Lute = require "../src/lute"
 local StudioReply = require "../src/lute/studio-reply"
 local Roblox = require "../src/roblox"
 local DeviceFacts = require "../src/roblox/device-facts"
+local Check = require "../tools/lib/native-check"
 local Facts = require "../tools/lib/native-facts"
 local Record = require "../tools/lib/device-record"
 local TextRecord = require "../tools/lib/text-record"
 local Faces = require "../tools/lib/text-faces"
+local Values = require "../src/roblox/ui-values"
 local Labels = require "./fixtures/text-label-cases"
 
 type Reply = { ok: boolean, text: string?, detail: string? }
 
 local ROOT = ".lute/tmp/verify-native-facts"
+local Viewport = Lute.scenario.viewport
 local MONO = Faces.named "RobotoMono-Regular-Normal"
-local TOKENS = { " ", "A", "V", "l", ".", "▣", "◉" }
+local CHARACTERS = { " ", "A", "H", "V", "l", ".", "…", "▣", "◉" }
 local LABELS: { Labels.Case } = {
 	{ family = "BuilderSans", size = 16, text = "AAAA AVAV", width = 40, height = 40, wrapped = true },
 	{ family = "BuilderSans", size = 16, text = "AAAA AVAV", width = 40, height = 20, truncate = "AtEnd" },
@@ -28,7 +31,7 @@ local LABELS: { Labels.Case } = {
 
 type Rehearsal = { session: Facts.Session, calls: { string } }
 
-local function rehearse(own: (() -> ()) -> (), recorded: json.Object?): Rehearsal
+local function rehearse(own: (() -> ()) -> (), recorded: json.Object?, prelude: string?): Rehearsal
 	if fs.exists(ROOT) then
 		fs.removeDirectory(ROOT, { recursive = true })
 	end
@@ -128,7 +131,7 @@ local function rehearse(own: (() -> ()) -> (), recorded: json.Object?): Rehearsa
 		local finished, ok, value: unknown = false, false, nil
 		scheduler.spawnTagged({ context = "client", source = "native-facts" }, function()
 			ok, value = pcall(function(): unknown
-				local answer = Lute.chunk.load(code, { environment = environment })()
+				local answer = Lute.chunk.load((prelude or "") .. code, { environment = environment })()
 				return answer
 			end)
 			finished = true
@@ -171,6 +174,21 @@ local function rehearse(own: (() -> ()) -> (), recorded: json.Object?): Rehearsa
 	return { session = session, calls = calls }
 end
 
+local function loading(finished: string): string
+	return ([==[
+local real, readings, finished = game, 0, %s
+local service = {GetTextBoundsAsync = function(_, parameters)
+ local bounds = real:GetService("TextService"):GetTextBoundsAsync(parameters)
+ if parameters.Text == "AVAV l." and parameters.Size == 50 and parameters.Width == 0 then readings += 1 end
+ local _, borrowed = string.gsub(parameters.Text, "◉", "")
+ return {X = bounds.X + borrowed * (if finished then math.max(0, finished - readings) else readings), Y = bounds.Y}
+end}
+local game = setmetatable({GetService = function(_, name)
+ return if name == "TextService" then service else real:GetService(name)
+end}, {__index = function(_, key) return real[key] end})
+]==]):format(finished)
+end
+
 local function read(path: string): json.Object
 	return assert(json.asObject(json.deserialize(fs.readFileToString(ROOT .. "/out/" .. path))))
 end
@@ -182,9 +200,7 @@ local function options(lines: { string }): Facts.Options
 			table.insert(lines, line)
 		end,
 		faces = { Faces.named "BuilderSans-Regular-Normal", MONO },
-		tokens = function(): { string }
-			return TOKENS
-		end,
+		characters = CHARACTERS,
 		texts = { "AVAV l." },
 		labels = LABELS,
 		devices = { "hd_1080", "iphone_14", "xbox" },
@@ -202,16 +218,17 @@ describe("native fact capture", function()
 
 		local mono = assert(json.asObject(read("faces/RobotoMono-Regular-Normal.json").facts))
 		expect(read("faces/RobotoMono-Regular-Normal.json").engineVersion):toBe "9.9.9.9"
-		expect(#assert(json.asArray(mono.tokens))):toBe(#TOKENS)
+		expect(#assert(json.asArray(mono.tokens))):toBe(#CHARACTERS)
 		expect(#assert(json.asArray(mono.pairs))):toBe(0)
 		local labels = assert(json.asArray(read("labels.json").facts))
 		expect(#labels):toBe(#LABELS)
+		expect({ read("labels.json").displayScale, read("devices.json").displayScale }):toEqual { 1, 1 }
 		local wrapped = assert(json.asArray(labels[1]))
 		expect({ wrapped[2], wrapped[4], wrapped[5] }):toEqual { 32, 40, 40 }
 		expect(
 			table.find(
 				lines,
-				"device iphone_14 in Client (no info): LandscapeLeft 749x389, LandscapeRight 749x389, Portrait 389x762"
+				"device iphone_14 in Client (no info): LandscapeLeft 750x390, LandscapeRight 750x390, Portrait 390x763"
 			) ~= nil
 		):toBe(true)
 		expect(table.find(lines, "device after stop in Edit: default") ~= nil):toBe(true)
@@ -219,7 +236,7 @@ describe("native fact capture", function()
 		local again: { string } = {}
 		table.clear(rehearsal.calls)
 		expect(Facts.capture(rehearsal.session, options(again))):toEqual {}
-		expect(rehearsal.calls):toEqual { "play true", "ready Client" }
+		expect(rehearsal.calls):toEqual { "play true", "ready Client", "execute Client" }
 		expect(again[#again]):toBe "devices: kept from an earlier run"
 	end)
 
@@ -245,6 +262,27 @@ describe("native fact capture", function()
 		expect(written.profiles):toEqual(DeviceFacts.profiles)
 	end)
 
+	it("lays out every recorded label as Studio did", function(own)
+		local recorded =
+			assert(json.asObject(json.deserialize(fs.readFileToString "tests/fixtures/text-label-readings.json")))
+		local simulated = assert(Facts.captureLabels(rehearse(own).session, Labels))
+		expect(Check.compared("label", recorded.facts, simulated.facts)):toEqual {}
+	end)
+
+	it("restores the scaling mode that Studio had before the devices were read", function(own)
+		local session = rehearse(own).session
+		local first = Viewport.profile "desktop"
+		local function mode(): string?
+			return Viewport.scalingMode(session.execute("Client", Viewport.scaling(first)).text)
+		end
+		local before = mode()
+		expect(before):toBe "ScaleToPhysicalSize"
+		local result = Facts.outcome(function() end)
+		Facts.captureDevices(session, { "hd_1080", "no_such_device" }, function() end, result)
+		expect(#result.failures):toBe(2)
+		expect(mode()):toBe(before)
+	end)
+
 	it("compares a recorded face inside the engine and names the first measurements that differ", function(own)
 		local first = rehearse(own)
 		local lines: { string } = {}
@@ -255,11 +293,43 @@ describe("native fact capture", function()
 		local face = TextRecord.face(capture, MONO, "9.9.9.9")
 		local same = assert(Facts.compareFace(rehearse(own, face).session, settings, MONO))
 		expect(assert(json.asObject(same.facts)).differing):toBe(0)
-		capture.advances[2][14] += 64
 		local wider = TextRecord.face(capture, MONO, "9.9.9.9")
+		local row = assert(json.asObject(assert(json.asArray(wider.sizes))[14]))
+		local advances = assert(json.asArray(row.advances))
+		advances[2] = Values.number(advances[2]) + 64
 		local changed = assert(Facts.compareFace(rehearse(own, wider).session, settings, MONO))
 		expect(tostring(assert(json.asObject(changed.facts)).description)):toContain '"A" at size 14, limit 0: recorded '
 	end)
+
+	it(
+		"measures a face again when a fallback font finished loading in between, and refuses one that never does",
+		function(own)
+			local settings = options {}
+			settings.characters, settings.faces = { " ", "A", "V", "l", ".", "…", "▣", "◉" }, { MONO }
+			local function captured(prelude: string?): (json.Object?, string?)
+				local lines: { string } = {}
+				local chosen = table.clone(settings)
+				chosen.log = function(line: string)
+					table.insert(lines, line)
+				end
+				chosen.labels, chosen.devices = {}, {}
+				local failures = Facts.capture(rehearse(own, nil, prelude).session, chosen)
+				if #failures > 0 then
+					return nil, table.concat(failures, "\n")
+				end
+				return read(`faces/{MONO.name}.json`), nil
+			end
+			local settled = assert(captured())
+			expect(captured(loading "1")):toEqual(settled)
+			local refused, problem = captured(loading "nil")
+			expect(refused):toBe(nil)
+			expect(problem):toContain "a font was still loading while its characters were measured"
+
+			local face = TextRecord.face(TextRecord.decode(settled.facts, MONO.name), MONO, "9.9.9.9")
+			local compared = assert(Facts.compareFace(rehearse(own, face, loading "1").session, settings, MONO))
+			expect(assert(json.asObject(compared.facts)).differing):toBe(0)
+		end
+	)
 
 	it("reports every failed part and keeps the parts that succeeded", function(own)
 		local rehearsal = rehearse(own)
@@ -302,11 +372,11 @@ describe("native fact capture", function()
 	end)
 
 	it("keeps a resolution rule only where every requested size agrees with it", function()
-		local function reading(requests: string): json.Object
+		local function reading(requests: string, topbar: string?): json.Object
 			return assert(json.asObject(json.deserialize([[{
 				"orientation": "LandscapeLeft",
 				"shapes": { "fixed": {
-					"viewport": [1920, 1080], "guiInset": [0, 58, 0, 0], "topbar": [164, 0, 1920, 58],
+					"viewport": [1920, 1080], "guiInset": [0, 58, 0, 0], "topbar": [164, 0, ]] .. (topbar or "1920") .. [[, 58],
 					"areas": { "None": [0, -58, 1920, 1022] }, "displaySize": "Medium", "preferredInput": "Touch",
 					"touch": true, "keyboard": false, "mouse": false, "gamepad": false, "tenFoot": false
 				} },
@@ -323,6 +393,14 @@ describe("native fact capture", function()
 		expect(function()
 			Record.profile("three", missing)
 		end):toThrow "three fixed viewport is missing from the device capture"
+		expect(function()
+			Record.profile("four", reading("[]", "1120"))
+		end):toThrow "four fixed has a topbar that ends at 1120 in a viewport 1920 wide"
+		local console = reading "[]"
+		console.info = json.object { form = "Console" }
+		expect(function()
+			Record.profile("five", console)
+		end):toThrow "five is a console without a gamepad"
 	end)
 end)
 

@@ -179,6 +179,7 @@ local function drive(session: Session, options: Options): Outcome
 	local seen: { [string]: boolean } = {}
 	local playing = false
 	local configured: Viewport.Viewport? = nil
+	local scalingMode: string? = nil
 	local resetNeeded = false
 	local starts: { [string]: ClipRecord } = {}
 	local active: Active? = nil
@@ -290,6 +291,16 @@ local function drive(session: Session, options: Options): Outcome
 			local view = options.viewport
 			local code = Viewport.source(view)
 			configured = view
+			if view.scalingMode ~= nil then
+				local current = session.execute("Edit", Viewport.scaling(view))
+				scalingMode = if current.ok then Viewport.scalingMode(current.text) else nil
+				if scalingMode == nil then
+					outcome.detail = if current.ok
+						then "viewport scaling mode is unknown: " .. tostring(current.text)
+						else describe("viewport scaling mode", current)
+					return
+				end
+			end
 			local reply = session.execute("Edit", code)
 			if not reply.ok or reply.text ~= Viewport.marker(view) then
 				outcome.detail = if reply.ok
@@ -438,7 +449,7 @@ local function drive(session: Session, options: Options): Outcome
 	if view then
 		local restored = outcome.stopped
 			and cleanup("viewport reset", function()
-				return session.execute("Edit", Viewport.reset(view))
+				return session.execute("Edit", Viewport.reset(view, scalingMode))
 			end, "viewport-reset")
 		outcome.reset = outcome.reset and restored
 	end

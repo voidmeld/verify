@@ -5,15 +5,28 @@ release may change a public contract.
 
 ## Unreleased
 
-- The `desktop` and `console` device profiles are 1920 by 1080 on both hosts. Before, the simulated engine held 1919 by
-  1080, one pixel under Studio. One profile name now means one device, orientation and size everywhere, so a headless
-  test runs the Studio viewport commands of every profile unchanged.
+- A device profile has the true size of its device on both hosts. `desktop` and `console` are 1920 by 1080,
+  `phone_portrait` is 390 by 763 and `phone_landscape` is 750 by 390. Before, the simulated engine held 1919 by 1080 for
+  the first two, and both hosts held 389 by 762 and 749 by 389 for the phones. Studio reported those sizes because it
+  shrank the device to its window and rounded it. A headless test now runs the Studio viewport commands of every profile
+  unchanged.
+- `Roblox.deviceProfiles` and `Lute.scenario.viewport` add `tablet_portrait` (820 by 1180) and `tablet_landscape` (1180
+  by 820), recorded from the Studio device `ipad_10th_generation`.
+- A profile viewport sets the scaling mode `ActualResolution`, so a frame no longer depends on the size of the Studio
+  window. `Lute.studio.checkpoints` reads the scaling mode that Studio had and puts it back during cleanup, also after a
+  failed run. `Lute.scenario.viewport` adds `scaling` and `scalingMode`, and `reset` accepts the mode to put back.
+- The simulated `StudioDeviceSimulatorService` supports `SetScalingModeAsync` and `GetScalingModeAsync`.
 - The simulated `StudioDeviceSimulatorService` ends a simulation as Studio does. `StopSimulationAsync()` and
   `SetDeviceAsync("default")` clear the device in every runtime. A runtime created without `client`, such as a booted
   place, gets back the viewport and input values that the device replaced. Before, that runtime kept the device.
   `GetDeviceAsync()` answers `default` when no device is simulated. Before, it raised `unsupported_method`.
-- Simulated wrapped text takes the width of a line from the rounded positions of its ends in the paragraph, as engine
-  0.751 does. This corrects lines after the first by one pixel in RobotoMono.
+- Simulated text has the measurements of engine 0.751 for all 28 recorded faces. The old recordings came from engines
+  0.744 to 0.746 on a display at 150% scale, and differ from the current engine at most sizes. Positions now accumulate
+  in 1/64 pixel over the whole text, and kerning, ligatures, script changes, wrapping and truncation follow the engine.
+- The simulated engine measures SourceSansPro, BuilderSans, Fondamento and Michroma at Heavy weight. A missing GUI font
+  family at Heavy weight measures as SourceSansPro Heavy. Before, both raised `unsupported_text_metrics`.
+- A text face covers every combination of its recorded characters. Before, a symbol that was recorded alone raised
+  `unsupported_text_metrics` next to a letter.
 - `lute run tools/capture-native-facts.luau <capture-directory>` records text faces, label readings and every built-in
   simulator device from one Studio launch, and resumes an incomplete capture. `tools/pack-native-facts.luau` writes the
   capture into the repository. The native gate measures every recorded fact again and fails on any difference. Before,
@@ -32,7 +45,20 @@ release may change a public contract.
 
 Migration:
 
-- A simulated check that pins 1919 pixels for `desktop`, `console`, `hd_1080` or `xbox` must take 1920.
+- A check that pins the size of a profile must take the new size: 1920 for 1919, 390 by 763 for 389 by 762 and 750 by
+  390 for 749 by 389. A frame that was recorded on a phone profile has the old size, so record it again before you
+  compare it with a new one.
+- A frame from a profile viewport is as large as the device: `desktop` gives 1920 by 1080. Before, the Studio window set
+  the size, for example 1356 by 763. Measure every threshold in pixels again that reads a saved frame: positions, crop
+  boxes, minimum widths, heights and areas, and counts of differing pixels. Shares of the frame and colours keep their
+  meaning. The capture tool limits a tall frame: `tablet_portrait` gives 750 by 1080. To keep the old frames, copy the
+  profile viewport and set `scalingMode` to `FitToWindow`, with `width` and `height` as Studio then reports them.
+- A custom `transport` or a script of expected Studio commands sees one more command before the viewport is set, which
+  reads the scaling mode. The simulated engine answers it.
+- A simulated check that pins `TextBounds`, `GetTextBoundsAsync`, `GetTextSize`, an automatic size or a scaled text size
+  must take the new value. Read it from the failure or from Studio on a display at 100% scale.
+- A test that expects `unsupported_text_metrics` for a Heavy face or for a recorded symbol next to a letter must expect
+  a size.
 - A simulated check that expects `GetDeviceAsync()` to raise without a device must expect `default`.
 - Links to `docs/api.md` anchors move to the page of the root and keep their anchor. For example,
   `docs/api.md#cases-and-sessions` is now `docs/api/core.md#cases-and-sessions`. The anchors `shared-setup` and

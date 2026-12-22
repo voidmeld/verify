@@ -211,6 +211,7 @@ local function install<B>(
 			then DeviceCatalog.desktop(options.client.viewport.x, options.client.viewport.y, options.client.displaySize)
 			else nil
 		local current: DeviceCatalog.Device? = nil
+		local scalingMode: unknown = engine.datatypes.Enum.DeviceSimulatorScalingMode.ScaleToPhysicalSize
 		local function device(api: string): DeviceCatalog.Device
 			local active = current
 			if active == nil then
@@ -284,11 +285,9 @@ local function install<B>(
 		deviceResult = function(): DeviceCatalog.Device
 			return device "the simulated device"
 		end
-		areaResult = function(screen: Instance): { x: number, y: number, width: number, height: number }
-			local active = device "ScreenGui layout"
-			local mode = environment.propertyOf(screen, "ScreenInsets")
+		local function safeArea(active: DeviceCatalog.Device, mode: unknown): DeviceCatalog.Area
 			local insets = engine.datatypes.Enum.ScreenInsets
-			local values = if mode == insets.None
+			return if mode == insets.None
 				then active.none
 				elseif mode == insets.DeviceSafeInsets then active.device
 				elseif mode == insets.TopbarSafeInsets then {
@@ -298,6 +297,9 @@ local function install<B>(
 					active.topbar[4] - active.guiInset[2],
 				}
 				else active.coreUI
+		end
+		areaResult = function(screen: Instance): { x: number, y: number, width: number, height: number }
+			local values = safeArea(device "ScreenGui layout", environment.propertyOf(screen, "ScreenInsets"))
 			return { x = values[1], y = values[2], width = values[3] - values[1], height = values[4] - values[2] }
 		end
 		local inputOverrides = overrides.UserInputService
@@ -328,14 +330,7 @@ local function install<B>(
 					engine.datatypes.Vector2.new(inset[3], inset[4])
 			end,
 			GetInsetArea = function(_service: Instance, screenInsets: Datatypes.EnumMember): unknown
-				local active = device "GuiService.GetInsetArea"
-				local insets = engine.datatypes.Enum.ScreenInsets
-				return area(
-					if screenInsets == insets.CoreUISafeInsets
-						then active.coreUI
-						elseif screenInsets == insets.DeviceSafeInsets then active.device
-						else active.none
-				)
+				return area(safeArea(device "GuiService.GetInsetArea", screenInsets))
 			end,
 		}
 		overrides.StudioDeviceSimulatorService = {
@@ -362,6 +357,21 @@ local function install<B>(
 			end,
 			SetResolutionAsync = function(_service: Instance, width: number, height: number)
 				simulate(DeviceCatalog.resized(device "StudioDeviceSimulatorService.SetResolutionAsync", width, height))
+			end,
+			SetScalingModeAsync = function(_service: Instance, mode: unknown)
+				device "StudioDeviceSimulatorService.SetScalingModeAsync"
+				local name = string.match(tostring(mode), "([^%.]+)$")
+				local item = if name == nil
+					then nil
+					else engine.datatypes.Enum.DeviceSimulatorScalingMode:FromName(name)
+				if item == nil then
+					error("Unable to cast string to DeviceSimulatorScalingMode", 0)
+				end
+				scalingMode = item
+			end,
+			GetScalingModeAsync = function(): unknown
+				device "StudioDeviceSimulatorService.GetScalingModeAsync"
+				return scalingMode
 			end,
 			StopSimulationAsync = stop,
 		}

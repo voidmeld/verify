@@ -11,11 +11,14 @@ local probe = [==[
 local simulator = game:GetService("StudioDeviceSimulatorService")
 local playerGui = game.Players.LocalPlayer:WaitForChild("PlayerGui")
 local expected = {
-	iphone_14 = { None = { -47, -58, 843, 389 }, CoreUISafeInsets = { 0, 0, 749, 331 }, DeviceSafeInsets = { 0, -58, 749, 389 }, TopbarSafeInsets = { 164, -58, 585, 58 } },
+	iphone_14 = { None = { -47, -58, 844, 390 }, CoreUISafeInsets = { 0, 0, 750, 332 }, DeviceSafeInsets = { 0, -58, 750, 390 }, TopbarSafeInsets = { 164, -58, 586, 58 } },
 	hd_1080 = { None = { 0, -58, 1920, 1080 }, CoreUISafeInsets = { 0, 0, 1920, 1022 }, DeviceSafeInsets = { 0, -58, 1920, 1080 }, TopbarSafeInsets = { 164, -58, 1756, 58 } },
 }
 for _, id in { "iphone_14", "hd_1080" } do
 	simulator:SetDeviceAsync(id)
+	if id == "iphone_14" then
+		simulator:SetOrientationAsync(Enum.ScreenOrientation.LandscapeLeft)
+	end
 	for _ = 1, 10 do task.wait() end
 	for mode, area in expected[id] do
 		local screen = Instance.new("ScreenGui")

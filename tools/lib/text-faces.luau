@@ -1,22 +1,56 @@
 --!strict
 
-export type Face = { name: string, family: string, weight: string, style: string }
+export type Face = { name: string, family: string, weight: string, style: string, borrows: { string } }
 
-local FAMILIES: { { family: string, weights: { string } } } = {
-	{ family = "BuilderSans", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" } },
-	{ family = "Fondamento", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" } },
-	{ family = "GothamSSm", weights = { "Medium", "Bold" } },
-	{ family = "Guru", weights = { "Regular" } },
+local FALLBACK = "rbxasset://fonts/families/SourceSansPro.json"
+local ACCENTED = "e\u{301}"
+local FAMILY = "👨\u{200D}👩\u{200D}👧"
+local JAPANESE = "〜東京速度制限標識と設定画面😀"
+local SYMBOLS = JAPANESE .. "≡▢▣◉○◎●★☆♡♥♦⚡⛓✓"
+local SHAPES = SYMBOLS .. "→←↑↓⇧⌘■□▲▶▼◀◆◇"
+local BORROWED_BY_WEIGHT: { [string]: string } = {
+	Regular = "ṽ",
+	SemiBold = "ṽ",
+	Bold = "ṽ",
+	Heavy = "ṽ⌫",
+}
+local FAMILIES: { { family: string, weights: { string }, borrows: string?, clusters: { string }? } } = {
+	{
+		family = "BuilderSans",
+		weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" },
+		borrows = SYMBOLS .. "□◇",
+	},
+	{
+		family = "Fondamento",
+		weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" },
+		borrows = SHAPES,
+		clusters = { ACCENTED },
+	},
+	{ family = "GothamSSm", weights = { "Medium", "Bold" }, borrows = SYMBOLS .. "⇧⌘" },
+	{ family = "Guru", weights = { "Regular" }, borrows = JAPANESE },
 	{ family = "LegacyArial", weights = { "Regular" } },
-	{ family = "Michroma", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" } },
-	{ family = "Nunito", weights = { "Regular", "Medium", "SemiBold", "Bold" } },
-	{ family = "RobotoMono", weights = { "Regular" } },
+	{ family = "Michroma", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" }, borrows = SHAPES .. "ţ" },
+	{ family = "Nunito", weights = { "Regular", "Medium", "SemiBold", "Bold" }, borrows = SHAPES },
+	{ family = "RobotoMono", weights = { "Regular" }, borrows = SHAPES },
 	{ family = "SourceSansPro", weights = { "Regular", "SemiBold", "Bold", "Heavy" } },
 }
 
 local EXTENDED = "°·×ßàáäçèéêëíðñóôöúüþĝĥŞşţŵÑÉṽ–—’“”•…›−→←↑↓≡⇧⌘⌫■□▢▣▲▶▸▼▾◀◆◇◉○◎●◩★☆☰♡♥♦⚡⛓✓⬡〜"
 	.. "東京速度制限標識と設定画面😀"
-local CLUSTERS = { "e\u{301}", "👨\u{200D}👩\u{200D}👧" }
+local CLUSTERS = { ACCENTED, FAMILY }
+
+local function borrowed(characters: string?, clusters: { string }?, weight: string): { string }
+	local result: { string } = if clusters ~= nil then table.clone(clusters) else {}
+	if characters == nil then
+		return result
+	end
+	local own = if characters == JAPANESE then nil else BORROWED_BY_WEIGHT[weight]
+	for _, codepoint in utf8.codes(characters .. (own or "")) do
+		table.insert(result, utf8.char(codepoint))
+	end
+	table.insert(result, FAMILY)
+	return result
+end
 
 local faces: { Face } = {}
 for _, entry in FAMILIES do
@@ -26,6 +60,7 @@ for _, entry in FAMILIES do
 			family = `rbxasset://fonts/families/{entry.family}.json`,
 			weight = weight,
 			style = "Normal",
+			borrows = borrowed(entry.borrows, entry.clusters, weight),
 		})
 	end
 end
@@ -66,4 +101,10 @@ local TEXTS = {
 	"→ ▶ ◉ ⛓ ⚡",
 }
 
-return { faces = faces, named = named, CHARACTERS = CHARACTERS, TEXTS = TEXTS }
+return {
+	faces = faces,
+	named = named,
+	CHARACTERS = CHARACTERS,
+	TEXTS = TEXTS,
+	FALLBACK = FALLBACK,
+}

@@ -43,6 +43,7 @@ end
 
 local faces: { [string]: json.Object } = {}
 local readings: json.Object = json.object {}
+local captures: { [string]: TextRecord.Capture } = {}
 local count = 0
 for _, face in Faces.faces do
 	local path = `faces/{face.name}.json`
@@ -53,9 +54,13 @@ for _, face in Faces.faces do
 	local capture = read(path)
 	local facts = TextRecord.decode(capture.facts, face.name)
 	sameScale(facts.displayScale, path)
+	captures[face.name] = facts
 	faces[face.name] = TextRecord.face(facts, face, versionOf(capture, path))
 	readings[face.name] = TextRecord.readings(facts)
 	count += 1
+end
+for _, face in Faces.faces do
+	TextRecord.fallback(captures, face)
 end
 local labels = read "labels.json"
 versionOf(labels, "labels.json")

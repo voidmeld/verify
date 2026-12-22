@@ -317,24 +317,27 @@ Returns: `get` gives a frozen `{ name, device, orientation?, width, height, requ
 
 Failures: An unknown name raises with the list of names.
 
-A profile is a stable name for one Studio simulator device and orientation. `width` and `height` are the camera size of that device on both hosts. `requestWidth` and `requestHeight` are the resolution that the Studio viewport requests, and are absent for the phone profiles.
+A profile is a stable name for one Studio simulator device and orientation. `width` and `height` are the camera size of that device on both hosts. `requestWidth` and `requestHeight` are the resolution that the Studio viewport requests, and are absent for the phone and tablet profiles.
 
 | Name | Device | Orientation | Camera size | Studio request |
 | --- | --- | --- | --- | --- |
-| `phone_portrait` | `iphone_14` | `Portrait` | 389 by 762 | none |
-| `phone_landscape` | `iphone_14` | `LandscapeLeft` | 749 by 389 | none |
+| `phone_portrait` | `iphone_14` | `Portrait` | 390 by 763 | none |
+| `phone_landscape` | `iphone_14` | `LandscapeLeft` | 750 by 390 | none |
+| `tablet_portrait` | `ipad_10th_generation` | `Portrait` | 820 by 1180 | none |
+| `tablet_landscape` | `ipad_10th_generation` | `LandscapeLeft` | 1180 by 820 | none |
 | `desktop` | `hd_1080` | | 1920 by 1080 | 1920 by 1080 |
 | `console` | `xbox` | | 1920 by 1080 | 1920 by 1080 |
 
 One name selects the same device, orientation and size on both hosts. `apply` and `fakes` configure the simulated engine. [`Lute.scenario.viewport.profile(name)`](lute.md#lutescenario) gives the Studio viewport.
-A phone viewport sets the device and orientation only, because the camera size of a phone leaves out its notch.
+A phone or tablet viewport sets the device and orientation only. The camera size of a phone leaves out its notch and status bar.
+Every profile uses the scaling mode `ActualResolution`. The other modes fit the device into the Studio window and round its size, so a camera can be one or two pixels smaller than the device.
 The Studio viewport fails its readback when Studio reports another size, so a profile never passes on a size that it did not observe.
 The sizes come from [recorded Studio facts](../running.md#record-native-facts). Use an explicit [checkpoint viewport](../execution.md#checkpoint-viewport) for a device without a profile name.
 A profile describes the Studio device simulator. It proves nothing about a physical device.
 
 ```luau
 local profile = Roblox.deviceProfiles.apply(placeEngine, "phone_portrait")
-assert(profile.width == 389 and profile.height == 762)
+assert(profile.width == 390 and profile.height == 763)
 ```
 
 ### `Roblox.instanceHost`

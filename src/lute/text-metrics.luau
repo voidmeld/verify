@@ -178,27 +178,36 @@ local function modelFor(parameters: Values.TextParameters): (Metrics.Model, numb
 	if model == nil then
 		error("unsupported_text_metrics: font " .. key, 0)
 	end
-	return model, math.clamp(math.floor(parameters.Size), 1, 100), text
+	return model, parameters.Size, text
 end
 
-local function create(): (Values.TextParameters, number?) -> unknown
+local function create(): (Values.TextParameters, number?) -> (unknown, ...Metrics.Shape)
 	preload()
-	return function(parameters: Values.TextParameters, unwrappedWidth: number?): unknown
+	return function(parameters: Values.TextParameters, unwrappedWidth: number?): (unknown, ...Metrics.Shape)
 		local model, size, text = modelFor(parameters)
 		local width, lines
+		local shape: Metrics.Shape? = nil
 		if unwrappedWidth ~= nil and not parameters.RichText then
 			width, lines = model.fit(text, size, unwrappedWidth)
 		else
-			width, lines = model.wrap(text, size, parameters.Width)
+			width, lines, shape = model.wrap(text, size, parameters.Width)
 		end
-		return Datatypes.Vector2.new(width, model.height(size, lines))
+		local bounds = Datatypes.Vector2.new(width, model.height(size, lines))
+		if shape == nil then
+			return bounds
+		end
+		return bounds, shape
 	end
 end
 
-local function truncator(): (Values.TextParameters, string, number, boolean) -> number?
+local function truncator(): (Values.TextParameters, string, number, boolean) -> (number, number)
 	preload()
-	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): number?
+	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): (number, number)
 		local model, size, text = modelFor(parameters)
+		if parameters.RichText then
+			assert(not wrapped, "unsupported_text_metrics: TextTruncate with RichText and TextWrapped")
+			return model.clip(text, size, parameters.Width, math.max(lines, 1))
+		end
 		return model.truncate(text, size, parameters.Width, lines, mode, wrapped)
 	end
 end

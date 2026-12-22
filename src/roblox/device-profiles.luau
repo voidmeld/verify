@@ -30,6 +30,8 @@ type Engine = {
 local SOURCES: { [string]: { device: string, orientation: string?, requests: boolean? } } = {
 	phone_portrait = { device = "iphone_14", orientation = "Portrait" },
 	phone_landscape = { device = "iphone_14", orientation = "LandscapeLeft" },
+	tablet_portrait = { device = "ipad_10th_generation", orientation = "Portrait" },
+	tablet_landscape = { device = "ipad_10th_generation", orientation = "LandscapeLeft" },
 	desktop = { device = "hd_1080", requests = true },
 	console = { device = "xbox", requests = true },
 }

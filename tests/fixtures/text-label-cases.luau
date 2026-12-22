@@ -17,6 +17,14 @@ export type Case = {
 	automatic: string?,
 	flex: string?,
 	service: boolean?,
+	bounds: boolean?,
+	copies: number?,
+	smallest: number?,
+	within: { number }?,
+	canvas: { number }?,
+	offset: { number }?,
+	anchor: { number }?,
+	outset: number?,
 }
 
 local MODE = "Automatic transmission mode"
@@ -28,14 +36,14 @@ local cases: { Case } = {}
 
 for _, truncate in { "AtEnd", "SplitWord" } do
 	for _, text in { MODE, "AAAAAAAAAA", "affluent waffle, To. AV " } do
-		for width = 4, 200, 7 do
+		for _, width in { 2, 14, 26, 40, 55, 70, 85, 100, 115, 130, 160, 175, 190, 205 } do
 			table.insert(
 				cases,
 				{ family = "BuilderSans", size = 16, text = text, width = width, height = 20, truncate = truncate }
 			)
 		end
 	end
-	for width = 10, 160, 25 do
+	for _, width in { 15, 45, 75, 105, 155 } do
 		for _, family in { "SourceSansPro", "Nunito", "LegacyArial", "RobotoMono" } do
 			table.insert(
 				cases,
@@ -172,6 +180,114 @@ for _, family in { "BuilderSans", "LegacyArial", "SourceSansPro" } do
 	end
 end
 
+local SENTENCES = {
+	"Yes — save  the affluent office’s waffles, “Tom” & re-roll 1,250 AV ",
+	"To. fly on-off (maybe) A/B What? difficult Way 100% e.g. ready",
+	"速度制限 AV 設定画面 Type → ★★★ next",
+	"one two\nthree affluent four\nfive",
+}
+
+for _, face in
+	{
+		{ family = "BuilderSans", size = 16, widths = { 29, 118, 207, 333 } },
+		{ family = "Nunito", size = 21, widths = { 29, 84, 118, 207, 333 } },
+		{ family = "SourceSansPro", size = 13, widths = { 38, 84, 118, 207, 333 } },
+		{ family = "Michroma", size = 18, widths = { 52, 84, 118, 207, 333 } },
+	}
+do
+	for _, text in SENTENCES do
+		for _, width in face.widths do
+			for _, truncate in { "None", "AtEnd", "SplitWord" } do
+				for _, wrapped in { false, true } do
+					for _, height in if wrapped then { 30, 64, 97 } else { 90 } do
+						local refused = width == 29 and height == 64 and truncate ~= "None" and text == SENTENCES[3]
+						if refused and face.family == "BuilderSans" then
+							continue
+						end
+						table.insert(cases, {
+							family = face.family,
+							size = face.size,
+							text = text,
+							width = width,
+							height = height,
+							wrapped = wrapped,
+							truncate = truncate,
+						})
+					end
+				end
+			end
+		end
+	end
+end
+
+for _, text in { "Hi world", "A  B  C", "Hi world ", " Hi world", "one two three", "a  b c   d" } do
+	for width = 6, 78 do
+		table.insert(cases, { family = "BuilderSans", size = 14, text = text, width = width, height = 40 })
+	end
+end
+
+for _, text in { SENTENCES[4], "one\n\ntwo ", "affluent\n" } do
+	for _, truncate in { "None", "AtEnd", "SplitWord" } do
+		for _, rich in { false, true } do
+			for _, width in { 40, 300 } do
+				for _, height in { 8, 20, 40, 60 } do
+					if rich and truncate ~= "None" and height < 40 and text ~= SENTENCES[4] then
+						continue
+					end
+					table.insert(cases, {
+						family = "BuilderSans",
+						size = 16,
+						text = text,
+						width = width,
+						height = height,
+						truncate = truncate,
+						rich = rich,
+					})
+				end
+			end
+		end
+	end
+end
+
+for _, text in { SENTENCES[1], SENTENCES[4] } do
+	for _, width in { 61, 118, 207 } do
+		for _, truncate in { "None", "AtEnd", "SplitWord" } do
+			for _, wrapped in { false, true } do
+				local cut = wrapped and truncate ~= "None"
+				if cut and text ~= SENTENCES[4] then
+					continue
+				end
+				table.insert(cases, {
+					family = "BuilderSans",
+					size = 16,
+					text = `<b>{(string.gsub(text, "&", "&amp;"))}</b>`,
+					width = width,
+					height = if cut then 200 else 40,
+					rich = true,
+					wrapped = wrapped,
+					truncate = truncate,
+				})
+			end
+		end
+	end
+	for _, box in { { 61, 40 }, { 118, 90 }, { 207, 30 }, { 20, 10 } } do
+		for _, automatic in { "None", "X", "Y", "XY" } do
+			for _, scaled in { false, true } do
+				table.insert(cases, {
+					family = "BuilderSans",
+					size = 16,
+					text = text,
+					width = box[1],
+					height = box[2],
+					wrapped = true,
+					scaled = scaled,
+					automatic = automatic,
+				})
+			end
+		end
+	end
+end
+
 for _, flex in { "Fill", "Shrink", "Grow" } do
 	table.insert(cases, {
 		family = "BuilderSans",
@@ -182,6 +298,121 @@ for _, flex in { "Fill", "Shrink", "Grow" } do
 		wrapped = true,
 		automatic = "Y",
 		flex = flex,
+	})
+end
+
+local FACES: { { family: string, weight: string? } } = {
+	{ family = "BuilderSans" },
+	{ family = "Nunito", weight = "Bold" },
+	{ family = "SourceSansPro", weight = "Heavy" },
+	{ family = "GothamSSm", weight = "Medium" },
+}
+local function bounds(text: string, size: number, width: number, copies: number?)
+	for _, face in FACES do
+		table.insert(cases, {
+			family = face.family,
+			weight = face.weight,
+			size = size,
+			text = text,
+			width = width,
+			height = 0,
+			bounds = true,
+			copies = copies,
+		})
+	end
+end
+for _, size in { 0, 0.4, 0.5, 1.9, 14.4, 14.5, 14.99, 99.6, 100.5, 101, 250 } do
+	bounds("Hello AV world", size, 0)
+	bounds("Hello AV world", size, 60)
+end
+for _, width in { -5, 0.4, 13.5, 33.3, 59.9 } do
+	bounds("Hello AV world", 14, width)
+end
+for _, text in
+	{
+		"\nHi",
+		"\n\nHi there",
+		"Hi\n\n\nthere",
+		"Hi\n\n",
+		"To \nAV Way",
+		"To  \n  “Way”",
+		"  \n  ",
+		"office \n\nA×B é ñ ü ß ö",
+	}
+do
+	for _, width in { 0, 14, 57, 120 } do
+		bounds(text, 14, width)
+	end
+end
+for _, width in { 0, 100, 333 } do
+	bounds("Hello world, ", 14, width, 30)
+	bounds("Hello world, ", 14, width, 200)
+end
+
+local function scaled(within: { number }, more: Case)
+	for _, text in { FOX, "Ready", "one two \nthree four" } do
+		for _, automatic in { "None", "X", "Y", "XY" } do
+			for _, box in { { 90, 30 }, { 40, 9 } } do
+				local case = table.clone(more)
+				case.text, case.automatic, case.within = text, automatic, within
+				case.width, case.height, case.wrapped, case.scaled = box[1], box[2], true, true
+				table.insert(cases, case)
+			end
+		end
+	end
+end
+local BASE: Case = { family = "BuilderSans", size = 16, text = "", width = 0, height = 0 }
+local function based(change: (Case) -> ()): Case
+	local case = table.clone(BASE)
+	change(case)
+	return case
+end
+scaled({ 500, 300 }, BASE)
+scaled(
+	{ 500, 300 },
+	based(function(case)
+		case.offset = { 100, 50 }
+	end)
+)
+scaled(
+	{ 500, 300 },
+	based(function(case)
+		case.offset, case.anchor = { 100, 50 }, { 0.5, 0.5 }
+	end)
+)
+scaled(
+	{ 500, 300 },
+	based(function(case)
+		case.offset, case.anchor = { 500, 300 }, { 1, 1 }
+	end)
+)
+scaled(
+	{ 500, 300 },
+	based(function(case)
+		case.canvas = { 900, 700 }
+	end)
+)
+scaled(
+	{ 500, 300 },
+	based(function(case)
+		case.outset = 20
+	end)
+)
+scaled(
+	{ 200, 100 },
+	based(function(case)
+		case.smallest, case.largest = 2, 30
+	end)
+)
+for box = 1, 6 do
+	table.insert(cases, {
+		family = "BuilderSans",
+		size = 16,
+		text = "Ready",
+		width = 300,
+		height = box,
+		wrapped = true,
+		scaled = true,
 	})
 end
 

@@ -36,6 +36,35 @@ local function quoted(value: unknown): string
 	return string.format("%q", Lute.encode(value))
 end
 
+local STEADY = [==[
+local function steady(probes, measure)
+ local params = Instance.new("GetTextBoundsParams")
+ local function widths()
+  local found = {}
+  for index, probe in probes do
+   params.Font, params.Text, params.Size, params.Width = probe.font, probe.text, 100, 0
+   found[index] = game:GetService("TextService"):GetTextBoundsAsync(params).X
+  end
+  return table.concat(found, " ")
+ end
+ for _ = 1, 4 do
+  local before, same = widths(), 0
+  while same < 4 do
+   task.wait(0.25)
+   local now = widths()
+   same = if now == before then same + 1 else 0
+   before = now
+  end
+  local measured = measure()
+  if widths() == before then
+   params:Destroy()
+   return measured, before
+  end
+ end
+ error("a font was still loading while its characters were measured, four times in a row; run the capture again")
+end
+]==]
+
 local function reported(name: string, runId: string, body: string): string
 	return NativeCode(
 		ROOT,
@@ -45,6 +74,7 @@ local runId = %q
 local root = game:GetService("ReplicatedStorage").%s
 local Core = require(root.src.core)
 local harness = Core.createHarness {now = os.clock}
+%s
 harness:case(%q, function(check)
 %s
 end)
@@ -53,7 +83,7 @@ return http:JSONEncode({runId = runId, report = harness:run {
  environment = {engineVersion = version()},
  attachments = {maxBytes = 16000000, maxTotalBytes = 16000000},
 }})
-]==]):format(runId, ROOT, name, body)
+]==]):format(runId, ROOT, STEADY, name, body)
 	)
 end
 
@@ -68,14 +98,9 @@ local MEASURE = [==[
   local value = service:GetTextBoundsAsync(params)
   return value.X, value.Y
  end
- local probe, stable = table.concat(request.characters), 0
- local last = bounds(probe, 100, 0)
- while stable < request.settle do
-  task.wait(0.25)
-  local now = bounds(probe, 100, 0)
-  stable = if now == last then stable + 1 else 0
-  last = now
- end
+ local fallback = Font.new(request.fallback, params.Font.Weight, params.Font.Style)
+ local text = table.concat(request.characters)
+ local probes = {{font = fallback, text = text}, {font = params.Font, text = text}}
  local slice = os.clock()
  local host = {
   bounds = bounds,
@@ -90,8 +115,10 @@ local MEASURE = [==[
 
 local CAPTURE = [==[
  local Capture = require(root.tools.lib["text-capture"])
- local captured = Capture.capture(host, request.characters, request.texts)
- captured.probe = last
+ local captured, widths = steady(probes, function()
+  return Capture.capture(host, request.characters, request.texts)
+ end)
+ captured.probe = widths
  check:attach("facts.json", "application/json", http:JSONEncode(captured))
 ]==]
 
@@ -99,7 +126,9 @@ local COMPARE = [==[
  local Conformance = require(root.tools.lib["text-conformance"])
  local Metrics = require(root.src.roblox["text-metrics"])
  local data = http:JSONDecode(require(root[".lute"].tmp["native-facts"][request.name]))
- local comparison = Conformance.compare(host, Metrics.create(data), data.tokens, request.texts)
+ local comparison = steady(probes, function()
+  return Conformance.compare(host, Metrics.create(data), data.tokens, request.texts)
+ end)
  comparison.engineVersion = data.engineVersion
  comparison.description = Conformance.describe(comparison)
  check:attach("facts.json", "application/json", http:JSONEncode(comparison))
@@ -181,11 +210,11 @@ local function measureFace(session: Session, options: Options, face: Faces.Face,
 	local request = quoted {
 		name = face.name,
 		family = face.family,
+		fallback = Faces.FALLBACK,
 		weight = face.weight,
 		style = face.style,
 		characters = options.characters or Faces.CHARACTERS,
 		texts = options.texts or Faces.TEXTS,
-		settle = 4,
 	}
 	local reply = session.report("Client", reported(face.name, runId, MEASURE:format(request) .. body), runId)
 	local facts, problem = artifact(reply.report, reply.problem)
@@ -236,7 +265,15 @@ end
 local function deviceIds(session: Session): ({ string }?, string?)
 	local listed = session.execute(
 		"Client",
-		'return game:GetService("HttpService"):JSONEncode(game:GetService("StudioDeviceSimulatorService"):GetDeviceListAsync())'
+		[==[
+local simulator = game:GetService("StudioDeviceSimulatorService")
+local ids = {}
+for _, id in simulator:GetDeviceListAsync() do
+ local info = simulator:GetDeviceInfoAsync(id)
+ if not info.IsCustom and info.DeviceForm.Name ~= "VR" then table.insert(ids, id) end
+end
+return game:GetService("HttpService"):JSONEncode(ids)
+]==]
 	)
 	local parsed, found = pcall(function(): { string }
 		local ids: { string } = {}
@@ -298,9 +335,6 @@ local function captureDevices(
 				continue
 			end
 			local info = json.asObject(reading.info)
-			if info ~= nil and info.custom == true then
-				continue
-			end
 			devices[id] = reading
 			log(
 				`device {id} in {datamodel} ({if info ~= nil then tostring(info.form) else "no info"}): {summary(

@@ -435,7 +435,9 @@ it("the missing family fails in the service and uses the native GUI fallback at 
 					expect(measure(parameters)):toEqual(measure(expected))
 					expect(height(parameters, 3, 1.2)):toBe(height(expected, 3, 1.2))
 					if width > 0 then
-						expect(truncate(parameters, "AtEnd", 1, false)):toBe(truncate(expected, "AtEnd", 1, false))
+						expect(truncate(parameters, "SplitWord", 1, false)):toBe(
+							truncate(expected, "SplitWord", 1, false)
+						)
 					end
 				end
 			end
@@ -488,6 +490,57 @@ it("text measurements refuse unmodeled shaping and split narrow words", function
 			call(service, "GetTextBoundsAsync", parameters)
 		end):toThrow "unsupported_text_metrics"
 	end
+end)
+
+it("names each cut-off text whose shown width is not known", function()
+	local measure, truncate = NativeMetrics.create(), NativeMetrics.truncator()
+	local function parameters(family: string, size: number, text: string, width: number): Values.TextParameters
+		return {
+			Font = Values.font(Roblox.datatypes.Font.new(`rbxasset://fonts/families/{family}.json`)),
+			Size = size,
+			Text = text,
+			Width = width,
+			Gui = true,
+		}
+	end
+	local function refuses(cut: Values.TextParameters, lines: number, wrapped: boolean, message: string)
+		expect(function()
+			truncate(cut, "AtEnd", lines, wrapped)
+		end):toThrow("unsupported_text_metrics: TextTruncate " .. message)
+	end
+	local mode = parameters("BuilderSans", 16, "Automatic transmission mode", 18)
+	refuses(mode, 1, false, "AtEnd where the ellipsis takes half of the line and no whole word fits")
+	mode.Width = 144
+	refuses(mode, 1, false, "AtEnd where the last whole word ends near the middle of the line")
+	refuses(
+		parameters("Nunito", 21, "one two\nthree affluent", 23),
+		3,
+		true,
+		"with TextWrapped after an earlier line that also ends without a space"
+	)
+	refuses(
+		parameters("BuilderSans", 16, "% AV Way", 8),
+		2,
+		true,
+		"with TextWrapped where a character wider than the label comes before a space"
+	)
+	refuses(
+		parameters("SourceSansPro", 18, "A ffice office", 19),
+		2,
+		true,
+		"on a line that starts with a ligature wider than its room"
+	)
+	local rich = parameters("BuilderSans", 16, "one\n\ntwo ", 300)
+	rich.RichText = true
+	refuses(rich, 1, false, "with RichText above an empty line that is out of view")
+	local function unmeasured(size: number, text: string, message: string)
+		expect(function()
+			measure(parameters("BuilderSans", size, text, 0))
+		end):toThrow("unsupported_text_metrics: " .. message)
+	end
+	unmeasured(14, string.rep("a", 10923), "a text of 10923 characters; the engine stops after 10922")
+	unmeasured(0 / 0, "Ready", "a text size that is not a number")
+	unmeasured(14, "Ready \255", "byte 0xFF at byte 7 is not valid UTF-8")
 end)
 
 it("text measurement providers remain explicit overrides and can be disabled", function(own)
@@ -658,7 +711,9 @@ it("automatic text shrinks after edits and rejects unmodeled text before publish
 	expect(label.TextFits):toBe(false)
 	label.TextWrapped = false
 	label.Text = "Hello\nworld"
-	expect(layout.step):toThrow "unwrapped multiline text exceeds available height"
+	layout.step()
+	expect(label.TextBounds):toEqual(library.Vector2.new(29, 28))
+	expect(label.TextFits):toBe(true)
 	label.TextWrapped = true
 	label.AutomaticSize = library.Enum.AutomaticSize.Y
 	label.Text = "Hello"

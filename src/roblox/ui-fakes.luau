@@ -13,9 +13,16 @@ end
 
 export type Options = {
 	measureText: (((text: string, size: number, font: Enum.EnumItem, bounds: Values.Vector) -> unknown) | false)?,
-	measureBounds: (((parameters: Values.TextParameters, unwrappedWidth: number?) -> unknown) | false)?,
+	measureBounds: (
+		((parameters: Values.TextParameters, unwrappedWidth: number?) -> (unknown, ...Values.TextShape)) | false
+	)?,
 	measureLineHeight: ((Values.TextParameters, number, number) -> number)?,
-	truncateBounds: ((parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean) -> number?)?,
+	truncateBounds: ((
+		parameters: Values.TextParameters,
+		mode: string,
+		lines: number,
+		wrapped: boolean
+	) -> (number?, ...number))?,
 	methods: { [string]: Environment.Method }?,
 	validate: (((className: string, property: string) -> boolean) | false)?,
 	selection: ("raise" | "ignore" | "native")?,
@@ -267,13 +274,14 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		env.fake(
 			"TextService.GetTextBoundsAsync",
 			function(_object: Instance, parameters: Values.TextParameters): unknown
-				return measure {
+				local bounds = measure {
 					Text = parameters.Text,
 					Font = parameters.Font,
 					Size = parameters.Size,
 					Width = parameters.Width,
 					RichText = parameters.RichText,
 				}
+				return bounds
 			end
 		)
 	end
