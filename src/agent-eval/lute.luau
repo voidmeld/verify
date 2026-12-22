@@ -289,7 +289,7 @@ local function execute(shell: string?): (command: Services.Command) -> Services.
 			if fs.exists(codePath) then
 				local code = tonumber(string.match(fs.readFileToString(codePath), "%-?%d+") or "")
 				if code ~= nil then
-					execution.exitcode = code
+					execution.exitcode = if code == 0 and not ran.ok then ran.exitcode else code
 				end
 			elseif not ran.timedOut and execution.started then
 				execution.exitcode = -1

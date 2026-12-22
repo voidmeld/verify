@@ -6,6 +6,7 @@ local VectorTypes = require "./datatypes/vector"
 local SequenceTypes = require "./datatypes/sequence"
 local EnumTypes = require "./datatypes/enum"
 local Environment = require "./environment-types"
+local Hidden = require "./hidden-state"
 
 type Instance = Environment.Instance
 type CFrame = Types.CFrameValue
@@ -56,9 +57,12 @@ local function scaled(value: unknown, ratio: number): unknown
 	error("unsupported_model_scale_value: " .. tostring(kind))
 end
 
+local attachScales = Hidden.registry<<number>>("model scale", function(scale: number): number
+	return scale
+end)
+
 local function attach(environment: Environment.Environment, pivot: (Instance) -> CFrame)
-	local scales: { [Instance]: number } = {}
-	setmetatable(scales, { __mode = "ks" })
+	local scales = attachScales(environment)
 	local originals: { [Instance]: { [Instance]: { [string]: Cached } } } = {}
 	setmetatable(originals, { __mode = "ks" })
 	environment.fake("Model.GetScale", function(model: Instance): number
@@ -142,6 +146,7 @@ local function attach(environment: Environment.Environment, pivot: (Instance) ->
 		end
 		for _, object in models do
 			scales[object] = (scales[object] or 1) * ratio
+			environment.hiddenChanged(object, "model scale")
 		end
 		model.WorldPivot = origin
 	end)

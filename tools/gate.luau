@@ -57,6 +57,16 @@ local lsp: { string } = {
 	"--base-luaurc=.luaurc",
 	"--ignore=**/.lute/**",
 	"--ignore=**/build/**",
+	"--ignore=**/place-types/**",
+}
+local placeTypes: { string } = {
+	"luau-lsp",
+	"analyze",
+	"--flag:LuauSolverV2=true",
+	"--platform=roblox",
+	"--definitions=tests/place-types/engine.definitions",
+	"--base-luaurc=.luaurc",
+	"tests/place-types/scenario.luau",
 }
 local lint: { string } = { "lute", "run", "tools/lint.luau" }
 local format: { string } = { "stylua", "--check" }
@@ -74,6 +84,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "static"),
 	check("lint", lint, "static"),
 	check("types", lsp, "static"),
+	check("place-types", placeTypes, "static"),
 	check("test-bootstrap", { "lute", "run", "tools/check-test-bootstrap.luau" }, "behavior"),
 	{
 		id = "specs",
@@ -103,6 +114,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("example-benchmark", { "lute", "run", "examples/benchmark.luau" }, "behavior"),
 	check("example-gate", { "lute", "run", "examples/gate.luau" }, "behavior"),
 	check("example-steps", { "lute", "run", "examples/steps.luau" }, "behavior"),
+	check("example-multiplayer-place", { "lute", "run", "examples/multiplayer-place.luau", "simulator" }, "behavior"),
 	check("example-place-boot", { "lute", "run", "examples/place-boot.luau" }, "behavior"),
 	check("example-simulated-players", { "lute", "run", "examples/simulated-players.luau" }, "behavior"),
 	check("example-studio-scenario", { "lute", "run", "examples/studio-scenario.luau" }, "behavior"),
@@ -129,6 +141,13 @@ local producers: { Gate.ProducerDraft } = {
 		requires = { "native-studio" },
 		tier = "native",
 	},
+	{
+		id = "native-multiplayer-place",
+		kind = "native",
+		argv = { "lute", "run", "examples/multiplayer-place.luau", "studio" },
+		requires = { "native-studio" },
+		tier = "native",
+	},
 }
 
 local deferrals: { [string]: string } = {}
@@ -148,6 +167,7 @@ end
 
 if not native then
 	deferrals["native-conformance"] = "the portable gate does not run the reference Studio host; use --native"
+	deferrals["native-multiplayer-place"] = "the portable gate does not run the reference Studio host; use --native"
 	deferrals["native-multiplayer"] = "the portable gate does not run the reference Studio host; use --native"
 end
 

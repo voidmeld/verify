@@ -69,7 +69,7 @@ local function listing(): ({ Proc }, string?)
 	local result = if system.win32
 		then process.run(Powershell.command(LISTING))
 		else process.run { "ps", "-A", "-ww", "-o", "pid=,ppid=,command=" }
-	if result.exitcode ~= 0 then
+	if not result.ok then
 		return {}, "Studio process inventory failed"
 	end
 	return parse(result.stdout), nil

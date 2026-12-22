@@ -49,7 +49,7 @@ local VALID: { [string]: boolean } = {
 	["9"] = true,
 }
 
-local function badEscapes(text: string): { string }
+local function badEscapes(text: string, interpolated: boolean): { string }
 	local found: { string } = {}
 	local seen: { [string]: boolean } = {}
 
@@ -58,7 +58,8 @@ local function badEscapes(text: string): { string }
 	while index <= limit do
 		if string.sub(text, index, index) == "\\" then
 			local escaped = string.sub(text, index + 1, index + 1)
-			if escaped ~= "" and not VALID[escaped] and not seen[escaped] then
+			local valid = VALID[escaped] or interpolated and escaped == "{"
+			if escaped ~= "" and not valid and not seen[escaped] then
 				seen[escaped] = true
 				table.insert(found, escaped)
 			end
@@ -84,8 +85,8 @@ end
 local function lint(cst: syntax.CstStatBlock, sourcepath: path.Path?, _context: unknown): { Violation }
 	local violations: { Violation } = {}
 
-	local function report(location: syntax.Span, text: string)
-		local escapes = badEscapes(text)
+	local function report(location: syntax.Span, text: string, interpolated: boolean)
+		local escapes = badEscapes(text, interpolated)
 		if #escapes == 0 then
 			return
 		end
@@ -100,13 +101,13 @@ local function lint(cst: syntax.CstStatBlock, sourcepath: path.Path?, _context: 
 
 	query.findAllFromRoot(cst, utils.isExprConstantString):forEach(function(node: ConstantString)
 		if node.quoteStyle ~= "block" then
-			report(node.location, node.value.text)
+			report(node.location, node.value.text, false)
 		end
 	end)
 
 	query.findAllFromRoot(cst, utils.isExprInterpString):forEach(function(node: InterpString)
 		for _, segment in node.strings do
-			report(segment.location, segment.text)
+			report(segment.location, segment.text, true)
 		end
 	end)
 

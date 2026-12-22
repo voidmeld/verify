@@ -8,6 +8,8 @@ local cases: { { name: string, source: string, limitations: { string }? } } = {
 		name = "touch contact events and button activation match native input",
 		source = require "./fixtures/input-touch-button",
 	},
+	{ name = "touch events keep the engine order", source = require "./fixtures/input-touch-order" },
+	{ name = "a part keeps its position, turn and CFrame together", source = require "./fixtures/part-turns" },
 	{ name = "touch drag capture matches native input", source = require "./fixtures/input-touch-drag" },
 	{
 		name = "touch long press matches native gesture boundaries",
@@ -62,7 +64,7 @@ return true
 		source = require "./fixtures/input-pointer-actions",
 	},
 	{
-		name = "sibling shields route clicks, wheel and touch scrolling as Studio 0.745 reports",
+		name = "sibling shields route clicks, taps, wheel and touch scrolling as Studio reports",
 		source = require "./fixtures/input-scroll-shield",
 		limitations = {
 			"One full-screen sibling shield in one ScreenGui; other overlay classes and DisplayOrder combinations are not measured.",

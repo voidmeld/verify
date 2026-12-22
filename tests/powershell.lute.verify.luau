@@ -17,7 +17,7 @@ describe("encoded PowerShell commands", function()
 		expect(argv[#argv]):toEqual(Base64.encode "'\0a\0'\0")
 		if system.win32 then
 			local ran = process.run(Powershell.command "Write-Output ('say \"{0}\" {1}' -f 'hi', 'é'.Length)")
-			expect(ran.exitcode):toEqual(0)
+			expect(ran.ok):toBe(true)
 			expect(ran.stdout):toEqual 'say "hi" 1\r\n'
 		end
 	end)

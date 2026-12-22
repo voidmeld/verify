@@ -24,12 +24,12 @@ local function attach(
 		if not measured(target) then
 			return
 		end
-		local at, size = Values.vector(read(target, "AbsolutePosition")), Values.vector(read(target, "AbsoluteSize"))
-		local x, y = at.X, at.Y
 		local parent = target.Parent
 		local changed = false
 		while parent do
 			if parent:IsA "ScrollingFrame" and read(parent, "ScrollingEnabled") ~= false and measured(parent) then
+				local at, size =
+					Values.vector(read(target, "AbsolutePosition")), Values.vector(read(target, "AbsoluteSize"))
 				local origin = Values.vector(read(parent, "AbsolutePosition"))
 				local window = Values.vector(read(parent, "AbsoluteWindowSize"))
 				local canvas = Values.vector(read(parent, "AbsoluteCanvasSize"))
@@ -50,12 +50,12 @@ local function attach(
 					then extent.Y
 					else window.Y
 				local nextX = math.clamp(
-					Float.f32(position.X + shift(x, size.X, origin.X, window.X)),
+					Float.f32(position.X + shift(at.X, size.X, origin.X, window.X)),
 					0,
 					math.max(0, canvas.X - visibleX)
 				)
 				local nextY = math.clamp(
-					Float.f32(position.Y + shift(y, size.Y, origin.Y, window.Y)),
+					Float.f32(position.Y + shift(at.Y, size.Y, origin.Y, window.Y)),
 					0,
 					math.max(0, canvas.Y - visibleY)
 				)
@@ -72,7 +72,7 @@ local function attach(
 	end
 	local function watch(object: Instance)
 		if not closed and object:IsA "GuiService" and connections[object] == nil then
-			connections[object] = object:GetPropertyChangedSignal("SelectedObject"):Connect(function()
+			connections[object] = environment.connectFirst(object:GetPropertyChangedSignal "SelectedObject", function()
 				reveal(object)
 			end)
 		end

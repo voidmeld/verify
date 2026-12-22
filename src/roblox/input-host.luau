@@ -1,24 +1,28 @@
 --!strict
---!nolint DeprecatedApi
 
 local Actions = require "./input-actions"
 local Text = require "./input-text"
 local Navigation = require "./input-navigation"
 
-local Core = require "../core"
-local Native = require "./experience-host"
+local Operations = require "./input-operations"
+local Inputs = require "./input-values"
 local Environment = require "./environment"
 local Layout = require "./ui-layout"
 local Datatypes = require "./datatypes"
 local Values = require "./ui-values"
 local EnumTypes = require "./datatypes/enum"
+local Controls = require "./input-controls"
 local Gamepad = require "./input-gamepad"
+local NativeInput = require "./native-input"
 local Touch = require "./input-touch"
 local PointerInput = require "./input-pointer"
 local VectorTypes = require "./datatypes/vector"
 local Names = require "./datatypes/names"
 local MODIFIERS = Actions.modifiers
 local codeName = Actions.codeName
+local FULL_DEFLECTION = 0.999
+local PRESSED_THRESHOLD, RELEASED_THRESHOLD = 0.5, 0.2
+local GESTURES = { "TouchPan", "TouchPinch", "TouchRotate", "TouchSwipe", "TouchTap" }
 local MODIFIER_KEYS: { [string]: { string } } = {
 	Shift = { "LeftShift", "RightShift" },
 	Ctrl = { "LeftControl", "RightControl" },
@@ -26,14 +30,20 @@ local MODIFIER_KEYS: { [string]: { string } } = {
 	Meta = { "LeftMeta", "RightMeta", "LeftSuper", "RightSuper" },
 }
 
-export type Key = { code: string, down: boolean }
-export type Pointer = { x: number, y: number, button: "left" | "right" | "middle", down: boolean }
-export type Backend = { key: (Key) -> (), pointer: (Pointer) -> (), text: (string) -> (), close: () -> () }
+export type Key = Inputs.Key
+export type Pointer = Inputs.Pointer
+export type Backend = Inputs.Backend
+export type Driver = Inputs.Driver
+export type Device = Inputs.Device
+export type Touch = Inputs.Touch
 export type Finger = { x: number, y: number, down: boolean }
-export type Simulated = Backend & {
+export type NativeOptions = NativeInput.Options
+export type GuiTarget = NativeInput.GuiTarget
+export type Simulated = Driver & {
 	connectGamepad: () -> (),
 	disconnectGamepad: () -> (),
 	secondFinger: (Finger) -> (),
+	device: () -> Device,
 }
 export type SimulatedOptions = {
 	playerGui: Environment.Instance,
@@ -45,173 +55,13 @@ export type SimulatedOptions = {
 	read: ((Environment.Instance, string) -> unknown)?,
 	virtualController: boolean?,
 }
-local function fields(value: unknown): { [string]: unknown }
-	assert(type(value) == "table", "expected input record")
-	local result: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			result[key] = item
-		end
-	end
-	return result
-end
-local function key(value: unknown): Key
-	local record = fields(value)
-	assert(type(record.code) == "string" and record.code ~= "" and type(record.down) == "boolean", "invalid key")
-	return { code = record.code, down = record.down }
-end
-local function pointer(value: unknown): Pointer
-	local record = fields(value)
-	assert(type(record.x) == "number" and math.abs(record.x) < math.huge, "invalid pointer x")
-	assert(type(record.y) == "number" and math.abs(record.y) < math.huge, "invalid pointer y")
-	assert(record.button == "left" or record.button == "right" or record.button == "middle", "invalid pointer button")
-	assert(type(record.down) == "boolean", "invalid pointer state")
-	return {
-		x = record.x,
-		y = record.y,
-		button = if record.button == "left" then "left" elseif record.button == "right" then "right" else "middle",
-		down = record.down,
-	}
-end
+local Parse = Inputs.parse
 local function finger(value: unknown): Finger
-	local record = fields(value)
+	local record = Inputs.fields(value)
 	assert(type(record.x) == "number" and math.abs(record.x) < math.huge, "invalid finger x")
 	assert(type(record.y) == "number" and math.abs(record.y) < math.huge, "invalid finger y")
 	assert(type(record.down) == "boolean", "invalid finger state")
 	return { x = record.x, y = record.y, down = record.down }
-end
-local function text(value: unknown): string
-	assert(type(value) == "string", "expected text")
-	return value
-end
-local function empty(value: unknown): nil
-	assert(value == nil, "expected no result")
-	return nil
-end
-local keyOperation = Core.operation<<Key, nil>> { kind = "action", name = "input.key", input = key, output = empty }
-local pointerOperation =
-	Core.operation<<Pointer, nil>> { kind = "action", name = "input.pointer", input = pointer, output = empty }
-local textOperation =
-	Core.operation<<string, nil>> { kind = "action", name = "input.text", input = text, output = empty }
-local function registry(backend: Backend): Native.Registry
-	return {
-		actions = {
-			[keyOperation.name] = Core.bindOperation(keyOperation, function(value)
-				backend.key(value)
-				return nil
-			end),
-			[pointerOperation.name] = Core.bindOperation(pointerOperation, function(value)
-				backend.pointer(value)
-				return nil
-			end),
-			[textOperation.name] = Core.bindOperation(textOperation, function(value)
-				backend.text(value)
-				return nil
-			end),
-		},
-		queries = {},
-	}
-end
-
-type Vector = { X: number, Y: number }
-type VirtualInput = {
-	SendKey: (VirtualInput, boolean, unknown, boolean) -> (),
-	SendMouseButton: (VirtualInput, Vector, unknown, boolean, number) -> (),
-	SendMousePosition: (VirtualInput, Vector) -> (),
-	SendTextInput: (VirtualInput, string) -> (),
-}
-type InputService = { CreateVirtualInput: (InputService) -> VirtualInput? }
-type Globals = {
-	game: { GetService: (unknown, string) -> InputService },
-	Enum: { KeyCode: { [string]: unknown }, UserInputType: { [string]: unknown } },
-	Vector2: { new: (number, number) -> Vector },
-}
-export type GuiTarget = { AbsolutePosition: Vector, AbsoluteSize: Vector }
-local function screenCenter(target: GuiTarget): { x: number, y: number }
-	local globals: { game: { GetService: (unknown, string) -> { GetGuiInset: (unknown) -> (Vector, Vector) } } } =
-		getfenv(0)
-	local inset = globals.game:GetService("GuiService"):GetGuiInset()
-	assert(target.AbsoluteSize.X > 0 and target.AbsoluteSize.Y > 0, "GUI target has no rendered area")
-	return {
-		x = target.AbsolutePosition.X + target.AbsoluteSize.X / 2 + inset.X,
-		y = target.AbsolutePosition.Y + target.AbsoluteSize.Y / 2 + inset.Y,
-	}
-end
-
-local function native(): Backend?
-	assert(Native.nativeEngine().context == "client", "virtual input requires a live client")
-	local globals: Globals = getfenv(0)
-	local service = globals.game:GetService "UserInputService"
-	local input = service:CreateVirtualInput()
-	if input == nil then
-		return nil
-	end
-	local device = input
-	local keys: { [string]: boolean } = {}
-	local buttons: { [string]: Pointer } = {}
-	local closed = false
-	local names = { left = "MouseButton1", right = "MouseButton2", middle = "MouseButton3" }
-	local function sendKey(value: Key)
-		local code = globals.Enum.KeyCode[value.code]
-		assert(code ~= nil, "unknown key code: " .. value.code)
-		device:SendKey(value.down, code, false)
-		if value.down then
-			keys[value.code] = true
-		else
-			keys[value.code] = nil
-		end
-	end
-	local function sendPointer(value: Pointer)
-		local position = globals.Vector2.new(value.x, value.y)
-		device:SendMousePosition(position)
-		device:SendMouseButton(position, globals.Enum.UserInputType[names[value.button]], value.down, 0)
-		if value.down then
-			buttons[value.button] = value
-		else
-			buttons[value.button] = nil
-		end
-	end
-	return {
-		key = function(value)
-			assert(not closed, "input is closed")
-			sendKey(value)
-		end,
-		pointer = function(value)
-			assert(not closed, "input is closed")
-			sendPointer(value)
-		end,
-		text = function(value)
-			assert(not closed, "input is closed")
-			device:SendTextInput(value)
-		end,
-		close = function()
-			if closed then
-				return
-			end
-			closed = true
-			local failures: { string } = {}
-			for code in table.clone(keys) do
-				local ok, err = pcall(function(): unknown
-					sendKey { code = code, down = false }
-					return nil
-				end)
-				if not ok then
-					table.insert(failures, tostring(err))
-				end
-			end
-			for _, value in table.clone(buttons) do
-				value.down = false
-				local ok, err = pcall(function(): unknown
-					sendPointer(value)
-					return nil
-				end)
-				if not ok then
-					table.insert(failures, tostring(err))
-				end
-			end
-			assert(#failures == 0, table.concat(failures, "; "))
-		end,
-	}
 end
 local function simulated(env: Environment.Environment, options: SimulatedOptions): Simulated
 	type Instance = Environment.Instance
@@ -226,10 +76,12 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		"simulated pointer requires a finite positive activationWindowSeconds"
 	)
 	local inputTypes, states = library.Enum.UserInputType, library.Enum.UserInputState
+	local middleType = inputTypes:FromName "MouseButton3"
 	local none = library.Enum.KeyCode.None
 	local unknownKey = library.Enum.KeyCode:FromName "Unknown"
 	local closed, held = false, false
 	local position: Position = { X = 0, Y = 0 }
+	local hoverPosition: Position = { X = 0, Y = 0 }
 	local buttonPosition: Position = { X = 0, Y = 0 }
 	local hovered: { Instance } = {}
 	local pressed: { Instance } = {}
@@ -345,22 +197,48 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		return result
 	end
+	local function reachable(objects: { Instance }): { Instance }
+		local result: { Instance } = {}
+		local screen: Instance? = nil
+		local sunk = false
+		for _, object in objects do
+			local owner = object:FindFirstAncestorWhichIsA "LayerCollector"
+			if owner ~= screen then
+				if sunk then
+					break
+				end
+				screen = owner
+			end
+			table.insert(result, object)
+			sunk = sunk or read(object, "Active") == true
+		end
+		return result
+	end
 	local function recipients(objects: { Instance }): ({ Instance }, Instance?)
 		local result: { Instance } = {}
-		local barrier: Instance? = nil
-		for _, object in objects do
-			if barrier and not barrier:IsDescendantOf(object) then
-				continue
-			end
+		for _, object in reachable(objects) do
 			table.insert(result, object)
 			if button(object) then
 				return result, object
 			end
-			if read(object, "Active") == true then
-				barrier = object
-			end
 		end
 		return result, nil
+	end
+	local function touched(objects: { Instance }): Touch.Targets
+		local hovered = reachable(objects)
+		local received: { Instance } = {}
+		local first: Instance? = nil
+		local sunk = false
+		for _, object in hovered do
+			if not sunk then
+				table.insert(received, object)
+				sunk = read(object, "Active") == true
+			end
+			if first == nil and button(object) then
+				first = object
+			end
+		end
+		return { objects = objects, hovered = hovered, received = received, button = first, sunk = sunk }
 	end
 	local function processed(objects: { Instance }, isButton: boolean): boolean
 		for _, object in objects do
@@ -505,22 +383,29 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		local object = movement or input(inputTypes.MouseMovement)
 		movement = object
 		update(object, at, states.Change)
-		for _, previous in hovered do
+		position, hoverPosition = at, at
+		local before = hovered
+		hovered = objects
+		for _, target in objects do
+			env.fire(target, "MouseMoved", at.X, at.Y)
+		end
+		for _, target in objects do
+			if table.find(before, target) then
+				env.fire(target, "InputChanged", object)
+			end
+		end
+		for _, previous in before do
 			if env.isAlive(previous) and not table.find(objects, previous) then
 				env.fire(previous, "MouseLeave", at.X, at.Y)
 				env.fire(previous, "InputEnded", object)
 			end
 		end
 		for _, target in objects do
-			if not table.find(hovered, target) then
+			if not table.find(before, target) then
 				env.fire(target, "MouseEnter", at.X, at.Y)
 				env.fire(target, "InputBegan", object)
-			else
-				env.fire(target, "InputChanged", object)
 			end
 		end
-		position = at
-		hovered = objects
 		inputChanged(inputTypes.MouseMovement)
 		env.fire(service, "InputChanged", object, processed(objects, false))
 		fireAll(bindings.device("MousePosition", "ViewportPosition", POSITION_ONLY), library.Vector2.new(at.X, at.Y))
@@ -530,26 +415,40 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		refreshStates()
 	end
 	local editor = Text.attach(env, gui, service, read, button, options.inset, unsupported)
-	local rightHeld = false
+	local rightHeld, middleHeld = false, false
+	local function admit(
+		name: Inputs.Button,
+		at: Position,
+		down: boolean,
+		left: boolean,
+		right: boolean,
+		middle: boolean
+	)
+		local objects = hits(at, "button")
+		local targets, targetButton = recipients(objects)
+		local current = if name == "left" then left elseif name == "right" then right else middle
+		assert(down ~= current, "VirtualInput::SendMouseButton: duplicate button state.")
+		if name == "middle" then
+			if down and #objects > 0 then
+				unsupported "middle mouse button pressed on a GuiObject"
+			end
+		elseif name == "right" and down and targetButton == nil and #targets > 0 then
+			unsupported "right mouse button pressed on a GuiObject other than a button"
+		elseif name == "left" and down then
+			detectorFor(targets)
+		end
+		if name ~= "middle" and (name == "left" and right or name == "right" and left) then
+			unsupported "simultaneous left and right mouse buttons"
+		elseif name ~= "middle" and middle or name == "middle" and (left or right) then
+			unsupported "simultaneous mouse buttons"
+		end
+	end
 	local rightInput: Instance? = nil
 	local rightPressed: { Instance } = {}
 	local rightButton: Instance? = nil
-	local function sendRight(at: Position, down: boolean, movePointer: boolean?)
+	local function sendRight(at: Position, down: boolean)
 		local objects = hits(at, "button")
-		if movePointer then
-			bindings.validate "movement"
-		end
 		local targets, targetButton = recipients(objects)
-		assert(down ~= rightHeld, "VirtualInput::SendMouseButton: duplicate button state.")
-		if down and targetButton == nil and #targets > 0 then
-			unsupported "right mouse button pressed on a GuiObject other than a button"
-		end
-		if held then
-			unsupported "simultaneous left and right mouse buttons"
-		end
-		if movePointer then
-			move(at, objects)
-		end
 		local object = rightInput or input(inputTypes.MouseButton2)
 		rightInput = object
 		update(object, at, if down then states.Begin else states.End)
@@ -584,25 +483,29 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			releaseDevice "MouseRightButton"
 		end
 	end
-	local function send(at: Position, down: boolean, movePointer: boolean?)
+	local middleInput: Instance? = nil
+	local function sendMiddle(at: Position, down: boolean)
 		local objects = hits(at, "button")
-		if movePointer then
-			bindings.validate "movement"
+		local object = middleInput or input(middleType)
+		middleInput = object
+		update(object, at, if down then states.Begin else states.End)
+		inputChanged(middleType)
+		middleHeld = down
+		env.fire(service, if down then "InputBegan" else "InputEnded", object, processed(objects, true))
+		if down then
+			pressDevice("MouseMiddleButton", BOOL_ONLY)
+		else
+			releaseDevice "MouseMiddleButton"
 		end
+	end
+	local function sendLeft(at: Position, down: boolean)
+		local objects = hits(at, "button")
 		local targets, targetButton = recipients(objects)
-		assert(down ~= held, "VirtualInput::SendMouseButton: duplicate button state.")
-		if rightHeld then
-			unsupported "simultaneous left and right mouse buttons"
-		end
-		if movePointer then
-			move(at, objects)
-		end
 		local object = buttonInput or input(inputTypes.MouseButton1)
 		buttonInput = object
 		update(object, at, if down then states.Begin else states.End)
 		env.poke(object, "Delta", library.Vector3.new(at.X - buttonPosition.X, at.Y - buttonPosition.Y, 0))
 		buttonPosition = at
-		hovered = objects
 		inputChanged(inputTypes.MouseButton1)
 		if down then
 			held = true
@@ -620,7 +523,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				env.fire(targetButton, "MouseButton1Down", at.X, at.Y)
 				bindings.pressButton(targetButton, true)
 			end
-			local clicked = editor.target(objects)
+			local clicked = editor.target(reachable(objects))
 			local cursor = if clicked and read(clicked, "TextEditable") ~= false
 				then editor.cursor(clicked, at)
 				else nil
@@ -644,7 +547,8 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if box and anchor and env.isAlive(box) and editor.focused() == box and box.SelectionStart == anchor then
 				env.poke(box, "SelectionStart", -1)
 			end
-			if dragging then
+			local dragged = dragging
+			if dragged then
 				dragTo(at, "DragEnd")
 				dragging = nil
 			end
@@ -652,9 +556,18 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if original and env.isAlive(original) then
 				bindings.pressButton(original, false)
 			end
-			if original and env.isAlive(original) and original == targetButton then
+			local clicked = original ~= nil and env.isAlive(original) and original == targetButton
+			if original and clicked then
 				env.fire(original, "MouseButton1Click")
-				env.fire(original, "MouseButton1Up", at.X, at.Y)
+			end
+			if
+				targetButton
+				and env.isAlive(targetButton)
+				and not (dragged and dragged.detector.Parent == targetButton)
+			then
+				env.fire(targetButton, "MouseButton1Up", at.X, at.Y)
+			end
+			if original and clicked and env.isAlive(original) then
 				if read(original, "Active") == true then
 					local previous = activations[original]
 					local released = env.now()
@@ -676,6 +589,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		refreshStates()
 	end
+	local ANALOG: { [string]: boolean } = { Direction1D = true }
 	local heldInputs: { [string]: Instance } = {}
 	local keyActions: { [string]: { BoundAction } } = {}
 	local selectionRepeats: { [string]: {} } = {}
@@ -757,7 +671,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		local actions: { BoundAction } = {}
 		keyActions[code] = actions
 		local sunk: number? = nil
-		for _, entry in bindings.bound(code) do
+		for _, entry in bindings.bound(code, nil, nil, if Controls.TRIGGERS[code] then ANALOG else nil) do
 			local priority = Values.number(env.propertyOf(entry.context, "Priority"))
 			if sunk and priority < sunk then
 				break
@@ -783,9 +697,64 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if sunk and priority < sunk then
 				break
 			end
-			env.method(entry.action, "Fire")(entry.action, library.Vector2.new(position.X, position.Y))
+			local magnitude = math.sqrt(position.X * position.X + position.Y * position.Y)
+			if magnitude > 0 and magnitude < FULL_DEFLECTION then
+				unsupported(
+					code
+						.. " held part way on a bound InputAction; how InputBinding.Deadzone shapes the value is not measured"
+				)
+			end
+			local vectorScale = env.propertyOf(entry.binding, "Vector2Scale")
+			local vector = if vectorScale == nil then { X = 1, Y = 1 } else Values.vector(vectorScale)
+			local uniform = env.propertyOf(entry.binding, "Scale")
+			local scale = if type(uniform) == "number" then uniform else 1
+			env.method(entry.action, "Fire")(
+				entry.action,
+				library.Vector2.new(position.X * vector.X * scale, position.Y * vector.Y * scale)
+			)
 			if env.propertyOf(entry.context, "Sink") == true then
 				sunk = priority
+			end
+		end
+	end
+	local triggerConsumed: { [string]: boolean } = {}
+	local function settleTrigger(code: string, value: number)
+		if value == 0 then
+			triggerConsumed[code] = nil
+			releaseReached(code)
+		elseif not triggerConsumed[code] then
+			local down: boolean? = nil
+			for _, entry in bindings.bound(code, nil, nil, ANALOG) do
+				local pressAt = Values.number(env.propertyOf(entry.binding, "PressedThreshold"))
+				local releaseAt = math.min(Values.number(env.propertyOf(entry.binding, "ReleasedThreshold")), pressAt)
+				local wanted = if reached[code] then value >= releaseAt else value > pressAt
+				if down ~= nil and down ~= wanted then
+					unsupported(code .. " value between the thresholds of two bindings")
+				end
+				down = wanted
+			end
+			if down == nil then
+				down = if reached[code] then value >= RELEASED_THRESHOLD else value > PRESSED_THRESHOLD
+			end
+			if down and not reached[code] then
+				deliverActions(code, true)
+			elseif not down then
+				releaseReached(code)
+			end
+		end
+		local analog = bindings.device(code, "Direction1D")
+		if #analog > 0 and (value == 0 or not triggerConsumed[code]) then
+			if value > 0 and value < 1 then
+				unsupported(
+					code
+						.. " held part way on a Direction1D InputAction; how InputBinding.Deadzone shapes the value is not measured"
+				)
+			end
+			for _, entry in analog do
+				env.method(entry.action, "Fire")(
+					entry.action,
+					value * Values.number(env.propertyOf(entry.binding, "Scale"))
+				)
 			end
 		end
 	end
@@ -903,6 +872,10 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				if position.X ~= 0 and position.Y ~= 0 then
 					unsupported "virtual controller diagonal thumbstick selection"
 				end
+				local tilt = math.abs(position.X + position.Y)
+				if tilt > 0 and tilt < 1 then
+					unsupported "thumbstick selection with the stick held part way"
+				end
 				local current = if position.X > 0
 					then "Right"
 					elseif position.X < 0 then "Left"
@@ -971,6 +944,9 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			end
 			if consumed then
 				env.fire(service, event, object, true)
+				if event == "InputBegan" and Controls.TRIGGERS[code] then
+					triggerConsumed[code] = true
+				end
 				if event == "InputEnded" then
 					releaseReached(code)
 				end
@@ -986,12 +962,20 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		env.fire(service, event, object, false)
 		if code == "Thumbstick1" or code == "Thumbstick2" then
 			deliverAxis(code, object)
+		elseif Controls.TRIGGERS[code] then
+			return
 		elseif event == "InputBegan" then
 			deliverActions(code, true)
 		elseif event == "InputEnded" then
 			releaseReached(code)
 		end
-	end)
+	end, settleTrigger)
+	local function requireGamepad()
+		ensureOpen()
+		if not controllerActive and env.propertyOf(service, "GamepadEnabled") ~= true then
+			unsupported "controller input without a connected controller; call connectGamepad or use a controller device profile"
+		end
+	end
 	local function playerList(): boolean
 		local root = gui:FindFirstAncestorWhichIsA "DataModel"
 		local starter = if root then root:FindFirstChildOfClass "StarterGui" else nil
@@ -1090,15 +1074,65 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	end
 	local function sendKeyLater(value: Key)
 		ensureOpen()
-		env.scheduler.delay(0, function()
+		env.scheduler.arrive(function()
 			if not closed then
 				deliverKey(value)
 			end
 		end)
 	end
+	local function press(name: Inputs.Button, at: Position, down: boolean)
+		admit(name, at, down, held, rightHeld, middleHeld)
+		position = at
+		if name == "left" then
+			sendLeft(at, down)
+		elseif name == "right" then
+			sendRight(at, down)
+		else
+			sendMiddle(at, down)
+		end
+	end
+	local queued: { { name: Inputs.Button, at: Position, down: boolean } } = {}
+	local travelled: Position? = nil
+	local waiting = false
+	local function deliverMouse()
+		local presses, at = queued, travelled
+		queued, travelled, waiting = {}, nil, false
+		if closed then
+			return
+		end
+		for _, sent in presses do
+			press(sent.name, sent.at, sent.down)
+			env.scheduler.drain(100)
+		end
+		if at then
+			move(at, reachable(hits(at, "movement")))
+		end
+	end
+	local function awaitMouse()
+		if not waiting then
+			waiting = true
+			env.scheduler.arrive(deliverMouse)
+		end
+	end
+	local function sendMoveLater(at: Position)
+		ensureOpen()
+		hits(at, "movement")
+		travelled = at
+		awaitMouse()
+	end
+	local function sendButtonLater(name: Inputs.Button, at: Position, down: boolean)
+		ensureOpen()
+		local current = { left = held, right = rightHeld, middle = middleHeld }
+		for _, sent in queued do
+			current[sent.name] = sent.down
+		end
+		admit(name, at, down, current.left, current.right, current.middle)
+		table.insert(queued, { name = name, at = at, down = down })
+		awaitMouse()
+	end
 	local function sendTextLater(value: string)
 		ensureOpen()
-		env.scheduler.delay(0, function()
+		env.scheduler.arrive(function()
 			if not closed then
 				editor.deliver(value)
 			end
@@ -1196,21 +1230,20 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		return assert(pointerInput)
 	end
-	local touch = Touch.create(env, {
+	local touchActivations: Touch.Activations = {}
+	local touchOptions: Touch.Options = {
+		activations = touchActivations,
 		service = service,
 		activationWindowSeconds = activationWindow,
 		library = library,
 		createInput = input,
 		targets = function(at)
 			local inset = options.inset()
-			local objects = hits({ X = at.X + inset.X, Y = at.Y + inset.Y }, "button")
-			local targets, targetButton = recipients(objects)
-			return targets, targetButton, objects
+			return touched(hits({ X = at.X + inset.X, Y = at.Y + inset.Y }, "button"))
 		end,
 		scroll = function(objects, x, y)
 			return pointerController().drag(objects, x, y)
 		end,
-		processed = processed,
 		focus = function(clicked, object)
 			editor.focus(clicked, object)
 		end,
@@ -1227,7 +1260,8 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				env.fire(service, "LastInputTypeChanged", lastInput)
 			end
 		end,
-	})
+	}
+	local touch = Touch.create(env, touchOptions)
 	type Contact = { at: Position, object: Instance, reach: boolean }
 	local first: Position? = nil
 	local firstReach = false
@@ -1256,6 +1290,28 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		pinchRate.x += after - before
 	end
+	local function touchActionsBound(): boolean
+		return #bindings.device("TouchPosition", "ViewportPosition", TOUCH_KINDS) > 0
+			or #bindings.device("TouchPosition", "Bool", TOUCH_KINDS) > 0
+			or #bindings.device("TouchPinch", "Direction1D", pinchRate.known) > 0
+			or #bindings.device("TouchDelta", "Direction2D", deltaRate.known) > 0
+	end
+	type Contacting = { at: Position, controller: Touch.Controller, reach: boolean }
+	local contacts: { [number]: Contacting } = {}
+	local contactCount = 0
+	local primaryId: number? = nil
+	local function contactMoved(moving: Position, before: Position, after: Position, reach: boolean)
+		if contactCount ~= 1 or not firstReach and not reach then
+			return
+		end
+		if not (firstReach and reach) then
+			if #bindings.device("TouchPinch", "Direction1D", pinchRate.known) > 0 then
+				unsupported "TouchPinch with a finger that began on an input-consuming GuiObject"
+			end
+			return
+		end
+		pinchRate.x += distance(after, moving) - distance(before, moving)
+	end
 	local function touchMoved(at: Position)
 		position = at
 		local previous = first
@@ -1264,6 +1320,12 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			return
 		end
 		first = at
+		if contactCount > 0 then
+			for _, contact in contacts do
+				contactMoved(contact.at, previous, at, contact.reach)
+			end
+			return
+		end
 		local other = second
 		if other then
 			pinch(distance(previous, other.at), distance(at, other.at))
@@ -1295,8 +1357,108 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			pressDevice("TouchPosition", TOUCH_KINDS)
 		end
 	end
+	local function beginContact(id: number, at: Position)
+		if second then
+			unsupported "touch ids together with secondFinger"
+		end
+		for _, name in GESTURES do
+			if env.connectionsOf(env.event(service, name)) > 0 then
+				unsupported("a " .. name .. " listener during a touch with several fingers")
+			end
+		end
+		local point = touchPoint(at)
+		local objects = touchObjects(point)
+		if touchActionsBound() then
+			if primaryId == nil or contactCount > 0 then
+				unsupported "touch InputActions with more than two fingers or after the first finger lifted"
+			end
+			if #bindings.device("TouchDelta", "Direction2D", deltaRate.known) > 0 then
+				unsupported "TouchDelta during a two-finger touch"
+			end
+			if not firstReach or #objects > 0 then
+				unsupported "touch InputActions when either finger begins on a GuiObject"
+			end
+		end
+		local controller = Touch.create(env, touchOptions)
+		controller.press(point, true)
+		local frames = touch.scrolls()
+		for _, contact in contacts do
+			for _, frame in contact.controller.scrolls() do
+				table.insert(frames, frame)
+			end
+		end
+		for _, frame in controller.scrolls() do
+			if table.find(frames, frame) then
+				unsupported "two fingers in one ScrollingFrame"
+			end
+		end
+		contacts[id] = { at = at, controller = controller, reach = #objects == 0 }
+		contactCount += 1
+		if contactCount == 1 and primaryId ~= nil and firstReach then
+			touchPosition(NO_TOUCH)
+			releaseDevice "TouchPosition"
+		end
+	end
+	local function touchFinger(value: Touch)
+		ensureOpen()
+		if not touchMode() then
+			unsupported "a touch outside touch mode"
+		end
+		local at = { X = value.x, Y = value.y }
+		local contact = contacts[value.id]
+		local known = primaryId == value.id or contact ~= nil
+		if value.phase == "begin" then
+			if known then
+				error(("touch %d is already down"):format(value.id), 0)
+			end
+			if primaryId == nil and contactCount == 0 then
+				touchPressed(at, true)
+				primaryId = value.id
+			else
+				beginContact(value.id, at)
+			end
+			return
+		end
+		if not known then
+			error(("touch %d is not down"):format(value.id), 0)
+		end
+		if contact == nil then
+			touchMoved(at)
+			if value.phase == "end" then
+				if contactCount > 0 and touchActionsBound() then
+					unsupported "lifting the first touch while a second touch is down"
+				end
+				if contactCount > 0 then
+					firstReach = false
+				end
+				touchPressed(at, false)
+				primaryId = nil
+			end
+			return
+		end
+		local before = contact.at
+		if before.X ~= at.X or before.Y ~= at.Y then
+			contact.controller.move(touchPoint(at))
+			contact.at = at
+			if first then
+				contactMoved(first, before, at, contact.reach)
+			end
+		end
+		if value.phase == "end" then
+			contact.controller.press(touchPoint(at), false)
+			contacts[value.id] = nil
+			contactCount -= 1
+			if contactCount == 0 and first and firstReach then
+				touchPosition(first)
+				pressDevice("TouchPosition", TOUCH_KINDS)
+			end
+		end
+	end
 	local function secondFinger(value: Finger)
 		ensureOpen()
+		if contactCount > 0 then
+			unsupported "secondFinger together with touch ids"
+		end
 		if not touchMode() then
 			unsupported "a second finger outside touch mode"
 		end
@@ -1308,7 +1470,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		local point = touchPoint(at)
 		local other = second
 		local objects = touchObjects(point)
-		local gameProcessed = processed((recipients(objects)), true)
+		local gameProcessed = touched(objects).sunk
 		if other == nil then
 			if not value.down then
 				unsupported "lifting an absent second finger"
@@ -1369,35 +1531,35 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		table.insert(owned, device)
 		install(device, "SendPointerAction", function(_self: Environment.Object, at: Position, action: unknown)
 			ensureOpen()
-			pointerController().send(at, fields(action))
+			pointerController().send(at, Inputs.fields(action))
 		end)
 		install(device, "SendMousePosition", function(_self: Environment.Object, at: Position)
 			if touchMode() then
 				touchMoved(at)
 			else
-				move(at, hits(at, "movement"))
+				sendMoveLater(at)
 			end
 		end)
 		install(
 			device,
 			"SendMouseButton",
 			function(_self: Environment.Object, at: Position, kind: unknown, down: boolean, count: number?)
-				local right = kind ~= inputTypes.MouseButton1
+				local left = kind == inputTypes.MouseButton1
+				local middle = not left and middleType ~= nil and kind == middleType
+				local right = not left and not middle
 				if right and kind ~= inputTypes.MouseButton2 then
-					unsupported "mouse button other than left and right"
+					unsupported "mouse button other than left, right and middle"
 				end
 				if count ~= nil and (type(count) ~= "number" or count < 0 or count % 1 ~= 0) then
 					unsupported "non-integer activation count"
 				end
 				if touchMode() then
-					if right then
-						unsupported "right mouse button in touch mode"
+					if right or middle then
+						unsupported((if right then "right" else "middle") .. " mouse button in touch mode")
 					end
 					touchPressed(at, down)
-				elseif right then
-					sendRight(at, down)
 				else
-					send(at, down)
+					sendButtonLater(if middle then "middle" elseif right then "right" else "left", at, down)
 				end
 			end
 		)
@@ -1406,6 +1568,21 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end)
 		install(device, "SendTextInput", function(_self: Environment.Object, value: string)
 			sendTextLater(value)
+		end)
+		install(device, "SendTouch", function(_self: Environment.Object, id: number, state: unknown, at: Position)
+			local phase = codeName(state)
+			assert(phase == "Begin" or phase == "Change" or phase == "End", "SendTouch: invalid state " .. phase)
+			local moment = Parse.touch {
+				id = id,
+				x = at.X,
+				y = at.Y,
+				phase = if phase == "Begin" then "begin" elseif phase == "Change" then "move" else "end",
+			}
+			env.scheduler.arrive(function()
+				if not closed then
+					touchFinger(moment)
+				end
+			end)
 		end)
 		return device
 	end
@@ -1423,11 +1600,11 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	end)
 	install(service, "IsKeyDown", function(_self: Instance, code: unknown): boolean
 		ensureOpen()
-		return heldKeys[codeName(code)] == true
+		return heldKeys[EnumTypes.cast(library.Enum.KeyCode, code, 1).Name] == true
 	end)
 	install(service, "GetGamepadState", function(_self: Instance, kind: unknown): { Instance }
 		ensureOpen()
-		return gamepad.state(kind)
+		return gamepad.state(EnumTypes.cast(inputTypes, kind, 1))
 	end)
 	local previousGamepad = env.propertyOf(service, "GamepadEnabled")
 	local previousPreferred = env.propertyOf(service, "PreferredInput")
@@ -1445,7 +1622,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			connectedQueries,
 			env.fakeOn(service, "GetGamepadConnected", function(_self: Instance, kind: unknown): boolean
 				ensureOpen()
-				return kind == inputTypes.Gamepad1
+				return EnumTypes.cast(inputTypes, kind, 1) == inputTypes.Gamepad1
 			end)
 		)
 	end
@@ -1504,14 +1681,24 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		if rightHeld and rightInput then
 			table.insert(buttons, rightInput)
 		end
+		if middleHeld and middleInput then
+			table.insert(buttons, middleInput)
+		end
 		return buttons
 	end)
-	install(service, "IsMouseButtonPressed", function(_self: Instance, kind: unknown): boolean
+	install(service, "IsMouseButtonPressed", function(_self: Instance, value: unknown): boolean
 		ensureOpen()
+		local kind = EnumTypes.cast(inputTypes, value, 1)
 		if kind == inputTypes.MouseButton1 then
 			return held
 		end
-		return rightHeld and kind == inputTypes.MouseButton2
+		return rightHeld and kind == inputTypes.MouseButton2 or middleHeld and kind == middleType
+	end)
+	install(service, "IsGamepadButtonDown", function(_self: Instance, value: unknown, code: unknown): boolean
+		ensureOpen()
+		local kind = EnumTypes.cast(inputTypes, value, 1)
+		local control = EnumTypes.cast(library.Enum.KeyCode, code, 2)
+		return kind == inputTypes.Gamepad1 and gamepad.isDown(control)
 	end)
 	install(gui, "GetGuiObjectsAtPosition", function(_self: Instance, x: number, y: number): { Instance }
 		ensureOpen()
@@ -1530,7 +1717,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		if not closed and #hovered > 0 then
 			layout.step()
 			local inset = options.inset()
-			local objects = layout.objectsAtPosition(gui, position.X - inset.X, position.Y - inset.Y, hovered)
+			local objects = layout.objectsAtPosition(gui, hoverPosition.X - inset.X, hoverPosition.Y - inset.Y, hovered)
 			local retained: { Instance } = {}
 			for _, object in hovered do
 				if table.find(objects, object) and interactable(object) then
@@ -1540,34 +1727,67 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			hovered = retained
 		end
 	end)
-	return {
+	local function pointerSend(value: Pointer)
+		local current = Parse.pointer(value)
+		local at = { X = current.x, Y = current.y }
+		if touchMode() then
+			if current.button ~= "left" then
+				unsupported(current.button .. " mouse button in touch mode")
+			end
+			touchMoved(at)
+			touchPressed(at, current.down)
+			return
+		end
+		bindings.validate "movement"
+		press(current.button, at, current.down)
+		move(at, reachable(hits(at, "movement")))
+	end
+	local function movePointer(value: Inputs.Point)
+		ensureOpen()
+		local current = Parse.move(value)
+		if touchMode() then
+			unsupported "a mouse move in touch mode"
+		end
+		local at = { X = current.x, Y = current.y }
+		move(at, reachable(hits(at, "movement")))
+	end
+	local function turnWheel(value: Inputs.Wheel)
+		ensureOpen()
+		local current = Parse.wheel(value)
+		if touchMode() then
+			unsupported "a mouse wheel in touch mode"
+		end
+		pointerController().send({ X = current.x, Y = current.y }, { Wheel = current.delta })
+	end
+	local function pressControl(value: Inputs.Control)
+		requireGamepad()
+		local current = Parse.gamepad(value)
+		gamepad.change(current.button, 0, 0, if current.down then 1 else 0)
+	end
+	local function tiltStick(value: Inputs.Stick)
+		requireGamepad()
+		local current = Parse.stick(value)
+		gamepad.change(current.stick, current.x, current.y, 0)
+	end
+	local function pullTrigger(value: Inputs.Trigger)
+		requireGamepad()
+		local current = Parse.trigger(value)
+		gamepad.change(current.trigger, 0, 0, current.value)
+	end
+	local driver: Driver = {
 		key = function(value: Key)
-			sendKeyLater(key(value))
+			sendKeyLater(Parse.key(value))
 		end,
 		text = sendTextLater,
-		connectGamepad = connectGamepad,
-		disconnectGamepad = disconnectGamepad,
-		secondFinger = function(value: Finger)
-			secondFinger(finger(value))
+		pointer = pointerSend,
+		move = movePointer,
+		wheel = turnWheel,
+		touch = function(value: Touch)
+			touchFinger(Parse.touch(value))
 		end,
-		pointer = function(value: Pointer)
-			local current = pointer(value)
-			if current.button == "middle" then
-				unsupported "middle mouse button"
-			end
-			local at = { X = current.x, Y = current.y }
-			if touchMode() then
-				if current.button == "right" then
-					unsupported "right mouse button in touch mode"
-				end
-				touchMoved(at)
-				touchPressed(at, current.down)
-			elseif current.button == "right" then
-				sendRight(at, current.down, true)
-			else
-				send(at, current.down, true)
-			end
-		end,
+		gamepad = pressControl,
+		stick = tiltStick,
+		trigger = pullTrigger,
 		close = function()
 			if closed then
 				return
@@ -1578,6 +1798,11 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				pointerInput.close()
 			end
 			touch.close()
+			for _, contact in contacts do
+				contact.controller.close()
+			end
+			table.clear(contacts)
+			contactCount, primaryId = 0, nil
 			if controllerActive then
 				env.poke(service, "GamepadEnabled", previousGamepad)
 				env.poke(service, "PreferredInput", previousPreferred)
@@ -1595,10 +1820,13 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			if rightHeld and rightInput then
 				env.poke(rightInput, "UserInputState", states.Cancel)
 			end
+			if middleHeld and middleInput then
+				env.poke(middleInput, "UserInputState", states.Cancel)
+			end
 			if second then
 				env.poke(assert(second).object, "UserInputState", states.Cancel)
 			end
-			held, rightHeld = false, false
+			held, rightHeld, middleHeld = false, false, false
 			pressed, hovered, pressedButton, rightPressed = {}, {}, nil, {}
 			first, firstReach, second = nil, false, nil
 			table.clear(activations)
@@ -1615,15 +1843,43 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			end
 			table.clear(owned)
 			movement, buttonInput, rightInput, triggerClick = nil, nil, nil, nil
+			middleInput = nil
+		end,
+	}
+	return {
+		key = driver.key,
+		pointer = driver.pointer,
+		text = driver.text,
+		move = driver.move,
+		wheel = driver.wheel,
+		touch = driver.touch,
+		gamepad = driver.gamepad,
+		stick = driver.stick,
+		trigger = driver.trigger,
+		close = driver.close,
+		connectGamepad = connectGamepad,
+		disconnectGamepad = disconnectGamepad,
+		secondFinger = function(value: Finger)
+			secondFinger(finger(value))
+		end,
+		device = function(): Device
+			return Inputs.device(driver)
 		end,
 	}
 end
 return {
-	screenCenter = screenCenter,
-	key = keyOperation,
-	pointer = pointerOperation,
-	text = textOperation,
-	registry = registry,
-	native = native,
+	screenCenter = NativeInput.screenCenter,
+	key = Operations.operations.key,
+	pointer = Operations.operations.pointer,
+	text = Operations.operations.text,
+	move = Operations.operations.move,
+	wheel = Operations.operations.wheel,
+	touch = Operations.operations.touch,
+	gamepad = Operations.operations.gamepad,
+	stick = Operations.operations.stick,
+	trigger = Operations.operations.trigger,
+	registry = Operations.registry,
+	device = Inputs.device,
+	native = NativeInput.native,
 	simulated = simulated,
 }

@@ -2,6 +2,7 @@
 
 local Environment = require "./environment"
 local Classes = require "./environment-classes"
+local Scheduler = require "./scheduler"
 
 export type Property = { Name: string, Datatype: string, Scriptability: string, Tags: { string } }
 export type Class = {
@@ -15,6 +16,7 @@ export type Class = {
 }
 export type Database = { GetClassNames: (Database) -> { string }, GetClass: (Database, string) -> Class? }
 export type Options = {
+	scheduler: Scheduler.Scheduler?,
 	database: Database,
 	typeName: (unknown) -> string,
 	enumType: ((unknown) -> string)?,
@@ -170,6 +172,7 @@ local function create(options: Options): Environment.Environment
 	}
 	local doubles: { [string]: boolean } = {}
 	local environment = Environment.create {
+		scheduler = options.scheduler,
 		builtins = false,
 		classes = definitions,
 		defaultProperty = function(className, key, fallback)

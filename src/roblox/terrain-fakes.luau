@@ -2,6 +2,7 @@
 
 local Environment = require "./environment-types"
 local D = require "./datatypes"
+local Hidden = require "./hidden-state"
 
 type Instance = Environment.Instance
 type Vector = D.Vector3Value
@@ -15,6 +16,9 @@ export type Controller = {
 	ray: (Instance, Vector, Vector, boolean) -> Hit?,
 }
 local V = D.Vector3
+local attachEdits = Hidden.registry<<{ Edit }>>("terrain", function(rows: { Edit }): { Edit }
+	return table.clone(rows)
+end)
 
 local function finite(n: number)
 	assert(n == n and math.abs(n) < math.huge, "terrain values must be finite")
@@ -130,12 +134,13 @@ local function interval(edit: Edit, origin: Vector, direction: Vector): Span?
 end
 
 local function attach(environment: Environment.Environment): Controller
-	local edits: { [Instance]: { Edit } } = setmetatable({}, { __mode = "ks" })
+	local edits = attachEdits(environment)
 	local air, water = D.Enum.Material.Air, D.Enum.Material.Water
 	local function append(terrain: Instance, edit: Edit)
 		local rows = edits[terrain] or {}
 		edits[terrain] = rows
 		table.insert(rows, edit)
+		environment.hiddenChanged(terrain, "terrain")
 	end
 	local function fill(terrain: Instance, shape: Volume, value: D.EnumMember)
 		material(value)
@@ -162,6 +167,7 @@ local function attach(environment: Environment.Environment): Controller
 	)
 	environment.fake("Terrain.Clear", function(terrain: Instance)
 		edits[terrain] = {}
+		environment.hiddenChanged(terrain, "terrain")
 	end)
 	environment.fake(
 		"Terrain.ReplaceMaterial",

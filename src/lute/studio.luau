@@ -9,6 +9,7 @@ local Attach = require "./studio-attach"
 local Checkpoints = require "./studio-checkpoints"
 local Bounded = require "./bounded"
 local Detached = require "./studio-detached"
+local ExitStatus = require "./exit-status"
 local Files = require "./files"
 local Wire = require "./wire"
 local Processes = require "./studio-processes"
@@ -269,7 +270,7 @@ local function run(options: Options): Core.BatchOutcome
 	local leftover = if #survivors > 0
 		then ("; Studio processes survived cleanup and need a manual kill: %s"):format(table.concat(survivors, ","))
 		else ""
-	if result.timedOut or result.exitcode == 124 then
+	if result.timedOut or result.exitcode == ExitStatus.TIMED_OUT then
 		return {
 			status = "timed_out",
 			detail = "isolated Studio run exceeded its process deadline; diagnostics: " .. directory .. leftover,

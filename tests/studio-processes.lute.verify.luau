@@ -69,7 +69,7 @@ function Start-Process {
 }
 ]]
 			local ran = process.run(Powershell.command(stub .. script))
-			expect(ran.exitcode):toBe(0)
+			expect(ran.ok):toBe(true)
 			expect(ran.stdout):toBe "418\r\n"
 		end
 	end)
@@ -171,9 +171,9 @@ function Start-Process {
 		local lute = tostring(process.execPath())
 		local marker = Files.temporary(("verify-spawn-%d-%d"):format(process.pid(), os.time()))
 		local argv = if system.win32
-			then { lute, "run", "tests/programs/late-marker.luau", marker, "20" }
-			else { "/bin/sleep", "20" }
-		local pid = Processes.spawn(argv, if system.win32 then marker else "/bin/sleep 20", os.clock() + 20)
+			then { lute, "run", "tests/programs/late-marker.luau", marker, "600" }
+			else { "/bin/sleep", "600" }
+		local pid = Processes.spawn(argv, if system.win32 then marker else "/bin/sleep 600", os.clock() + 300)
 		local seen = false
 		for _, proc in Processes.defaults().list() do
 			seen = seen or (proc.pid == pid and proc.ppid == process.pid())
@@ -187,7 +187,7 @@ function Start-Process {
 			Processes.spawn,
 			{ lute, "run", "tests/programs/exit-with.luau", "0" },
 			"verify-never-listed",
-			os.clock() + 20,
+			os.clock() + 300,
 			nil
 		)
 		expect(quick):toBe(false)

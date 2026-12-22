@@ -1,20 +1,27 @@
 --!strict
 
+local Shape = require "../core/shape"
+local Values = require "./metric-values"
+
 local Metrics = {}
 
-export type Summary = { count: number, mean: number, p90: number, max: number, over: number }
-export type Bar = { mean: number?, p90: number?, max: number?, over: number? }
-export type Series = { [string]: { number } }
+export type Summary = Values.Summary
+export type Limit = Values.Limit
+export type Series = { read [string]: { read [number]: number } }
 
 Metrics.PREFIX = "metric|"
-Metrics.FIELDS = table.freeze { "count", "mean", "p90", "max", "over" }
+Metrics.FIELDS = table.freeze { "count", "mean", "p90", "max", "over", "min" }
 
-function Metrics.reduce(values: { number }, threshold: number?): Summary
-	local sorted = table.clone(values)
+function Metrics.reduce(values: { read [number]: number }, threshold: number?): Summary
+	assert(threshold == nil or Shape.finite(threshold), "a metric threshold must be a finite number")
+	local sorted: { number } = {}
+	for _, value in values do
+		table.insert(sorted, value)
+	end
 	table.sort(sorted)
 	local count = #sorted
 	if count == 0 then
-		return { count = 0, mean = 0, p90 = 0, max = 0, over = 0 }
+		return { count = 0, mean = 0, p90 = 0, max = 0, over = 0, min = 0, threshold = threshold }
 	end
 	local sum, over = 0, 0
 	for _, value in sorted do
@@ -29,10 +36,12 @@ function Metrics.reduce(values: { number }, threshold: number?): Summary
 		p90 = sorted[math.ceil(count * 0.9)],
 		max = sorted[count],
 		over = over,
+		min = sorted[1],
+		threshold = threshold,
 	}
 end
 
-function Metrics.reduceAll(series: Series, thresholds: { [string]: number }?): { [string]: Summary }
+function Metrics.reduceAll(series: Series, thresholds: { read [string]: number }?): { [string]: Summary }
 	local out: { [string]: Summary } = {}
 	for name, values in series do
 		out[name] = Metrics.reduce(values, if thresholds ~= nil then thresholds[name] else nil)
@@ -45,7 +54,7 @@ local function number(value: number): string
 end
 
 function Metrics.line(name: string, summary: Summary): string
-	return ("%s%s|%d|%s|%s|%s|%d"):format(
+	local line = ("%s%s|%d|%s|%s|%s|%d"):format(
 		Metrics.PREFIX,
 		name,
 		summary.count,
@@ -54,79 +63,47 @@ function Metrics.line(name: string, summary: Summary): string
 		number(summary.max),
 		summary.over
 	)
+	local lowest = summary.min
+	return if lowest ~= nil then line .. "|" .. number(lowest) else line
 end
 
-local function fields(summary: Summary): { number }
-	return { summary.count, summary.mean, summary.p90, summary.max, summary.over }
-end
-
-function Metrics.judge(name: string, summary: Summary, bar: Bar?): (boolean, string?)
-	if bar == nil then
+function Metrics.judge(name: string, summary: Summary, limit: Limit?): (boolean, string?)
+	if limit == nil then
 		return true, nil
 	end
-	local values = fields(summary)
-	local limits = { nil, bar.mean, bar.p90, bar.max, bar.over }
-	for index, field in Metrics.FIELDS do
-		local limit = limits[index]
-		if limit ~= nil and values[index] > limit then
-			return false, ("%s %s=%s over the bar %s"):format(name, field, number(values[index]), number(limit))
-		end
-	end
-	return true, nil
+	return Values.judge(name, summary, Values.limitOf("metric " .. name, limit))
 end
 
 export type Judged = { lines: { string }, ok: boolean, failures: { string } }
 
-local function summaryOf(raw: unknown): Summary?
-	if type(raw) ~= "table" then
-		return nil
+function Metrics.decode(summaries: unknown): { [string]: Summary }
+	assert(type(summaries) == "table", "metric summaries must be a table")
+	local found, malformed = Values.summaries(summaries)
+	if #malformed > 0 then
+		error(table.concat(malformed, ", ") .. " is not a metric summary", 0)
 	end
-	local row: { [string]: unknown } = {}
-	for key, value in raw do
-		if type(key) == "string" then
-			row[key] = value
-		end
-	end
-	local count, mean, p90, max, over = row.count, row.mean, row.p90, row.max, row.over
-	if
-		type(count) ~= "number"
-		or type(mean) ~= "number"
-		or type(p90) ~= "number"
-		or type(max) ~= "number"
-		or type(over) ~= "number"
-		or mean ~= mean
-		or p90 ~= p90
-		or max ~= max
-	then
-		return nil
-	end
-	return { count = count, mean = mean, p90 = p90, max = max, over = over }
+	return found
 end
 
-function Metrics.report(summaries: unknown, bars: { [string]: Bar }?): Judged
+function Metrics.report(summaries: unknown, limits: { read [string]: Limit }?): Judged
 	local lines: { string } = {}
 	local failures: { string } = {}
-	local named: { [string]: Summary } = {}
-	local names: { string } = {}
-	if type(summaries) == "table" then
-		for name, raw in summaries do
-			local summary = summaryOf(raw)
-			if type(name) == "string" and summary ~= nil then
-				named[name] = summary
-				table.insert(names, name)
+	local checked: { [string]: Limit } = {}
+	for name, limit in limits or {} do
+		checked[name] = Values.limitOf("metric " .. name, limit)
+	end
+	local named = Values.summaries(summaries)
+	for _, name in Shape.sortedKeys(named) do
+		local summary, limit = named[name], checked[name]
+		table.insert(lines, Metrics.line(name, summary))
+		if limit ~= nil then
+			local ok, reason = Values.judge(name, summary, limit)
+			if not ok and reason ~= nil then
+				table.insert(failures, reason)
 			end
 		end
 	end
-	table.sort(names)
-	for _, name in names do
-		local summary = named[name]
-		table.insert(lines, Metrics.line(name, summary))
-		local ok, reason = Metrics.judge(name, summary, if bars ~= nil then bars[name] else nil)
-		if not ok and reason ~= nil then
-			table.insert(failures, reason)
-		end
-	end
-	for name in bars or {} do
+	for name in checked do
 		if named[name] == nil then
 			table.insert(failures, name .. " was not measured")
 		end
@@ -149,11 +126,16 @@ function Metrics.extract(detail: unknown): { string }
 end
 
 function Metrics.format(rows: { { check: string, lines: { string } } }): string?
-	local out =
-		{ "| check | metric | count | mean | p90 | max | over |", "| --- | --- | --- | --- | --- | --- | --- |" }
+	local out = {
+		"| check | metric | count | mean | p90 | max | over | min |",
+		"| --- | --- | --- | --- | --- | --- | --- | --- |",
+	}
 	for _, row in rows do
 		for _, line in row.lines do
 			local parts = string.split(string.sub(line, #Metrics.PREFIX + 1), "|")
+			while #parts <= #Metrics.FIELDS do
+				table.insert(parts, "")
+			end
 			table.insert(out, ("| %s | %s |"):format(row.check, table.concat(parts, " | ")))
 		end
 	end

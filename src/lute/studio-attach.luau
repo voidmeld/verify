@@ -46,6 +46,7 @@ export type Options = {
 	callSeconds: number?,
 	runSeconds: number?,
 	cleanupSeconds: number?,
+	now: (() -> number)?,
 }
 
 export type RefusalKind =
@@ -194,6 +195,9 @@ local function attach(options: Options): (Session?, Refusal?)
 		return nil,
 			refusalOf("invalid", "attach requires a studioId or a match predicate; it never picks a Studio implicitly")
 	end
+	if options.now ~= nil and options.transport == nil then
+		return nil, refusalOf("invalid", "attach takes its clock from now only with a transport that shares that clock")
+	end
 	local callSeconds = options.callSeconds or 60
 	local runSeconds = options.runSeconds or 300
 	local cleanupSeconds = options.cleanupSeconds or 30
@@ -216,7 +220,8 @@ local function attach(options: Options): (Session?, Refusal?)
 			checkedString(executable),
 			options.directory or Files.claimDirectory(Files.temporary "verify-attach")
 		)
-	local runDeadline = os.clock() + runSeconds
+	local clock = options.now or os.clock
+	local runDeadline = clock() + runSeconds
 	local studio: StudioInfo? = nil
 	local playing: boolean? = if priorMode == "play" then true else false
 	local closed: Cleanup? = nil
@@ -231,7 +236,7 @@ local function attach(options: Options): (Session?, Refusal?)
 		if tool ~= LIST and (target == nil or record.studio_id ~= target.id) then
 			return unsent "request does not target the attached Studio"
 		end
-		local now = os.clock()
+		local now = clock()
 		if not cleaning and now >= runDeadline then
 			return unsent("run deadline expired before " .. tool, false, true)
 		end
@@ -264,7 +269,7 @@ local function attach(options: Options): (Session?, Refusal?)
 				else { status = "unanswered", detail = "transport raised: " .. tostring(value) }
 			slot.done = true
 		end)
-		while not slot.done and os.clock() < limit do
+		while not slot.done and clock() < limit do
 			task.wait(0.005)
 		end
 		local exchange = slot.exchange
@@ -288,7 +293,7 @@ local function attach(options: Options): (Session?, Refusal?)
 				ok = false,
 				delivery = "possibly_sent",
 				refused = false,
-				expired = exchange.lost ~= true and os.clock() >= limit,
+				expired = exchange.lost ~= true and clock() >= limit,
 				sessionLost = exchange.lost == true,
 				detail = (exchange.detail or "no answer") .. "; the request may have been applied",
 			}
@@ -376,9 +381,9 @@ local function attach(options: Options): (Session?, Refusal?)
 	end
 
 	local function ready(datamodel: string, seconds: number): Response
-		local limit = os.clock() + seconds
+		local limit = clock() + seconds
 		local response = execute(datamodel, READY, true)
-		while not response.ok and response.delivery == "answered" and os.clock() < limit do
+		while not response.ok and response.delivery == "answered" and clock() < limit do
 			task.wait(0.25)
 			response = execute(datamodel, READY, true)
 		end
@@ -476,6 +481,7 @@ local function attach(options: Options): (Session?, Refusal?)
 			code = code,
 			runId = runId,
 			deadline = runDeadline,
+			now = clock,
 			pollSeconds = if onPoll ~= nil then 1 else nil,
 			onPoll = onPoll,
 			runner = runner,

@@ -37,7 +37,15 @@ local function engine(): Roblox.PlaceBootEngine
 	local environment = Roblox.testEnvironment(options)
 	local declared: { [string]: boolean } = { Animator = true, Animation = true, AnimationTrack = true }
 	local events: { [string]: { string } } = {
-		RunService = { "PreRender", "RenderStepped", "Heartbeat", "Stepped", "PreSimulation", "PostSimulation" },
+		RunService = {
+			"RenderStepped",
+			"PreRender",
+			"PreAnimation",
+			"Stepped",
+			"PreSimulation",
+			"PostSimulation",
+			"Heartbeat",
+		},
 		Players = { "PlayerAdded" },
 		Player = { "CharacterAdded" },
 	}
@@ -618,7 +626,11 @@ it("the device simulator applies captured Studio device facts", function()
 					simulator:SetOrientationAsync(Enum.ScreenOrientation.Portrait)
 					table.insert(out, facts())
 					simulator:SetDeviceAsync("iphone_14")
+					simulator:SetOrientationAsync(Enum.ScreenOrientation.LandscapeLeft)
 					simulator:SetResolutionAsync(390, 844)
+					table.insert(out, facts())
+					simulator:SetOrientationAsync(Enum.ScreenOrientation.Portrait)
+					simulator:SetResolutionAsync(800, 600)
 					table.insert(out, facts())
 					simulator:SetDeviceAsync("hd_1080")
 					simulator:SetResolutionAsync(800, 600)
@@ -656,16 +668,17 @@ it("the device simulator applies captured Studio device facts", function()
 	expect(pads "xbox"):toEqual(xboxPads)
 	expect(pads "iphone_14"):toEqual(phonePads)
 	local switch = method(fixture.runtime.requireInstance(fixture.module("Switch", "switch.luau")))
-	local xbox: { unknown } = { true, "Gamepad", false, true, 58, 1919, 0, 1919, 1080 }
-	local phone: { unknown } = { false, "Touch", true, false, 58, 749, -47, 749, 389 }
+	local xbox: { unknown } = { true, "Gamepad", false, true, 58, 1920, 0, 1920, 1080 }
+	local phone: { unknown } = { false, "Touch", true, false, 58, 390, 0, 390, 763 }
 	expect(switch "xbox"):toEqual(xbox)
 	expect(switch "iphone_14"):toEqual(phone)
 	expect((pcall(switch, "unknown_device"))):toBe(false)
 	local shape = method(fixture.runtime.requireInstance(fixture.module("Shape", "shape.luau")))
 	local captured: { unknown } = {
-		"389,762 [0,-105,389,738] [0,0,389,704] Portrait",
-		"295,843 [-47,-58,342,785] [0,0,295,785] LandscapeLeft",
-		"799,600 [0,-58,799,542] [0,0,799,542] LandscapeLeft",
+		"390,763 [0,-105,390,739] [0,0,390,705] Portrait",
+		"296,844 [-47,-58,343,786] [0,0,296,786] LandscapeLeft",
+		"600,719 [0,-105,600,695] [0,0,600,661] Portrait",
+		"800,600 [0,-58,800,542] [0,0,800,542] LandscapeLeft",
 		false,
 		false,
 	}
@@ -758,7 +771,7 @@ it("CollectionService shares Instance tags and matches native DataModel entry an
 	child:AddTag "Hot"
 	child.Parent = parent
 	parent.Parent = game
-	expect(events):toEqual { "added:true:true:2", "added:true:true:2" }
+	expect(events):toEqual { "added:true:true:1", "added:true:true:2" }
 	table.clear(events)
 	local container = fixture.engine.newInstance "Folder"
 	container.Parent = game

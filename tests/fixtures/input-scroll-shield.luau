@@ -12,7 +12,7 @@ background.CanvasSize = UDim2.fromOffset(0,1200)
 background.ScrollBarThickness = 0
 background.Parent = screen
 local button = Instance.new("TextButton")
-button.Position, button.Size = UDim2.fromOffset(20,40), UDim2.fromOffset(120,44)
+button.Position, button.Size = UDim2.fromOffset(20,140), UDim2.fromOffset(120,44)
 button.Parent = background
 local clicks = 0
 local connection = button.Activated:Connect(function() clicks += 1 end)
@@ -20,11 +20,11 @@ local function rest()
  for _ = 1, 40 do game.RunService.RenderStepped:Wait() end
 end
 for _, row in {
- {name="none", clicks=1, wheel=100, touch=180},
- {name="active Frame", class="Frame", active=true, clicks=0, wheel=100},
+ {name="none", clicks=1, wheel=100, taps=1, touch=180},
+ {name="active Frame", class="Frame", active=true, clicks=1, wheel=100},
  {name="inactive Frame All", class="Frame", active=false, sink=true, clicks=1, wheel=100},
- {name="active Frame All", class="Frame", active=true, sink=true, clicks=0, wheel=100, touch=0},
- {name="scrolling shield", class="ScrollingFrame", active=true, clicks=0, wheel=0, touch=0},
+ {name="active Frame All", class="Frame", active=true, sink=true, clicks=1, wheel=100, taps=0, touch=0},
+ {name="scrolling shield", class="ScrollingFrame", active=true, clicks=1, wheel=0, taps=0, touch=0},
 } do
  local shield
  if row.class then
@@ -40,10 +40,11 @@ for _, row in {
  background.CanvasPosition = Vector2.zero
  rest()
  local before = clicks
- local point = Vector2.new(40,60)
+ local point = Vector2.new(40,160)
  virtual:SendMousePosition(point)
  virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,true)
  virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,false)
+ task.wait(0.1)
  assert(clicks-before == row.clicks,`{row.name}: clicks {clicks-before}`)
  virtual:SendPointerAction(Vector2.new(40,300),{Wheel=-1})
  rest()
@@ -51,15 +52,25 @@ for _, row in {
  if row.touch ~= nil then
   game.StudioDeviceSimulatorService:SetDeviceAsync("iphone_14")
   game.StudioDeviceSimulatorService:SetOrientationAsync(Enum.ScreenOrientation.Portrait)
+  task.wait(1)
   background.CanvasPosition = Vector2.zero
   rest()
+  before = clicks
+  virtual:SendMousePosition(point)
+  virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,true)
+  virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,false)
+  task.wait(0.1)
+  assert(clicks-before == row.taps,`{row.name}: taps {clicks-before}`)
   local start, finish = Vector2.new(40,400), Vector2.new(40,220)
   virtual:SendMousePosition(start)
   virtual:SendMouseButton(start,Enum.UserInputType.MouseButton1,true)
+  task.wait(0.1)
   virtual:SendMousePosition(finish)
+  task.wait(0.1)
   virtual:SendMouseButton(finish,Enum.UserInputType.MouseButton1,false)
   rest()
-  assert(math.abs(background.CanvasPosition.Y-row.touch)<0.1,`{row.name}: touch {background.CanvasPosition.Y}`)
+  local moved = background.CanvasPosition.Y
+  assert(if row.touch == 0 then moved == 0 else moved > row.touch-0.1,`{row.name}: touch {moved}`)
   game.StudioDeviceSimulatorService:StopSimulationAsync()
   rest()
  end

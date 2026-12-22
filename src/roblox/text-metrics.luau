@@ -1,26 +1,12 @@
 --!strict
 
-export type Row = {
-	advances: { number },
-	adjustments: { number },
-	starts: { number }?,
-	ends: { number }?,
-	height: number?,
-}
-export type Face = {
-	tokens: { string },
-	pairs: { { number } },
-	sizes: { Row },
-	pixelScale: number?,
-	measurements: { [string]: { number } }?,
-	measurementHeights: { number }?,
-	rounding: string?,
-}
+export type Row = { advances: { number }, adjustments: { number }, height: number }
+export type Face = { tokens: { string }, pairs: { { number } }, sizes: { Row }, unit: number, swapped: { string }? }
+export type Shape = { whole: boolean, ink: number }
 export type Model = {
-	read width: (text: string, size: number) -> number,
+	read height: (size: number, lines: number?, spacing: number?) -> number,
+	read wrap: (text: string, size: number, limit: number) -> (number, number, Shape),
 	read fit: (text: string, size: number, limit: number) -> (number, number),
-	read height: (size: number, lines: number?, spacing: number?, text: string?) -> number,
-	read wrap: (text: string, size: number, limit: number, trimOversized: boolean?) -> (number, number),
 	read truncate: (
 		text: string,
 		size: number,
@@ -28,445 +14,530 @@ export type Model = {
 		lines: number,
 		mode: string,
 		wrapped: boolean
-	) -> number?,
+	) -> (number, number?),
+	read clip: (text: string, size: number, limit: number, lines: number) -> (number, number),
 }
 
-local ACCENTED = {}
-for _, letter in
-	{
-		"é",
-		"á",
-		"í",
-		"ó",
-		"ú",
-		"ñ",
-		"ü",
-		"ö",
-		"ä",
-		"ç",
-		"è",
-		"à",
-		"ê",
-		"ô",
-		"ë",
-		"ß",
-		"É",
-		"ð",
-		"ĝ",
-		"ş",
-		"Ş",
-		"ţ",
-		"þ",
-		"ṽ",
-		"ĥ",
+type Script = "Latin" | "Ideographic"
+type Token = { script: Script?, leads: boolean, space: boolean, ideograph: boolean, capital: boolean }
+type Run = { count: number, indices: { number }, pairs: { [number]: number } }
+type Shaper = {
+	read swapped: { [number]: boolean },
+	read matching: (text: string, cursor: number, script: Script?) -> number?,
+	read pairs: { [number]: { [number]: number } },
+}
+type Line = { first: number, stop: number, width: number, broken: boolean }
+
+local LATIN = {
+	{ 0x41, 0x5A },
+	{ 0x61, 0x7A },
+	{ 0xAA, 0xAA },
+	{ 0xBA, 0xBA },
+	{ 0xC0, 0xD6 },
+	{ 0xD8, 0xF6 },
+	{ 0xF8, 0x2B8 },
+	{ 0x1E00, 0x1EFF },
+}
+local IDEOGRAPHIC = { { 0x3041, 0x30FF }, { 0x3400, 0x9FFF } }
+local ELLIPSIS = "…"
+local SEAM = "\xFF"
+local REMEMBERED = 4096
+local LONGEST = 10922
+
+local function within(ranges: { { number } }, codepoint: number): boolean
+	for _, range in ranges do
+		if codepoint >= range[1] and codepoint <= range[2] then
+			return true
+		end
+	end
+	return false
+end
+
+local function scriptOf(codepoint: number): Script?
+	return if within(LATIN, codepoint) then "Latin" elseif within(IDEOGRAPHIC, codepoint) then "Ideographic" else nil
+end
+
+local function isCapital(codepoint: number): boolean
+	return codepoint <= 0x5A or codepoint >= 0xC0 and codepoint <= 0xDE or codepoint >= 0x100 and codepoint % 2 == 0
+end
+
+local function describe(token: string): Token
+	local script: Script? = nil
+	local leads = true
+	for at, codepoint in utf8.codes(token) do
+		script = scriptOf(codepoint)
+		if script ~= nil then
+			leads = at == 1
+			break
+		end
+	end
+	return {
+		script = script,
+		leads = leads,
+		space = token == " ",
+		ideograph = script == "Ideographic",
+		capital = script == "Latin" and isCapital(utf8.codepoint(token)),
 	}
-do
-	ACCENTED[letter] = true
 end
 
-local function letter(token: string): boolean
-	return token:match "%a" ~= nil or ACCENTED[token] == true
-end
-
-local function create(face: Face): Model
-	assert(face.rounding == nil or face.rounding == "nearest", "unsupported text metric rounding")
-	local raster = if face.rounding == "nearest" then math.round else math.ceil
-	local pixelScale = face.pixelScale or 1
-	assert(pixelScale > 0 and pixelScale < math.huge, "invalid text metric pixel scale")
+local function float(value: number): number
 	local slot = buffer.create(4)
-	local function rounded(value: number): number
-		buffer.writef32(slot, 0, value)
-		return buffer.readf32(slot, 0)
-	end
-	local function scaled(pixels: number): number
-		return rounded(pixels * pixelScale)
-	end
-	local indices: { [string]: number } = {}
-	local sequences: { [string]: { string } } = {}
+	buffer.writef32(slot, 0, value)
+	return buffer.readf32(slot, 0)
+end
+
+local function seam(face: number): string
+	return SEAM .. string.char(face)
+end
+
+local function shaper(face: Face, described: { Token }, tokenBase: number, pairBase: number): Shaper
+	local starting: { [string]: { number } } = {}
 	for index, token in face.tokens do
-		indices[token] = index
-		local first = token:sub(1, 1)
-		local entries = sequences[first] or {}
-		table.insert(entries, token)
-		sequences[first] = entries
+		local first = string.sub(token, 1, 1)
+		local entries = starting[first] or {}
+		table.insert(entries, index)
+		starting[first] = entries
 	end
-	for _, entries in sequences do
-		table.sort(entries, function(left: string, right: string): boolean
-			return #left > #right
+	for _, entries in starting do
+		table.sort(entries, function(left: number, right: number): boolean
+			return #face.tokens[left] > #face.tokens[right]
 		end)
 	end
 	local pairs: { [number]: { [number]: number } } = {}
 	for index, pair in face.pairs do
-		local row = pairs[pair[1]] or {}
-		row[pair[2]] = index
-		pairs[pair[1]] = row
+		local row = pairs[tokenBase + pair[1]] or {}
+		row[tokenBase + pair[2]] = pairBase + index
+		pairs[tokenBase + pair[1]] = row
 	end
-	local measured: { [number]: { [string]: number } } = {}
-	local measuredCount = 0
-	local exact: (string, number) -> number
-	local function remembered(text: string, size: number): number
-		local bySize = measured[size]
-		local known = if bySize then bySize[text] else nil
+	local swapped: { [number]: boolean } = {}
+	for _, token in face.swapped or {} do
+		swapped[tokenBase + assert(table.find(face.tokens, token), "a face swaps a character that it does not hold")] =
+			true
+	end
+	return {
+		pairs = pairs,
+		swapped = swapped,
+		matching = function(text: string, cursor: number, script: Script?): number?
+			for _, index in starting[string.sub(text, cursor, cursor)] or {} do
+				local token, facts = face.tokens[index], described[tokenBase + index]
+				if not facts.leads and facts.script ~= script then
+					continue
+				end
+				if string.sub(text, cursor, cursor + #token - 1) == token then
+					return tokenBase + index
+				end
+			end
+			return nil
+		end,
+	}
+end
+
+local function create(...: Face): Model
+	local faces = { ... }
+	local tokens: { string }, described: { Token }, shapers: { Shaper } = {}, {}, {}
+	local pairCount = 0
+	for index, face in faces do
+		local base = #tokens
+		for _, token in face.tokens do
+			table.insert(tokens, token)
+			table.insert(described, describe(token))
+		end
+		shapers[index] = shaper(face, described, base, pairCount)
+		pairCount += #face.pairs
+	end
+	local unit = faces[1].unit
+	local mark = assert(table.find(tokens, ELLIPSIS), "a text face needs a width for " .. ELLIPSIS)
+
+	local function refuse(text: string, cursor: number): never
+		local decoded, code = pcall(utf8.codepoint, text, cursor, cursor)
+		error(
+			if decoded
+				then ("unsupported_text_metrics: character U+%04X at byte %d"):format(code, cursor)
+				else ("unsupported_text_metrics: byte 0x%02X at byte %d is not valid UTF-8"):format(
+					string.byte(text, cursor),
+					cursor
+				),
+			0
+		)
+	end
+	local runs: { [string]: Run } = {}
+	local remembered = 0
+	local function runOf(text: string): Run
+		local known = runs[text]
 		if known ~= nil then
 			return known
 		end
-		if measuredCount >= 8192 then
-			table.clear(measured)
-			measuredCount = 0
-		end
-		local value = exact(text, size)
-		local entries = measured[size] or {}
-		measured[size] = entries
-		entries[text] = value
-		measuredCount += 1
-		return value
-	end
-	type Pen =
-		{ cursor: number, total: number, first: number?, previous: number?, latin: boolean, latinBoundary: number }
-	local function newPen(start: number): Pen
-		return { cursor = start, total = 0, latin = false, latinBoundary = 0 }
-	end
-	local function advance(pen: Pen, text: string, stop: number, row: Row, stable: boolean): boolean
-		while pen.cursor <= stop do
-			local cursor = pen.cursor
-			local token: string? = nil
-			local entries: { string } = sequences[text:sub(cursor, cursor)] or {}
-			for _, sequence in entries do
-				local last = cursor + #sequence - 1
-				if (stable or last <= stop) and text:sub(cursor, last) == sequence then
-					if last > stop then
-						return false
-					end
-					token = sequence
-					break
+		local indices: { number }, adjusted: { [number]: number } = {}, {}
+		local cursor, count = 1, 0
+		local previous: number?, script: Script? = nil, nil
+		local capitals = 0
+		local shaped = shapers[1]
+		while cursor <= #text do
+			if string.sub(text, cursor, cursor) == SEAM then
+				previous, script, capitals = nil, nil, 0
+				shaped = shapers[string.byte(text, cursor + 1)]
+				cursor += 2
+				continue
+			end
+			count += 1
+			if string.sub(text, cursor, cursor) == "\n" then
+				indices[count] = 0
+				previous, script, capitals = nil, nil, 0
+				cursor += 1
+				continue
+			end
+			local index = shaped.matching(text, cursor, script) or refuse(text, cursor)
+			local own = described[index].script
+			if previous ~= nil and (own == nil or own == script) then
+				local row = shaped.pairs[previous]
+				adjusted[count] = if row == nil then nil else row[index]
+			end
+			indices[count] = index
+			previous, script = index, own or script
+			cursor += #tokens[index]
+			if shaped.swapped[index] and capitals > 0 then
+				local after = shaped.matching(text, cursor, script)
+				if capitals > 1 or after ~= nil and described[after].capital then
+					error(
+						`unsupported_text_metrics: {tokens[index]} among capital letters, which the font draws wider`,
+						0
+					)
 				end
 			end
-			if token == nil then
-				local ok, code = pcall(utf8.codepoint, text, cursor, cursor)
-				error(
-					string.format(
-						"unsupported_text_metrics: character U+%04X at byte %d",
-						if ok then code else string.byte(text, cursor),
-						cursor
-					),
-					0
-				)
+			capitals = if described[index].capital then capitals + 1 else 0
+		end
+		if count > LONGEST then
+			error(`unsupported_text_metrics: a text of {count} characters; the engine stops after {LONGEST}`, 0)
+		end
+		if remembered >= REMEMBERED then
+			table.clear(runs)
+			remembered = 0
+		end
+		local run: Run = { count = count, indices = indices, pairs = adjusted }
+		runs[text] = run
+		remembered += 1
+		return run
+	end
+	local rows: { [number]: Row } = {}
+	local function rowOf(size: number): Row
+		if size ~= size then
+			error("unsupported_text_metrics: a text size that is not a number", 0)
+		end
+		local at = math.clamp(math.floor(size), 1, 100)
+		local known = rows[at]
+		if known ~= nil then
+			return known
+		end
+		local row = assert(faces[1].sizes[at], "the text face has no row for this size")
+		if #faces > 1 then
+			local advances, adjustments = table.clone(row.advances), table.clone(row.adjustments)
+			for index = 2, #faces do
+				local other = faces[index].sizes[at]
+				table.move(other.advances, 1, #other.advances, #advances + 1, advances)
+				table.move(other.adjustments, 1, #other.adjustments, #adjustments + 1, adjustments)
 			end
-			local matched = assert(token)
-			local index = indices[matched]
-			pen.first = pen.first or index
-			local previous = pen.previous
-			pen.total += row.advances[index]
-			local startsLatin = not pen.latin and letter(matched)
-			if startsLatin and previous and row.starts then
-				pen.latinBoundary = row.starts[index] + (if row.ends then row.ends[previous] else 0)
+			row = { advances = advances, adjustments = adjustments, height = row.height }
+		end
+		rows[at] = row
+		return row
+	end
+	local function pixels(units: number): number
+		return math.floor(units * unit + 0.5)
+	end
+	local function edgesOf(run: Run, row: Row): { number }
+		local edges: { number } = table.create(run.count + 1, 0)
+		local total = 0
+		for at, index in run.indices do
+			local pair = run.pairs[at]
+			if pair ~= nil then
+				total += row.adjustments[pair]
 			end
-			if previous and not startsLatin then
-				local adjustments = pairs[previous]
-				local pair = if adjustments then adjustments[index] else nil
-				if pair then
-					pen.total += row.adjustments[pair]
+			edges[at] = pixels(total)
+			if index ~= 0 then
+				total += row.advances[index]
+			end
+		end
+		edges[run.count + 1] = pixels(total)
+		return edges
+	end
+
+	local function spaceAt(run: Run, at: number): boolean
+		local index = run.indices[at]
+		return index ~= 0 and described[index].space
+	end
+	local function trimmed(run: Run, edges: { number }, first: number, stop: number): number
+		while stop > first and (spaceAt(run, stop - 1) or edges[stop] == edges[stop - 1]) do
+			stop -= 1
+		end
+		return stop
+	end
+	local function breaksBefore(run: Run, at: number): boolean
+		return spaceAt(run, at - 1) or described[run.indices[at]].ideograph
+	end
+	local function paragraph(run: Run, edges: { number }, first: number, stop: number, limit: number, lines: { Line })
+		local start = first
+		local chance: number? = nil
+		for at = first, stop - 1 do
+			if limit == 0 or limit > 0 and spaceAt(run, at) then
+				continue
+			end
+			if at > first and breaksBefore(run, at) then
+				chance = at
+			end
+			if edges[at + 1] - edges[start] <= limit then
+				continue
+			end
+			if at == first then
+				table.insert(lines, { first = first, stop = first, width = 0, broken = true })
+			elseif at > start then
+				if chance ~= nil and edges[at + 1] - edges[chance] <= limit then
+					local width = edges[trimmed(run, edges, start, chance)] - edges[start]
+					table.insert(lines, { first = start, stop = chance, width = width, broken = true })
+					start = chance
+				else
+					table.insert(lines, { first = start, stop = at, width = edges[at] - edges[start], broken = true })
+					start = at
 				end
-			end
-			pen.latin = pen.latin or startsLatin
-			pen.previous = index
-			pen.cursor += #matched
-		end
-		return true
-	end
-	local function extent(pen: Pen, row: Row): number
-		local first, previous = pen.first, pen.previous
-		return pen.total
-			+ (if first and row.starts then row.starts[first] else 0)
-			+ pen.latinBoundary
-			+ (if previous and row.ends then row.ends[previous] else 0)
-			- (if previous and row.starts and letter(face.tokens[previous]) then row.starts[previous] else 0)
-	end
-	function exact(text: string, size: number): number
-		local row = assert(face.sizes[math.clamp(math.floor(size), 1, 100)])
-		local pen = newPen(1)
-		advance(pen, text, #text, row, false)
-		return extent(pen, row)
-	end
-	local function prefixes(text: string, size: number, start: number): (number) -> number
-		local row = assert(face.sizes[math.clamp(math.floor(size), 1, 100)])
-		local pen = newPen(start)
-		return function(stop)
-			if stop < pen.cursor - 1 then
-				pen = newPen(start)
-			end
-			if advance(pen, text, stop, row, true) then
-				return extent(pen, row)
-			end
-			local partial = table.clone(pen)
-			advance(partial, text, stop, row, false)
-			return extent(partial, row)
-		end
-	end
-	local measuredLengths: { [number]: boolean } = {}
-	if face.measurements then
-		for text in face.measurements do
-			measuredLengths[#text] = true
-		end
-	end
-	local function rendered(text: string, size: number, start: number, stop: number, raw: (number) -> number): number
-		if measuredLengths[stop - start + 1] and face.measurements then
-			local widths = face.measurements[text:sub(start, stop)]
-			if widths then
-				return widths[math.clamp(math.floor(size), 1, 100)]
+				chance = nil
 			end
 		end
-		return scaled(raster(raw(stop)))
-	end
-	local function width(text: string, size: number): number
-		local widths = if face.measurements then face.measurements[text] else nil
-		if widths then
-			return widths[math.clamp(math.floor(size), 1, 100)]
+		local width = edges[stop] - edges[start]
+		if stop > run.count and limit > 0 and width > limit then
+			local ink = trimmed(run, edges, start, stop)
+			local shown = edges[ink] - edges[start]
+			width = if ink > start and shown <= limit then shown else width
 		end
-		return scaled(raster(remembered(text, size)))
+		table.insert(lines, { first = start, stop = stop, width = width, broken = false })
+	end
+	local function linesOf(run: Run, edges: { number }, limit: number): { Line }
+		local lines: { Line } = {}
+		local first = 1
+		for at = 1, run.count do
+			if run.indices[at] == 0 then
+				paragraph(run, edges, first, at, limit, lines)
+				first = at + 1
+			end
+		end
+		paragraph(run, edges, first, run.count + 1, limit, lines)
+		return lines
+	end
+	local function widest(lines: { Line }, count: number): number
+		local width = 0
+		for index = 1, count do
+			width = math.max(width, lines[index].width)
+		end
+		return width
+	end
+
+	local function splitsWord(run: Run, line: Line): boolean
+		return line.broken and line.stop > line.first and not breaksBefore(run, line.stop)
+	end
+	local function wrap(text: string, size: number, limit: number): (number, number, Shape)
+		local run = runOf(text)
+		local edges = edgesOf(run, rowOf(size))
+		local lines = linesOf(run, edges, limit)
+		local whole, ink = true, 0
+		for _, line in lines do
+			whole = whole and not splitsWord(run, line)
+			ink = math.max(ink, edges[trimmed(run, edges, line.first, line.stop)] - edges[line.first])
+		end
+		return widest(lines, #lines), #lines, { whole = whole, ink = ink }
+	end
+	local function compact(run: Run, edges: { number }, first: number, stop: number): number
+		local close = stop
+		while close > first and not spaceAt(run, close - 1) do
+			close -= 1
+		end
+		local open = close
+		while open > first and spaceAt(run, open - 1) do
+			open -= 1
+		end
+		local gap = if open > first then edges[close] - edges[open] else 0
+		return edges[stop] - edges[first] - gap
 	end
 	local function fit(text: string, size: number, limit: number): (number, number)
-		local maximum, count = 0, 0
-		for _, paragraph in string.split(text, "\n") do
-			local measured = width(paragraph, size)
-			if measured > limit then
-				local _, gap = paragraph:match "^(.*[^ ])( +)[^ ]*$"
-				if gap then
-					local compact = scaled(math.ceil(remembered(paragraph, size) - remembered(gap, size)))
-					if compact <= limit then
-						measured = compact
-					end
-				end
+		local run = runOf(text)
+		local edges = edgesOf(run, rowOf(size))
+		local lines = linesOf(run, edges, 0)
+		for _, line in lines do
+			if line.width > limit then
+				local width = compact(run, edges, line.first, line.stop)
+				line.width = if width <= limit then width else line.width
 			end
-			maximum = math.max(maximum, measured)
-			count += 1
 		end
-		return maximum, count
+		return widest(lines, #lines), #lines
 	end
-	local function wrap(text: string, size: number, limit: number, trimOversized: boolean?): (number, number)
-		local maximum, count = 0, 0
-		for _, paragraph in string.split(text, "\n") do
-			if limit <= 0 then
-				maximum = math.max(maximum, width(paragraph, size))
-				count += 1
-				continue
-			end
-			local lineStart = 1
-			local lineEnd = #(paragraph:match "^ *" or "")
-			local lastInk = 0
-			local lineRaw = prefixes(paragraph, size, lineStart)
-			local wholeRaw = prefixes(paragraph, size, 1)
-			local function lineWidth(stop: number): number
-				return rendered(paragraph, size, lineStart, stop, lineRaw)
-			end
-			local advanceWidth: number? = nil
-			local contentWidth: number? = nil
-			local started = false
-			local function finish(trim: boolean)
-				local measured = advanceWidth or lineWidth(lineEnd)
-				if
-					lastInk >= lineStart
-					and lastInk < lineEnd
-					and (trim or measured > limit and lineWidth(lastInk) <= limit)
-				then
-					measured = contentWidth or lineWidth(lastInk)
-				end
-				maximum = math.max(maximum, measured)
-				count += 1
-				started = true
-			end
-			local function restart(start: number)
-				lineStart, lineEnd, lastInk = start, start - 1, start - 1
-				lineRaw = prefixes(paragraph, size, start)
-				advanceWidth, contentWidth = nil, nil
-			end
-			local cursor = lineEnd + 1
-			while cursor <= #paragraph do
-				local word, spaces = paragraph:match("^([^ ]+)( *)", cursor)
-				assert(word and spaces)
-				local wordEnd = cursor + #word - 1
-				local spaceEnd = wordEnd + #spaces
-				if width(word, size) > limit then
-					if lineEnd >= lineStart then
-						finish(trimOversized == true)
-						restart(cursor)
-					end
-					advanceWidth = 0
-					contentWidth = nil
-					local function position(stop: number, following: string?): number
-						if stop == 0 then
-							return 0
-						end
-						return if following
-							then scaled(raster(wholeRaw(stop + #following) - remembered(following, size)))
-							else rendered(paragraph, size, 1, stop, wholeRaw)
-					end
-					local previousWidth = position(cursor - 1, utf8.char(utf8.codepoint(word)))
-					for at, codepoint in utf8.codes(word) do
-						local character = utf8.char(codepoint)
-						local nextByte = at + #character
-						local following = if nextByte <= #word
-							then utf8.char(utf8.codepoint(word, nextByte))
-							elseif #spaces > 0 then " "
-							else nil
-						local stop = cursor + nextByte - 2
-						local nextWidth = position(stop, following)
-						local delta = nextWidth - previousWidth
-						if advanceWidth + delta > limit and (lineEnd >= lineStart or not started) then
-							finish(false)
-							restart(cursor + at - 1)
-							advanceWidth = 0
-						end
-						lineEnd, lastInk = stop, stop
-						advanceWidth += delta
-						previousWidth = nextWidth
-					end
-					contentWidth = if #spaces > 0 then advanceWidth else nil
-					lineEnd = spaceEnd
-					advanceWidth += rendered(paragraph, size, 1, spaceEnd, wholeRaw) - previousWidth
-				else
-					local prior = if advanceWidth then lineWidth(lineEnd) else 0
-					local natural = lineWidth(wordEnd)
-					local joined = if advanceWidth then advanceWidth + natural - prior else natural
-					if lineEnd >= lineStart and joined > limit then
-						finish(true)
-						restart(cursor)
-					end
-					if advanceWidth ~= nil then
-						contentWidth = if #spaces > 0 then joined else nil
-						advanceWidth += lineWidth(spaceEnd) - prior
-					end
-					lineEnd, lastInk = spaceEnd, wordEnd
-				end
-				cursor = spaceEnd + 1
-			end
-			finish(false)
+	local function wordEndsAt(run: Run, at: number): boolean
+		return not spaceAt(run, at - 1) and (spaceAt(run, at) or described[run.indices[at]].ideograph)
+	end
+	local function extent(run: Run, row: Row, first: number, stop: number): number
+		local total = 0
+		for at = first, stop - 1 do
+			local pair = if at > first then run.pairs[at] else nil
+			total += row.advances[run.indices[at]] + (if pair ~= nil then row.adjustments[pair] else 0)
 		end
-		return maximum, count
+		return total * unit
 	end
-	local function cut(text: string, size: number, limit: number, mode: string): number?
-		local mark = remembered("…", size)
-		local raw = prefixes(text, size, 1)
-		local function shown(advance: number): number
-			return scaled(math.ceil(advance) + math.ceil(mark))
+	local function uncertain(reason: string): never
+		error("unsupported_text_metrics: TextTruncate " .. reason, 0)
+	end
+	local function cut(
+		run: Run,
+		row: Row,
+		edges: { number },
+		first: number,
+		stop: number,
+		limit: number,
+		mode: string,
+		wrapped: boolean
+	): (number, number)
+		local dots = pixels(row.advances[mark])
+		local best = first
+		local word: number? = nil
+		for at = first + 1, stop do
+			if edges[at] - edges[first] + dots <= limit then
+				best = at
+				word = if at < stop and wordEndsAt(run, at) then at else word
+			end
+		end
+		if best == first then
+			if spaceAt(run, first) then
+				uncertain "on a line that starts with a space and has no room for it and the ellipsis"
+			elseif first == 1 or run.indices[first - 1] == 0 then
+				return if dots <= limit then dots else 0, first
+			elseif utf8.len(tokens[run.indices[first]]) ~= 1 then
+				uncertain "on a line that starts with a ligature wider than its room"
+			end
+			return edges[first + 1] - edges[first], first
 		end
 		if mode == "AtEnd" then
-			local best: number? = nil
-			for stop in text:gmatch "[^ ]() +" do
-				local candidate = shown(raw(stop - 1))
-				if candidate <= limit then
-					best = candidate
+			local ellipsis = row.advances[mark] * unit
+			if word == nil then
+				local lead = if spaceAt(run, first) then first + 1 else first
+				if spaceAt(run, lead) then
+					uncertain "AtEnd on a line that starts with several spaces where no whole word fits"
+				elseif best < stop and math.floor(extent(run, row, lead, best + 1) + 0.5) <= dots then
+					return dots, first
+				end
+			else
+				local width = extent(run, row, first, word)
+				local near = false
+				local whole = 2 * width >= extent(run, row, first, best)
+				if best < stop and edges[best + 1] - edges[first] > limit and not spaceAt(run, best - 1) then
+					near = whole ~= (word - first >= best - word)
+				elseif wrapped then
+					local reach = (width + ellipsis) / limit
+					near, whole = math.abs(reach - 0.5) < 0.03, reach >= 0.5
+				else
+					local natural = best
+					while natural < stop and edges[natural + 1] - edges[first] <= limit do
+						natural += 1
+					end
+					local reach = (width + ellipsis) / (extent(run, row, first, natural) + 0.3 * ellipsis)
+					near, whole = math.abs(reach - 0.514) < 0.004, reach >= 0.514
+				end
+				if near then
+					uncertain "AtEnd where the last whole word ends near the middle of the line"
+				elseif whole then
+					return edges[word] - edges[first] + dots, word
 				end
 			end
-			if best and best >= limit / 2 then
-				return best
+		elseif best < stop and spaceAt(run, best) then
+			while best < stop and spaceAt(run, best) do
+				best += 1
 			end
+			return edges[best] - edges[first], best
 		end
-		local bestAt, bestWidth = 0, 0
-		for at, codepoint in utf8.codes(text) do
-			if at == 1 then
-				continue
-			end
-			local following = utf8.char(codepoint)
-			local candidate = shown(raw(at + #following - 1) - remembered(following, size))
-			if candidate <= limit then
-				bestAt, bestWidth = at, candidate
-			end
+		return edges[best] - edges[first] + dots, best
+	end
+	local function paragraphEnd(run: Run, at: number): number
+		while at <= run.count and run.indices[at] ~= 0 do
+			at += 1
 		end
-		if bestAt > 0 then
-			if mode == "SplitWord" then
-				local _, stop = text:find("^ +", bestAt)
-				if stop then
-					return rendered(text, size, 1, stop, raw)
-				end
-			end
-			return bestWidth
-		end
-		return if mark * pixelScale <= limit then shown(0) else 0
+		return at
+	end
+	local function tears(run: Run, line: Line): boolean
+		return line.broken and line.stop > line.first and not spaceAt(run, line.stop - 1)
 	end
 	local function truncate(
 		text: string,
 		size: number,
 		limit: number,
-		lines: number,
+		count: number,
 		mode: string,
 		wrapped: boolean
-	): number?
-		if text:find "\n" or lines < 1 then
-			error("unsupported_text_metrics: truncated multi-paragraph text", 0)
-		end
-		if not wrapped then
-			return cut(text, size, limit, mode)
-		end
-		local kept: { string } = {}
-		local line = text:match "^ *" or ""
-		local cursor = #line + 1
-		local rest = 1
-		while lines > 1 and cursor <= #text do
-			local word, spaces = text:match("^([^ ]+)( *)", cursor)
-			assert(word and spaces)
-			if width(word, size) > limit then
-				error("unsupported_text_metrics: word exceeds wrap width", 0)
-			end
-			if line ~= "" and width(line .. word, size) > limit then
-				table.insert(kept, (line:gsub(" +$", "")))
-				if #kept == lines - 1 then
-					rest = cursor
-					break
+	): (number, number?)
+		local run, row = runOf(text), rowOf(size)
+		local edges = edgesOf(run, row)
+		local lines = linesOf(run, edges, if wrapped then limit else 0)
+		local last: number? = nil
+		local torn = false
+		for index, line in lines do
+			local over = line.width > limit
+			if over and wrapped and line.stop <= run.count and spaceAt(run, line.stop - 1) then
+				uncertain "with TextWrapped where a character wider than the label comes before a space"
+			elseif over or wrapped and index >= count and line.broken then
+				if torn and not over and tears(run, line) then
+					uncertain "with TextWrapped after an earlier line that also ends without a space"
 				end
-				line = ""
-			end
-			line ..= word .. spaces
-			cursor += #word + #spaces
-		end
-		if #kept < lines - 1 or rest == 1 and lines > 1 then
-			return nil
-		end
-		local remainder = text:sub(rest)
-		local last = cut(remainder, size, limit, mode)
-		if last == nil then
-			return nil
-		end
-		local natural = remainder:match "^ *" or ""
-		for word, spaces in remainder:gmatch "([^ ]+)( *)" do
-			if width(natural .. word, size) > limit then
+				last = index
 				break
 			end
-			natural ..= word .. assert(spaces)
+			torn = line.broken and (torn or tears(run, line))
 		end
-		if mode == "AtEnd" or width(natural, size) > limit then
-			natural = natural:gsub(" +$", "")
+		if last == nil then
+			return widest(lines, #lines), nil
 		end
-		last = math.max(last, width(natural, size))
-		local widest = last
-		for _, entry in kept do
-			widest = math.max(widest, width(entry, size))
+		local line = lines[last]
+		local shown, reached = line.width, line.stop
+		if not wrapped or line.width <= limit then
+			shown, reached = cut(run, row, edges, line.first, paragraphEnd(run, line.stop), limit, mode, wrapped)
 		end
-		return widest
-	end
-	local function height(size: number, lines: number?, spacing: number?, text: string?): number
-		local index = math.clamp(math.floor(size), 1, 100)
-		if text and face.measurements and face.measurements[text] and face.measurementHeights then
-			local strut = face.measurementHeights[index]
-			local total, step = strut, rounded(strut * rounded(spacing or 1))
-			for _ = 2, lines or 1 do
-				total = rounded(total + step)
+		if wrapped then
+			local ink = trimmed(run, edges, line.first, line.stop)
+			if ink < line.stop and reached < ink then
+				shown = if mode == "AtEnd" then line.width else edges[line.stop] - edges[line.first]
 			end
-			return total
 		end
-		local strut = face.sizes[index].height or index
-		if lines == nil then
-			return strut
-		end
-		local pixels = math.round(strut / pixelScale)
-		local step = rounded(pixels * rounded(spacing or 1))
-		local total = pixels
-		for _ = 2, lines do
-			total = rounded(total + step)
-		end
-		return scaled(total)
+		return math.max(widest(lines, last - 1), shown), if wrapped and last > count + 1 then nil else last
 	end
-	return table.freeze { width = width, fit = fit, wrap = wrap, height = height, truncate = truncate }
+	local function clip(text: string, size: number, limit: number, count: number): (number, number)
+		local run, row = runOf(text), rowOf(size)
+		local edges = edgesOf(run, row)
+		local lines = linesOf(run, edges, 0)
+		local dots = pixels(row.advances[mark])
+		local width = 0
+		for index, line in lines do
+			local below = index > count
+			if
+				below
+				and (
+					line.stop == line.first
+					or line.width > limit and edges[line.first + 1] - edges[line.first] + dots > limit
+				)
+			then
+				error("unsupported_text_metrics: TextTruncate with RichText above an empty line that is out of view", 0)
+			end
+			local stop = line.stop
+			while edges[stop] - edges[line.first] > limit do
+				stop -= 1
+			end
+			width = math.max(width, edges[stop] - edges[line.first])
+			if below or stop < line.stop then
+				return width, math.min(index, count)
+			end
+		end
+		return width, #lines
+	end
+	local function height(size: number, lines: number?, spacing: number?): number
+		local strut = rowOf(size).height
+		local step, last = float(strut * float(spacing or 1)), 0
+		for _ = 2, lines or 1 do
+			last = float(last + step)
+		end
+		return float(last + strut)
+	end
+	return table.freeze { height = height, wrap = wrap, fit = fit, truncate = truncate, clip = clip }
 end
 
-return table.freeze { create = create }
+return table.freeze { create = create, seam = seam, SEAM = SEAM }

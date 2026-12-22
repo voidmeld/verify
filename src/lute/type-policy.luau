@@ -1,5 +1,6 @@
 --!strict
 
+local syntax = require "@std/syntax"
 local parser = require "@std/syntax/parser"
 local visitor = require "@std/syntax/visitor"
 
@@ -33,7 +34,7 @@ local function nonStrict(source: string): { number }
 	local parsed = parser.parse(source)
 	local lines: { number } = {}
 	local walk = visitor.create()
-	walk.visitToken = function(token)
+	walk.visitToken = function(token: syntax.CstToken): boolean
 		for _, trivia in { token.leadingTrivia, token.trailingTrivia } do
 			for _, item in trivia do
 				if string.match(item.text, "^%-%-!nonstrict%s*$") or string.match(item.text, "^%-%-!nocheck%s*$") then

@@ -3,6 +3,7 @@
 local Test = require "./harness"
 local it, expect = Test.it, Test.expect
 local Checks = require "../src/checks"
+local Exemptions = require "../src/checks/exemptions"
 local SourceScan = require "../src/checks/source-scan"
 local fs = require "@std/fs"
 
@@ -79,7 +80,7 @@ it("rejects malformed baselines including invalid entries", function()
 end)
 
 it("indexes only justified exemptions for the exact file or category", function()
-	local entries = {
+	local entries: { Exemptions.Entry } = {
 		{ path = "a", reason = "  café  " },
 		{ path = "b", category = "read", limit = 2, reason = "read adapter" },
 		{ path = "b", category = "write", limit = 1, reason = "write adapter" },
@@ -89,8 +90,10 @@ it("indexes only justified exemptions for the exact file or category", function(
 	expect(pcall(Checks.exemptions, entries, 5)):toBe(false)
 	expect(pcall(Checks.exemptions, entries, 0)):toBe(false)
 	expect(pcall(Checks.exemptions, { entries[1], entries[1] }, 1)):toBe(false)
-	expect(pcall(Checks.exemptions, { { path = "a", reason = "   " } }, 1)):toBe(false)
-	expect(pcall(Checks.exemptions, { { path = "a", reason = "read", limit = 0 } }, 1)):toBe(false)
+	local blank: Exemptions.Entry = { path = "a", reason = "   " }
+	local empty: Exemptions.Entry = { path = "a", reason = "read", limit = 0 }
+	expect(pcall(Checks.exemptions, { blank }, 1)):toBe(false)
+	expect(pcall(Checks.exemptions, { empty }, 1)):toBe(false)
 end)
 
 it("uses the filesystem host for a scan over selected roots", function()

@@ -71,6 +71,10 @@ The batch deadline kills the process tree of the worker, including grandchildren
 - On POSIX, `sh` kills the process group of the worker. Verify creates the group without a terminal. It tries shell job control, then `setsid`, then `perl` `setsid`, and it proves that the group exists before it starts the command.
 - On Windows, the Lute watchdog `src/lute/tree-watchdog.luau` starts a reporter process that records its process ID and runs the command. At the limit, the watchdog kills the tree of the reporter with `taskkill /T /F`. The watchdog returns the exit code, stdout and stderr in one length-framed record.
 
+Both watchdogs also end the command within seconds when the process that started it is gone, for example a gate that was killed. The specs of the Windows check use a stand-in for `taskkill` and have not run on Windows.
+
+A command that a signal ended fails with exit code 128 plus the signal, as in a shell. So does a command whose watchdog was killed. The host refuses the report of a killed worker, even a complete one.
+
 If no mechanism works, the run does not start the command. It returns `unsupported = true` and `ok = false`, so the capabilities `posix-process-groups` and `process-tree-kill` are never claimed falsely. `src/lute/runtime.luau` selects `tree` on Windows and the POSIX mechanism elsewhere. Each worker resolves its own `require` paths relative to its script.
 
 ## Retained heap estimates on Lute
@@ -168,7 +172,7 @@ Policy sets `concurrency` (default 1), the whole-run `deadlineSeconds`, `failFas
 - **Reuse.** `options.reuse[id] = { report, reference, validatedBy }` satisfies a producer without running it. It works only for IDs in `policy.reuse`.
   Verify decodes and accounts the report like any other report. It marks the result `reused` and adds a limitation.
   The caller validates that the report matches the current artifact. Verify cannot.
-- **Build binding.** `options.build` is an `EvidenceBuild`, the one identity of source, tree and cleanliness. See [evidence provenance](api.md#evidence-provenance).
+- **Build binding.** `options.build` is an `EvidenceBuild`, the one identity of source, tree and cleanliness. See [evidence provenance](api/evidence.md#evidence-provenance).
   Verify records it in the report environment and in the outcome.
   When you set it, a reused report must carry the same build digest, or the producer fails.
 - **Outcome.** `{ runId, digest, build?, scope, execution, producers, acceptance }`.
@@ -249,7 +253,7 @@ For single-client runs, `finalCapture = true` saves the final active Studio view
 
 ## Attached Studio
 
-`Lute.studio.attach(options)` uses a Studio that the developer already has open, through the official Studio MCP. It returns `session, refusal`. `options` is `{ authorize, studioId?, match?, transport?, mcpExecutable?, directory?, mode?, callSeconds?, runSeconds?, cleanupSeconds?}`.
+`Lute.studio.attach(options)` uses a Studio that the developer already has open, through the official Studio MCP. It returns `session, refusal`. `options` is `{ authorize, studioId?, match?, transport?, mcpExecutable?, directory?, mode?, callSeconds?, runSeconds?, cleanupSeconds?, now? }`.
 
 Discovery lists the open Studios (`list_roblox_studios`). It selects the Studio with `studioId`, or the Studio for which `match({ id, name, file })` is true, or both. `name` is the place file name when Studio reports one in `file`, and the name that Studio reports when it does not. Some Studio builds put the DataModel name in `name` and the place file name in `file`. A missing selector, no match (`absent`) or several matches (`ambiguous`) is a refusal that names the candidates. Verify never picks implicitly.
 
@@ -272,13 +276,13 @@ Each response has `ok`, `delivery`, `refused`, `expired`, `detail`, `result` and
 - `possibly_sent`: the call can have taken effect. No answer arrived, the connection was lost or a deadline passed.
 - `answered`.
 
-Verify never retries a call that may have been sent. A caller must not repeat a possibly sent mutation blindly. Before each write, the default transport checks that the MCP child is alive. It writes through a bounded process, so a pipe with no reader cannot block the run. If the child exited before the write, the call was not sent. The transport reopens the session once and retries it. If that fails, or the child exits during a call, the response has `sessionLost = true` and a detail that starts with `session_lost`. It is not an expired deadline.
+Verify never retries a call that may have been sent. A caller must not repeat a possibly sent mutation blindly. Before each write, the default transport checks that the MCP child is alive. The write ends when it is complete, when the child exits or at the call deadline. A write that was cut off might have been sent, and the next call starts a new child. If the child exited before the write, the call was not sent. The transport reopens the session once and retries it. If that fails, or the child exits during a call or its write, the response has `sessionLost = true` and a detail that starts with `session_lost`. It is not an expired deadline.
 
 `callSeconds` (default 60) bounds each call. `runSeconds` (default 300) bounds the whole session. At a call deadline, Verify abandons the call and discards the MCP connection. The response is `possibly_sent`. The next call opens a new connection, so a Studio that stops responding for longer than `callSeconds` does not end a run that is still in progress. A custom transport without `reset` is closed instead. The session refuses later calls in an expired run as unsent.
 
 `close()` has its own `cleanupSeconds` (default 30). If the play mode changed or became unknown, `close()` sends a play toggle. This returns Studio to the declared previous `mode`. The default `mode` is `edit`. It is `play` if the Studio was already playing. `close()` then closes the transport and returns `{ acknowledged, restored, mode, detail?}`. It never closes or kills Studio and sends only that toggle. It reports an unacknowledged cleanup, for example when the consumer refused the stop. It does not hide it. Verify cannot query the mode of the Studio, so it trusts the declared `mode`.
 
-`transport` replaces the MCP process with `{ call(tool, argumentsJson, deadline) -> exchange, close() }`. An exchange is `answered`, `unsent` or `unanswered`. `close` must abort an in-flight call. A later `call` must work again. Tests use a simulated transport. The default starts Studio MCP and replaces it after process loss under the [native execution retry rules](#native-studio-execution). A call deadline does not repeat a mutation that might have been sent.
+`transport` replaces the MCP process with `{ call(tool, argumentsJson, deadline) -> exchange, close() }`. An exchange is `answered`, `unsent` or `unanswered`. `close` must abort an in-flight call. A later `call` must work again. Tests use a simulated transport. `now` replaces the clock of every session deadline, including the `deadline` that the transport receives. It needs a `transport`, because the default one measures time with `os.clock`. The default starts Studio MCP and replaces it after process loss under the [native execution retry rules](#native-studio-execution). A call deadline does not repeat a mutation that might have been sent.
 
 `Lute.studio.run`, `Lute.studio.host` and `Lute.platform.run({ host = "studio", attach = ... })` accept `attach`. They run the same engine code and report path as a launched run:
 
@@ -300,23 +304,25 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 
 `Lute.studio.checkpoints(session, options)` drives a scenario that pauses at named checkpoints and saves one Studio capture at each pause. It takes any session with `execute`, `play`, `capture` and `console`, such as an attached or launched session. Use it when a run must show the player view at several moments, not only at the end. `finalCapture` covers only the final view.
 
-`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, viewport?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
+`options` is `{ directory, poll, release, arm?, result?, reset?, context?, expected?, deadlineSeconds?, pollSeconds?, pageBytes?, clips?, observers?, viewport?, now?, wait?}`. The scenario owns the pause. Verify defines no checkpoint names and no game protocol.
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
-2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused?}`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
-3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused.
+2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, holds?, failure?, refused? }`. `holds` lists every checkpoint held so far, oldest first. A `failure` faults the run with that text. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
+3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused. A release that answers `late|<checkpoint>` sets `late = true` on that checkpoint: its hold had ended, so the frame may show a scene that moved on. A checkpoint that the poll names, but that Verify never captured, gets an entry without an image. It is `late` when its hold had ended, even if it began and ended between two polls.
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault, a refusal or a timeout.
 
-The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?}`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, observations, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?, late? }`. `missing` lists the names in `expected` that Verify never saw held. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
 
 ### Checkpoint viewport
 
-Set `viewport = { name, device, width, height, requestWidth?, requestHeight?, orientation?, scalingMode?, deviceResolution?, create?, callSeconds?, settleSeconds?, hint? }` to configure the device simulator before arming. Supply the simulator device id and the desired camera size in pixels. The requested resolution defaults to that size. Override it to account for orientation and insets. Use enum member names such as `Portrait` and `ActualResolution`. For a custom device, supply `create = { Name, Width, Height, PixelDensity, ResolutionScale? }` with Name equal to device. Verify uses the returned id on creation. Allow six seconds per call and ten seconds for the camera to settle by default. A mismatch includes the observed size and optional hint.
+Set `viewport = { name, device, width, height, requestWidth?, requestHeight?, orientation?, scalingMode?, deviceResolution?, create?, callSeconds?, settleSeconds?, hint? }` to configure the device simulator before arming. Supply the simulator device id and the desired camera size in pixels. The requested resolution defaults to that size, and to height before width in Portrait, because Studio takes the long side first there. Override it to account for insets; Verify sends an override unchanged. Use enum member names such as `Portrait` and `ActualResolution`. For a custom device, supply `create = { Name, Width, Height, PixelDensity, ResolutionScale? }` with Name equal to device. Verify uses the returned id on creation. Allow six seconds per call and ten seconds for the camera to settle by default. A mismatch includes the observed size and optional hint.
 
-Set `deviceResolution = true` to keep the size that the device reports. Verify then sends no resolution request and only waits for `width` and `height`. It refuses a requested size or a custom device with this option. `Lute.scenario.viewport.profile(name)` builds a viewport from a [named device profile](api.md#robloxdeviceprofiles), so a scenario and a simulated test can share one device name. It uses this option for the phone profiles.
+Set `deviceResolution = true` to keep the size that the device reports. Verify then sends no resolution request and only waits for `width` and `height`. It refuses a requested size or a custom device with this option. `Lute.scenario.viewport.profile(name)` builds a viewport from a [named device profile](api/roblox-fakes.md#robloxdeviceprofiles), so a scenario and a simulated test can share one device name. It uses this option for the phone and tablet profiles.
 
-Only use this option when the host authorizes device changes. Verify checks the active device and camera size in Edit. A failed readback prevents arming and Play. Once Play stops, Verify attempts the scenario reset and then stops simulation, even if the scenario reset failed. A failed stop prevents both Edit operations. The reset flag includes simulator cleanup. This leaves a default viewport and does not reinstate an earlier simulation or delete custom devices. With no viewport, Verify leaves the simulator alone. For a receipt with sealed files use [recorded scenarios](scenarios.md#record-a-run).
+Only use this option when the host authorizes device changes. Verify checks the active device and camera size in Edit. A failed readback prevents arming and Play. Once Play stops, Verify attempts the scenario reset and then stops simulation, even if the scenario reset failed. A failed stop prevents both Edit operations. The reset flag includes simulator cleanup. Studio keeps the scaling mode of its simulator between simulations. If the viewport sets `scalingMode`, Verify reads the earlier mode first and puts it back before it stops simulation, also after a failed run. A mode that cannot be read prevents arming. Cleanup leaves a default viewport and does not reinstate an earlier simulation or delete custom devices.
+
+A capture has the size of the camera in the mode `ActualResolution`, up to the limit of the Studio capture tool: a still of `tablet_portrait` is 750 by 1080. The other modes shrink the device to the Studio window, so the size of a capture then depends on that window. With no viewport, Verify leaves the simulator alone. For a receipt with sealed files use [recorded scenarios](scenarios.md#record-a-run).
 
 ### Checkpoint clips
 
@@ -330,6 +336,22 @@ Set `clips` to record short videos around checkpoints with the session's `video`
 One recording runs at a time. A clip whose start pauses during another recording is skipped. Two clips cannot share a `from` or a `name`. Invalid requests fault the run before `arm` and Play. If the scenario finishes during a tail, Verify waits out the tail, within the deadline. Verify stops a recording that is still running before it reads the console and stops Play. That clip is `partial`.
 
 Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeconds, status, path?, recordingId?, startedAt?, stoppedAt?, seconds?, warnings, detail?}`. `status` is `completed`, `partial`, `failed` or `skipped`. `seconds` is the time on the host clock from the answered start to the answered stop. `warnings` holds the capture warnings that Studio returned. A clip failure never changes the run `status`. It adds a line, prefixed with `clip <name>:`, to the outcome `warnings`. Failures include a start or stop that fails, a missing `.mp4`, a `partial` capture, a session without `video` and a checkpoint that never pauses. A start that may have been sent gets one stop request without a saved clip, unless the session was lost. Verify never repeats a start or stop. `partial` from Studio means only that the capture ended early, for example at its duration limit. It does not mean that play ended. `now` and `wait` replace the clock and the sleep in tests. They default to `os.clock` and `task.wait`.
+
+### Checkpoint observers
+
+Set `observers` to run your own Luau in the running place next to the scenario, for example a monitor, or a fact that only the server knows. Each observer is `{ name, read, context?, install?, at? }`. Names must differ by more than case, because each one names a file.
+
+Hold a checkpoint before anything happens that a monitor must see. A monitor sees nothing before its install, and Verify installs observers when its first poll answers.
+
+1. After the first readable poll, Verify waits until the data model of every observer answers, then runs each `install` once in `context`. `context` is `Client` or `Server` and defaults to the polling context. The first checkpoint stays held until then. An install that needs something that does not exist yet, such as a character, returns `not_ready` or `not_ready|<reason>` before it changes anything. Verify then asks it again at each poll until the drive deadline. An install fails when the first hold has already ended or the scenario has finished. Raise the timeout of that hold when a data model starts slowly.
+2. When the checkpoint `at` pauses, Verify saves its frame, runs `read` and then releases it.
+3. An observer without `at` is read after the result and before Play stops. This also happens after a refusal, a timeout or a fault, unless the session was lost.
+
+`read` is Luau text whose returned value is the observation. A read that returns nothing fails, so return a word or `[]` when there is nothing to report. For a value of `pageBytes` (default 60000) or more, supply a function of `offset` and `size` that returns the text for one page, as for `result`. The plain text form fails at that size, because the reply may be cut off. Paging stops at the drive deadline. After the scenario has finished, it has at least 30 seconds.
+
+An observer keeps its state in the place, for example in an attribute, because `install` and `read` are separate commands. To read one monitor twice, install it in one observer and read it in two. An attribute that the server writes replicates to the client and can overwrite the value of a client monitor. Give the two sides different attribute names.
+
+Each entry of `observations` is `{ name, context, at?, status, installedAt?, readAt?, text?, detail? }`, in the declared order. `status` is `read`, `failed` when `install` or `read` did not succeed, or `skipped` when it was never read. One failed observer does not stop the others. Verify never repeats an install, because half of it may have run. A failed or skipped observer does not change the run `status`. It adds a line, prefixed with `observer <name>:`, to `warnings`, and it fails a [recorded scenario](scenarios.md#record-a-run). An invalid observer, such as a repeated name, faults the run before Play.
 
 ## Launched Studio session
 
@@ -439,7 +461,7 @@ Authorize the API origin for `input`, `submit`, `poll` and `logs`. Allow the tru
 
 ### Cloud checks
 
-Use [Lute.cloudChecks](api.md#lutecloudchecks) when a gate already knows which server-compatible specs or journeys to run.
+Use [Lute.cloudChecks](api/lute.md#lutecloudchecks) when a gate already knows which server-compatible specs or journeys to run.
 Keep discovery, clean-candidate checks, model compilation, place selection, authorization and acceptance in the caller.
 A journey selects case IDs from one spec in order and uses a fresh harness. Each whole spec uses its own session with source-prefixed IDs.
 

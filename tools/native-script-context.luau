@@ -1,5 +1,7 @@
 --!strict
 
+require "./lib/native-part" "native-script-context"
+
 local fs = require "@std/fs"
 local Core = require "../src/core"
 local Lute = require "../src/lute"

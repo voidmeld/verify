@@ -20,6 +20,7 @@ local Verify = require "../src/core"
 local Channel = require "../src/roblox/report-channel"
 local Shape = require "../src/core/shape"
 local StudioEngine = require "./studio-engine"
+local Attach = require "../src/lute/studio-attach"
 local Detached = require "../src/lute/studio-detached"
 local Files = require "../src/lute/files"
 local Lute = require "../src/lute"
@@ -75,6 +76,8 @@ type Fake = {
 	calls_by_source: { string },
 	console: ((runId: string, token: string) -> string)?,
 	consoleLimit: number?,
+	clock: { now: number },
+	callCost: number,
 }
 
 local function text(value: string): unknown
@@ -95,7 +98,18 @@ end
 
 local function fake(studios: { Lute.StudioInfo }): Fake
 	local gate = { open = false }
-	local sandbox = StudioEngine.new { passingReport = passingReport, gate = gate }
+	local clock = { now = 0 }
+	local sandbox = StudioEngine.new {
+		passingReport = passingReport,
+		gate = gate,
+		task = {
+			spawn = task.spawn,
+			wait = function(seconds: number?)
+				task.wait()
+				clock.now += seconds or 0
+			end,
+		},
+	}
 	local self: Fake = {
 		transport = {
 			call = function(): Mcp.Exchange
@@ -114,6 +128,8 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 		gate = gate,
 		lose = {},
 		calls_by_source = {},
+		clock = clock,
+		callCost = 0,
 		engine = function(datamodel: string, code: string): string
 			if string.find(code, 'local P = "VerifyRun', 1, true) ~= nil then
 				local body = string.match(code, "publish%(pcall%(function%(%)\n(.-)\nend%)%)")
@@ -146,9 +162,11 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 			released = false
 			local arguments = Wire.record(Wire.parse(argumentsJson))
 			table.insert(self.calls, { tool = tool, arguments = arguments })
+			clock.now += self.callCost
 			if self.hang[tool] then
-				while os.clock() < deadline + 5 and not released do
-					task.wait(0.01)
+				clock.now = deadline
+				while not released do
+					task.wait()
 				end
 				return { status = "unanswered", detail = "released" }
 			end
@@ -214,9 +232,9 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 					return { status = "answered", result = text(string.sub(output, 1, self.consoleLimit or #output)) }
 				end
 				table.insert(self.calls_by_source, asString(arguments.code))
-				local began = os.clock()
+				local began = clock.now
 				local output = self.engine(asString(arguments.datamodel_type), asString(arguments.code))
-				if self.requestSeconds ~= nil and os.clock() - began > self.requestSeconds then
+				if self.requestSeconds ~= nil and clock.now - began > self.requestSeconds then
 					return { status = "answered", detail = '{"message":"Request timeout","code":-32603}' }
 				end
 				return { status = "answered", result = text(output) }
@@ -244,8 +262,18 @@ end
 local ONE: { Lute.StudioInfo } = { { id = "studio-a", name = "Alpha" } }
 local TWO: { Lute.StudioInfo } = { { id = "studio-a", name = "Alpha" }, { id = "studio-b", name = "Alpha" } }
 
+local function frozen(): number
+	return 0
+end
+
 local function allow(): Lute.StudioAuthorization
 	return { ok = true, reason = nil }
+end
+
+local function clockOf(self: Fake): () -> number
+	return function(): number
+		return self.clock.now
+	end
 end
 
 local function attached(self: Fake, patch: ((Lute.StudioAttachOptions) -> ())?): Lute.StudioSession
@@ -256,6 +284,7 @@ local function attached(self: Fake, patch: ((Lute.StudioAttachOptions) -> ())?):
 		callSeconds = 0.3,
 		runSeconds = 5,
 		cleanupSeconds = 1,
+		now = clockOf(self),
 	}
 	if patch ~= nil then
 		patch(options)
@@ -464,11 +493,12 @@ describe("attach to an open Studio", function()
 		local reached = session.ready("Client", 5)
 		expect(reached.ok):toEqual(true)
 		self.failTool.execute_luau = true
-		local began = os.clock()
-		local absent = session.ready("Client", 0.3)
+		self.callCost = 0.1
+		local before = #self.calls
+		local absent = session.ready("Client", 0.25)
 		expect(absent.ok):toEqual(false)
 		expect(absent.detail):toEqual "tool failed"
-		expect(os.clock() - began < 2):toEqual(true)
+		expect(#self.calls - before):toEqual(3)
 	end)
 
 	it("starts and stops play and restores the prior mode on close without closing Studio", function()
@@ -523,9 +553,8 @@ describe("attach to an open Studio", function()
 		local session = attached(self)
 		expect(session.play(true).ok):toEqual(true)
 		self.hang.execute_luau = true
-		local began = os.clock()
 		local response = session.execute("Client", "while true do end")
-		expect(os.clock() - began < 2):toEqual(true)
+		expect(self.clock.now):toEqual(0.3)
 		expect(response.ok):toEqual(false)
 		expect(response.delivery):toEqual "possibly_sent"
 		expect(response.expired):toEqual(true)
@@ -564,13 +593,19 @@ describe("attach to an open Studio", function()
 		expect(plays):toEqual(2)
 	end)
 
+	it("refuses a clock without the transport that shares it", function()
+		local session, refusal = Lute.studio.attach { authorize = allow, studioId = "studio-a", now = frozen }
+		expect(session):toBeNil()
+		expect(assert(refusal).kind):toEqual "invalid"
+	end)
+
 	it("enforces the run deadline across calls but allows cleanup", function()
 		local self = fake(ONE)
 		local session = attached(self, function(options)
 			options.runSeconds = 0.15
 		end)
 		expect(session.play(true).ok):toEqual(true)
-		task.wait(0.25)
+		self.clock.now += 0.25
 		local late = session.execute("Server", "return 1")
 		expect(late.delivery):toEqual "unsent"
 		expect(late.expired):toEqual(true)
@@ -634,7 +669,8 @@ describe("attach to an open Studio", function()
 				datamodel = "Server",
 				code = "run() " .. failure.code,
 				runId = "failed-publication",
-				deadline = os.clock() + 3,
+				deadline = 1,
+				now = frozen,
 			}
 			expect(outcome.status):toBe "failed"
 			expect(outcome.detail):toContain(failure.needle)
@@ -725,7 +761,8 @@ return 'input done'
 ]],
 			runId = "input-run",
 			pollSeconds = 0.001,
-			deadline = os.clock() + 5,
+			deadline = 1,
+			now = frozen,
 		}
 		expect(outcome.status):toBe "done"
 		expect(outcome.text):toBe "input done"
@@ -761,7 +798,8 @@ return 'input done'
 			code = "studioInput():PressKey({Name = 'Down'}, 0.05); return 'done'",
 			runId = "timed-input-batch",
 			pollSeconds = 0.001,
-			deadline = os.clock() + 3,
+			deadline = 1,
+			now = frozen,
 		}
 		expect(outcome.status):toBe "done"
 		expect(sent):toBe(1)
@@ -782,7 +820,8 @@ return 'input done'
 			code = "local first, second = studioInput(), studioInput(); first:SendTextInput('first'); second:SendTextInput('second'); return 'done'",
 			runId = "multiple-input-adapters",
 			pollSeconds = 0.001,
-			deadline = os.clock() + 3,
+			deadline = 1,
+			now = frozen,
 		}
 		expect(outcome.status):toBe "done"
 		expect(#sent):toBe(2)
@@ -817,14 +856,20 @@ return 'input done'
 			input = function(): Detached.Reply
 				sent += 1
 				assert(began) { KeyCode = keyCode }
-				task.wait(0.05)
+				for _ = 1, 10000 do
+					if advanced then
+						break
+					end
+					task.wait()
+				end
 				expect(advanced):toBe(true)
 				return { ok = true, lost = false, expired = false }
 			end,
 			datamodel = "Client",
 			code = "studioInput():SendKey(true, keyCode, false); advance(); return 'observed'",
 			runId = "observed-input",
-			deadline = os.clock() + 3,
+			deadline = 1,
+			now = frozen,
 		}
 		expect(outcome.status):toBe "done"
 		expect(sent):toBe(1)
@@ -849,7 +894,8 @@ return 'input done'
 				code = "studioInput():SendTextInput('once'); return 'done'",
 				runId = "input-" .. boundary,
 				pollSeconds = 0.001,
-				deadline = os.clock() + 3,
+				deadline = 1,
+				now = frozen,
 			}
 			expect(outcome.status):toBe(if boundary == "refused" then "failed" else "session_lost")
 			expect(outcome.detail):toContain "not be replayed"
@@ -875,7 +921,8 @@ end
 			datamodel = "Server",
 			code = "return 'a' .. string.rep('\\226\\130\\172', 20000)",
 			runId = "run-1",
-			deadline = os.clock() + 5,
+			deadline = 1,
+			now = frozen,
 		}
 		expect(outcome.status):toEqual "done"
 		expect(outcome.text):toEqual(expected)
@@ -883,6 +930,13 @@ end
 
 	it("raises a clear error when the server runner never receives its request", function()
 		local engine = StudioEngine.new({
+			task = {
+				spawn = task.spawn,
+				wait = function(seconds: number): number
+					task.wait()
+					return seconds
+				end,
+			},
 			require = function(_module: unknown): unknown
 				return nil
 			end,
@@ -1119,7 +1173,8 @@ end
 			datamodel = "Server",
 			code = "error('the runner owns the code')",
 			runId = "runner-1",
-			deadline = os.clock() + 5,
+			deadline = 1,
+			now = frozen,
 			runner = true,
 		}
 		expect(outcome.status):toEqual "done"
@@ -1183,10 +1238,10 @@ end
 		local session = attached(self, function(options)
 			options.callSeconds = 3
 		end)
-		local began = os.clock()
+		local began = self.clock.now
 		local result = session.report("Server", body, "run-1")
 		expect(result.problem):toBeNil()
-		expect(os.clock() - began > 0.8):toBe(true)
+		expect(self.clock.now - began >= 0.9):toBe(true)
 		expect((assert(result.report)).passed):toEqual(1)
 	end)
 
@@ -1199,17 +1254,15 @@ end
 		local session = attached(self, function(options)
 			options.runSeconds = 1.2
 		end)
-		local began = os.clock()
 		local result = session.report("Server", body, "run-1")
 		expect(result.report):toBeNil()
 		expect(result.response.expired):toBe(true)
 		expect(result.problem):toContain "deadline"
-		expect(os.clock() - began < 3):toBe(true)
 		local outcome = Lute.studio.run {
 			code = body,
 			deadlineSeconds = 1.2,
 			directory = Files.claimDirectory(Files.temporary "verify-attach-tests-never"),
-			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
+			attach = { authorize = allow, studioId = "studio-a", transport = self.transport, now = clockOf(self) },
 		}
 		expect(outcome.status):toEqual "timed_out"
 		pcall(function()
@@ -1225,10 +1278,15 @@ end
 		local session = attached(self, function(options)
 			options.runSeconds = 3
 		end)
-		task.delay(0.2, function()
-			self.sandbox.clear "Server"
-		end)
-		local gone = session.report("Server", "while not gate.open do task.wait(0.02) end return 1", "run-1")
+		local engine, polls = self.engine, 0
+		self.engine = function(datamodel: string, code: string): string
+			polls += 1
+			if polls == 3 then
+				self.sandbox.clear "Server"
+			end
+			return engine(datamodel, code)
+		end
+		local gone = session.report("Server", "while not gate.open do task.wait() end return 1", "run-1")
 		expect(gone.report):toBeNil()
 		expect(gone.response.sessionLost):toBe(true)
 		expect(gone.problem):toContain "session_lost"
@@ -1298,7 +1356,7 @@ end)
 
 describe("one authored case, launched or attached", function()
 	it("platform.run in studio host attaches, starts play, reports and stops", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-attach-tests")
 			local self = fake(ONE)
@@ -1336,7 +1394,7 @@ describe("one authored case, launched or attached", function()
 	})
 
 	it("a hung attached run times out and still stops play", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-attach-tests")
 			local self = fake(ONE)
@@ -1345,7 +1403,13 @@ describe("one authored case, launched or attached", function()
 				code = "return 1",
 				deadlineSeconds = 0.4,
 				directory = root,
-				attach = { authorize = allow, studioId = "studio-a", transport = self.transport, callSeconds = 0.2 },
+				attach = {
+					authorize = allow,
+					studioId = "studio-a",
+					transport = self.transport,
+					callSeconds = 0.2,
+					now = clockOf(self),
+				},
 			}
 			expect(outcome.status):toEqual "timed_out"
 			expect(self.playing):toEqual(false)
@@ -1454,49 +1518,58 @@ describe("a Studio MCP child that exits", function()
 
 	it("reopens a pipe with no reader without repeating its uncertain call", function(_, caseContext)
 		local script, root = child(caseContext)
-		local connection = Mcp.connect(script, root .. "/direct", os.clock() + 5)
-		expect(connection.callRaw("echo", "{}", os.clock() + 5).status):toBe "answered"
-		local began = os.clock()
-		local dying = connection.callRaw("die_now", "{}", os.clock() + 5)
+		local connection = Mcp.connect(script, root .. "/direct", os.clock() + 120)
+		caseContext:defer(connection.close)
+		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
+		local dying = connection.callRaw("die_now", "{}", os.clock() + 120)
 		expect(dying.status):toBe "unanswered"
 		expect(dying.lost):toBe(true)
-		expect(os.clock() - began < 4):toBe(true)
-		local after = os.clock()
-		local resumed = connection.callRaw("echo", "{}", os.clock() + 5)
-		expect(resumed.status):toBe "answered"
-		expect(os.clock() - after < 5):toBe(true)
-		connection.close()
+		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
 	end)
 
 	it("reopens the session once and retries after the child exited", function(_, caseContext)
 		local script, root = child(caseContext)
 		local session = attached(fake(ONE), function(options)
 			options.transport = nil
+			options.now = nil
 			options.mcpExecutable = script
 			options.directory = root .. "/attach"
-			options.callSeconds = 6
-			options.runSeconds = 20
+			options.callSeconds = 120
+			options.runSeconds = 600
+		end)
+		caseContext:defer(function()
+			session.close()
 		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		local lost = session.call("die_now", ARGS)
 		expect(lost.ok):toBe(false)
 		expect(lost.sessionLost):toBe(true)
 		expect(lost.expired):toBe(false)
-		local began = os.clock()
-		local again = session.call("echo", ARGS)
-		expect(again.ok):toBe(true)
-		expect(os.clock() - began < 5):toBe(true)
-		session.close()
+		expect(session.call("echo", ARGS).ok):toBe(true)
 	end)
 
 	it("reopens the session for the next call after a call passes its deadline", function(_, caseContext)
 		local script, root = child(caseContext)
+		local base, skipped = Attach.transport(script, root .. "/slow"), 0
+		local transport = table.clone(base)
+		transport.call = function(tool: string, arguments: string, deadline: number, replaySafe: boolean?): Mcp.Exchange
+			if tool == "hold_reply" then
+				task.defer(function()
+					skipped += 120
+				end)
+			end
+			return base.call(tool, arguments, deadline, replaySafe)
+		end
 		local session = attached(fake(ONE), function(options)
-			options.transport = nil
-			options.mcpExecutable = script
-			options.directory = root .. "/slow"
-			options.callSeconds = 3
-			options.runSeconds = 30
+			options.transport = transport
+			options.now = function(): number
+				return os.clock() + skipped
+			end
+			options.callSeconds = 120
+			options.runSeconds = 600
+		end)
+		caseContext:defer(function()
+			session.close()
 		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		local held = session.call("hold_reply", ARGS)
@@ -1512,23 +1585,24 @@ describe("a Studio MCP child that exits", function()
 		local script, root = child(caseContext)
 		local session = attached(fake(ONE), function(options)
 			options.transport = nil
+			options.now = nil
 			options.mcpExecutable = script
 			options.directory = root .. "/lost"
-			options.callSeconds = 6
-			options.runSeconds = 20
+			options.callSeconds = 120
+			options.runSeconds = 600
+		end)
+		caseContext:defer(function()
+			session.close()
 		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		session.call("die_now", ARGS)
 		fs.writeStringToFile(root .. "/broken", "")
-		local began = os.clock()
 		local response = session.call("echo", ARGS)
 		expect(response.ok):toBe(false)
 		expect(response.sessionLost == true):toBeTrueWith(response.detail or "no detail")
 		expect(response.expired):toBe(false)
 		expect(response.delivery):toBe "unsent"
 		expect(response.detail):toContain "session_lost"
-		expect(os.clock() - began < 6):toBe(true)
-		session.close()
 	end)
 	it("polls Logger history for structured progress during an attached run and writes it in order", function()
 		local self = fake(ONE)

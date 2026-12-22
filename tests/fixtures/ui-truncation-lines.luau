@@ -21,7 +21,7 @@ for count = 1, 12, 4 do
  table.insert(texts, string.rep("A", count) .. " " .. string.rep("B", 16) .. " " .. string.rep("C", 16))
 end
 local rows = {{60, 16, false}, {100, 16, false}, {140, 16, false}}
-for _, width in {100, 120} do
+for _, width in {110, 120} do
  for _, height in {16, 32, 48} do
   for _, wrapped in {false, true} do
    table.insert(rows, {width, height, wrapped})

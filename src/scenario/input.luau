@@ -1,6 +1,6 @@
 --!strict
 
-local function press(setDown: (boolean) -> (), pause: (number) -> (), seconds: number)
+local function press(setDown: (boolean) -> (), pause: (number) -> ...unknown, seconds: number)
 	assert(seconds >= 0 and seconds < math.huge, "input duration must be finite and nonnegative")
 	local ok, failure = pcall(function()
 		setDown(true)

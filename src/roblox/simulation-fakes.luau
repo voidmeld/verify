@@ -73,7 +73,7 @@ local function create(engine: Types.Engine)
 		assert(order % 1 == 0 and math.abs(order) < math.huge, "simulation priority must be a finite integer")
 		if not listening then
 			listening = true
-			environment.event(engine.service "RunService", "PreSimulation"):Connect(step)
+			environment.connectFirst(environment.event(engine.service "RunService", "PreSimulation"), step)
 		end
 		local signal: Environment.Signal<number> = environment.newSignal()
 		local connection = signal:Connect(callback)

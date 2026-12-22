@@ -1,5 +1,7 @@
 --!strict
 
+local process = require "@std/process"
+local ExitStatus = require "./exit-status"
 local Runtime = require "./runtime"
 
 export type Result = {
@@ -62,9 +64,13 @@ local WATCHDOG = table.concat({
 	'if [ -z "$launch" ]; then echo ' .. UNSUPPORTED .. " >&2; exit 125; fi",
 	'spawn "$launch" "$@"',
 	"target=$child",
-	'spawn "$launch" sh -c \'exec 3>&2 2>/dev/null; trap "exit 0" TERM; sleep "$1" >/dev/null; kill -0 "-$2" 2>/dev/null && echo '
+	'spawn "$launch" sh -c \'exec 3>&2 2>/dev/null; trap "exit 0" TERM; trap "" PIPE; left=$1',
+	'while [ "$left" -gt 0 ]; do sleep 1 >/dev/null; left=$((left - 1))',
+	'  if ! kill -0 "$3" || ! kill -0 "$4"; then kill -KILL "-$2"; exit 0; fi',
+	"done",
+	'if kill -0 "-$2"; then echo '
 		.. MARKER
-		.. ' >&3 && kill -KILL "-$2" 2>/dev/null\' verify-timer "$limit" "$target"',
+		.. ' >&3; kill -KILL "-$2"; fi\' verify-timer "$limit" "$target" "$PPID" "$$"',
 	'dog=$child; { wait "$target"; } 2>/dev/null; status=$?',
 	"exec 2>/dev/null",
 	'kill -TERM "$dog"',
@@ -102,6 +108,7 @@ local function tree(
 	local command = table.clone(watchdog)
 	table.insert(command, "watch")
 	table.insert(command, tostring(math.ceil(seconds)))
+	table.insert(command, tostring(process.pid()))
 	table.insert(command, "--")
 	for _, value in argv do
 		table.insert(command, value)
@@ -111,6 +118,7 @@ local function tree(
 		return refused("the tree watchdog could not be started: " .. tostring(result), true)
 	end
 	local ran = result
+	local status = ExitStatus.code(ran)
 	local code, flag, outBytes, errBytes = string.match(ran.stdout, TREE_HEADER)
 	local header = string.find(ran.stdout, "\n", 1, true)
 	local outLength = tonumber(outBytes)
@@ -124,7 +132,7 @@ local function tree(
 	then
 		return {
 			ok = false,
-			exitcode = if ran.exitcode ~= 0 then ran.exitcode else -1,
+			exitcode = if status ~= 0 then status else -1,
 			stdout = "",
 			stderr = "the tree watchdog returned no complete result: " .. ran.stderr .. ran.stdout,
 			timedOut = false,
@@ -179,6 +187,7 @@ local function runWith(
 		return refused(tostring(result), false)
 	end
 	local ran = result
+	local status = ExitStatus.code(ran)
 	local stderr = string.gsub(ran.stderr, "%[%d+%][%+%-]?%s+[^\n]*\n?", "")
 	local timedOut = string.find(stderr, MARKER, 1, true) ~= nil
 	local unsupported = string.find(stderr, UNSUPPORTED, 1, true) ~= nil
@@ -186,8 +195,8 @@ local function runWith(
 		return refused("no mechanism could create a process group for the command (job control, setsid or perl)", true)
 	end
 	return {
-		ok = ran.exitcode == 0 and not timedOut,
-		exitcode = ran.exitcode,
+		ok = status == 0 and not timedOut,
+		exitcode = status,
 		stdout = ran.stdout,
 		stderr = if timedOut then string.gsub(stderr, MARKER .. "\n?", "") else stderr,
 		timedOut = timedOut,

@@ -44,6 +44,10 @@ local function create(directory: string): Rehearsal
 	local scheduler = engine.environment.scheduler
 	local storage, workspace = engine.service "ReplicatedStorage", engine.service "Workspace"
 	local position = 0
+	local function place(studs: number)
+		position = studs
+		workspace:SetAttribute("VisitorPosition", studs)
+	end
 	local tour: thread? = nil
 	local recordings = 0
 	local poses: { Scenario.MotionSample } = {}
@@ -53,21 +57,7 @@ local function create(directory: string): Rehearsal
 	end
 	local frame: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = pixels }
 
-	local sink: Scenario.ReadbackSink<Roblox.Instance> = {
-		createFolder = function(name: string): Roblox.Instance
-			local folder = storage:FindFirstChild(name) or engine.newInstance "Folder"
-			folder.Name, folder.Parent = name, storage
-			return folder
-		end,
-		writeString = function(folder: Roblox.Instance, name: string, value: string)
-			local child = folder:FindFirstChild(name) or engine.newInstance "StringValue"
-			child.Name, child.Value, child.Parent = name, value, folder
-		end,
-		writeBool = function(folder: Roblox.Instance, name: string, value: boolean)
-			local child = folder:FindFirstChild(name) or engine.newInstance "BoolValue"
-			child.Name, child.Value, child.Parent = name, value, folder
-		end,
-	}
+	local sink = Scenario.readback.instances(engine.newInstance, storage)
 
 	local function walkContext(waypoint: Scenario.Waypoint<number>): Scenario.WalkContext<number, number>
 		local heading = 0
@@ -75,7 +65,7 @@ local function create(directory: string): Rehearsal
 			now = scheduler.clock,
 			wait = function(seconds: number)
 				scheduler.wait(seconds)
-				position += heading * WALK_STUDS_PER_SECOND * seconds
+				place(position + heading * WALK_STUDS_PER_SECOND * seconds)
 				table.insert(poses, { time = scheduler.clock(), position = { X = position, Y = 0, Z = 0 } })
 			end,
 			sample = function()
@@ -113,7 +103,7 @@ local function create(directory: string): Rehearsal
 		end
 		local runId = workspace:GetAttribute(Tour.RUN_ATTRIBUTE)
 		assert(type(runId) == "string", "the run was not armed")
-		position = 0
+		place(0)
 		tour = scheduler.spawnTagged({ context = "client", source = "tour" }, function()
 			Tour.run {
 				runId = runId,
@@ -136,7 +126,7 @@ local function create(directory: string): Rehearsal
 					poses = {}
 					return leg
 				end,
-				frame = function(): Scenario.PixelFrame
+				frame = function(): Scenario.PixelFrame?
 					return frame
 				end,
 				encode = Lute.encode,
@@ -144,18 +134,7 @@ local function create(directory: string): Rehearsal
 		end)
 	end
 
-	local scripted: { [string]: string } = {}
-	for _, name in Lute.scenario.viewport.PROFILES do
-		local view = Lute.scenario.viewport.profile(name)
-		scripted[Lute.scenario.viewport.source(view)] = Lute.scenario.viewport.marker(view)
-		scripted[Lute.scenario.viewport.reset(view)] = "viewport-reset"
-	end
-
 	local function execute(code: string): Lute.StudioExchange
-		local device = scripted[code]
-		if device ~= nil then
-			return { status = "answered", result = text(device) }
-		end
 		local finished, ok, reply: unknown = false, false, nil
 		scheduler.spawn(function()
 			ok, reply = pcall(function(): unknown
@@ -235,4 +214,4 @@ local function create(directory: string): Rehearsal
 	}
 end
 
-return create
+return { create = create }

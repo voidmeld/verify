@@ -5,7 +5,6 @@ description: Use when authoring, running or interpreting Verify workloads in a c
 
 # Verify consumer guide
 
-This skill guides a consumer through authoring, running and reading Verify workloads.
 Verify provides the lifecycle and the reports.
 The consumer owns the work, locator resolution, host operations, external changes and credentials.
 A capability describes what a host can observe. It grants no permission.
@@ -33,14 +32,15 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 | Write a case | [API](../../../docs/api.md) |
 | Build a plan, host, worker, retry, fixture or selection policy | [Execution](../../../docs/execution.md) |
 | Run the same case locally and in Roblox | [One case model](../../../docs/experience.md#one-case-model). Do not create a second case authoring model. |
-| Test Roblox UI or engine code under Lute | [Reflection snapshots](../../../docs/api.md#reflection-snapshots) and [datatypes](../../../docs/api.md#datatypes). Supply a captured snapshot from Studio. Load code under test with `Lute.loader`, which gives it the datatype `typeof`. |
-| Assert on a built model or place | [Model files](../../../docs/api.md#lutemodel). Build the XML format. |
+| Test Roblox UI or engine code under Lute | [Reflection snapshots](../../../docs/api/roblox-fakes.md#reflection-snapshots) and [datatypes](../../../docs/api/roblox-environment.md#datatypes). Supply a captured snapshot from Studio. Load code under test with `Lute.loader`, which gives it the datatype `typeof`. |
+| Assert on a built model or place | [Model files](../../../docs/api/lute.md#lutemodel). Build the XML format. |
 | Drive or record a Studio scenario | [Scenarios](../../../docs/scenarios.md) |
 | Boot a Rojo project headless | [Place boot](../../../docs/experience.md#headless-place-boot) |
+| Test several clients headless | [Multiplayer places](../../../docs/multiplayer.md) |
 | Coordinate native clients | [Multiplayer](../../../docs/running.md#multiplayer) |
-| Simulate several players | [`SimulatedPlayers.run`](../../../docs/api.md#simulatedplayersrun) |
+| Simulate several players | [`SimulatedPlayers.run`](../../../docs/api/simulated-players.md#simulatedplayersrun) |
 | Implement a host | [Host boundary](../../../docs/execution.md#host-boundary) |
-| Seal or judge host observations | [Host observations](../../../docs/api.md#host-observations) and [evidence provenance](../../../docs/api.md#evidence-provenance) |
+| Seal or judge host observations | [Host observations](../../../docs/api/core.md#host-observations) and [evidence provenance](../../../docs/api/evidence.md#evidence-provenance) |
 | Read a report or its claim | [API](../../../docs/api.md) and [laws](../../../docs/laws.md) |
 | Evaluate coding agents or audit a Roblox interface | [Agent evaluation](../../../docs/agent-eval.md). Supply the tasks, arms, hidden checks and thresholds. Own execution and acceptance in the consumer. |
 
@@ -53,10 +53,3 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 5. Report the exact checks and exit codes, the report path, the covered claims and the remaining gaps.
 
 A passing count alone does not prove a complete claim.
-
-## Evaluate agents
-
-1. Write the suite file, one task directory for each task and the thresholds file. Use the [agent evaluation](../../../docs/agent-eval.md) workflow and the public suite decoder to validate the inputs.
-2. Keep hidden checks in the task directory. Write screenshots to `{captures}/<device>/<screen>.png` and interface dumps from `Roblox.uiAudit.collect` to `{outputs}`.
-3. Decode and plan the suite, execute it in the consumer, then load saved runs and judgments. Commit the thresholds before execution.
-4. Report the verdict, the paired task count, the calibration and the limitations. A `PASS` covers the corpus, not every task.

@@ -9,6 +9,7 @@ local Environment = require "./environment-types"
 local Geometry = require "./query-geometry"
 local Terrain = require "./terrain-fakes"
 local Index = require "./spatial-query-index"
+local Hidden = require "./hidden-state"
 
 type Instance = Environment.Instance
 type Vector = D.Vector3Value
@@ -20,6 +21,15 @@ local resultKind = Names.behavior "RaycastResult"
 local results: { [unknown]: Result } = {}
 Names.weak(results)
 local V = D.Vector3
+
+type Rules = { groups: { [string]: boolean }, masks: { [string]: { [string]: boolean } } }
+local attachRules = Hidden.registry<<Rules>>("collision groups", function(rules: Rules): Rules
+	local masks: { [string]: { [string]: boolean } } = {}
+	for name, mask in rules.masks do
+		masks[name] = table.clone(mask)
+	end
+	return { groups = table.clone(rules.groups), masks = masks }
+end)
 
 local function finite(value: number)
 	assert(value == value and math.abs(value) < math.huge, "query values must be finite")
@@ -76,13 +86,12 @@ local function attach(environment: Environment.Environment, selectOverride: ((In
 		return false
 	end
 
-	type Rules = { groups: { [string]: boolean }, masks: { [string]: { [string]: boolean } } }
-	local worlds: { [Instance]: Rules } = setmetatable({}, { __mode = "ks" })
+	local worlds = attachRules(environment)
+	local function worldOf(owner: Instance): Instance
+		return if owner:IsA "PhysicsService" or owner:IsA "Workspace" then environment.root else owner
+	end
 	local function rules(owner: Instance): Rules
-		local world = owner
-		if owner:IsA "PhysicsService" or owner:IsA "Workspace" then
-			world = environment.root
-		end
+		local world = worldOf(owner)
 		if not worlds[world] then
 			worlds[world] = { groups = { Default = true }, masks = {} }
 		end
@@ -96,6 +105,7 @@ local function attach(environment: Environment.Environment, selectOverride: ((In
 		assert(type(name) == "string" and #name > 0, "collision group name must be nonempty")
 		local groups = rules(owner).groups
 		groups[name] = true
+		environment.hiddenChanged(worldOf(owner), "collision groups")
 	end
 	local function setCollidable(owner: Instance, a: string, b: string, enabled: boolean)
 		local groups, masks = rules(owner).groups, rules(owner).masks
@@ -103,6 +113,7 @@ local function attach(environment: Environment.Environment, selectOverride: ((In
 		assert(type(enabled) == "boolean", "collision status must be boolean")
 		masks[a], masks[b] = masks[a] or {}, masks[b] or {}
 		masks[a][b], masks[b][a] = enabled, enabled
+		environment.hiddenChanged(worldOf(owner), "collision groups")
 	end
 	for _, class in { "PhysicsService", "WorldRoot" } do
 		environment.fake(class .. ".RegisterCollisionGroup", register)
@@ -123,6 +134,7 @@ local function attach(environment: Environment.Environment, selectOverride: ((In
 			for _, mask in masks do
 				mask[name] = nil
 			end
+			environment.hiddenChanged(worldOf(owner), "collision groups")
 		end)
 	end
 	local function shape(part: Instance, bounds: boolean): Shape

@@ -850,7 +850,7 @@ local function observationParity(leftReport: Report, rightReport: Report): Opera
 	}
 end
 
-local function missingCaseIds(selected: { string }, results: { read{ read id: string } }): { string }
+local function missingCaseIds(selected: { string }, results: { read { read id: string } }): { string }
 	local expected: { [string]: boolean } = {}
 	for _, id in selected do
 		assert(expected[id] == nil, "duplicate selected case: " .. id)

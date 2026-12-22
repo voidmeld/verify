@@ -26,7 +26,7 @@ local function inspect(source: string, file: path.Path?): { Finding }
 		report(parsed.root.location, "Start maintained Luau with --!strict.")
 	end
 	local walk = visitor.create()
-	walk.visitToken = function(token)
+	walk.visitToken = function(token: syntax.CstToken): boolean
 		for _, trivia in { token.leadingTrivia, token.trailingTrivia } do
 			for _, item in trivia do
 				if item.tag == "whitespace" then

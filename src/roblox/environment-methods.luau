@@ -33,7 +33,7 @@ export type Dependencies = {
 	newObject: (string, { [unknown]: unknown }?, boolean, boolean?) -> Instance,
 	setTag: (Instance, string, boolean) -> (),
 	touch: () -> (),
-	attributeChanged: (Instance) -> (),
+	attributeChanged: (Instance, string) -> (),
 }
 local function create(dependencies: Dependencies)
 	local settings = dependencies.settings
@@ -285,6 +285,12 @@ local function create(dependencies: Dependencies)
 								target.values[property] = if reference then copies[reference] or value else value
 							end
 						end
+						if source.withheld ~= nil then
+							target.withheld = table.clone(source.withheld)
+							for property in source.withheld do
+								target.values[property] = nil
+							end
+						end
 						target.extras = table.clone(source.extras)
 						target.attributes = table.clone(source.attributes)
 						target.tags = table.clone(source.tags)
@@ -334,7 +340,7 @@ local function create(dependencies: Dependencies)
 			return function(): string
 				local parts: { string } = {}
 				local walk: Instance? = object
-				while walk ~= nil and walk ~= dependencies.root() do
+				while walk ~= nil and walk ~= dependencies.root() and stateOf(walk).className ~= "DataModel" do
 					table.insert(parts, 1, tostring(stateOf(walk).values.Name))
 					walk = stateOf(walk).parent
 				end
@@ -367,9 +373,9 @@ local function create(dependencies: Dependencies)
 				end
 				touch()
 				state.attributes[name] = value
-				attributeChanged(object)
-				fireSignal(state, "attr:" .. name)
+				attributeChanged(object, name)
 				fireSignal(state, "AttributeChanged", name)
+				fireSignal(state, "attr:" .. name)
 			end
 		elseif key == "GetAttribute" then
 			return function(_self: Instance, name: string): unknown

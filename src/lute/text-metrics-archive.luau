@@ -2,7 +2,7 @@
 
 local json = require "@std/json"
 
-local FIELDS = { "advances", "adjustments", "starts", "ends" }
+local FIELDS = { "advances", "adjustments" }
 
 local function pack(faces: { [string]: json.Object }): string
 	local vectors: json.Array = {}

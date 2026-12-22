@@ -11,7 +11,7 @@ export type Sample<P, D> = {
 }
 export type Context<P, D> = {
 	now: () -> number,
-	wait: (number) -> (),
+	wait: (number) -> ...unknown,
 	sample: () -> Sample<P, D>?,
 	position: () -> P?,
 	advance: (P, P) -> (),

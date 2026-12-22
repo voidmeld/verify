@@ -5,6 +5,8 @@ local Readback = require "../scenario/readback"
 export type Names = Readback.Names
 export type Fields = Checkpoints.Fields
 
+local LATE = "late|"
+
 local function lines(rows: { string }): string
 	return table.concat(rows, "\n")
 end
@@ -24,9 +26,24 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 		lines {
 			refusalSource or "",
 			("local doneValue = if bound then f:FindFirstChild(%q) else nil"):format(names.done),
+			"local holds = {}",
+			("while bound and f:GetAttribute(%q .. #holds + 1) ~= nil do"):format(
+				fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
+			),
+			("\ttable.insert(holds, f:GetAttribute(%q .. #holds + 1))"):format(
+				fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
+			),
+			"end",
+			("if bound and #holds == 0 then holds = { f:GetAttribute(%q) } end"):format(
+				fields.LAST_CHECKPOINT_ATTRIBUTE
+			),
 			'return game:GetService("HttpService"):JSONEncode({',
+			"\tholds = holds,",
 			("\tcheckpoint = if bound then f:GetAttribute(%q) else nil,"):format(fields.CHECKPOINT_ATTRIBUTE),
 			("\theld = bound and f:GetAttribute(%q) == %q,"):format(fields.STATE_ATTRIBUTE, fields.HELD_STATE),
+			("\tfailure = if bound then f:GetAttribute(%q) else nil,"):format(
+				fields.FAILURE_ATTRIBUTE or assert(Checkpoints.FIELDS.FAILURE_ATTRIBUTE)
+			),
 			'\tdone = doneValue ~= nil and doneValue:IsA("BoolValue") and doneValue.Value == true,',
 			"})",
 		}
@@ -51,7 +68,12 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 				checkpoint
 			)
 		)
+		table.insert(
+			rows,
+			("local late = not heldHere and f:GetAttribute(%q) ~= %q"):format(fields.ACK_ATTRIBUTE, checkpoint)
+		)
 		table.insert(rows, ("f:SetAttribute(%q, %q)"):format(fields.ACK_ATTRIBUTE, checkpoint))
+		table.insert(rows, ("if late then return %q end"):format(LATE .. checkpoint))
 		table.insert(rows, ("return %q"):format("released|" .. checkpoint))
 		return lines(rows)
 	end
@@ -69,4 +91,4 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 
 	return { poll = lines(poll), release = release, result = result }
 end
-return { sources = sources }
+return { LATE = LATE, sources = sources }

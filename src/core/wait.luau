@@ -1,6 +1,10 @@
 --!strict
 
-export type Ops = { now: () -> number, sleep: (number) -> (), cancelled: (() -> boolean)? }
+export type Ops = {
+	read now: () -> number,
+	read sleep: (number) -> ...unknown,
+	read cancelled: (() -> boolean)?,
+}
 export type Spec = {
 	name: string,
 	deadlineSeconds: number,

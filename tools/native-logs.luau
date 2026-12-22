@@ -1,5 +1,7 @@
 --!strict
 
+require "./lib/native-part" "native-logs"
+
 local function asString(value: unknown): string
 	assert(type(value) == "string")
 	return value

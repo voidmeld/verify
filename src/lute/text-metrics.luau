@@ -25,9 +25,12 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 	local pairs: { { number } } = {}
 	for _, entry in assert(json.asArray(root.pairs)) do
 		local pair = numbers(entry)
-		assert(#pair == 2)
+		assert(#pair == 2, "a kerned pair in the text metrics needs two tokens")
 		for _, index in pair do
-			assert(index % 1 == 0 and index >= 1 and index <= #tokens)
+			assert(
+				index % 1 == 0 and index >= 1 and index <= #tokens,
+				"a kerned pair in the text metrics names an unknown token"
+			)
 		end
 		table.insert(pairs, pair)
 	end
@@ -35,88 +38,24 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 	for _, entry in assert(json.asArray(root.sizes)) do
 		local row = assert(json.asObject(entry))
 		local advances, adjustments = numbers(row.advances), numbers(row.adjustments)
-		local declaredStarts, declaredEnds = row.starts, row.ends
-		local starts = if declaredStarts == nil then nil else numbers(declaredStarts)
-		local ends = if declaredEnds == nil then nil else numbers(declaredEnds)
-		assert(#advances == #tokens and #adjustments == #pairs)
-		if starts ~= nil then
-			local values: { number } = starts
-			assert(#values == #tokens)
-		end
-		if ends ~= nil then
-			local values: { number } = ends
-			assert(#values == #tokens)
-		end
-		table.insert(sizes, {
-			advances = advances,
-			adjustments = adjustments,
-			starts = starts,
-			ends = ends,
-			height = if row.height == nil then nil else Values.number(row.height),
-		})
+		assert(
+			#advances == #tokens and #adjustments == #pairs,
+			"a size in the text metrics needs one advance for each token and one adjustment for each pair"
+		)
+		table.insert(sizes, { advances = advances, adjustments = adjustments, height = Values.number(row.height) })
 	end
-	assert(#sizes == 100)
-	local measurements: { [string]: { number } }? = nil
-	local measurementHeights: { number }? = nil
-	if root.measurements ~= nil then
-		measurements = {}
-		measurementHeights = numbers(root.measurementHeights)
-		assert(#measurementHeights == 100)
-		for _, height in measurementHeights do
-			assert(height > 0)
-		end
-		for text, raw in assert(json.asObject(root.measurements)) do
-			if type(text) ~= "string" then
-				continue
-			end
-			assert(text ~= "")
-			local widths = numbers(raw)
-			assert(#widths == 100)
-			for _, width in widths do
-				assert(width >= 0)
-			end
-			measurements[text] = widths
-		end
-	end
+	assert(#sizes == 100, `the text metrics need 100 sizes and hold {#sizes}`)
 	local key = Values.string(root.family) .. "/" .. Values.string(root.weight) .. "/" .. Values.string(root.style)
-	return {
-		tokens = tokens,
-		pairs = pairs,
-		sizes = sizes,
-		pixelScale = if root.pixelScale == nil then nil else Values.number(root.pixelScale),
-		measurements = measurements,
-		measurementHeights = measurementHeights,
-		rounding = if root.rounding == nil then nil else Values.string(root.rounding),
-	},
-		key
+	local swapped: { string } = {}
+	for _, entry in json.asArray(root.swapped) or {} do
+		table.insert(swapped, Values.string(entry))
+	end
+	return { tokens = tokens, pairs = pairs, sizes = sizes, unit = Values.number(root.unit), swapped = swapped }, key
 end
 
 local DIRECTORY = Path.format(Path.join(Path.dirname(Path.resolve(debug.info(1, "s"))), "fixtures/text"))
-local models: { [string]: Metrics.Model } = {}
-local richModels: { [string]: Metrics.Model } = {}
 local faces: { [string]: Metrics.Face } = {}
-
-local function richFace(face: Metrics.Face): Metrics.Face
-	local scalar = buffer.create(4)
-	local function rounded(value: number): number
-		buffer.writef32(scalar, 0, value)
-		return buffer.readf32(scalar, 0)
-	end
-	local originalScale = face.pixelScale or 1
-	local scale = 1 / rounded(1 / originalScale)
-	local result = table.clone(face)
-	result.pixelScale = scale
-	result.sizes = {}
-	for _, row in face.sizes do
-		local converted = table.clone(row)
-		if row.height then
-			converted.height = rounded(math.round(row.height / originalScale) * scale)
-		end
-		table.insert(result.sizes, converted)
-	end
-	return result
-end
-
+local models: { [string]: Metrics.Model } = {}
 local sources: { [string]: () -> json.Object }? = nil
 
 local function preload()
@@ -126,125 +65,184 @@ local function preload()
 	sources = Archive.open(fs.readFileToString(`{DIRECTORY}/metrics.json`))
 end
 
-local function resolved(key: string): string
-	local family, weight, style = key:match "^rbxasset://fonts/families/(%w+)%.json/(%w+)/(%w+)$"
-	if weight == "Heavy" and style == "Normal" then
-		if family == "BuilderSans" then
-			return "rbxasset://fonts/families/BuilderSans.json/Bold/Normal"
-		elseif family == "Fondamento" or family == "Michroma" then
-			return "rbxasset://fonts/families/" .. family .. ".json/Regular/Normal"
-		end
+local function faceOf(family: string, weight: string, style: string): Metrics.Face
+	local key = `{family}/{weight}/{style}`
+	local loaded = faces[key]
+	if loaded then
+		return loaded
 	end
-	return key
+	local name = family:match "^rbxasset://fonts/families/(%w+)%.json$"
+	local source = if name and sources then sources[`{name}-{weight}-{style}`] else nil
+	if source == nil then
+		error("unsupported_text_metrics: font " .. key, 0)
+	end
+	local face = decode(source())
+	faces[key] = face
+	return face
 end
 
-local function load(key: string): Metrics.Model?
+local function load(family: string, weights: { string }, style: string): Metrics.Model
+	local key = `{family}/{table.concat(weights, "+")}/{style}`
 	local loaded = models[key]
 	if loaded then
 		return loaded
 	end
-	local family, weight, style = key:match "^rbxasset://fonts/families/(%w+)%.json/(%w+)/(%w+)$"
-	local source = if family and sources then sources[`{family}-{weight}-{style}`] else nil
-	if source == nil then
-		return nil
+	local chosen: { Metrics.Face } = {}
+	for index, weight in weights do
+		chosen[index] = faceOf(family, weight, style)
 	end
-	local face, declared = decode(source())
-	assert(declared == key, "text metrics face does not match its key: " .. key)
-	faces[key] = face
-	local model = Metrics.create(face)
+	local model = Metrics.create(table.unpack(chosen))
 	models[key] = model
 	return model
 end
 
 local ENTITIES: { [string]: string } = { lt = "<", gt = ">", amp = "&", quot = '"', apos = "'" }
-local NEUTRAL_TAGS: { [string]: boolean } = { u = true, s = true, stroke = true, mark = true }
-local NEUTRAL_FONT: { [string]: boolean } = { color = true, transparency = true }
+local function unescape(text: string): string
+	return (
+		string.gsub(text, "&(#?%w+);", function(name: string): string
+			local code = tonumber(string.match(name, "^#(%d+)$")) or tonumber(string.match(name, "^#x(%x+)$") or "", 16)
+			return ENTITIES[name] or (if code ~= nil then utf8.char(code) else `&{name};`)
+		end)
+	)
+end
 local WEIGHTS: { [string]: string } = {}
 for index, name in { "Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Heavy" } do
 	WEIGHTS[string.lower(name)] = name
 	WEIGHTS[tostring(index * 100)] = name
 end
+local REFUSED: { [string]: boolean } = { i = true, sc = true, smallcaps = true }
+local REFUSED_FONT: { [string]: boolean } = { face = true, family = true, size = true }
 
-local function unescape(text: string): string
-	return (string.gsub(text, "&(%a+);", function(name: string): string
-		return ENTITIES[name] or `&{name};`
-	end))
-end
+type Tag = { name: string, attributes: { [string]: string }, closing: boolean, empty: boolean, stop: number }
+type Piece = { text: string, weight: string, format: string }
 
-local function plain(text: string, weight: string): (string, string)
-	local source = string.gsub(text, "<!%-%-.-%-%->", "")
-	local out: { string } = {}
-	local upper = 0
-	local weights = { weight }
-	local selected: string? = nil
-	local function append(chunk: string)
-		if chunk == "" then
-			return
-		end
-		local current = weights[#weights]
-		if selected ~= nil and selected ~= current then
-			error("unsupported_text_metrics: RichText mixed font weights", 0)
-		end
-		selected = current
-		table.insert(out, if upper > 0 then string.upper(chunk) else chunk)
+local function tagAt(text: string, first: number): Tag?
+	local _, cursor, closing, name = string.find(text, "^<(/?)(%a+)", first)
+	if cursor == nil then
+		return nil
 	end
-	local cursor = 1
+	local attributes: { [string]: string } = {}
 	while true do
-		local first, last, closing, name, attributes = string.find(source, "<(/?)(%a+)(.-)>", cursor)
-		local chunk = unescape(string.sub(source, cursor, if first then first - 1 else #source))
-		append(chunk)
-		if first == nil or last == nil then
+		local _, last, key, _, value = string.find(text, "^%s+(%a+)%s*=%s*([\"'])(.-)%2", cursor + 1)
+		if last == nil then
 			break
 		end
-		local tag = string.lower(name or "")
-		if tag == "br" then
-			append "\n"
-		elseif tag == "b" then
-			if closing == "/" then
-				if #weights > 1 then
-					table.remove(weights)
-				end
-			else
-				table.insert(weights, "Bold")
-			end
-		elseif tag == "uc" or tag == "uppercase" then
-			upper = math.max(0, upper + (if closing == "/" then -1 else 1))
-		elseif tag == "font" then
-			local current = weights[#weights]
-			local hasWeight, parsedWeight = false, false
-			for attribute in string.gmatch(attributes or "", "([%w_]+)%s*=") do
-				if string.lower(attribute) == "weight" then
-					hasWeight = true
-				elseif not NEUTRAL_FONT[string.lower(attribute)] then
-					error("unsupported_text_metrics: RichText <font " .. attribute .. ">", 0)
-				end
-			end
-			for attribute, _, value in string.gmatch(attributes or "", "([%w_]+)%s*=%s*([\"'])(.-)%2") do
-				if string.lower(attribute) == "weight" then
-					local declared = WEIGHTS[string.lower(value or "")]
-					if declared == nil then
-						error("unsupported_text_metrics: RichText <font weight>", 0)
-					end
-					current = declared
-					parsedWeight = true
-				end
-			end
-			if hasWeight and not parsedWeight then
-				error("unsupported_text_metrics: RichText <font weight>", 0)
-			end
-			if closing == "/" then
-				if #weights > 1 then
-					table.remove(weights)
-				end
-			else
-				table.insert(weights, current)
-			end
-		elseif not NEUTRAL_TAGS[tag] then
-			error("unsupported_text_metrics: RichText <" .. tag .. ">", 0)
-		end
-		cursor = last + 1
+		attributes[key or ""] = value or ""
+		cursor = last
 	end
-	return table.concat(out), selected or weight
+	local _, stop, empty = string.find(text, "^%s*(/?)>", cursor + 1)
+	if stop == nil then
+		return nil
+	end
+	return { name = name or "", attributes = attributes, closing = closing == "/", empty = empty == "/", stop = stop }
+end
+
+local function isColor(value: string): boolean
+	local red, green, blue = string.match(value, "^rgb%(%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*%)$")
+	if red ~= nil then
+		return math.max(tonumber(red) or 0, tonumber(green) or 0, tonumber(blue) or 0) <= 255
+	end
+	return string.find(value, "^#%x%x%x$") ~= nil or string.find(value, "^#%x%x%x%x%x%x$") ~= nil
+end
+local function isNumber(value: string): boolean
+	return tonumber(value) ~= nil
+end
+local ATTRIBUTES: { [string]: (value: string) -> boolean } = {
+	color = isColor,
+	transparency = isNumber,
+	thickness = isNumber,
+	weight = function(value: string): boolean
+		return WEIGHTS[string.lower(value)] ~= nil
+	end,
+	joins = function(value: string): boolean
+		return value == "round" or value == "bevel" or value == "miter"
+	end,
+}
+
+local function pieces(text: string, weight: string): { Piece }?
+	local result: { Piece } = {}
+	local open: { { name: string, weight: string, format: string } } = {}
+	local upper = 0
+	local refusal: string? = nil
+	local cursor = 1
+	local function append(chunk: string)
+		if chunk ~= "" then
+			local current, last = open[#open], result[#result]
+			local format = if current ~= nil then current.format else ""
+			local shown = if upper > 0 then string.upper(chunk) else chunk
+			if last ~= nil and last.format == format then
+				last.text ..= shown
+				return
+			end
+			table.insert(result, {
+				text = shown,
+				weight = if current ~= nil then current.weight else weight,
+				format = format,
+			})
+		end
+	end
+	while true do
+		local first = string.find(text, "<", cursor, true)
+		append(unescape(string.sub(text, cursor, if first ~= nil then first - 1 else #text)))
+		if first == nil then
+			break
+		end
+		local _, comment = string.find(text, "^<!%-%-.-%-%->", first)
+		if comment ~= nil then
+			cursor = comment + 1
+			continue
+		end
+		local tag = tagAt(text, first)
+		if tag == nil then
+			return nil
+		end
+		cursor = tag.stop + 1
+		local uppercase = tag.name == "uc" or tag.name == "uppercase"
+		if tag.closing then
+			local current = table.remove(open)
+			if current == nil or current.name ~= tag.name then
+				return nil
+			end
+			upper -= if uppercase then 1 else 0
+			continue
+		end
+		for attribute, value in tag.attributes do
+			local valid = ATTRIBUTES[attribute]
+			if valid ~= nil and not valid(value) then
+				return nil
+			end
+		end
+		local current = open[#open]
+		local inherited = if current ~= nil then current.weight else weight
+		if tag.name == "b" then
+			inherited = "Bold"
+		elseif tag.name == "font" then
+			for attribute, value in tag.attributes do
+				if attribute == "weight" then
+					inherited = WEIGHTS[string.lower(value)]
+				elseif REFUSED_FONT[attribute] then
+					refusal = refusal or `<font {attribute}>`
+				end
+			end
+		elseif REFUSED[tag.name] then
+			refusal = refusal or `<{tag.name}>`
+		end
+		if tag.name == "br" then
+			append "\n"
+		end
+		if not tag.empty then
+			local format = (if current ~= nil then current.format else "") .. string.sub(text, first, tag.stop)
+			table.insert(open, { name = tag.name, weight = inherited, format = format })
+			upper += if uppercase then 1 else 0
+		end
+	end
+	if #open > 0 then
+		return nil
+	end
+	if refusal ~= nil then
+		error("unsupported_text_metrics: RichText " .. refusal, 0)
+	end
+	return result
 end
 
 local function modelFor(parameters: Values.TextParameters): (Metrics.Model, number, string)
@@ -254,40 +252,63 @@ local function modelFor(parameters: Values.TextParameters): (Metrics.Model, numb
 		error("Temp read failed.", 0)
 	end
 	local text, weight = parameters.Text, Values.enumName(font.Weight, "FontWeight")
-	if parameters.RichText then
-		text, weight = plain(text, weight)
+	local stray = string.find(text, Metrics.SEAM, 1, true)
+	if stray ~= nil then
+		error(`unsupported_text_metrics: byte 0xFF at byte {stray} is not valid UTF-8`, 0)
+	end
+	local weights = { weight }
+	local marked: { Piece }? = if parameters.RichText then pieces(text, weight) else nil
+	if marked and #marked > 0 then
+		local parts: { string } = {}
+		table.clear(weights)
+		for index, piece in marked do
+			local known = table.find(weights, piece.weight)
+			if known == nil then
+				table.insert(weights, piece.weight)
+			end
+			parts[index] = Metrics.seam(known or #weights) .. piece.text
+		end
+		text = table.concat(parts)
+	elseif marked then
+		text = ""
 	end
 	local family = if missing then "rbxasset://fonts/families/SourceSansPro.json" else font.Family
-	local key = resolved(family .. "/" .. weight .. "/" .. Values.enumName(font.Style, "FontStyle"))
-	local model = load(key)
-	if model ~= nil and parameters.RichText then
-		model = richModels[key] or Metrics.create(richFace(faces[key]))
-		richModels[key] = model
-	end
-	if model == nil then
-		error("unsupported_text_metrics: font " .. key, 0)
-	end
-	return model, math.clamp(math.floor(parameters.Size), 1, 100), text
+	return load(family, weights, Values.enumName(font.Style, "FontStyle")), parameters.Size, text
 end
 
-local function create(): (Values.TextParameters, number?) -> unknown
+local function create(): (Values.TextParameters, number?) -> (unknown, ...Metrics.Shape)
 	preload()
-	return function(parameters: Values.TextParameters, unwrappedWidth: number?): unknown
+	return function(parameters: Values.TextParameters, unwrappedWidth: number?): (unknown, ...Metrics.Shape)
 		local model, size, text = modelFor(parameters)
 		local width, lines
+		local shape: Metrics.Shape? = nil
 		if unwrappedWidth ~= nil and not parameters.RichText then
 			width, lines = model.fit(text, size, unwrappedWidth)
 		else
-			width, lines = model.wrap(text, size, parameters.Width, parameters.RichText)
+			width, lines, shape =
+				model.wrap(text, size, if parameters.Gui then parameters.Width else math.max(parameters.Width, 0))
 		end
-		return Datatypes.Vector2.new(width, model.height(size, lines, nil, text))
+		local bounds = Datatypes.Vector2.new(width, model.height(size, lines))
+		if shape == nil then
+			return bounds
+		end
+		return bounds, shape
 	end
 end
 
-local function truncator(): (Values.TextParameters, string, number, boolean) -> number?
+local function truncator(): (Values.TextParameters, string, number, boolean) -> (number, number?)
 	preload()
-	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): number?
+	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): (number, number?)
 		local model, size, text = modelFor(parameters)
+		if parameters.RichText then
+			if wrapped then
+				error(
+					"unsupported_text_metrics: TextTruncate with RichText and TextWrapped on text that does not fit",
+					0
+				)
+			end
+			return model.clip(text, size, parameters.Width, math.max(lines, 1))
+		end
 		return model.truncate(text, size, parameters.Width, lines, mode, wrapped)
 	end
 end
@@ -295,8 +316,8 @@ end
 local function heights(): (Values.TextParameters, number, number) -> number
 	preload()
 	return function(parameters: Values.TextParameters, lines: number, spacing: number): number
-		local model, size, text = modelFor(parameters)
-		return model.height(size, lines, spacing, text)
+		local model, size = modelFor(parameters)
+		return model.height(size, lines, spacing)
 	end
 end
 

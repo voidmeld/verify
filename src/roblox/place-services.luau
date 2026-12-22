@@ -5,8 +5,11 @@ local Vm = require "./value"
 
 local Types = require "./place-types"
 local Environment = require "./environment"
+local DataStores = require "./data-stores"
 local DeviceCatalog = require "./device-catalog"
 local Datatypes = require "./datatypes"
+local EnumTypes = require "./datatypes/enum"
+local VectorTypes = require "./datatypes/vector"
 local HttpJson = require "./http-json"
 type Instance = Environment.Instance
 
@@ -14,7 +17,8 @@ local function install<B>(
 	engine: Types.Engine,
 	runtime: Types.ServiceRuntime,
 	options: Types.Options<B>,
-	context: () -> string
+	context: () -> string,
+	seat: Types.Seat?
 )
 	local environment = engine.environment
 	local scheduler = environment.scheduler
@@ -182,11 +186,13 @@ local function install<B>(
 			IsEdit = function(): boolean
 				return false
 			end,
-			BindToRenderStep = function(_service: Instance, name: string, _priority: number, callback: (number) -> ())
+			BindToRenderStep = function(_service: Instance, name: string, priority: number, callback: (number) -> ())
 				runtime.renderSteps[name] = callback
+				runtime.renderBindings[name] = { priority = priority, context = scheduler.context() }
 			end,
 			UnbindFromRenderStep = function(_service: Instance, name: string)
 				runtime.renderSteps[name] = nil
+				runtime.renderBindings[name] = nil
 			end,
 		}
 		overrides.Workspace = {
@@ -199,16 +205,35 @@ local function install<B>(
 			GetLastInputType = function(): unknown
 				return lastInput
 			end,
+			GetKeysPressed = function(): { Instance }
+				return {}
+			end,
 			GetMouseButtonsPressed = function(): { Instance }
 				return {}
 			end,
-			IsGamepadButtonDown = function(): boolean
+			IsKeyDown = function(_service: Instance, code: unknown): boolean
+				EnumTypes.cast(engine.datatypes.Enum.KeyCode, code, 1)
 				return false
 			end,
+			IsMouseButtonPressed = function(_service: Instance, kind: unknown): boolean
+				EnumTypes.cast(engine.datatypes.Enum.UserInputType, kind, 1)
+				return false
+			end,
+			IsGamepadButtonDown = function(_service: Instance, kind: unknown, code: unknown): boolean
+				EnumTypes.cast(engine.datatypes.Enum.UserInputType, kind, 1)
+				EnumTypes.cast(engine.datatypes.Enum.KeyCode, code, 2)
+				return false
+			end,
+			IsNavigationGamepad = function(_service: Instance, kind: unknown): boolean
+				local name = EnumTypes.cast(engine.datatypes.Enum.UserInputType, kind, 1).Name
+				return string.match(name, "^Gamepad[1-8]$") ~= nil
+			end,
 		}
-		local current: DeviceCatalog.Device? = if options.client
+		local window: DeviceCatalog.Device? = if options.client
 			then DeviceCatalog.desktop(options.client.viewport.x, options.client.viewport.y, options.client.displaySize)
 			else nil
+		local current: DeviceCatalog.Device? = nil
+		local scalingMode: unknown = engine.datatypes.Enum.DeviceSimulatorScalingMode.ScaleToPhysicalSize
 		local function device(api: string): DeviceCatalog.Device
 			local active = current
 			if active == nil then
@@ -219,37 +244,72 @@ local function install<B>(
 		local function area(values: DeviceCatalog.Area): unknown
 			return engine.datatypes.Rect.new(values[1], values[2], values[3], values[4])
 		end
-		local function apply(entry: DeviceCatalog.Device)
-			current = entry
+		type Fact = { object: Instance, key: string, value: unknown }
+		local function factsOf(entry: DeviceCatalog.Device): { Fact }
 			local Enum = engine.datatypes.Enum
-			local input = engine.service "UserInputService"
-			environment.poke(engine.service "GuiService", "ViewportDisplaySize", Enum.DisplaySize[entry.displaySize])
-			environment.poke(input, "PreferredInput", Enum.PreferredInput[entry.preferredInput])
-			environment.poke(input, "TouchEnabled", entry.touch)
-			environment.poke(input, "KeyboardEnabled", entry.keyboard)
-			environment.poke(input, "MouseEnabled", entry.mouse)
-			environment.poke(input, "GamepadEnabled", entry.gamepad)
-			environment.poke(engine.service "GuiService", "TopbarInset", area(entry.topbar))
+			local gui, input = engine.service "GuiService", engine.service "UserInputService"
+			local facts: { Fact } = {
+				{ object = gui, key = "ViewportDisplaySize", value = Enum.DisplaySize[entry.displaySize] },
+				{ object = input, key = "PreferredInput", value = Enum.PreferredInput[entry.preferredInput] },
+				{ object = input, key = "TouchEnabled", value = entry.touch },
+				{ object = input, key = "KeyboardEnabled", value = entry.keyboard },
+				{ object = input, key = "MouseEnabled", value = entry.mouse },
+				{ object = input, key = "GamepadEnabled", value = entry.gamepad },
+				{ object = gui, key = "TopbarInset", value = area(entry.topbar) },
+			}
 			local camera = engine.service("Workspace"):FindFirstChildOfClass "Camera"
 			if camera then
-				environment.poke(
-					camera,
-					"ViewportSize",
-					engine.datatypes.Vector2.new(entry.viewport[1], entry.viewport[2])
-				)
+				table.insert(facts, {
+					object = camera,
+					key = "ViewportSize",
+					value = engine.datatypes.Vector2.new(entry.viewport[1], entry.viewport[2]),
+				})
+			end
+			return facts
+		end
+		local function publish(facts: { Fact })
+			for _, fact in facts do
+				environment.poke(fact.object, fact.key, fact.value)
 			end
 		end
-		if current then
-			apply(current)
+		local withoutDevice: { Fact }? = nil
+		local function simulate(entry: DeviceCatalog.Device)
+			if window == nil and withoutDevice == nil then
+				local camera = engine.service("Workspace"):FindFirstChildOfClass "Camera"
+				local size = if camera then environment.propertyOf(camera, "ViewportSize") else nil
+				local width, height = entry.viewport[1], entry.viewport[2]
+				if size ~= nil then
+					local vector = VectorTypes.expect2(size, 1)
+					width, height = vector.X, vector.Y
+				end
+				local prior = factsOf(DeviceCatalog.desktop(width, height))
+				for _, fact in prior do
+					local value = environment.propertyOf(fact.object, fact.key)
+					if value ~= nil then
+						fact.value = value
+					end
+				end
+				withoutDevice = prior
+			end
+			current = entry
+			publish(factsOf(entry))
 		end
+		local function stop()
+			current = window
+			if window then
+				publish(factsOf(window))
+			elseif withoutDevice then
+				publish(withoutDevice)
+				withoutDevice = nil
+			end
+		end
+		stop()
 		deviceResult = function(): DeviceCatalog.Device
 			return device "the simulated device"
 		end
-		areaResult = function(screen: Instance): { x: number, y: number, width: number, height: number }
-			local active = device "ScreenGui layout"
-			local mode = environment.propertyOf(screen, "ScreenInsets")
+		local function safeArea(active: DeviceCatalog.Device, mode: unknown): DeviceCatalog.Area
 			local insets = engine.datatypes.Enum.ScreenInsets
-			local values = if mode == insets.None
+			return if mode == insets.None
 				then active.none
 				elseif mode == insets.DeviceSafeInsets then active.device
 				elseif mode == insets.TopbarSafeInsets then {
@@ -259,6 +319,9 @@ local function install<B>(
 					active.topbar[4] - active.guiInset[2],
 				}
 				else active.coreUI
+		end
+		areaResult = function(screen: Instance): { x: number, y: number, width: number, height: number }
+			local values = safeArea(device "ScreenGui layout", environment.propertyOf(screen, "ScreenInsets"))
 			return { x = values[1], y = values[2], width = values[3] - values[1], height = values[4] - values[2] }
 		end
 		local inputOverrides = overrides.UserInputService
@@ -274,9 +337,12 @@ local function install<B>(
 			return if device("UserInputService.GetConnectedGamepads").gamepad then { gamepads.Gamepad1 } else {}
 		end
 		inputOverrides.GetGamepadConnected = function(_service: Instance, gamepad: unknown): boolean
-			return gamepad == gamepads.Gamepad1 and device("UserInputService.GetGamepadConnected").gamepad
+			local kind = EnumTypes.cast(gamepads, gamepad, 1)
+			return kind == gamepads.Gamepad1 and device("UserInputService.GetGamepadConnected").gamepad
 		end
-		inputOverrides.GamepadSupports = function(): boolean
+		inputOverrides.GamepadSupports = function(_service: Instance, gamepad: unknown, code: unknown): boolean
+			EnumTypes.cast(gamepads, gamepad, 1)
+			EnumTypes.cast(engine.datatypes.Enum.KeyCode, code, 2)
 			return false
 		end
 		overrides.GuiService = {
@@ -289,50 +355,50 @@ local function install<B>(
 					engine.datatypes.Vector2.new(inset[3], inset[4])
 			end,
 			GetInsetArea = function(_service: Instance, screenInsets: Datatypes.EnumMember): unknown
-				local active = device "GuiService.GetInsetArea"
-				local insets = engine.datatypes.Enum.ScreenInsets
-				return area(
-					if screenInsets == insets.CoreUISafeInsets
-						then active.coreUI
-						elseif screenInsets == insets.DeviceSafeInsets then active.device
-						else active.none
-				)
+				return area(safeArea(device "GuiService.GetInsetArea", screenInsets))
 			end,
 		}
 		overrides.StudioDeviceSimulatorService = {
 			SetDeviceAsync = function(_service: Instance, id: string)
-				apply(DeviceCatalog.device(id))
+				if id == "default" then
+					stop()
+				else
+					simulate(DeviceCatalog.device(id))
+				end
 			end,
 			SetOrientationAsync = function(_service: Instance, orientation: unknown)
 				local name = string.match(tostring(orientation), "([^%.]+)$")
 				if name == nil or engine.datatypes.Enum.ScreenOrientation:FromName(name) == nil then
 					error("Unable to cast string to ScreenOrientation", 0)
 				end
-				apply(DeviceCatalog.oriented(device "StudioDeviceSimulatorService.SetOrientationAsync", name))
+				simulate(DeviceCatalog.oriented(device "StudioDeviceSimulatorService.SetOrientationAsync", name))
 			end,
 			GetDeviceAsync = function(): string
-				local active = device "StudioDeviceSimulatorService.GetDeviceAsync"
-				if active.id == "desktop" then
-					error(
-						"unsupported_method: StudioDeviceSimulatorService.GetDeviceAsync has no captured value without a simulated device",
-						0
-					)
-				end
-				return active.id
+				return if current == nil or current == window then "default" else current.id
 			end,
 			GetOrientationAsync = function(): unknown
 				local orientation = device("StudioDeviceSimulatorService.GetOrientationAsync").orientation
 				return engine.datatypes.Enum.ScreenOrientation:FromName(orientation or "LandscapeLeft")
 			end,
 			SetResolutionAsync = function(_service: Instance, width: number, height: number)
-				apply(DeviceCatalog.resized(device "StudioDeviceSimulatorService.SetResolutionAsync", width, height))
+				simulate(DeviceCatalog.resized(device "StudioDeviceSimulatorService.SetResolutionAsync", width, height))
 			end,
-			StopSimulationAsync = function()
-				local client = options.client
-				if client then
-					apply(DeviceCatalog.desktop(client.viewport.x, client.viewport.y, client.displaySize))
+			SetScalingModeAsync = function(_service: Instance, mode: unknown)
+				device "StudioDeviceSimulatorService.SetScalingModeAsync"
+				local name = string.match(tostring(mode), "([^%.]+)$")
+				local item = if name == nil
+					then nil
+					else engine.datatypes.Enum.DeviceSimulatorScalingMode:FromName(name)
+				if item == nil then
+					error("Unable to cast string to DeviceSimulatorScalingMode", 0)
 				end
+				scalingMode = item
 			end,
+			GetScalingModeAsync = function(): unknown
+				device "StudioDeviceSimulatorService.GetScalingModeAsync"
+				return scalingMode
+			end,
+			StopSimulationAsync = stop,
 		}
 		overrides.Player = {
 			LoadCharacterAsync = function(player: Instance)
@@ -408,7 +474,11 @@ local function install<B>(
 		overrides.HttpService = {
 			GenerateGUID = function(_service: Instance, wrapInCurlyBraces: boolean?): string
 				runtime.guidCount += 1
-				local body = ("%08x-0000-4000-8000-%012x"):format(runtime.guidCount, runtime.guidCount)
+				local body = ("%08x-%04x-4000-8000-%012x"):format(
+					runtime.guidCount,
+					if seat then seat.ordinal else 0,
+					runtime.guidCount
+				)
 				if wrapInCurlyBraces == false then
 					return body
 				end
@@ -421,9 +491,10 @@ local function install<B>(
 				return host.decodeJson(text)
 			end,
 		}
-		local pendingDetach: { [Instance]: boolean } = {}
+		local announces = options.methodDoubles == nil or table.find(options.methodDoubles, "CollectionService") ~= nil
+		local announced: { [Instance]: boolean } = {}
 		do
-			local weak = pendingDetach
+			local weak = announced
 			setmetatable(weak, { __mode = "ks" })
 		end
 		local function tagged(tag: string): { Instance }
@@ -431,13 +502,17 @@ local function install<B>(
 			local candidates = engine.game:GetDescendants()
 			table.insert(candidates, 1, engine.game)
 			for _, object in candidates do
-				if not pendingDetach[object] and environment.hasTag(object, tag) then
+				if (announced[object] or not announces) and environment.hasTag(object, tag) then
 					table.insert(out, object)
 				end
 			end
 			return out
 		end
-		if options.methodDoubles == nil or table.find(options.methodDoubles, "CollectionService") then
+		if announces then
+			announced[engine.game] = true
+			for _, object in engine.game:GetDescendants() do
+				announced[object] = true
+			end
 			local function notify(object: Instance, present: boolean)
 				for _, tag in environment.tagsOf(object) do
 					local signals: { [string]: Environment.Signal } = if present
@@ -450,15 +525,16 @@ local function install<B>(
 				end
 			end
 			local added = engine.game.DescendantAdded:Connect(function(object)
-				pendingDetach[object] = nil
+				announced[object] = true
 				notify(object, true)
 			end)
-			local removed = engine.game.DescendantRemoving:Connect(function(object)
-				pendingDetach[object] = true
+			local removed = environment.connectFirst(engine.game.DescendantRemoving, function(value: unknown)
+				local object = environment.assertInstance(value)
+				announced[object] = nil
 				notify(object, false)
 			end)
 			local tags = environment.tagChanged:Connect(function(object, tag, present)
-				if not pendingDetach[object] and (object == engine.game or object:IsDescendantOf(engine.game)) then
+				if announced[object] then
 					local signals: { [string]: Environment.Signal } = if present
 						then runtime.tagAdded
 						else runtime.tagRemoved
@@ -478,7 +554,7 @@ local function install<B>(
 					end
 					table.clear(map)
 				end
-				table.clear(pendingDetach)
+				table.clear(announced)
 			end)
 		end
 		overrides.CollectionService = {
@@ -639,17 +715,27 @@ local function install<B>(
 				return map
 			end,
 		}
-		overrides.DataStoreService = {
-			GetDataStore = function(): unknown
-				return runtime.dataStore
-			end,
-			GetOrderedDataStore = function(): unknown
-				return runtime.dataStore
-			end,
-			GetGlobalDataStore = function(): unknown
-				return runtime.dataStore
-			end,
-		}
+		overrides.DataStoreService = DataStores.create(
+			engine,
+			if seat
+				then seat.refuse
+				else function(message: string): never
+					engine.record("error", message, engine.currentSource())
+					error(message, 0)
+				end
+		)
+		if seat then
+			for class, methods in seat.methods do
+				local existing = overrides[class]
+				if existing == nil then
+					overrides[class] = methods
+				else
+					for name, method in methods do
+						existing[name] = method
+					end
+				end
+			end
+		end
 		if options.methodDoubles then
 			for class in overrides do
 				if not table.find(options.methodDoubles, class) then
@@ -664,14 +750,17 @@ local function install<B>(
 			if overrides.UserInputService and object.ClassName == "UserInputService" then
 				local service = Environment.assertInstance(object)
 				for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
-					local connection = environment.event(service, event):Connect(function(input: unknown)
-						assert(engine.isInstance(input), "input event requires an InputObject")
-						local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
-						if inputType ~= lastInput then
-							lastInput = inputType
-							environment.fire(service, "LastInputTypeChanged", inputType)
+					local connection = environment.connectFirst(
+						environment.event(service, event),
+						function(input: unknown)
+							assert(engine.isInstance(input), "input event requires an InputObject")
+							local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
+							if inputType ~= lastInput then
+								lastInput = inputType
+								environment.fire(service, "LastInputTypeChanged", inputType)
+							end
 						end
-					end)
+					)
 					table.insert(runtime.closeHandlers, function()
 						connection:Disconnect()
 					end)

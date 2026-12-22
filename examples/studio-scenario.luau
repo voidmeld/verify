@@ -5,52 +5,55 @@ local process = require "@std/process"
 local Files = require "../src/lute/files"
 local Lute = require "../src/lute"
 local Record = require "./studio-scenario/record"
-local rehearse = require "./studio-scenario/rehearsal"
+local Rehearsal = require "./studio-scenario/rehearsal"
 
 local root = Files.claimDirectory(Files.temporary "verify-studio-scenario")
-local studio = rehearse(root)
 
-local options: Record.Options = {
-	attach = {
-		studioId = "rehearsal",
-		transport = studio.transport,
-		authorize = function(): Lute.StudioAuthorization
-			return { ok = true }
-		end,
-	},
-	place = studio.place,
-	root = root,
-	runPrefix = "tour",
-	build = { commit = "example", tree = "example", clean = true, digest = "example-build" },
-	profiles = { "desktop", "phone_portrait", "console" },
-	now = studio.now,
-	wait = studio.wait,
-}
-local ok, swept = pcall(Record, options)
-studio.close()
+local function sweep(): Lute.ScenarioSweep
+	local studio = Rehearsal.create(root)
+	local options: Record.Options = {
+		attach = {
+			studioId = "rehearsal",
+			transport = studio.transport,
+			authorize = function(): Lute.StudioAuthorization
+				return { ok = true }
+			end,
+		},
+		place = studio.place,
+		root = root,
+		runPrefix = "clean",
+		build = { commit = "example", tree = "example", clean = true, digest = "example-build" },
+		now = studio.now,
+		wait = studio.wait,
+	}
+	local ok, swept = pcall(Record, options)
+	studio.close()
+	if not ok then
+		error(swept, 0)
+	end
+	return swept
+end
 
-local failed = not ok
-if ok then
-	for _, entry in swept.entries do
-		local receipt = entry.receipt
-		local frames = if receipt then #receipt.outcome.checkpoints else 0
-		local clips = if receipt then #receipt.outcome.clips else 0
+local ok, problem: unknown = pcall(function()
+	local clean = sweep()
+	for _, entry in clean.entries do
+		local receipt = assert(entry.receipt, entry.detail)
 		print(
-			("%-16s %s frames=%d clips=%d %s"):format(
-				entry.viewport,
+			("%-24s %s checks=%d frames=%d clips=%d %s"):format(
+				entry.case.name,
 				if entry.ok then "passed" else "failed",
-				frames,
-				clips,
+				#(receipt.checks or {}),
+				#receipt.outcome.checkpoints,
+				#receipt.outcome.clips,
 				entry.detail or ""
 			)
 		)
 	end
-	failed = not swept.ok
-else
-	print(tostring(swept))
-end
+	assert(clean.ok, "the clean sweep failed: " .. table.concat(clean.failed, ", "))
+end)
 fs.removeDirectory(root, { recursive = true })
 print "rehearsed against a scripted Studio session over the simulated place; it proves no rendering, capture or device behavior"
-if failed then
+if not ok then
+	print(tostring(problem))
 	process.exit(1)
 end

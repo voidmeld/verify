@@ -9,7 +9,7 @@ end
 function Outcome.awaitCompletion(
 	verify: () -> boolean,
 	now: () -> number,
-	pause: (number) -> (),
+	pause: (number) -> ...unknown,
 	pollSeconds: number,
 	timeoutSeconds: number
 ): boolean

@@ -304,8 +304,7 @@ describe("roblox test environment", function()
 		end
 		env.scheduler.drain(20)
 		signal:Fire(7)
-		env.scheduler.drain(20)
-		expect(results):toEqual { "first:7", "second:7" }
+		expect(results):toEqual { "second:7", "first:7" }
 		expect(env.liveConnections()):toEqual(0)
 	end)
 	it("scheduler block cleanup runs once on resume and cancel", function()
@@ -526,15 +525,15 @@ describe("roblox test environment", function()
 		local widget = env.createInstance "Widget"
 		widget.Count = 1
 		local changes: { string } = {}
-		widget:GetPropertyChangedSignal("Count"):Connect(function()
-			expect(env.signalOf(widget, "Changed").fires()):toEqual(1)
-			widget.Changed:Connect(function(property: string)
+		widget.Changed:Connect(function(property: string)
+			expect(env.firesOf(widget:GetPropertyChangedSignal "Count")):toEqual(1)
+			widget:GetPropertyChangedSignal("Count"):Connect(function()
 				table.insert(changes, property)
 			end)
 		end)
 		widget.Count = 2
 		expect(changes):toEqual { "Count" }
-		expect(env.signalOf(widget, "Changed").fires()):toEqual(2)
+		expect(env.firesOf(widget:GetPropertyChangedSignal "Count")):toEqual(2)
 	end)
 
 	it("retains unobserved hierarchy fires through removal and destruction", function()
@@ -1029,23 +1028,23 @@ describe("roblox test environment", function()
 		expect(control.Label):toEqual "source"
 	end)
 
-	it("fires signals in connect order and honors a disconnect made during the fire", function()
+	it("fires the newest handler first and honors a disconnect made during the fire", function()
 		local env = environment()
 		local signal = env.newSignal()
 		local order: { string } = {}
 		local second: Roblox.Connection
 		signal:Connect(function()
 			table.insert(order, "first")
-			second:Disconnect()
 		end)
 		second = signal:Connect(function()
 			table.insert(order, "second")
 		end)
 		signal:Connect(function()
 			table.insert(order, "third")
+			second:Disconnect()
 		end)
 		signal:Fire()
-		expect(order):toEqual { "first", "third" }
+		expect(order):toEqual { "third", "first" }
 		expect(second.Connected):toEqual(false)
 		expect(env.liveConnections()):toEqual(2)
 	end)
@@ -1326,7 +1325,7 @@ describe("roblox test environment", function()
 		widget.Count = 1
 		widget.Count = 1
 		widget.Count = 2
-		expect(fired):toEqual { "count", "Count", "count", "Count" }
+		expect(fired):toEqual { "Count", "count", "Count", "count" }
 	end)
 
 	it("attributes validate names and types and honor explicit limits", function()

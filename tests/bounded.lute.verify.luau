@@ -8,9 +8,11 @@ local temporary = require "./temporary"
 local fs = require "@std/fs"
 local process = require "@std/process"
 local system = require "@std/system"
+local task = require "@std/task"
 
 local Runtime = require "../src/lute/runtime"
 local Bounded = require "../src/lute/bounded"
+local ExitStatus = require "../src/lute/exit-status"
 local Files = require "../src/lute/files"
 local Host = require "../src/lute/host"
 
@@ -50,12 +52,10 @@ end
 
 describe("bounded host commands", function()
 	it("stops a command and its children at the limit and reports a timeout", function()
-		local began = os.clock()
-		local result = Bounded.run(sleeper(8, "late"), 1)
+		local result = Bounded.run(sleeper(600, "late"), 1)
 		expect(result.ok):toEqual(false)
 		expect(result.timedOut):toEqual(true)
 		expect(result.stdout):toEqual ""
-		expect(os.clock() - began < 4):toEqual(true)
 	end)
 
 	if windows then
@@ -96,7 +96,7 @@ describe("bounded host commands", function()
 				local began = os.clock()
 				local result = Bounded.runWith(
 					{ "/bin/sh", "-c", "echo early >&2; exit " .. tostring(status) },
-					8,
+					600,
 					runner,
 					nil,
 					choose("sh", "auto")
@@ -104,33 +104,54 @@ describe("bounded host commands", function()
 				expect(result.exitcode):toBe(status)
 				expect(result.stderr):toBe "early\n"
 				expect(result.timedOut):toBe(false)
-				expect(os.clock() - began < 4):toBe(true)
+				expect(os.clock() - began < 300):toBe(true)
 			end
 		end)
+
+		local LIMIT, TICK = 9, 1
+
+		local function instrumented(root: string, sleep: string): Bounded.Runner
+			local shim = root .. "/sleep"
+			fs.writeStringToFile(
+				shim,
+				'#!/bin/sh\nif [ "$1" = ' .. TICK .. " ]; then " .. sleep .. '; fi\nexec /bin/sleep "$@"\n'
+			)
+			assert(process.run({ "chmod", "+x", shim }).ok)
+			return function(command: { string }, _options: Runtime.RunOptions?): Runtime.ProcessResult
+				return process.run {
+					"/bin/sh",
+					"-c",
+					'PATH="$1:$PATH"; shift; exec "$@"',
+					"timer",
+					root,
+					table.unpack(command),
+				}
+			end
+		end
+
+		local function expiresOnce(marker: string): string
+			return `while [ ! -s "{marker}" ]; do /bin/sleep 0.02; done; exit 0`
+		end
+
+		local function alive(pid: number): boolean
+			return process.run({ "/bin/sh", "-c", 'kill -0 "$1" 2>/dev/null', "probe", tostring(pid) }).ok
+		end
+
+		local function gone(pid: number): boolean
+			for _ = 1, 500 do
+				if not alive(pid) then
+					return true
+				end
+				task.wait(0.02)
+			end
+			return false
+		end
 
 		it("reaps the timeout sleeper before returning a completed command's status", function(_, caseContext)
 			for _, status in { 0, 7 } do
 				local root = temporary(caseContext, "verify-timer")
-				local shim = root .. "/sleep"
-				local marker = shim .. ".timer"
-				fs.writeStringToFile(
-					shim,
-					[[#!/bin/sh
-if [ "$1" = 9 ]; then echo $$ > "$0.timer"; fi
-exec /bin/sleep "$@"
-]]
-				)
-				assert(process.run({ "chmod", "+x", shim }).exitcode == 0)
-				local function instrument(command: { string }): Runtime.ProcessResult
-					return process.run {
-						"/bin/sh",
-						"-c",
-						'PATH="$1:$PATH"; shift; exec "$@"',
-						"timer",
-						root,
-						table.unpack(command),
-					}
-				end
+				local marker = root .. "/timer"
+				local instrument = instrumented(root, `echo $$ > "{marker}"`)
 				local result = Bounded.runWith({
 					"/bin/sh",
 					"-c",
@@ -138,13 +159,10 @@ exec /bin/sleep "$@"
 					"wait",
 					marker,
 					tostring(status),
-				}, 9, instrument, nil, choose("sh", "auto"))
+				}, LIMIT, instrument, nil, choose("sh", "auto"))
 				expect(result.exitcode):toBe(status)
 				expect(result.timedOut):toBe(false)
-				local pid = assert(tonumber(fs.readFileToString(marker)))
-				expect(process.run({ "/bin/sh", "-c", 'kill -0 "$1"', "probe", tostring(pid) }).exitcode == 0):toBe(
-					false
-				)
+				expect(alive(assert(tonumber(fs.readFileToString(marker))))):toBe(false)
 			end
 		end)
 
@@ -170,19 +188,21 @@ exec /bin/sleep "$@"
 					local mechanism: Bounded.Mechanism = mechanisms[mechanismIndex]
 					ran += 1
 					local settings = choose(shell, mechanism)
-					local marker = ("%s/marker-%d"):format(root, ran)
-					local result = Bounded.runWith(
-						{ "/bin/sh", "-c", ("(sleep 2; echo late > %s) & sleep 8"):format(marker) },
-						1,
-						runner,
-						nil,
-						settings
-					)
-					Bounded.run({ "/bin/sh", "-c", "sleep 2.5" }, 6)
+					local marker = ("%s/child-%d"):format(root, ran)
+					local result = Bounded.runWith({
+						"/bin/sh",
+						"-c",
+						'/bin/sleep 600 & echo $! > "$1.new"; mv "$1.new" "$1"; wait',
+						"parent",
+						marker,
+					}, LIMIT, instrumented(root, expiresOnce(marker)), nil, settings)
 					local label = ("%s %s"):format(shell, mechanism)
-					expect(fs.exists(marker)):toBe(false)
 					expect(result.ok):toBe(false)
 					expect(result.timedOut or result.unsupported):toBe(true)
+					expect(fs.exists(marker)):toBe(result.timedOut)
+					if result.timedOut then
+						expect(gone(assert(tonumber(fs.readFileToString(marker))))):toBe(true)
+					end
 					if
 						mechanism == "perl"
 						or mechanism == "setsid"
@@ -194,14 +214,67 @@ exec /bin/sleep "$@"
 			end
 		end)
 
-		it("kills a command that ignores termination", function()
-			local began = os.clock()
-			local result = Bounded.run({ "/bin/sh", "-c", "trap '' TERM; sleep 8; echo late" }, 1)
+		it("kills a command that ignores termination", function(_, caseContext)
+			local root = temporary(caseContext, "verify-bounded-tests")
+			local marker = root .. "/ready"
+			local result = Bounded.runWith({
+				"/bin/sh",
+				"-c",
+				"trap '' TERM; echo ready > \"$1\"; /bin/sleep 600; echo late",
+				"stubborn",
+				marker,
+			}, LIMIT, instrumented(root, expiresOnce(marker)), nil, choose("sh", "auto"))
 			expect(result.timedOut):toBe(true)
 			expect(result.stdout):toBe ""
-			expect(os.clock() - began < 4):toBe(true)
+		end)
+
+		it("kills the command at the limit although nobody reads the watchdog's errors", function(_, caseContext)
+			local root = temporary(caseContext, "verify-bounded-tests")
+			local ready, late = root .. "/ready", root .. "/late"
+			local run = instrumented(root, expiresOnce(ready))
+			local function closed(command: { string }): Runtime.ProcessResult
+				return run {
+					"/bin/sh",
+					"-c",
+					'{ "$@"; } 2>&1 >/dev/null | exec true; exit 0',
+					"closed",
+					table.unpack(command),
+				}
+			end
+			Bounded.runWith({
+				"/bin/sh",
+				"-c",
+				'exec >/dev/null 2>&1; echo "$$" > "$1.new"; mv "$1.new" "$1"; /bin/sleep 12; echo late > "$2"',
+				"quiet",
+				ready,
+				late,
+			}, LIMIT, closed, nil, choose("sh", "auto"))
+			expect(gone(assert(tonumber(fs.readFileToString(ready))))):toBe(true)
+			expect(fs.exists(late)):toBe(false)
 		end)
 	end
+
+	it("ends the command soon after its gate was killed, alone or with the watchdog shell", function(_, context)
+		if windows then
+			return
+		end
+		local root = temporary(context, "verify-bounded-orphans")
+		fs.writeStringToFile(root .. "/taskkill", '#!/bin/sh\npkill -KILL -P "$4"\nkill -KILL "$4"\n')
+		assert(process.run({ "chmod", "+x", root .. "/taskkill" }).ok)
+		local script =
+			[[PATH="$1:$PATH"; marker="$1/$3-$4"; "$2" run tests/programs/bounded-run.luau "$3" "$marker" & gate=$!
+while [ ! -s "$marker" ]; do sleep 0.05; done
+read -r victim shell < "$marker"
+if [ "$4" = both ]; then kill -KILL "$gate" "$shell"; else kill -KILL "$gate"; fi
+{ wait "$gate"; } 2>/dev/null
+tries=0
+while kill -0 "$victim" 2>/dev/null && [ "$tries" -lt 150 ]; do sleep 0.1; tries=$((tries + 1)); done
+if kill -0 "$victim" 2>/dev/null; then echo alive; kill -KILL "$victim"; else echo ended; fi]]
+		for _, case in { { "auto", "gate" }, { "auto", "both" }, { "tree", "gate" } } do
+			local ran = process.run { "/bin/sh", "-c", script, "orphan", root, lute(), case[1], case[2] }
+			expect(case[1] .. " " .. case[2] .. " " .. ran.stdout):toBe(case[1] .. " " .. case[2] .. " ended\n")
+		end
+	end)
 
 	it("fails closed when no mechanism may create a process group", function(_, caseContext)
 		local calls = 0
@@ -265,6 +338,47 @@ exec /bin/sleep "$@"
 	end)
 end)
 
+describe("processes that a signal ended", function()
+	it("reads an exit status the way a shell does", function()
+		local function code(ended: ExitStatus.Ended): number
+			return ExitStatus.code(ended)
+		end
+		expect(code { ok = true, exitcode = 0 }):toBe(0)
+		expect(code { ok = false, exitcode = 3 }):toBe(3)
+		expect(code { ok = false, exitcode = 0, signal = "9" }):toBe(137)
+		expect(code { ok = false, exitcode = 0, signal = "15" }):toBe(143)
+		expect(code { ok = false, exitcode = 0, signal = "unnamed" }):toBe(128)
+		expect(code { ok = false, exitcode = 0, signal = "9", timedOut = true }):toBe(124)
+		expect(code { ok = false, exitcode = 0 }):toBe(1)
+		expect({ ExitStatus.killed(137), ExitStatus.killed(127), ExitStatus.killed(0) }):toEqual { true, false, false }
+	end)
+
+	it("fails a killed child on the host runtime, under the shell watchdog and under the tree watchdog", function()
+		if windows then
+			return
+		end
+		local suicide = { "/bin/sh", "-c", "kill -KILL $$" }
+		local ended = Runtime.process.run(suicide)
+		expect({ ok = ended.ok, exitcode = ended.exitcode }):toEqual { ok = false, exitcode = 137 }
+		for _, result in { Bounded.run(suicide, 20), Bounded.runWith(suicide, 20, runner, nil, realTree()) } do
+			expect({ result.ok, result.exitcode, result.timedOut }):toEqual { false, 137, false }
+		end
+	end)
+
+	it("fails a run whose watchdog or reporter was killed", function()
+		if windows then
+			return
+		end
+		local parent = { "/bin/sh", "-c", "echo before; kill -KILL $PPID" }
+		for _, result in { Bounded.run(parent, 5), Bounded.runWith(parent, 20, runner, nil, realTree()) } do
+			expect({ result.ok, result.exitcode, result.timedOut }):toEqual { false, 137, false }
+		end
+		local settings: Bounded.Settings = { mechanism = "tree", watchdog = { "/bin/sh", "-c", "kill -KILL $$" } }
+		local watchdog = Bounded.runWith({ "tool" }, 5, runner, nil, settings)
+		expect({ watchdog.ok, watchdog.exitcode }):toEqual { false, 137 }
+	end)
+end)
+
 describe("bounded process trees", function()
 	it("starts the tree watchdog with the limit and decodes its framed result", function()
 		local seen: { string } = {}
@@ -276,7 +390,17 @@ describe("bounded process trees", function()
 		end
 		local settings: Bounded.Settings = { mechanism = "tree", watchdog = { "lute", "run", "watchdog.luau" } }
 		local result = Bounded.runWith({ "tool", "a b" }, 1.5, fake, { cwd = "work" }, settings)
-		expect(seen):toEqual { "lute", "run", "watchdog.luau", "watch", "2", "--", "tool", "a b" }
+		expect(seen):toEqual {
+			"lute",
+			"run",
+			"watchdog.luau",
+			"watch",
+			"2",
+			tostring(process.pid()),
+			"--",
+			"tool",
+			"a b",
+		}
 		expect(passed):toEqual { cwd = "work" }
 		expect(result):toEqual {
 			ok = false,

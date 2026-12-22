@@ -150,7 +150,12 @@ local function attach(
 		end
 		return delivered
 	end
-	local function boundActions(code: string, kind: string?, property: string?): { BoundAction }
+	local function boundActions(
+		code: string,
+		kind: string?,
+		property: string?,
+		skipped: { [string]: boolean }?
+	): { BoundAction }
 		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
 		local found: { BoundAction } = {}
 		for _, binding in Index.under(env, root, "InputBinding") do
@@ -172,7 +177,11 @@ local function attach(
 				unsupported "keyboard InputAction outside an InputContext"
 			end
 			local context = Environment.assertInstance(owner)
-			if codeName(env.propertyOf(Environment.assertInstance(action), "Type")) ~= (kind or "Bool") then
+			local actionType = codeName(env.propertyOf(Environment.assertInstance(action), "Type"))
+			if actionType ~= (kind or "Bool") then
+				if skipped and skipped[actionType] then
+					continue
+				end
 				unsupported("InputAction.Type other than " .. (kind or "Bool"))
 			end
 			if

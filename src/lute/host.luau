@@ -2,6 +2,7 @@
 
 local Batch = require "./batch"
 local Bounded = require "./bounded"
+local ExitStatus = require "./exit-status"
 local Files = require "./files"
 local LuteRuntime = require "./runtime"
 local Verify = require "../core"
@@ -87,6 +88,15 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 			return {
 				status = "faulted",
 				detail = ("the worker exited %d and wrote no report%s"):format(
+					outcome.exitcode,
+					if diagnostics ~= "" then ": " .. diagnostics else ""
+				),
+			}
+		end
+		if ExitStatus.killed(outcome.exitcode) then
+			return {
+				status = "faulted",
+				detail = ("the worker was killed (exit %d), so its report does not count%s"):format(
 					outcome.exitcode,
 					if diagnostics ~= "" then ": " .. diagnostics else ""
 				),

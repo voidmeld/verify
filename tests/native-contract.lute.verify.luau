@@ -8,7 +8,9 @@ local Roblox = require "../src/roblox"
 local Wire = require "../src/lute/wire"
 local NativeCode = require "../tools/lib/native-code"
 local Engine = require "./studio-engine"
+local fs = require "@std/fs"
 local luau = require "@std/luau"
+local process = require "@std/process"
 
 describe("native execution contract", function()
 	it("narrows only unsandboxed verification modules before Assistant requires them", function()
@@ -83,6 +85,20 @@ return {
 		expect(report.unsupported):toBe(1)
 		expect(Core.decode(report).results[1].missingCapabilities):toEqual { "native-renderer" }
 		expect(cleaned):toBe(1)
+	end)
+
+	it("refuses to run a part of the native checks as a program", function()
+		local parts: { string }, refused: { string } = {}, {}
+		for part in string.gmatch(fs.readFileToString "tools/native-conformance.luau", 'require "%./(native%-[%w%-]+)"') do
+			table.insert(parts, part)
+			local alone = process.run { "lute", "run", ("tools/%s.luau"):format(part) }
+			local message = part .. " is a part of the native checks; run lute run tools/native-conformance.luau"
+			if not alone.ok and string.find(alone.stderr, message, 1, true) then
+				table.insert(refused, part)
+			end
+		end
+		expect(#parts > 0):toBe(true)
+		expect(refused):toEqual(parts)
 	end)
 end)
 

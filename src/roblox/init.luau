@@ -6,6 +6,7 @@ local DeviceProfiles = require "@self/device-profiles"
 
 local PlaceBoot = require "@self/place-boot"
 local PlaceRuntime = require "@self/place-runtime"
+local MultiplayerPlace = require "@self/multiplayer-place"
 local ContentFacts = require "@self/content-facts"
 
 local CaseEntry = require "@self/case-entry"
@@ -16,6 +17,7 @@ local UiLayout = require "@self/ui-layout"
 local FixtureBridge = require "@self/fixture-bridge"
 local ReflectionSnapshot = require "@self/reflection-snapshot"
 local Multiplayer = require "@self/multiplayer"
+local GuiTarget = require "@self/gui-target"
 local InputHost = require "@self/input-host"
 local ControllerHost = require "@self/controller-host"
 local PathfindingHost = require "@self/pathfinding-host"
@@ -44,7 +46,18 @@ export type EnvironmentEvent = Environment.Event
 export type EnvironmentObserveFilter = Environment.ObserveFilter
 export type EnvironmentClass<P = { [string]: unknown }, M = { [string]: unknown }> = Environment.ClassSpec<P, M>
 export type MultiplayerRemote = Multiplayer.Remote
+export type GuiTargetServices = GuiTarget.Services
 export type InputGuiTarget = InputHost.GuiTarget
+export type InputDevice = InputHost.Device
+export type InputDriver = InputHost.Driver
+export type MultiplayerPlace = MultiplayerPlace.Place
+export type MultiplayerPlaceActor = MultiplayerPlace.Actor
+export type MultiplayerPlaceClient = MultiplayerPlace.Client
+export type MultiplayerPlaceConfig = MultiplayerPlace.Config
+export type MultiplayerPlaceDeps<B = unknown> = MultiplayerPlace.Deps<B>
+export type MultiplayerPlaceHostOptions = MultiplayerPlace.HostOptions
+export type MultiplayerNetwork = MultiplayerPlace.Network
+export type MultiplayerSubject = MultiplayerPlace.Subject
 export type UiLayoutOptions = UiLayout.Options
 export type UiProjectionHost = UiLayout.ProjectionHost
 export type UiLayoutController = UiLayout.Controller
@@ -94,6 +107,7 @@ return {
 	deviceProfiles = DeviceProfiles,
 	contentFacts = ContentFacts,
 	bootPlace = PlaceBoot.run,
+	bootMultiplayerPlace = MultiplayerPlace.boot,
 	buildPlaceTree = PlaceBoot.buildTree,
 	createPlaceCache = PlaceBoot.createCache,
 	createPlaceRuntime = PlaceBoot.createRuntime,
@@ -103,6 +117,7 @@ return {
 	fixtureBridge = FixtureBridge.create,
 	reflectionSnapshot = ReflectionSnapshot,
 	multiplayer = Multiplayer,
+	guiTarget = GuiTarget,
 	inputHost = InputHost,
 	controllerHost = ControllerHost,
 	pathfindingHost = PathfindingHost,

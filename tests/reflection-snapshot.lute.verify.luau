@@ -59,7 +59,7 @@ describe("reflection snapshot loaded under Lute", function()
 		local directory = temporary(caseContext, "bundled-reflection")
 		local source = path.format(path.resolve "tests/programs/bundled-reflection.luau")
 		local result = process.run({ tostring(process.execPath()), "run", source }, { cwd = directory })
-		assert(result.exitcode == 0, result.stderr)
+		assert(result.ok, result.stderr)
 		expect(result.exitcode):toBe(0)
 		expect(result.stdout):toContain "bundled-reflection-ready"
 	end)

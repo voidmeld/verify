@@ -1,5 +1,7 @@
 --!strict
 
+require "./lib/native-part" "native-ui-layout"
+
 local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Files = require "../src/lute/files"
@@ -30,6 +32,8 @@ local fixtures = {
 	{ name = "native explicit GUI selection", source = require "../tests/fixtures/input-gui-select" },
 	{ name = "native truncation boundaries", source = require "../tests/fixtures/ui-truncation-boundary" },
 	{ name = "native idle gamepad state", source = require "../tests/fixtures/input-gamepad-state" },
+	{ name = "native input queries", source = require "../tests/fixtures/input-queries" },
+	{ name = "native mouse event order", source = require "../tests/fixtures/input-mouse-order" },
 	{ name = "native held selection navigation", source = require "../tests/fixtures/input-selection-repeat" },
 	{ name = "native haptic effect requests", source = require "../tests/fixtures/haptic-effect" },
 	{ name = "native input action lifecycle", source = require "../tests/fixtures/input-action-probe" },
@@ -60,6 +64,9 @@ local fixtures = {
 	{ name = "native list flex", source = require "../tests/fixtures/ui-list-flex" },
 	{ name = "native scrolling flex", source = require "../tests/fixtures/ui-scrolling-flex" },
 	{ name = "native touch contacts", source = require "../tests/fixtures/input-touch-button" },
+	{ name = "native cover routing", source = require "../tests/fixtures/input-scroll-shield" },
+	{ name = "native touch event order", source = require "../tests/fixtures/input-touch-order" },
+	{ name = "native part orientation", source = require "../tests/fixtures/part-turns" },
 	{ name = "native touch long press", source = require "../tests/fixtures/input-touch-long-press" },
 	{ name = "native touch drag capture", source = require "../tests/fixtures/input-touch-drag" },
 }

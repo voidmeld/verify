@@ -18,6 +18,7 @@ local Loader = require "@self/loader"
 local Model = require "@self/model"
 local Memory = require "@self/memory"
 local Batch = require "@self/batch"
+local Frames = require "@self/frames"
 local Gate = require "@self/gate"
 local Corpus = require "@self/corpus"
 local Host = require "@self/host"
@@ -90,6 +91,15 @@ export type ScenarioJudgment = Scenario.Judgment
 export type ScenarioLock = Scenario.Lock
 export type ScenarioViewport = Scenario.Viewport
 export type ScenarioClip = Scenario.Clip
+export type ScenarioObserver = Scenario.Observer
+export type ScenarioObservation = Scenario.Observation
+export type ScenarioAxis = Scenario.Axis
+export type ScenarioCase = Scenario.Case
+export type ScenarioRun = Scenario.SavedRun
+export type FrameOptions = Frames.Options
+export type FrameRequest = Frames.Request
+export type FrameDecoder = Frames.Decoder
+export type RawFrameOptions = Frames.RawOptions
 
 return {
 	platform = Platform,
@@ -103,6 +113,7 @@ return {
 	openCloud = OpenCloud,
 	cloudChecks = CloudChecks,
 	fixture = Fixture,
+	frames = Frames,
 	chunk = Chunk,
 	loader = Loader,
 	model = Model,

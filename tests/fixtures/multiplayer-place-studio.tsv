@@ -1,0 +1,164 @@
+clients have different players	true
+another player on a client	{backpack=true, gui=false, scripts=false, storage=0}
+client containers on the server	{copied=true, gui=true, scripts=false}
+server event sender	true
+events before a reply	{}
+score changes of one frame	{2}
+reply to the sender	{{reply} at score 2}
+announcement on client 1	{{all} at score 2}
+announcement on client 2	{{all} at score 2}
+stored instance in an array	{3 items: 1, nil, 3, 2 items: 1, 2, nil, 2 items: after, stored, nil}
+destroyed instance in an array	{3 items: 1, Folder, 3, 3 items: 1, 2, Folder, 2 items: after, destroyed, nil}
+order of set after parent	{character in Workspace, +OrderRenamed in Workspace with 0 children, late}
+order of child after parent	{+OrderB in Workspace with 0 children, nil, +OrderChild in OrderB with 0 children, nil}
+order of child after parent, then destroyed	{+OrderC in Workspace with 0 children, nil, +OrderChild in OrderC with 0 children, nil, -OrderC, -OrderChild}
+order of moved, then destroyed	{+OrderD in Workspace with 0 children, nil, -OrderD, +OrderD in Lobby with 0 children, nil, -OrderD}
+order of moved	{+OrderE in Workspace with 0 children, nil, -OrderE, +OrderE in Lobby with 0 children, nil}
+order of parents swapped	{+OrderF in Workspace with 0 children, nil, +OrderG in OrderF with 0 children, nil}
+order of destroyed by a deferred task	{+OrderH in Workspace with 0 children, nil, -OrderH}
+order of events around a parent	{before without an instance, +OrderI in Workspace with 0 children, nil, after OrderI in Workspace nil nil false}
+order of set, event, set, destroyed	{+OrderJ in Workspace with 0 children, 2, event OrderJ in Workspace 2 nil false, -OrderJ}
+order of make instances	{+OrderKept1 in Workspace with 0 children, old, +OrderChild in OrderKept1 with 0 children, nil, +OrderKept2 in Workspace with 0 children, old, +OrderChild in OrderKept2 with 0 children, nil, +OrderKept3 in Workspace with 0 children, old, +OrderChild in OrderKept3 with 0 children, nil, +OrderKept4 in Workspace with 0 children, old, +OrderChild in OrderKept4 with 0 children, nil, +OrderKept5 in Workspace with 0 children, old, +OrderChild in OrderKept5 with 0 children, nil, +OrderKept6 in Workspace with 0 children, old, +OrderChild in OrderKept6 with 0 children, nil, +OrderKept7 in Workspace with 0 children, old, +OrderChild in OrderKept7 with 0 children, nil, +OrderKept8 in Workspace with 0 children, old, +OrderChild in OrderKept8 with 0 children, nil, +OrderKept9 in Workspace with 0 children, old, +OrderChild in OrderKept9 with 0 children, nil, +OrderKept10 in Workspace with 0 children, old, +OrderChild in OrderKept10 with 0 children, nil, +OrderKept11 in Workspace with 0 children, old, +OrderChild in OrderKept11 with 0 children, nil, +OrderKept12 in Workspace with 0 children, old, +OrderChild in OrderKept12 with 0 children, nil, +OrderKept13 in Workspace with 0 children, old, +OrderChild in OrderKept13 with 0 children, nil, +OrderKept14 in Workspace with 0 children, old, +OrderChild in OrderKept14 with 0 children, nil, +OrderKept15 in Workspace with 0 children, old, +OrderChild in OrderKept15 with 0 children, nil, +OrderPart in Workspace with 0 children, nil, +OrderText in Workspace with 0 children, nil}
+order of out and back	{-OrderKept1, -OrderChild, +OrderKept1 in Workspace with 0 children, old, +OrderChild in OrderKept1 with 0 children, nil}
+order of set, then out and back	{-OrderKept15, -OrderChild, +OrderKept15 in Workspace with 0 children, new, +OrderChild in OrderKept15 with 0 children, nil}
+order of event, then destroyed	{event OrderKept2 in Workspace old nil false, -OrderKept2, -OrderChild}
+order of destroyed, then event	{-OrderKept3, -OrderChild, event OrderKept3 in nil old nil false}
+order of moved, event, moved back	{-OrderKept5, -OrderChild, +OrderKept5 in Lobby with 1 children, old, +OrderChild in OrderKept5 with 0 children, nil, event OrderKept5 in Lobby old nil false, -OrderKept5, -OrderChild, +OrderKept5 in Workspace with 1 children, old, +OrderChild in OrderKept5 with 0 children, nil}
+order of stored, then event	{-OrderKept6, -OrderChild, event OrderKept6 in nil old nil false}
+order of set, then destroyed	{-OrderKept4, -OrderChild}
+order of event with instances that left before	{stored OrderKept6 in nil old nil false, destroyed OrderKept4 in nil old nil false}
+order of event with a child of a stored instance	{-OrderKept7, -OrderChild, event OrderChild in OrderKept7 nil nil false}
+order of stored instance returned with a change	{+OrderKept6 in Workspace with 0 children, new, +OrderChild in OrderKept6 with 0 children, nil}
+order of event, then set	{event OrderKept8 in Workspace old nil false, OrderKept8.Kind new}
+order of set, then event	{OrderKept9.Kind new, event OrderKept9 in Workspace new nil false}
+order of set, event, another set	{OrderKept10.Other 2, event OrderKept10 in Workspace old 2 false, OrderKept10.Kind new}
+order of event, then rename	{event OrderKept11 in Workspace old nil false}
+order of event, then position	{event OrderPart in Workspace 0, 0, 0}
+order of event, then value	{event OrderText in Workspace empty}
+order of event, then tag	{event OrderKept12 in Workspace old nil false}
+order of child moved out, then parent destroyed	{-OrderKept13}
+order of new child, then parent stored	{+OrderGrandchild in OrderKept14 with 0 children, nil, -OrderKept14, -OrderChild, -OrderChild, -OrderGrandchild}
+order of taken out of the place	{-OrderKept12, -OrderChild}
+order of moved out of ReplicatedFirst	{+OrderEarly1 in Workspace with 1 children, nil, +OrderChild in OrderEarly1 with 0 children, nil}
+ReplicatedFirst when moved out of ReplicatedFirst	{OrderEarly2={OrderChild}, OrderEarly3={OrderChild}}
+order of changed in ReplicatedFirst	{}
+ReplicatedFirst when changed in ReplicatedFirst	{OrderEarly2={OrderChild}, OrderEarly3={OrderChild}}
+order of moved out of ReplicatedFirst after the change	{+OrderEarly2 in Workspace with 0 children, new, +OrderExtra in OrderEarly2 with 0 children, nil}
+ReplicatedFirst when moved out of ReplicatedFirst after the change	{OrderEarly3={OrderChild}}
+order of child moved out of ReplicatedFirst	{+OrderChild in Workspace with 0 children, nil}
+ReplicatedFirst when child moved out of ReplicatedFirst	{OrderEarly3={}}
+order of moved into ReplicatedFirst	{-OrderRenamed, -OrderChild}
+ReplicatedFirst when moved into ReplicatedFirst	{OrderEarly3={}}
+order of moved out of ReplicatedFirst again	{+OrderRenamed in Workspace with 0 children, old, +OrderChild in OrderRenamed with 0 children, nil}
+ReplicatedFirst when moved out of ReplicatedFirst again	{OrderEarly3={}}
+held copy that left ReplicatedFirst	{children={Mine, OrderChild}, parent=Workspace, same=true}
+argument table	{inherited=true, string list={1, 2}}
+argument local instance	nil
+argument instance key	{inherited=true, string <Instance> (Lobby)=true}
+argument boolean key	raises Invalid table key type used
+argument EnumItem key	{inherited=true, string <token> (Enum.KeyCode.A)=value}
+argument Vector3 key	{inherited=true, string <Vector3> (1, 2, 3)=value}
+argument Vector2 key	{inherited=true, string <Vector2> (1, 2)=value}
+argument Color3 key	{inherited=true, string <Color3> (1, 0, 0.5)=value}
+argument CFrame key	{inherited=true, string <CoordinateFrame> (1, 2, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1)=value}
+argument UDim key	{inherited=true, string <UDim> (1, 2)=value}
+argument UDim2 key	{inherited=true, string <UDim2> ({1, 2}, {3, 4})=value}
+argument BrickColor key	{inherited=true, string <int> (Bright red)=value}
+argument NumberRange key	{inherited=true, string <NumberRange> (1 2 )=value}
+argument Rect key	{inherited=true, string <Rect2D> (1, 2, 3, 4)=value}
+argument Font key	{inherited=true, string <Font> (Font { Family = rbxasset://fonts/families/Arial.json, Weight = Regular, Style = Normal })=value}
+argument Ray key	{inherited=true, string <Ray> ({0, 0, 0}, {1, 1, 1})=value}
+argument Vector3int16 key	{inherited=true, string <Vector3int16> (1, 2, 3)=value}
+argument Vector2int16 key	{inherited=true, string <Vector2int16> (1, 2)=value}
+argument player	{Instance, true}
+invocation result	{true, answers ping}
+invocation error	{false, true}
+invocation before a callback	{finally, true}
+client invocation result	{true, answers ping}
+client invocation error	{false, true}
+log of three dropped events	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnClientEvent? (2 events dropped)}
+events before a listener	{1, 2, 3}
+log of nine dropped events	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (4 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (8 events dropped)}
+dropped events after a listener	{seen}
+log after a listener left	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (4 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (8 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (4 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (8 events dropped)}
+log of dropped events on the server	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnServerEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnServerEvent? (2 events dropped)}
+log of a full queue	{Remote event invocation queue exhausted for ReplicatedStorage.Lobby.Flood; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation queue exhausted for ReplicatedStorage.Lobby.Flood; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation queue exhausted for ReplicatedStorage.Lobby.Flood; did you forget to implement OnClientEvent? (4 events dropped)}
+local change on the server	2
+local change on the other client	2
+local change on its client	99
+local instance on the other client	false
+server change over a local change	5
+parent before children	{added with lid false}
+crate in ServerStorage	false
+events of a stored crate	{}
+events of a returned crate	{added with lid false}
+instances of a returned crate	1
+crate after Destroy	false
+events of a destroyed crate	{destroying, destroying}
+events of a crate destroyed in storage	{}
+late changes in ReplicatedFirst	{changed=false, children={}, early=true, late=false}
+instances nested in one frame	{NestedLid}
+mark parcel drop	marked
+parcel in ServerStorage drop	none
+returned parcel drop	{archivable=true, children={Doomed, Extra, Inside, Leaver}, extra=true, inside=server, tagged=false, value=server, version=1}
+mark parcel hold	marked
+parcel in ServerStorage hold	none
+held parcel in ServerStorage	{children={Doomed, Extra, Inside, Leaver}, parent=nil, same=false}
+returned parcel hold	{archivable=true, children={Doomed, Extra, Inside, Leaver}, extra=true, inside=server, tagged=false, value=server, version=1}
+held parcel after its return	{children={Doomed, Extra, Inside, Leaver}, parent=Workspace, same=true}
+held parcel changed in storage	{children={Doomed, Extra, Inside, Leaver}, parent=nil, same=false}
+parcel changed in storage	{archivable=true, children={Extra, Inside, Newcomer}, extra=true, inside=server, tagged=false, value=server, version=2}
+server order of a first spawn	{player parent Players, +Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, +Kept, +Reset, character parent Workspace}
+local interface made before the first spawn	{before=true, present=true}
+starter copies on the server	{Greeting=1, Kept=1, Marker=1, Reset=1, Wand=1}
+starter copies on their client	{Greeting=1, Kept=1, Marker=1, Reset=1, Wand=1}
+starter copies after a server change	{Greeting=1, Kept=1 tagged, Marker=1, Reset=1 tagged, Wand=1}
+server interface on its owner	{other=false, own=true}
+server interface on the other client	{other=false, own=false}
+position before a move	0 tens
+own character moved by its client	3 tens
+character moved by another client	3 tens
+character moved while its client anchors it	3 tens
+character after its client released it	6 tens
+walking player after a teleport on server	true
+walking player after a teleport on client-1	true
+walking player after a teleport on client-2	true
+player who stopped, on client-1	true
+player who stopped, on client-2	true
+properties that the server changed	{archivable=false, attachment=true, camera=false, decal=0, localTransparency=0, orientation=true, position=true, respawnTime=0.75, timePosition=3, transparency=0.5, turned=true, volume=0.25, walkSpeed=21}
+character events of a respawn	{own true}
+interface after a respawn	{kept=true, reset=false}
+local interfaces after a respawn	{kept=true, mine=false}
+first local interface after a respawn	{before=true, present=false}
+interfaces when CharacterAdded fired	{{Greeting=1, Kept=0, Marker=0, Reset=0, Wand=1}, {Greeting=0, Kept=1 tagged, Marker=0, Reset=0, Wand=1}}
+server order of a respawn	{CharacterRemoving, character parent nil, -Wand, +Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, -Greeting, -Reset, -Greeting, +Reset, character parent Workspace, -Marker}
+starter copies on the server after a respawn	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
+starter copies on their client after a respawn	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
+death on its client	1
+death on the server	1
+character events after RespawnTime	{own true}
+server order of a respawn after death	{CharacterRemoving, character parent nil, -Wand, +Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, -Greeting, -Reset, +Reset, character parent Workspace, -Marker}
+starter copies on their client after a death	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
+departures on the server	1
+server order of a leave	{CharacterRemoving, character parent nil, -Greeting, -Kept, -Reset, PlayerRemoving with parent Players and no character, player parent nil, -Marker}
+departures on the other client	{other}
+order of a respawn with changes to its starter copies	{+OrderHost in PlayerGui with 0 children, nil, +OrderBadge in OrderHost with 0 children, nil, added OrderHost in PlayerGui nil nil false, character in Workspace, +OrderMenu in PlayerGui with 0 children, new, copy OrderMenu in PlayerGui new nil false, badge OrderBadge in OrderMenu nil nil false, OrderHost.Kind new, host OrderHost in PlayerGui new nil false}
+script in the first character	visit 1
+script in the second character	visit 2
+script moved to ServerStorage by the server, move 1	stopped
+script moved to the character by the server, move 2	visit 3
+script moved to nil by the server, move 3	stopped
+script moved to the character by the server, move 4	visit 4
+script moved to out and back by the server, move 5	visit 5
+script moved to Workspace by the server, move 6	stopped
+script moved to nil by its client	stopped
+script moved to the character by its client	visit 7
+script moved to out and back by its client	visit 8
+script moved to Workspace by its client	stopped
+script of the server	visit 1
+script of the server moved to ServerStorage, move 1	stopped
+script of the server moved to Workspace, move 2	visit 2
+script of the server moved to nil, move 3	stopped
+script of the server moved to Workspace, move 4	visit 3
+script of the server moved to out and back, move 5	visit 4
+event with instances that left long before	{stored OrderKept7 in nil old nil false, taken out OrderKept12 in nil old nil true}

@@ -68,7 +68,7 @@ This first run checks arithmetic on Lute. It proves no engine or media behavior.
 
 ## Continue
 
-- Use [cases and sessions](api.md#cases-and-sessions) for registration and cleanup.
-- Use [assertions and spies](api.md#assertions-and-spies) to compare values and inspect calls.
+- Use [cases and sessions](api/core.md#cases-and-sessions) for registration and cleanup.
+- Use [assertions and spies](api/core.md#assertions-and-spies) to compare values and inspect calls.
 - Use the [run guide](running.md) for named case collections and saved reports on other hosts.
 - Use [CONTRIBUTING.md](../CONTRIBUTING.md) to change Verify itself.

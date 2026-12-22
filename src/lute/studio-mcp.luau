@@ -25,7 +25,10 @@ export type Connection = {
 }
 
 local EXITED = "studio_mcp_exited"
-local WRITE_SECONDS = 3
+local CLOSE_SECONDS = 3
+local LONGEST_WRITE_SECONDS = 3600
+local UNOPENED = 64
+local WRITE = '[ -p "$2" ] && [ -w "$2" ] && [ -r "$1" ] || exit 64; exec 3<>"$2" 4>"$2" 3<&-; exec cat "$1" >&4'
 local LIVENESS_SECONDS = 0.5
 
 local META =
@@ -36,9 +39,10 @@ local function record(value: unknown): { [string]: unknown }
 	return Wire.record(value)
 end
 
+type Written = { status: "sent" | "unsent" | "uncertain", detail: string?, broken: boolean? }
 type Pipe = {
 	alive: () -> boolean,
-	send: (line: string) -> (boolean, string?),
+	send: (line: string, limit: number) -> Written,
 	close: () -> (),
 }
 
@@ -62,17 +66,24 @@ local function posixPipe(executable: string, directory: string, output: string, 
 		alive = function(): boolean
 			return process.run({ "kill", "-0", tostring(pid) }).ok
 		end,
-		send = function(line: string): (boolean, string?)
+		send = function(line: string, limit: number): Written
 			fs.writeStringToFile(requestFile, line)
-			local sent =
-				Bounded.run({ "sh", "-c", 'cat "$1" 1<>"$2"', "verify-mcp-send", requestFile, fifo }, WRITE_SECONDS)
+			local seconds = math.min(limit - os.clock(), LONGEST_WRITE_SECONDS)
+			if seconds <= 0 then
+				return { status = "unsent", detail = "the deadline passed before the pipe write" }
+			end
+			local sent = Bounded.run({ "sh", "-c", WRITE, "verify-mcp-send", requestFile, fifo }, seconds)
 			if sent.unsupported then
-				return false, "no process group could be created for the pipe write"
+				return { status = "unsent", detail = "no process group could be created for the pipe write" }
+			elseif sent.timedOut then
+				return { status = "uncertain", detail = "the pipe write did not finish before the deadline" }
+			elseif sent.exitcode == UNOPENED then
+				return { status = "unsent", detail = "the request pipe cannot be opened", broken = true }
+			elseif not sent.ok then
+				local detail = if sent.stderr == "" then EXITED else EXITED .. ": " .. sent.stderr
+				return { status = "uncertain", detail = detail, broken = true }
 			end
-			if sent.timedOut then
-				return false, "the pipe write did not finish in " .. WRITE_SECONDS .. "s"
-			end
-			return sent.ok, if sent.ok then nil else sent.stderr
+			return { status = "sent" }
 		end,
 		close = function()
 			process.run { "kill", "-KILL", tostring(pid) }
@@ -153,19 +164,19 @@ local function windowsPipe(executable: string, directory: string, deadline: numb
 	end
 	return {
 		alive = alive,
-		send = function(line: string): (boolean, string?)
+		send = function(line: string, _limit: number): Written
 			if not alive() then
-				return false, EXITED
+				return { status = "unsent", detail = EXITED }
 			end
 			sent += 1
 			local staged = ("%s/staged-%d"):format(directory, sent)
 			fs.writeStringToFile(staged, line)
 			fs.move(staged, ("%s/request-%d"):format(directory, sent))
-			return true, nil
+			return { status = "sent" }
 		end,
 		close = function()
 			fs.writeStringToFile(directory .. "/close", "")
-			local limit = os.clock() + WRITE_SECONDS
+			local limit = os.clock() + CLOSE_SECONDS
 			while not bridge.done and os.clock() < limit do
 				task.wait(0.02)
 			end
@@ -197,7 +208,9 @@ local function connectOnce(executable: string, directory: string, deadline: numb
 		pipe.close()
 	end
 	local function exchange(method: string, paramsJson: string, limit: number): Exchange
-		if closed or os.clock() >= limit then
+		if closed then
+			return { status = "unsent", detail = EXITED, lost = true }
+		elseif os.clock() >= limit then
 			return { status = "unsent", detail = "Studio MCP deadline expired before " .. method }
 		end
 		sequence += 1
@@ -210,9 +223,20 @@ local function connectOnce(executable: string, directory: string, deadline: numb
 		if not alive() then
 			return { status = "unsent", detail = EXITED, lost = true }
 		end
-		local wrote, reason = send(line)
-		if not wrote then
-			return { status = "unsent", detail = tostring(reason) }
+		local written = send(line, limit)
+		if written.broken then
+			close()
+			local status: "unsent" | "unanswered" = if written.status == "unsent" then "unsent" else "unanswered"
+			return { status = status, detail = written.detail, lost = true }
+		elseif written.status == "uncertain" then
+			local exited = not pipe.alive()
+			close()
+			if exited then
+				return { status = "unanswered", detail = EXITED, lost = true }
+			end
+			return { status = "unanswered", detail = written.detail }
+		elseif written.status == "unsent" then
+			return { status = "unsent", detail = written.detail }
 		end
 		local checkedAt = os.clock()
 		while os.clock() < limit and not closed do
@@ -252,8 +276,8 @@ local function connectOnce(executable: string, directory: string, deadline: numb
 			deadline
 		)
 		assert(initialize.status == "answered" and initialize.detail == nil, initialize.detail or initialize.status)
-		local notified, problem = send '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
-		assert(notified, problem)
+		local notified = send('{"jsonrpc":"2.0","method":"notifications/initialized"}\n', deadline)
+		assert(notified.status == "sent", notified.detail)
 	end
 	local ok, reason: unknown = pcall(handshake)
 	if not ok then
