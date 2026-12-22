@@ -44,14 +44,18 @@ place.close()
 - `newBridge(options, actor)` builds one simulated engine for each actor. Pass `options` to the bridge unchanged, or add your own bridge options to a copy. The boot raises when the bridge ignores the given scheduler or layout.
 - `clients` join in order before the call returns. Their actors are `client-1` through `client-N`, the names that `Roblox.multiplayer` and `SimulatedPlayers` use.
 - A client takes a `device` name from [`Roblox.deviceProfiles`](api.md#robloxdeviceprofiles), or a `viewport` for a plain desktop window.
-- The boot runs four server frames before the first client joins. Set `serverFrames` to change that.
-- Call `place.close()` even after a failure. It runs the `BindToClose` callbacks for up to 30 simulated seconds, stops every script and releases every connection.
+- The server runs four frames before the first client joins.
+- Call `place.close()` even after a failure. It runs the `BindToClose` callbacks for up to 30 simulated seconds, stops every script and releases every connection. Then it raises when a callback did not finish, or when the place refused something after the last step.
 
 ## Drive the place
 
 Time moves only when you step it. `place.step(seconds?)` runs one frame for the server and then one for each client. `place.sleep(seconds)` steps until that much time has passed.
 
+Work that a test does between two steps reaches the clients in the next step.
+
 `place.server` and each client hold `engine`, `runtime`, `bridge`, `run` and `scripts`. `run(body, seconds?)` runs a function as a scheduled thread of that actor, steps the place until the function returns, and gives back its results.
+It cancels the function when the time is up or the client leaves, and raises. Work that the function started on a client stops when that client leaves.
+A call that waits, such as `task.wait` or `Signal:Wait()`, belongs inside `run`. Outside, it raises `outside_place`.
 A client also holds `player`, `playerGui`, `camera`, `input`, `device`, `subject`, `serverPlayer` and `stage()`. `serverPlayer` is the Player instance on the server.
 
 `client.device` is a [`Scenario.player`](api.md#scenarioplayer) device, so the scenario helpers and [input logs](scenarios.md#replay-recorded-input) work on it.
@@ -63,11 +67,10 @@ A client also holds `player`, `playerGui`, `camera`, `input`, `device`, `subject
 | Call | Effect |
 | --- | --- |
 | `place.join(subject)` | Adds a client and returns it at once. It has not loaded yet. |
-| `place.settle(seconds?)` | Steps until every client has loaded and has its character. It raises with the stage of each client that did not. |
-| `place.disconnect(actor)` | Fires `PlayerRemoving`, removes the character and the Player, and stops that client. |
+| `place.settle(seconds?)` | Steps until every client has loaded and has its living character, also after a respawn or a death. It raises with the stage of each client that did not. |
+| `place.disconnect(actor)` | Takes the character, the interface and the Player away from the server, and stops that client. |
 | `place.rejoin(actor, subject?)` | Connects the same user again as a new client with new modules, instances and scripts. |
 | `place.respawn(actor)` | Loads a new character on the server. |
-| `place.lifecycle(actor, transition)` | Runs `respawn`, `disconnect` or `rejoin`, the transitions that `SimulatedPlayers` names. |
 
 A client loads in the order of the engine. The stages are `server`, `player`, `client` and `character`:
 
@@ -84,16 +87,21 @@ The server makes the copies of StarterPack, StarterCharacterScripts and StarterG
 4. A respawn removes the interfaces with `ResetOnSpawn`, also one that the server added in `CharacterAdded`. Fresh copies arrive.
 5. The character enters the Workspace.
 
+The server destroys the old character one second after it left. A player who leaves goes in this order: `CharacterRemoving`, the character leaves the Workspace, `Player.Character` becomes nil, the PlayerGui goes, `PlayerRemoving` fires, and the Player leaves `Players`.
+
 A humanoid whose health reaches zero on the server fires `Died` on both sides. Its player respawns after `Players.RespawnTime`. `Player:Kick` disconnects the client at the end of the frame.
-Destroying or disabling a script stops its threads and disconnects its connections, so a respawned character leaves no old handlers behind.
+A script stops when it is destroyed or disabled, and when it leaves a place where it may run, also through a parent. Its threads end and its connections disconnect, so a respawned character leaves no old handlers behind. When the script returns to such a place, it starts again from the top.
 
 ## What a client sees
 
-The server sends its changes once per frame. A client applies them at its next frame at the earliest, parents before children.
+The server sends its changes once per frame, as one ordered stream. A client applies them at its next frame at the earliest.
 
-- Only the last value of a property or attribute in one frame reaches a client.
-- State arrives before the remote events of the same frame. Roblox does not promise that order, so use a [network delay](#network-conditions) to find code that depends on it.
-- An instance that leaves the replicated containers is removed from the clients. If it returns, clients see the same instance with the values of the server. Children that a client added stay.
+- New instances, moves, removals, changes, reliable events and replies arrive in the order in which the server made them.
+- A property, attribute or tag that changes several times in one frame arrives once, in the place of its first change and with its last value. A new instance arrives with its last values.
+- An instance that the server makes and destroys in one frame still appears on the clients and goes again.
+- An event that is fired before its instance has a parent carries nil. An instance that left the client later still arrives as an argument.
+- An instance that leaves the replicated containers is removed from the clients. If it returns, clients see the same instance with the values of the server. Its attributes change without their signals. Children that a client added stay.
+- This order is measured in Studio. Roblox does not promise it, so use a [network delay](#network-conditions) to find code that depends on it.
 - Server changes to ReplicatedFirst after a client joined do not reach that client.
 - A client change stays on that client until the server changes the same property.
 - A client moves the parts of its own character, and parts that `SetNetworkOwner` gave it. Their CFrame and velocity reach the server and then the other clients.
@@ -116,16 +124,18 @@ Remotes follow the [engine rules](https://create.roblox.com/docs/scripting/event
 ## Refused behaviour
 
 The boot refuses what it does not model, so that a test cannot pass on a wrong guess.
-These raise from the call and again from the next `place.step()`, so a `pcall` in place code cannot hide them:
+These raise from the call. They raise again from the next `step`, `sleep`, `settle`, `run` or `close`, so a `pcall` in place code cannot hide them:
 
 - `Workspace.StreamingEnabled`, at boot. Set `streaming = "everything"` to accept that every client receives every instance.
-- A remote argument that mixes numeric and named keys, has gaps, or holds a type that remotes do not carry.
+- A remote argument that mixes numeric and named keys, has gaps, or holds a type that remotes do not carry. An array whose instance the receiver does not have arrives with nil in its place, as in Studio.
 - An unreliable payload whose size is too close to the 1000-byte limit to judge.
 - A remote that the other side does not have.
 - A client write to the CFrame or velocity of an unanchored part whose network owner is automatic.
 - A client that destroys or reparents parts, joints or tools in its own character or Backpack, or sets the health of its own character.
 - Content backed by an object, such as an editable image.
 - An interface that the simulated layout cannot model, unless `layoutEachFrame` is false.
+
+One runaway script stops the whole place, because the actors share one scheduler. More than 100,000 waiting threads or 10,000 lines in one frame raise `runaway_threads` or `runaway_output`.
 
 Chat delivery, proximity prompts, tool equipping, animation replication, physics and voice have no model here. Their methods raise `unsupported_method`, or their events do not fire.
 
@@ -139,14 +149,14 @@ Set `network` on the config for every client, or on one subject for that client.
 
 - Reliable events of one client keep their order. Their delays differ between clients, so arrivals from two clients can swap.
 - Unreliable events can swap with each other, and `unreliableLoss` drops that fraction of them.
-- State and events travel separately, so an event can arrive before the state that the server set first.
+- Unreliable events travel on their own, so one can arrive before the state that the server set first.
 
 The same seed repeats the same run. `seed` on the config also decides `math.random`, `Random.new()` and `os.clock` for each actor.
 
 ## Run one case on both hosts
 
 `place.host(options)` binds the actors to an ordinary [case](api.md#coreruncase), so `context:perform("client-2", operation, payload)` reads the same as with native clients.
-Give a `server` registry and a `client(client)` function that returns the registry of each client. Payloads and results are copied like remote arguments.
+Give a `server` registry and a `client(client)` function that returns the registry of each client. Payloads and results are copied like remote arguments. A client that joins or rejoins later gets its registry when it joins. Closing the host leaves the place open.
 
 To run the same entry and client scripts on both hosts, mount them in the project. The simulated place runs `Roblox.multiplayer.server` and `Roblox.multiplayer.client` unchanged.
 The [shared example](../examples/multiplayer-place.luau) does this. It records how each client observes one place.

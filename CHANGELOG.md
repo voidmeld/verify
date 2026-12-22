@@ -12,8 +12,12 @@ release may change a public contract.
 - A multiplayer place runs on one deterministic scheduler. `seed` and `network` repeat a run with delays, reordering
   between clients and lost unreliable events. Behaviour without a model raises `unsupported_replication`,
   `unsupported_remote` or `unsupported_remote_argument`, also when place code catches the error.
+- Clients of a multiplayer place get creations, moves, removals, changes, reliable events and replies as one ordered
+  stream, in the order that Studio showed. A script stops when it leaves a place where it may run, and starts again
+  when it returns. Joining, spawning and leaving follow the measured order of events.
 - `examples/multiplayer-place.luau` runs the same server, client and case files in the simulated place and in Studio,
-  and prints each observation that differs. The native gate runs it.
+  and prints each observation that differs. The native gate runs it. A spec compares the simulated place with 24
+  repeatable random runs, in which clients also join and rejoin half way.
 - The input drivers of `Roblox.inputHost` send mouse moves, the wheel, the middle button, analog sticks and triggers,
   controller buttons and several touches with ids, in the simulated engine and through Studio's `VirtualInput`.
   `Roblox.inputHost.device(driver)` gives the matching `Scenario` device. `native` raises `unsupported_native_input`
@@ -54,6 +58,19 @@ release may change a public contract.
 - Fixed: `step` runs the signals of a frame in the order of the engine: `BindToRenderStep`, `RenderStepped`,
   `PreRender`, `PreAnimation`, `Stepped`, `PreSimulation`, `PostSimulation`, `Heartbeat`. Before, bound render steps ran
   last, `RenderStepped` ran after the simulation signals, and `PreAnimation` never fired.
+- Fixed: tasks resume between the signals of a frame, as measured in Studio. A `task.defer` thread runs before the next
+  signal, except between `RenderStepped` and `PreRender` and between `Stepped` and `PreSimulation`. Due threads of
+  `task.wait` and `task.delay` run between `PostSimulation` and `Heartbeat`. Tweens advance after `PreRender` on a
+  client and after `Heartbeat` on a server. Before, such threads ran only at the start or the end of a frame.
+- Fixed: a place waits for a `host.load` that suspends, for example one that reads a file. Before, other scripts ran
+  first and the loaded script went on outside the place.
+- Fixed: a callback such as `OnClientInvoke` runs in the context of the script that set it. When that script goes, the
+  callback raises the message of the engine.
+- Fixed: `Orientation`, `Rotation` and `Position` of a part or an attachment stay in step with its `CFrame`. Before,
+  only `Position` did.
+- Fixed: an old character is destroyed one second after a respawn, as in Studio. Before, it was destroyed at once.
+- Fixed: hovering with the mouse and moving a finger fire `MouseMoved`, `MouseEnter`, `InputBegan`, `InputChanged`,
+  `InputEnded` and `MouseLeave` in the order of the engine. Before, `MouseMoved` never fired.
 - Fixed: simulated events follow the order measured in Studio with engine 0.751, on the client and the server. The order
   is the same with Immediate and Deferred signals. No live server was measured. Roblox promises no order between
   handlers, so code must not depend on it. The newest handler of a signal runs first, and a thread in
@@ -73,9 +90,20 @@ Migration:
   callbacks raised before without a trace. Fix the script, or expect the line.
 - A place test that relied on a cancelled task still running must stop cancelling it.
 - `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
-- A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first. A test
-  that expected a `MouseEnter` from a press must move the pointer first.
+- A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first.
 - Text that a test compares with `GetFullName`, or with the script name in a diagnostic, loses its `DataModel.` prefix.
+- `Signal:Wait()` resumes inside the fire. `PreRender:Wait()` followed by `Heartbeat:Wait()` now ends in the same frame.
+  Wait for the same signal twice to reach the next frame.
+- `task.wait` and `task.delay` resume just before `Heartbeat`. A test that expected them before the render signals of
+  the frame must step once more, or connect to the signal that it needs.
+- Newest first also applies to `newSignal()` in a plain `testEnvironment`. A fake that connected first in order to run
+  first must use `connectFirst`.
+- Two frame handlers can now act in one frame. A test that pokes positions by hand must move them when the frame
+  scrolls, not one frame later.
+- A simulated press at a new position arrives before the pointer moves, as in Studio. No `MouseMoved` or `MouseEnter`
+  comes before it. Move the pointer first when the code under test needs the hover.
+- A test that defines its own `GuiObject` class must declare the events `MouseMoved` and `InputChanged`.
+- A test that read an old character right after a respawn must expect it to stay without a parent for one second.
 - A test that relied on the old frame order must follow the new one. A value that a bound render step writes is now
   ready in `RenderStepped`, `Stepped` and `Heartbeat` of the same frame. A hand-written engine that declares the events
   of `RunService` must also declare `PreAnimation`.

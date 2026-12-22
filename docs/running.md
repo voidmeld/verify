@@ -129,7 +129,7 @@ To divide a gate across N machines, run shards `1/N` through `N/N` with the same
 
 Run `lute run examples/multiplayer.luau simulator` or `lute run examples/multiplayer.luau studio`. The [same case](../examples/multiplayer/case.luau) clicks in client one, observes the server, then observes client two. The simulator uses explicit application fakes. Studio uses two clients, virtual input and replication. Simulation does not prove native input, rendering, physics or replication. Native CaptureService references are temporary. This example claims no retained screenshots or visual judgment. Give a durable capture adapter and separate actor requirements when necessary.
 
-`lute run examples/multiplayer-place.luau studio` compares the [simulated multiplayer place](multiplayer.md#run-one-case-on-both-hosts) with two Studio clients, row by row. `lute run tools/native-input-driver.luau` checks the mouse and touch rows of the [input driver](api.md#input-drivers) in Studio. The `--native` gate runs both.
+`lute run examples/multiplayer-place.luau studio` compares the [simulated multiplayer place](multiplayer.md#run-one-case-on-both-hosts) with two Studio clients, row by row. `lute run tools/native-input-driver.luau` checks the mouse and touch rows of the [input driver](api.md#input-drivers) in Studio. `lute run tools/native-event-order.luau` checks the order of a frame, of tasks and of events, on the client and the server. The `--native` gate runs all three.
 
 ## Published Player
 
