@@ -566,6 +566,7 @@ return true
 ]=],
 		},
 		{ name = "idle gamepad state exposes each control", source = require "./fixtures/input-gamepad-state" },
+		{ name = "input queries answer for every code and kind", source = require "./fixtures/input-queries" },
 		{
 			name = "action teardown retains its last preferred binding",
 			source = require "./fixtures/input-action-teardown",

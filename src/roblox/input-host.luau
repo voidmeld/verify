@@ -1569,11 +1569,11 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	end)
 	install(service, "IsKeyDown", function(_self: Instance, code: unknown): boolean
 		ensureOpen()
-		return heldKeys[codeName(code)] == true
+		return heldKeys[EnumTypes.cast(library.Enum.KeyCode, code, 1).Name] == true
 	end)
 	install(service, "GetGamepadState", function(_self: Instance, kind: unknown): { Instance }
 		ensureOpen()
-		return gamepad.state(kind)
+		return gamepad.state(EnumTypes.cast(inputTypes, kind, 1))
 	end)
 	local previousGamepad = env.propertyOf(service, "GamepadEnabled")
 	local previousPreferred = env.propertyOf(service, "PreferredInput")
@@ -1591,7 +1591,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 			connectedQueries,
 			env.fakeOn(service, "GetGamepadConnected", function(_self: Instance, kind: unknown): boolean
 				ensureOpen()
-				return kind == inputTypes.Gamepad1
+				return EnumTypes.cast(inputTypes, kind, 1) == inputTypes.Gamepad1
 			end)
 		)
 	end
@@ -1655,16 +1655,19 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		return buttons
 	end)
-	install(service, "IsMouseButtonPressed", function(_self: Instance, kind: unknown): boolean
+	install(service, "IsMouseButtonPressed", function(_self: Instance, value: unknown): boolean
 		ensureOpen()
+		local kind = EnumTypes.cast(inputTypes, value, 1)
 		if kind == inputTypes.MouseButton1 then
 			return held
 		end
 		return rightHeld and kind == inputTypes.MouseButton2 or middleHeld and kind == middleType
 	end)
-	install(service, "IsGamepadButtonDown", function(_self: Instance, kind: unknown, code: unknown): boolean
+	install(service, "IsGamepadButtonDown", function(_self: Instance, value: unknown, code: unknown): boolean
 		ensureOpen()
-		return kind == inputTypes.Gamepad1 and gamepad.isDown(codeName(code))
+		local kind = EnumTypes.cast(inputTypes, value, 1)
+		local control = EnumTypes.cast(library.Enum.KeyCode, code, 2)
+		return kind == inputTypes.Gamepad1 and gamepad.isDown(control)
 	end)
 	install(gui, "GetGuiObjectsAtPosition", function(_self: Instance, x: number, y: number): { Instance }
 		ensureOpen()

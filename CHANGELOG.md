@@ -32,6 +32,10 @@ release may change a public contract.
   keeps its script context.
 - Fixed: `UserInputService:IsGamepadButtonDown` reports held buttons of the simulated controller. Before, it was always
   false. `Scale` and `Vector2Scale` of an InputBinding now apply to a simulated thumbstick.
+- Fixed: simulated input queries take the arguments that the engine takes. An enum item, its name or its value answers,
+  for any code and kind, and `false` means not held. Another value raises `Unable to cast UserInputType to KeyCode` or
+  `Argument 1 missing or nil`. A place without an input driver answers `IsKeyDown`, `IsMouseButtonPressed`,
+  `GetKeysPressed` and `IsNavigationGamepad`. Before, they had no simulation there. `Enum.KeyCode.Unknown` is `None`.
 - `src/roblox/native-input.luau` is a small module with the Studio input driver, its `Scenario` device and
   `screenCenter`. It needs 4 files and 509 lines. The input host before needed 78 files and 20,383 lines, because it
   also loaded the simulated engine. A mounted game script, a Studio tool command that refuses `getfenv`, headless Lute

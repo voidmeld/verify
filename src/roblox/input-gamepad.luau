@@ -15,10 +15,9 @@ local function create(
 )
 	local states: { [string]: { Instance } } = {}
 	local held: { [string]: number } = {}
-	local function state(kind: unknown): { Instance }
-		assert(EnumTypes.isItem(kind) and EnumTypes.enumType(kind) == "UserInputType", "expected Enum.UserInputType")
-		local name = tostring(kind):match "([^%.]+)$" or ""
-		if not name:match "^Gamepad[1-8]$" or kind ~= library.Enum.UserInputType:FromName(name) then
+	local function state(kind: EnumTypes.EnumItem): { Instance }
+		local name = kind.Name
+		if not name:match "^Gamepad[1-8]$" then
 			return {}
 		end
 		local entries = states[name]
@@ -34,16 +33,19 @@ local function create(
 		end
 		return table.clone(entries)
 	end
-	local function find(control: string): Instance
+	local function find(code: unknown): Instance?
 		for _, candidate in state(library.Enum.UserInputType.Gamepad1) do
-			if env.propertyOf(candidate, "KeyCode") == library.Enum.KeyCode:FromName(control) then
+			if env.propertyOf(candidate, "KeyCode") == code then
 				return candidate
 			end
 		end
-		error("unsupported_simulated_input: unknown controller control " .. control, 0)
+		return nil
 	end
 	local function change(control: string, x: number, y: number, z: number)
-		local target = find(control)
+		local target = find(library.Enum.KeyCode:FromName(control))
+		if target == nil then
+			error("unsupported_simulated_input: unknown controller control " .. control, 0)
+		end
 		local before = env.propertyOf(target, "Position")
 		local beforeX, beforeY, beforeZ =
 			Environment.read(before, "X"), Environment.read(before, "Y"), Environment.read(before, "Z")
@@ -100,8 +102,9 @@ local function create(
 		state = state,
 		key = key,
 		change = change,
-		isDown = function(control: string): boolean
-			local z = Environment.read(env.propertyOf(find(control), "Position"), "Z")
+		isDown = function(code: unknown): boolean
+			local target = find(code)
+			local z = if target then Environment.read(env.propertyOf(target, "Position"), "Z") else 0
 			return type(z) == "number" and z > 0
 		end,
 	}

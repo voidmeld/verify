@@ -23,6 +23,8 @@ export type Catalog = { [string]: { ItemEntry } }
 
 type Fields = Names.Fields
 
+local ALIASES: { [string]: { [string]: string } } = { KeyCode = { Unknown = "None" } }
+
 local NAME = {}
 local ITEMS = {}
 local SELF = {}
@@ -91,7 +93,8 @@ local familyMethods: { [unknown]: unknown } = {
 				return item
 			end
 		end
-		return nil
+		local alias = (ALIASES[familyName(self)] or {})[name]
+		return if alias then self:FromName(alias) else nil
 	end,
 	FromValue = function(self: EnumFamily, value: number): EnumItem?
 		for _, item in items(self) do
@@ -157,8 +160,15 @@ local function catalog(source: Catalog): Enums
 			table.insert(list, created)
 			fields[entry.name] = created
 		end
-		fields[ITEMS] = table.freeze(list)
 		familyItems[family] = list
+		local aliases: { [string]: string } = ALIASES[name] or {}
+		for alias, target in aliases do
+			local item = family:FromName(target)
+			if rawget(fields, alias) == nil and item then
+				fields[alias] = item
+			end
+		end
+		fields[ITEMS] = table.freeze(list)
 		root[name] = family
 		table.insert(families, family)
 	end
@@ -205,8 +215,39 @@ local function isItem(value: unknown): boolean
 	return Names.is(value, ItemKind)
 end
 
+local function castName(value: unknown): string
+	if isItem(value) then
+		return enumType(value)
+	elseif type(value) == "boolean" then
+		return "bool"
+	elseif type(value) == "number" then
+		return "double"
+	end
+	local kind = Names.kind(value)
+	return if kind == "table" then "Array" else kind
+end
+
+local function cast(family: EnumFamily, value: unknown, argument: number): EnumItem
+	if value == nil then
+		error(("Argument %d missing or nil"):format(argument), 0)
+	end
+	local found: EnumItem? = nil
+	if isItem(value) then
+		found = if enumType(value) == familyName(family) then itemValues[value] else nil
+	elseif type(value) == "string" then
+		found = family:FromName(value)
+	elseif type(value) == "number" then
+		found = family:FromValue(math.floor(value))
+	end
+	if found == nil then
+		error(("Unable to cast %s to %s"):format(castName(value), familyName(family)), 0)
+	end
+	return found
+end
+
 return {
 	catalog = catalog,
+	cast = cast,
 	lazy = lazy,
 	enumType = enumType,
 	isItem = isItem,

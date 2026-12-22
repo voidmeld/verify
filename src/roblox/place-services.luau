@@ -7,6 +7,7 @@ local Types = require "./place-types"
 local Environment = require "./environment"
 local DeviceCatalog = require "./device-catalog"
 local Datatypes = require "./datatypes"
+local EnumTypes = require "./datatypes/enum"
 local HttpJson = require "./http-json"
 type Instance = Environment.Instance
 
@@ -202,11 +203,28 @@ local function install<B>(
 			GetLastInputType = function(): unknown
 				return lastInput
 			end,
+			GetKeysPressed = function(): { Instance }
+				return {}
+			end,
 			GetMouseButtonsPressed = function(): { Instance }
 				return {}
 			end,
-			IsGamepadButtonDown = function(): boolean
+			IsKeyDown = function(_service: Instance, code: unknown): boolean
+				EnumTypes.cast(engine.datatypes.Enum.KeyCode, code, 1)
 				return false
+			end,
+			IsMouseButtonPressed = function(_service: Instance, kind: unknown): boolean
+				EnumTypes.cast(engine.datatypes.Enum.UserInputType, kind, 1)
+				return false
+			end,
+			IsGamepadButtonDown = function(_service: Instance, kind: unknown, code: unknown): boolean
+				EnumTypes.cast(engine.datatypes.Enum.UserInputType, kind, 1)
+				EnumTypes.cast(engine.datatypes.Enum.KeyCode, code, 2)
+				return false
+			end,
+			IsNavigationGamepad = function(_service: Instance, kind: unknown): boolean
+				local name = EnumTypes.cast(engine.datatypes.Enum.UserInputType, kind, 1).Name
+				return string.match(name, "^Gamepad[1-8]$") ~= nil
 			end,
 		}
 		local current: DeviceCatalog.Device? = if options.client
@@ -277,9 +295,12 @@ local function install<B>(
 			return if device("UserInputService.GetConnectedGamepads").gamepad then { gamepads.Gamepad1 } else {}
 		end
 		inputOverrides.GetGamepadConnected = function(_service: Instance, gamepad: unknown): boolean
-			return gamepad == gamepads.Gamepad1 and device("UserInputService.GetGamepadConnected").gamepad
+			local kind = EnumTypes.cast(gamepads, gamepad, 1)
+			return kind == gamepads.Gamepad1 and device("UserInputService.GetGamepadConnected").gamepad
 		end
-		inputOverrides.GamepadSupports = function(): boolean
+		inputOverrides.GamepadSupports = function(_service: Instance, gamepad: unknown, code: unknown): boolean
+			EnumTypes.cast(gamepads, gamepad, 1)
+			EnumTypes.cast(engine.datatypes.Enum.KeyCode, code, 2)
 			return false
 		end
 		overrides.GuiService = {

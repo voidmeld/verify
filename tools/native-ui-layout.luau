@@ -30,6 +30,7 @@ local fixtures = {
 	{ name = "native explicit GUI selection", source = require "../tests/fixtures/input-gui-select" },
 	{ name = "native truncation boundaries", source = require "../tests/fixtures/ui-truncation-boundary" },
 	{ name = "native idle gamepad state", source = require "../tests/fixtures/input-gamepad-state" },
+	{ name = "native input queries", source = require "../tests/fixtures/input-queries" },
 	{ name = "native held selection navigation", source = require "../tests/fixtures/input-selection-repeat" },
 	{ name = "native haptic effect requests", source = require "../tests/fixtures/haptic-effect" },
 	{ name = "native input action lifecycle", source = require "../tests/fixtures/input-action-probe" },
