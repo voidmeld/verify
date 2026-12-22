@@ -94,6 +94,21 @@ local function read(path: string, decoder: Decoder, options: Options?): { Pixels
 		request.kind == "clip" or #frames == 1,
 		("the decoder returned %d frames for the still %s"):format(#frames, path)
 	)
+	if request.fps ~= nil and request.seconds ~= nil then
+		local expected = request.fps * request.seconds
+		if math.abs(#frames - expected) > 1 then
+			error(
+				("the decoder returned %d frames for %g seconds of %s at %g fps, expected %g"):format(
+					#frames,
+					request.seconds,
+					path,
+					request.fps,
+					expected
+				),
+				0
+			)
+		end
+	end
 	for index, frame in frames do
 		if frame.width ~= request.width or frame.height ~= request.height then
 			error(

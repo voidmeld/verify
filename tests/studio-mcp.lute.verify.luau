@@ -21,6 +21,7 @@ local SCRIPT = table.concat({
 	"  esac",
 	"  case $line in *stop_reading*) exec sleep 600 ;; esac",
 	"  case $line in *exit_early*) head -c 1000 >/dev/null; exit 0 ;; esac",
+	'  case $line in *leave_reader*) exec 3<&0; sleep 60 & echo $! >"$0.pid"; head -c 1000 >/dev/null; exit 0 ;; esac',
 	"done",
 }, "\n")
 local LARGE = '{"code":"' .. string.rep("x", 400000) .. '"}'
@@ -78,6 +79,39 @@ describe("a held write to the Studio MCP child", function()
 		expect(held.lost):toBe(nil)
 		expect(held.detail):toContain "the pipe write did not finish before the deadline"
 		expect(after.status == "answered"):toBeTrueWith(after.detail or after.status)
+	end)
+
+	it("reports an exited child although another process keeps the write open until its deadline", function(_, context)
+		if system.win32 then
+			return
+		end
+		local root = temporary(context, "verify-mcp-orphan")
+		local connection = open(root)
+		context:defer(connection.close)
+		local ready = connection.callRaw("leave_reader", "{}", soon())
+		local held = connection.callRaw("execute_luau", LARGE, os.clock() + 5)
+		process.run { "kill", "-KILL", (fs.readFileToString(root .. "/child.sh.pid"):gsub("%s", "")) }
+		local after = connection.callRaw("echo", "{}", soon())
+		expect(ready.status == "answered"):toBeTrueWith(ready.detail or ready.status)
+		expect({ held.status, held.detail, held.lost }):toEqual { "unanswered", Mcp.EXITED, true }
+		expect(after.status == "answered"):toBeTrueWith(after.detail or after.status)
+	end)
+
+	it("sends nothing after the deadline and keeps the child", function(_, context)
+		if system.win32 then
+			return
+		end
+		local root = temporary(context, "verify-mcp-deadline")
+		local connection = open(root)
+		context:defer(connection.close)
+		expect(connection.callRaw("echo", "{}", soon()).status):toBe "answered"
+		for _, left in { -1, 0.001 } do
+			local late = connection.callRaw("exit_early", "{}", os.clock() + left)
+			expect(late.status):toBe "unsent"
+			expect(late.detail):toContain "deadline"
+		end
+		expect(connection.callRaw("echo", "{}", soon()).status):toBe "answered"
+		expect(fs.exists(root .. "/child/reconnect-2")):toBe(false)
 	end)
 
 	it("reports a lost session, not an expired deadline, to the attached caller", function(_, context)

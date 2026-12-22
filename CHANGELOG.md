@@ -11,6 +11,9 @@ release may change a public contract.
   code 128 plus the signal, for example 137. The host refuses the report of a killed worker, even a complete one, and an
   agent run fails when its recorder was killed. Rerun a gate whose machine killed processes, for example for lack of
   memory.
+- The workers of a killed gate now end within seconds. Before, a kill of the gate left them running until their time
+  limit, and on macOS and Linux often without any limit, because their timer ended when it wrote to the closed pipe of
+  the gate. The Windows watchdog has the same check. Its tests use a stand-in for `taskkill` and have not run on Windows.
 - A checkpoint drive takes `observers`. Each one installs Luau on the client or the server during the first hold and is
   read at a named hold or before Play stops. The outcome holds one entry per observer in `observations`, with its text or
   the reason that it was not read. A recorded scenario saves and seals each text and fails when an observer was not read,
@@ -63,13 +66,16 @@ release may change a public contract.
   at a stand-off and keeps to a time budget. It asks for shorter paths when a request times out or when a far target is
   unreachable, for example because its ground is not loaded yet.
 - `Scenario.control` presses a control only at a free, visible point once it rests, scrolls it into view and confirms
-  the effect. It reads the effect again before each press. `hold` does the same for a prompt. `Roblox.guiTarget` reads the control from a GuiObject.
+  the effect. It reads the effect again before each press. `hold` does the same for a prompt. `Roblox.guiTarget` reads
+  the control from a GuiObject.
 - `Lute.frames` reads a saved still or clip into pixel frames through a decoder that the caller supplies.
 
 Migration:
 
 - A hold that ended before its release now fails the receipt. Raise `timeoutSeconds` of `Scenario.checkpoints.new`, or
   the timeout of that `hold`, above the time that your machine needs for a capture and the reads at that checkpoint.
+- `onHold` of `Scenario.checkpoints.new` now runs before the hold is published. It ran after that before. Move code out
+  of `onHold` that reads the checkpoint attributes or waits for the driver.
 - A metric limit now fails a series without samples. Set `count = 0` for a series that may be empty. For a limit on
   `over`, pass the threshold to `reduce` or `reduceAll`, and update the place and the host together.
 - `Judgment.metrics` is now `markdown`. The earlier name still works for text. `MetricBar` is now `MetricLimit`, and the

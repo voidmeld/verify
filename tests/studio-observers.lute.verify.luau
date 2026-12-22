@@ -219,9 +219,10 @@ describe("checkpoint drive observers", function()
 
 	it("asks an install again until it is ready and holds the first checkpoint until then", function(_, context)
 		local root = temporary(context, "verify-observers-ask-again")
-		local self = Scripted.fake(root, { held "entry", held "entry", held "entry", DONE })
+		local entry = held "entry"
+		local self = Scripted.fake(root, { entry, entry, entry, entry, entry, DONE })
 		self.replies = { ["read frames"] = "3", ["read clock"] = "9" }
-		local answers = { "not_ready", "not_ready|no character yet" }
+		local answers = { "not_ready", "not_ready|no character yet", "not_ready\n", " not_ready | later " }
 		self.respond = function(code: string): Lute.StudioExchange?
 			local answer = if code == "watch frames" then table.remove(answers, 1) else nil
 			return if answer ~= nil then { status = "answered", result = Scripted.text(answer) } else nil
@@ -236,7 +237,7 @@ describe("checkpoint drive observers", function()
 		for _, event in self.events do
 			installs[event.label] = (installs[event.label] or 0) + 1
 		end
-		expect({ installs["watch frames"], installs["watch clock"] }):toEqual { 3, 1 }
+		expect({ installs["watch frames"], installs["watch clock"] }):toEqual { 5, 1 }
 		expect(assert(Scripted.at(self, "screen_capture")) >= assert(observation(outcome, "frames").installedAt)):toBe(
 			true
 		)
@@ -438,6 +439,20 @@ describe("checkpoint drive observers", function()
 		local lost = "studio_mcp_exited; the request may have been applied (possibly_sent)"
 		local gone = "the session was lost"
 		local cases = {
+			{
+				at = "poll",
+				status = "faulted",
+				detail = "poll: " .. lost,
+				details = { gone, gone, gone, gone },
+				never = "watch a",
+			},
+			{
+				at = "release:entry",
+				status = "faulted",
+				detail = "release entry: " .. lost,
+				details = { nil, nil, gone, gone },
+				never = "read c",
+			},
 			{
 				at = "return 'verify-observer-ready'",
 				status = "faulted",

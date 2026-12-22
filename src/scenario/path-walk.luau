@@ -145,8 +145,9 @@ local function run(context: Context, options: Options): Outcome
 			local goal = turned(ring, target, BEARINGS[bearing])
 			local distance = apart(here, goal)
 			local partial = reach < distance
+			local asked = if partial then toward(here, goal, reach) else goal
 			outcome.requests += 1
-			local found = context.path(here, if partial then toward(here, goal, reach) else goal, left())
+			local found = context.path(here, asked, left())
 			local steps = found.steps or {}
 			if found.status == "ok" and #steps > 0 then
 				local kept: { Step } = {}
@@ -156,7 +157,7 @@ local function run(context: Context, options: Options): Outcome
 					end
 				end
 				if #kept == 0 then
-					table.insert(kept, { point = goal })
+					table.insert(kept, { point = asked })
 				end
 				return { steps = kept, target = target, goal = goal, partial = partial }, nil
 			elseif left() <= 0 then
@@ -171,7 +172,8 @@ local function run(context: Context, options: Options): Outcome
 				unreachable += if partial then 0 else 1
 				bearing = 1
 				if unreachable >= maxUnreachable or not shorten(apart(here, ring)) then
-					return nil, { reason = "unreachable", detail = found.detail }
+					local reason = if unreachable > 0 then "unreachable" else "path_timed_out"
+					return nil, { reason = reason, detail = found.detail }
 				end
 			end
 		end
@@ -209,7 +211,7 @@ local function run(context: Context, options: Options): Outcome
 		elseif target == nil then
 			return finish "target_lost"
 		elseif arrived(here, target) then
-			return finish "arrived"
+			return finish(if left() < 0 then "out_of_time" else "arrived")
 		elseif left() <= 0 then
 			return finish "out_of_time"
 		end

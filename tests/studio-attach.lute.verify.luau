@@ -1519,12 +1519,12 @@ describe("a Studio MCP child that exits", function()
 	it("reopens a pipe with no reader without repeating its uncertain call", function(_, caseContext)
 		local script, root = child(caseContext)
 		local connection = Mcp.connect(script, root .. "/direct", os.clock() + 120)
+		caseContext:defer(connection.close)
 		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
 		local dying = connection.callRaw("die_now", "{}", os.clock() + 120)
 		expect(dying.status):toBe "unanswered"
 		expect(dying.lost):toBe(true)
 		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
-		connection.close()
 	end)
 
 	it("reopens the session once and retries after the child exited", function(_, caseContext)
@@ -1537,13 +1537,15 @@ describe("a Studio MCP child that exits", function()
 			options.callSeconds = 120
 			options.runSeconds = 600
 		end)
+		caseContext:defer(function()
+			session.close()
+		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		local lost = session.call("die_now", ARGS)
 		expect(lost.ok):toBe(false)
 		expect(lost.sessionLost):toBe(true)
 		expect(lost.expired):toBe(false)
 		expect(session.call("echo", ARGS).ok):toBe(true)
-		session.close()
 	end)
 
 	it("reopens the session for the next call after a call passes its deadline", function(_, caseContext)
@@ -1566,6 +1568,9 @@ describe("a Studio MCP child that exits", function()
 			options.callSeconds = 120
 			options.runSeconds = 600
 		end)
+		caseContext:defer(function()
+			session.close()
+		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		local held = session.call("hold_reply", ARGS)
 		local again = session.call("echo", ARGS)
@@ -1586,6 +1591,9 @@ describe("a Studio MCP child that exits", function()
 			options.callSeconds = 120
 			options.runSeconds = 600
 		end)
+		caseContext:defer(function()
+			session.close()
+		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		session.call("die_now", ARGS)
 		fs.writeStringToFile(root .. "/broken", "")
@@ -1595,7 +1603,6 @@ describe("a Studio MCP child that exits", function()
 		expect(response.expired):toBe(false)
 		expect(response.delivery):toBe "unsent"
 		expect(response.detail):toContain "session_lost"
-		session.close()
 	end)
 	it("polls Logger history for structured progress during an attached run and writes it in order", function()
 		local self = fake(ONE)

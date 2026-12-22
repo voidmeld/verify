@@ -64,7 +64,9 @@ describe("decoded frames", function()
 		local function decoder(request: Lute.FrameRequest): { Scenario.PixelFrame }
 			table.insert(seen, request)
 			local size = request.width * request.height * 3
-			return { { width = request.width, height = request.height, channels = 3, data = buffer.create(size) } }
+			local frame: Scenario.PixelFrame =
+				{ width = request.width, height = request.height, channels = 3, data = buffer.create(size) }
+			return table.create(math.max(1, (request.fps or 0) * (request.seconds or 0)), frame)
 		end
 		Lute.frames.read(still, decoder)
 		Lute.frames.read(still, decoder, { crop = { x = 1, y = 0, width = 2, height = 2 } })
@@ -95,6 +97,7 @@ describe("decoded frames", function()
 		expect(refused(still, { width = 4 })):toContain "both a width and a height"
 		expect(refused(still, { from = 1 })):toContain "frames of a clip need fps"
 		expect(refused(still, { crop = { x = 3, y = 0, width = 2, height = 2 } })):toContain "leaves the 4x2 image"
+		expect(refused(still, { crop = { x = 0, y = 1, width = 2, height = 2 } })):toContain "leaves the 4x2 image"
 		expect(refused(still .. ".missing")):toContain "missing"
 	end)
 
@@ -112,6 +115,68 @@ describe("decoded frames", function()
 		expect(giving { good, good }):toContain "returned 2 frames for the still"
 		expect(giving { { width = 2, height = 2, channels = 3, data = buffer.create(12) } }):toContain "is 2x2, expected 4x2"
 		expect(giving { { width = 4, height = 2, channels = 3, data = buffer.create(12) } }):toContain "holds 12 values, expected 24"
+	end)
+
+	it("refuses a clip with another number of frames than its rate and length give", function(_, context)
+		local _, clip = saved(context)
+		local function reading(count: number, seconds: number?): () -> ()
+			local frame: Scenario.PixelFrame = { width = 2, height = 2, channels = 3, data = buffer.create(12) }
+			return function()
+				local frames = Lute.frames.read(clip, function(): { Scenario.PixelFrame }
+					return table.create(count, frame)
+				end, { fps = 10, seconds = seconds, width = 2, height = 2 })
+				expect(#frames):toBe(count)
+			end
+		end
+		for _, count in { 1, 98, 102, 400 } do
+			expect(refusal(reading(count, 10))):toContain(
+				("returned %d frames for 10 seconds of %s at 10 fps, expected 100"):format(count, clip)
+			)
+		end
+		for _, count in { 99, 100, 101 } do
+			reading(count, 10)()
+		end
+		reading(1, nil)()
+	end)
+
+	it("limits the time of a decoder command and removes what it wrote", function(_, context)
+		local still = saved(context)
+		local outputs: { string } = {}
+		local function running(argv: (output: string) -> { string }): Lute.FrameDecoder
+			return Lute.frames.raw {
+				channels = 4,
+				seconds = 1,
+				argv = function(_: Lute.FrameRequest, output: string): { string }
+					table.insert(outputs, output)
+					return argv(output)
+				end,
+			}
+		end
+		local lute = tostring(process.execPath())
+		expect(refusal(function()
+			Lute.frames.read(
+				still,
+				running(function(): { string }
+					return { lute, "run", "tests/programs/late-marker.luau", outputs[1], "20" }
+				end)
+			)
+		end)):toContain "did not finish in 1 seconds"
+		expect(refusal(function()
+			Lute.frames.read(
+				still,
+				Lute.frames.raw {
+					channels = 4,
+					argv = function(_: Lute.FrameRequest, output: string): { string }
+						table.insert(outputs, output)
+						return { lute, "run", "tests/programs/raw-frames.luau", output, "32", "-" }
+					end,
+				}
+			)
+		end)):toContain "wrote 0 bytes"
+		expect(#outputs):toBe(2)
+		for _, output in outputs do
+			expect(fs.exists(assert((output:match "^(.*)/[^/]+$")))):toBe(false)
+		end
 	end)
 
 	it("reports a decoder command that fails or writes part of a frame", function(_, context)

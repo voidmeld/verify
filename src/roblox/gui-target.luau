@@ -1,20 +1,13 @@
 --!strict
 --!nolint DeprecatedApi
 
+local Control = require "../scenario/control"
 local Vm = require "./value"
 
-export type Rect = { read x: number, read y: number, read width: number, read height: number }
-export type Seen = {
-	read rect: Rect,
-	read shown: Rect?,
-	read visible: boolean,
-	read enabled: boolean,
-	read scroll: Rect?,
-}
-export type Target = {
-	read see: () -> Seen?,
-	read reaches: (at: { x: number, y: number }) -> boolean,
-}
+type Point = Control.Point
+type Rect = Control.Rect
+type Seen = Control.Seen
+type Target = Control.Target
 export type Services = { read playerGui: unknown, read guiService: unknown }
 
 local lookup = Vm.value(function(object: { [string]: unknown }, key: string): unknown
@@ -103,7 +96,7 @@ local function of(find: () -> unknown, services: Services): Target
 		end
 		return nil
 	end
-	local function reaches(at: { x: number, y: number }): boolean
+	local function reaches(at: Point): boolean
 		local object = find()
 		if object == nil then
 			return false

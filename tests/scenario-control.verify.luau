@@ -56,7 +56,7 @@ local function screen(seen: Scenario.ControlSeen?): Screen
 	return self
 end
 
-local function timing(self: Screen, attempts: number?): Scenario.ControlTiming
+local function timing(self: Screen, attempts: number?, stillSeconds: number?): Scenario.ControlTiming
 	return {
 		clock = {
 			now = function(): number
@@ -72,13 +72,14 @@ local function timing(self: Screen, attempts: number?): Scenario.ControlTiming
 		end,
 		timeoutSeconds = 5,
 		confirmSeconds = 1,
+		stillSeconds = stillSeconds,
 		attempts = attempts,
 	}
 end
 
-local function press(self: Screen, attempts: number?): Scenario.ControlOutcome
+local function press(self: Screen, attempts: number?, stillSeconds: number?): Scenario.ControlOutcome
 	return Control.press {
-		timing = timing(self, attempts),
+		timing = timing(self, attempts, stillSeconds),
 		target = {
 			see = function(): Scenario.ControlSeen?
 				return self.seen
@@ -128,6 +129,23 @@ describe("using a control", function()
 		end
 		local outcome = press(drifting)
 		expect({ outcome.ok, outcome.reason, outcome.presses }):toEqual { false, "moving", 0 }
+	end)
+
+	it("presses only after the control was still for the rest time", function()
+		for _, still in { 0.1, 0.5 } do
+			local self = screen(at(100))
+			local pressedAt = 0
+			self.onPress = function()
+				pressedAt, self.effect = self.time, true
+			end
+			self.onSleep = function()
+				if self.time < 0.32 then
+					self.seen = at(100 + self.time * 100)
+				end
+			end
+			expect(press(self, 1, if still == 0.1 then nil else still).ok):toBe(true)
+			expect(pressedAt >= 0.299 + still and pressedAt < 0.36 + still):toBe(true)
+		end
 	end)
 
 	it("presses the nearest free point of a control that something covers in part", function()
@@ -187,6 +205,34 @@ describe("using a control", function()
 		end
 		expect(press(above).ok):toBe(true)
 		expect(above.scrolled):toEqual { "up", "up" }
+	end)
+
+	it("turns back once after it scrolled too far, but not back and forth over a control it cannot show", function()
+		local far = screen(at(700))
+		local y = 700
+		far.onScroll = function(toward: string)
+			y += if toward == "down" then -380 else 130
+			far.seen = at(y)
+		end
+		expect(press(far).ok):toBe(true)
+		expect(far.scrolled):toEqual { "down", "down", "up" }
+
+		local tall = screen(nil)
+		local top = -50
+		local function show()
+			tall.seen = { rect = rect(20, top, 100, 400), shown = AREA, visible = true, enabled = true, scroll = AREA }
+		end
+		tall.onScroll = function(toward: string)
+			top += if toward == "down" then -40 else 40
+			show()
+		end
+		tall.blocked = function(): boolean
+			return true
+		end
+		show()
+		local outcome = press(tall)
+		expect({ outcome.ok, outcome.reason, outcome.presses }):toEqual { false, "covered", 0 }
+		expect(outcome.scrolls <= 3):toBe(true)
 	end)
 
 	it("stops scrolling when a scroll moves nothing", function()
@@ -298,6 +344,35 @@ describe("holding a prompt", function()
 end)
 
 describe("pointers for controls", function()
+	it("presses the point it was given with a button or a finger for the time it was given", function()
+		local time = 0
+		local clock: Scenario.Clock = {
+			now = function(): number
+				return time
+			end,
+			sleep = function(seconds: number)
+				time += seconds
+			end,
+		}
+		local events: { unknown } = {}
+		Control.mouse({
+			mouse = function(button: string, x: number, y: number, down: boolean)
+				table.insert(events, { button, x, y, down, time })
+			end,
+		}, clock).press({ x = 30, y = 70 }, 0.5)
+		Control.touch({
+			touch = function(x: number, y: number, down: boolean)
+				table.insert(events, { x, y, down, time })
+			end,
+		}, clock).press({ x = 30, y = 70 }, 0.5)
+		expect(events):toEqual {
+			{ "left", 30, 70, true, 0 },
+			{ "left", 30, 70, false, 0.5 },
+			{ 30, 70, true, 0.5 },
+			{ 30, 70, false, 1 },
+		}
+	end)
+
 	it("scrolls a mouse wheel at the middle of the area and swipes a finger against the direction", function()
 		local time = 0
 		local clock: Scenario.Clock = {
@@ -308,6 +383,7 @@ describe("pointers for controls", function()
 				time += seconds
 			end,
 		}
+		local area = rect(10, 20, 200, 300)
 		local wheel: { number } = {}
 		local mouse = Control.mouse({
 			mouse = function() end,
@@ -315,18 +391,29 @@ describe("pointers for controls", function()
 				table.move({ x, y, delta }, 1, 3, #wheel + 1, wheel)
 			end,
 		}, clock)
-		assert(mouse.scroll)(AREA, "down")
-		expect(wheel):toEqual { 100, 150, -1 }
-		local trace: { { phase: string, y: number } } = {}
+		local trace: { { phase: string, x: number, y: number } } = {}
 		local touch = Control.touch({
 			touch = function() end,
-			finger = function(_: number, _: number, y: number, phase: string)
-				table.insert(trace, { phase = phase, y = math.round(y) })
+			finger = function(_: number, x: number, y: number, phase: string)
+				table.insert(trace, { phase = phase, x = math.round(x), y = math.round(y) })
 			end,
 		}, clock)
-		assert(touch.scroll)(AREA, "down")
-		expect(trace[1]):toEqual { phase = "begin", y = 240 }
-		expect(trace[#trace]):toEqual { phase = "end", y = 60 }
+		local directions: { { toward: "up" | "down" | "left" | "right", delta: number, from: { number }, to: { number } } } =
+			{
+				{ toward = "down", delta = -1, from = { 110, 260 }, to = { 110, 80 } },
+				{ toward = "up", delta = 1, from = { 110, 80 }, to = { 110, 260 } },
+				{ toward = "right", delta = -1, from = { 170, 170 }, to = { 50, 170 } },
+				{ toward = "left", delta = 1, from = { 50, 170 }, to = { 170, 170 } },
+			}
+		for _, case in directions do
+			table.clear(wheel)
+			table.clear(trace)
+			assert(mouse.scroll)(area, case.toward)
+			assert(touch.scroll)(area, case.toward)
+			expect(wheel):toEqual { 110, 170, case.delta }
+			expect(trace[1]):toEqual { phase = "begin", x = case.from[1], y = case.from[2] }
+			expect(trace[#trace]):toEqual { phase = "end", x = case.to[1], y = case.to[2] }
+		end
 		expect(Control.touch({ touch = function() end }, clock).scroll):toBe(nil)
 		local ok, reason: unknown = pcall(Control.mouse, {}, clock)
 		expect(ok):toBe(false)

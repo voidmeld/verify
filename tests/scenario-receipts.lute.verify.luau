@@ -110,6 +110,52 @@ describe("receipts of runs that never started", function()
 		expect(fs.exists(root .. "/sample-1")):toBe(false)
 	end)
 
+	it("refuses to record from Play before it reserves a directory", function(_, context)
+		local root = temporary(context, "verify-receipt-play")
+		local self = Scripted.fake(root, { held "entry", DONE })
+		local config = settings(self, root)
+		config.attach.mode = "play"
+		local ok, reason: unknown = pcall(Scenario.record, config)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toContain "recorded scenarios start in Edit"
+		expect(#self.events):toBe(0)
+		expect(fs.exists(root .. "/sample-1")):toBe(false)
+	end)
+
+	it("attaches a second time when the first listing got no answer, and no third time", function(_, context)
+		local root = temporary(context, "verify-receipt-second-attach")
+		local function listing(silent: number, runId: string): (Scenario.RecordOptions, () -> number)
+			local self = Scripted.fake(root, { held "entry", DONE })
+			local config = settings(self, root)
+			config.runId = runId
+			local lists = 0
+			local base = self.transport.call
+			config.attach.transport = {
+				close = self.transport.close,
+				call = function(tool: string, arguments: string, deadline: number): Lute.StudioExchange
+					if tool == "list_roblox_studios" then
+						lists += 1
+						if lists <= silent then
+							return { status = "unanswered", detail = "no answer yet" }
+						end
+					end
+					return base(tool, arguments, deadline)
+				end,
+			}
+			return config, function(): number
+				return lists
+			end
+		end
+		local once, asked = listing(1, "second")
+		expect(Scenario.record(once).ok):toBe(true)
+		expect(asked()):toBe(2)
+		local never, tried = listing(math.huge, "third")
+		local run, reason = refusedRun(never)
+		expect(run.stage):toBe "attach"
+		expect(reason):toContain "possibly_sent: "
+		expect(tried()):toBe(2)
+	end)
+
 	it("refuses to reuse a run id and leaves the earlier receipt alone", function(_, context)
 		local root = temporary(context, "verify-receipt-reuse")
 		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
@@ -241,6 +287,45 @@ describe("declared checks in a receipt", function()
 			"the hold at entry ended before the driver released it",
 		}
 		expect(readRun(receipt.path).unusable):toEqual(receipt.unusable)
+	end)
+
+	it("fails a run whose Play or reset did not finish, or that recorded no clip", function(_, context)
+		local root = temporary(context, "verify-checks-unfinished")
+		local function unusable(runId: string, change: (Scripted.Fake, Scenario.RecordOptions) -> ()): { string }
+			local self = Scripted.fake(root, { held "entry", DONE })
+			local config = settings(self, root)
+			config.runId = runId
+			driving(config, function(drive)
+				drive.reset = "reset"
+			end)
+			change(self, config)
+			local receipt = Scenario.record(config)
+			expect(receipt.ok):toBe(false)
+			expect(readRun(receipt.path).ok):toBe(false)
+			return assert(receipt.unusable)
+		end
+		local playing = unusable("playing", function(self)
+			self.exchanges["stop play"] = { status = "answered", result = Scripted.failure "stuck" }
+		end)
+		expect(table.find(playing, "Play did not stop") ~= nil):toBe(true)
+		expect(unusable("unreset", function(self)
+			self.errors.reset = "no save"
+		end)):toEqual { "reset: no save (answered)", "the reset did not finish" }
+		expect(unusable("unrecorded", function(_, config)
+			config.requireClips = true
+		end)):toEqual { "no clip was requested" }
+	end)
+
+	it("fails a run whose evidence report did not pass", function(_, context)
+		local root = temporary(context, "verify-checks-evidence")
+		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		config.judge = function(outcome): Scenario.Judgment
+			table.insert(outcome.checkpoints, outcome.checkpoints[1])
+			return { ok = true }
+		end
+		local receipt = Scenario.record(config)
+		expect({ receipt.ok, receipt.detail }):toEqual { false, "the evidence report did not pass" }
+		expect(readRun(receipt.path).ok):toBe(false)
 	end)
 
 	it("keeps the receipt when a judge field repeats a receipt field or cannot be written", function(_, context)

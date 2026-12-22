@@ -29,18 +29,16 @@ export type Set = {
 }
 
 local PROBE = "return 'verify-observer-ready'"
-local NOT_READY = "not_ready"
+local NOT_READY = "^%s*not_ready%f[^%w_]%s*|?%s*(.-)%s*$"
 local NOT_INSTALLED = "the run ended before the observers were installed"
 local CONTEXTS: { [string]: boolean } = { Client = true, Server = true }
 
 local function unready(text: string?): (boolean, string)
-	local answer = text or ""
-	if answer == NOT_READY then
-		return true, "it was not ready"
-	elseif string.sub(answer, 1, #NOT_READY + 1) == NOT_READY .. "|" then
-		return true, "it was not ready: " .. string.sub(answer, #NOT_READY + 2)
+	local reason = string.match(text or "", NOT_READY)
+	if reason == nil then
+		return false, ""
 	end
-	return false, ""
+	return true, if reason == "" then "it was not ready" else "it was not ready: " .. reason
 end
 
 local function describe(label: string, response: Attach.Response): string

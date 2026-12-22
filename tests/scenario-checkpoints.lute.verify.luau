@@ -250,6 +250,78 @@ describe("scenario checkpoint emitter", function()
 		expect(emitter.activeNow()):toBeNear(6, 1e-9)
 	end)
 
+	it("counts a hold that starts in the release of another one only once", function()
+		local state = store()
+		local time = clock(nil)
+		local emitter: Scenario.CheckpointEmitter
+		emitter = Checkpoints.new {
+			attributes = state.attributes,
+			clock = time,
+			timeoutSeconds = 2,
+			onRelease = function(name: string)
+				if name == "entry" then
+					expect(emitter.hold "inner"):toBe "timed_out"
+					expect(emitter.activeNow()):toBeNear(3, 1e-9)
+				end
+			end,
+		}
+		time.sleep(3)
+		expect(emitter.hold "entry"):toBe "timed_out"
+		expect(time.now()):toBeNear(7, 1e-9)
+		expect(emitter.activeNow()):toBeNear(3, 1e-9)
+		time.sleep(1)
+		expect(emitter.activeNow()):toBeNear(4, 1e-9)
+	end)
+
+	it("writes only values when it uses the objects of an earlier run again", function()
+		local built = Lute.chunk.load(
+			[==[
+local writes = {}
+local function create(class)
+	local values, children = {}, {}
+	return setmetatable({}, {
+		__index = function(_, key)
+			if key == "FindFirstChild" then
+				return function(_, name) return children[name] end
+			elseif key == "IsA" then
+				return function(_, wanted) return wanted == class end
+			elseif key == "Add" then
+				return function(child, name) children[name] = child end
+			end
+			return values[key]
+		end,
+		__newindex = function(self, key, value)
+			table.insert(writes, key)
+			values[key] = value
+			if key == "Parent" then value.Add(self, values.Name) end
+		end,
+	})
+end
+local sink = readback.instances(create, create("Folder"))
+readback.write(sink, names, "run-1", nil)
+local first = table.clone(writes)
+table.clear(writes)
+readback.write(sink, names, "run-2", "[]")
+return first, writes
+]==],
+			{
+				environment = {
+					names = NAMES,
+					readback = Scenario.readback,
+					setmetatable = setmetatable,
+					table = table,
+				},
+			}
+		)
+		local first, second = built()
+		local created = { "Name", "Parent" }
+		for _ = 1, 3 do
+			table.move({ "Value", "Name", "Parent" }, 1, 3, #created + 1, created)
+		end
+		expect(first):toEqual(created)
+		expect(second):toEqual { "Value", "Value", "Value", "Value" }
+	end)
+
 	it("keeps one run folder for every write and refuses a name that another object uses", function(own)
 		local engine = boot(own).engine
 		local storage = engine.service "ReplicatedStorage"

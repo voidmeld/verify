@@ -1768,7 +1768,7 @@ Returns: `read` gives the decoded frames in order, one for a still. `raw` gives 
 
 Failures: `read` raises for a missing or empty file, a still that is not an image, an unknown size, a crop outside a PNG and frames whose number, size or data does not match the request. A `raw` decoder raises when its command fails, passes its limit or writes part of a frame.
 
-`FrameOptions` is `{ fps?, from?, seconds?, crop?, width?, height? }`. `fps` makes the file a clip, and `from` and `seconds` select a part of it. `crop` is a region in source pixels, and `width` and `height` are the size of the result. They default to the crop, then to the size of a PNG.
+`FrameOptions` is `{ fps?, from?, seconds?, crop?, width?, height? }`. `fps` makes the file a clip, and `from` and `seconds` select a part of it. With `seconds`, the number of frames may differ from `fps * seconds` by one at most. Without it, `read` cannot check the number. `crop` is a region in source pixels, and `width` and `height` are the size of the result. They default to the crop, then to the size of a PNG.
 `FrameRequest` is what the decoder receives: the absolute `path`, `kind`, the options and a `width` and `height` that are always set.
 `RawFrameOptions` is `{ argv, channels, seconds? }`. `argv(request, output)` returns the command that writes the frames to `output` as rows of 8-bit pixels without a header, one frame after another. `channels` is 3 or 4, and `seconds` limits the command to 60 seconds by default. Verify has no decoder of its own.
 
@@ -2305,7 +2305,8 @@ Failures: `run` raises for a tolerance or time that is not positive, a negative 
 `path(from, to, seconds)` returns a `PathAnswer`, `{ status, steps?, detail? }`, with the status `ok`, `unreachable` or `timed_out`. A `PathStep` is `{ point, action? }`.
 `leg(request)` walks one step and returns the distance and reason of [`walkTraversal`](#scenariowalktraversal). A `PathLeg` is `{ start, point, action?, index, final, seconds }`.
 `PathWalkOptions` is `{ tolerance, maxSeconds, budget?, standoff?, height?, drift?, maxReplans?, maxUnreachable? }`. `budget(studs)` returns the seconds that the first planned path may take. `height` is the vertical distance that still counts as arrived, 8 studs by default. `drift` is how far the target may move before a new plan, and defaults to the tolerance. `maxReplans` defaults to 4.
-A path that is `timed_out` or `unreachable` leads to a request for half the distance, down to 8 studs. `shortened` counts these requests. `maxUnreachable` is how often the target itself may be `unreachable` before the walk ends with that reason. It defaults to 3, and 1 never shortens for it. An `unreachable` answer to a shortened request does not count.
+A path that is `timed_out` or `unreachable` leads to a request for half the distance, down to 8 studs. `shortened` counts these requests. `maxUnreachable` is how often the target itself may be `unreachable` before the walk ends with that reason. It defaults to 3, and 1 never shortens for it. An `unreachable` answer to a shortened request, for example for a point in a wall, does not count and leads to a shorter one.
+A walk that arrives after its time is `out_of_time`.
 `reason` is `arrived`, `unreachable`, `path_timed_out`, `out_of_time`, `walker_lost`, `target_lost` or the reason of the leg that used the last replan.
 
 ```luau
@@ -2384,7 +2385,7 @@ Failures: `press` and `hold` raise for a negative time, a poll interval of zero 
 
 `ControlPressOptions` is `{ target, pointer, timing, holdSeconds? }`. A `ControlTarget` is `{ see, reaches }`: `see()` returns a `ControlSeen` or nil, and `reaches(point)` says whether a press there goes to the control. [`Roblox.guiTarget`](#robloxguitarget) builds one from a GuiObject.
 `ControlSeen` is `{ rect, shown?, visible, enabled, scroll? }`. `shown` is the part that nothing clips and `scroll` is the area of the scrolling ancestor.
-A `ControlPointer` is `{ press, scroll? }`. `scroll(area, toward)` scrolls once `up`, `down`, `left` or `right`.
+A `ControlPointer` is `{ press, scroll? }`. `scroll(area, toward)` scrolls once `up`, `down`, `left` or `right`. `press` stops scrolling when a scroll moves nothing or when it would have to turn back a second time.
 `ControlHoldOptions` is `{ prompt, press, timing, marginSeconds? }`. `prompt()` returns `{ shown, holdSeconds }` or nil, and `press(seconds)` holds the key or the touch. The margin, 0.2 seconds by default, is added to the hold.
 `ControlTiming` is `{ clock, confirm, timeoutSeconds?, confirmSeconds?, stillSeconds?, pollSeconds?, attempts? }`. The defaults are 10, 3, 0.1 and 0.05 seconds and one attempt.
 `reason` is `confirmed`, `unconfirmed`, `already_confirmed`, `absent`, `hidden`, `disabled`, `moving`, `covered` or `outside`. Only `confirmed` is `ok`.

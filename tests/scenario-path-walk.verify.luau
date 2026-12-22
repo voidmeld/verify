@@ -184,6 +184,37 @@ describe("path walking", function()
 		expect((pcall(walk, blocked, { tolerance = 1, maxSeconds = 60, maxUnreachable = 0 }))):toBe(false)
 	end)
 
+	it("asks for a shorter part when the point on the way lies in a wall", function()
+		local function walled(first: number, last: number): (Scenario.PathWalkOutcome, World)
+			local self = world(at(100, 0))
+			self.path = function(from: P, to: P): Answer
+				if studs(from, to) > 60 then
+					return { status = "timed_out", detail = "no answer" }
+				elseif to.X > first and to.X < last then
+					return { status = "unreachable", detail = "a wall" }
+				end
+				return { status = "ok", steps = { { point = to } } }
+			end
+			return walk(self), self
+		end
+		local outcome, self = walled(45, 55)
+		expect({ outcome.ok, outcome.reason }):toEqual { true, "arrived" }
+		expect({ self.requests[2].to, self.requests[3].to }):toEqual { at(50, 0), at(25, 0) }
+		local closed = walled(0, 99)
+		expect({ closed.ok, closed.reason, closed.legs }):toEqual { false, "path_timed_out", 0 }
+	end)
+
+	it("walks to the point that it asked for when an answer only repeats the start", function()
+		local self = world(at(100, 0))
+		self.path = function(from: P, to: P): Answer
+			return if studs(from, to) > 60
+				then { status = "timed_out" }
+				else { status = "ok", steps = { { point = from } } }
+		end
+		expect(walk(self).ok):toBe(true)
+		expect(self.legs[1].point):toEqual(at(50, 0))
+	end)
+
 	it("walks part of the way when the ground near the target is not loaded yet", function()
 		for _, standoff in { 0, 6 } do
 			local self = world(at(1000, 0))
@@ -262,6 +293,71 @@ describe("path walking", function()
 		expect({ outcome.reason, outcome.allowedSeconds, outcome.seconds }):toEqual { "out_of_time", 15, 15 }
 		expect(outcome.remaining):toBe(40)
 		expect({ outcome.replans, self.legs[1].seconds }):toEqual { 0, 15 }
+	end)
+
+	it("never allows more time than maxSeconds, whatever the budget gives", function()
+		local outcome = walk(world(at(100, 0)), {
+			tolerance = 1,
+			maxSeconds = 60,
+			budget = function()
+				return 1000
+			end,
+		})
+		expect({ outcome.ok, outcome.allowedSeconds }):toEqual { true, 60 }
+	end)
+
+	it("does not accept an arrival after the time is used up", function()
+		for _, late in { 0, 0.5 } do
+			local self = world(at(100, 0))
+			local outcome = walk(self, { tolerance = 1, maxSeconds = 10 - late })
+			expect(self.here):toEqual(at(100, 0))
+			expect({ outcome.ok, outcome.reason, outcome.remaining, outcome.seconds }):toEqual {
+				late == 0,
+				if late == 0 then "arrived" else "out_of_time",
+				0,
+				10,
+			}
+		end
+	end)
+
+	it("ends when the path request uses up the time", function()
+		local answers: { Answer } =
+			{ { status = "timed_out", detail = "slow" }, { status = "unreachable", detail = "slow" } }
+		for _, answer in answers do
+			local self = world(at(100, 0))
+			self.path = function(): Answer
+				self.time += 61
+				return answer
+			end
+			local outcome = walk(self)
+			expect({ outcome.reason, outcome.detail, outcome.requests, outcome.legs }):toEqual {
+				"out_of_time",
+				"slow",
+				1,
+				0,
+			}
+		end
+	end)
+
+	it("follows a target only when it moved farther than the drift, and accepts the height it was given", function()
+		local function chase(moved: number, drift: number?): number
+			local self = world(at(40, 0))
+			self.path = function(from: P, to: P): Answer
+				return { status = "ok", steps = { { point = at((from.X + to.X) / 2, to.Z / 2) }, { point = to } } }
+			end
+			local base = self.leg
+			self.leg = function(leg: Leg): string
+				self.target = at(40, moved)
+				return base(leg)
+			end
+			local outcome = walk(self, { tolerance = 5, maxSeconds = 60, drift = drift })
+			expect(outcome.ok):toBe(true)
+			return outcome.requests
+		end
+		expect({ chase(4), chase(6), chase(4, 3), chase(4, 10) }):toEqual { 1, 2, 2, 1 }
+		local above = world(at(0, 0, 20))
+		expect(walk(above, { tolerance = 1, maxSeconds = 60, height = 20 }).legs):toBe(0)
+		expect(walk(above, { tolerance = 1, maxSeconds = 60, height = 19 }).legs):toBe(1)
 	end)
 
 	it("says when the walker or the target is gone", function()

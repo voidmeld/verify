@@ -64,6 +64,52 @@ type Stage = {
 
 local INSET = { X = 0, Y = 36 }
 
+local OBJECTS = [==[
+local function object(classes, values)
+	values.IsA = function(_, class) return string.find(" " .. classes .. " ", " " .. class .. " ", 1, true) ~= nil end
+	return values
+end
+local function box(x, y, width, height)
+	return { X = x, Y = y }, { X = width, Y = height }
+end
+local function gui(classes, x, y, width, height, values)
+	values.AbsolutePosition, values.AbsoluteSize = box(x, y, width, height)
+	if values.Visible == nil then values.Visible = true end
+	return object("GuiObject " .. classes, values)
+end
+local screen = object("LayerCollector", { Enabled = true })
+screen.AbsolutePosition, screen.AbsoluteSize = box(0, 0, 800, 600)
+local panel = gui("Frame", 100, 100, 200, 200, { ClipsDescendants = true, Parent = screen })
+local row = gui("Frame", 0, 0, 10, 10, { ClipsDescendants = false, Parent = panel })
+local button = gui("GuiButton", 80, 250, 60, 90, { Active = true, ClipsDescendants = true, Parent = row })
+local covers = {
+	label = gui("TextLabel", 0, 0, 800, 600, { Active = false }),
+	active = gui("Frame", 0, 0, 800, 600, { Active = true }),
+	button = gui("GuiButton", 0, 0, 800, 600, { Active = false }),
+	box = gui("TextBox", 0, 0, 800, 600, { Active = false }),
+	inert = gui("GuiButton", 0, 0, 800, 600, { Active = true, Interactable = false }),
+}
+local asked, hits = {}, {}
+return {
+	button = button,
+	asked = asked,
+	cover = function(name)
+		table.clear(hits)
+		if name ~= "nothing" then
+			table.insert(hits, covers[name])
+			table.insert(hits, button)
+		end
+	end,
+	services = {
+		guiService = { GetGuiInset = function() return { X = 8, Y = 36 } end },
+		playerGui = { GetGuiObjectsAtPosition = function(_, x, y)
+			table.insert(asked, { x, y })
+			return hits
+		end },
+	},
+}
+]==]
+
 local function stage(own: (() -> ()) -> (), inset: { X: number, Y: number }): Stage
 	local roots: { Roblox.Instance } = {}
 	local placed: Roblox.PlaceRuntime? = nil
@@ -189,6 +235,34 @@ describe("a GUI object as a control", function()
 		expect(outcome.scrolls > 1):toBe(true)
 		local shown = assert(assert(self.target.see()).shown)
 		expect(shown.y >= 50 + INSET.Y and shown.y + shown.height <= 350 + INSET.Y):toBe(true)
+	end)
+
+	it("adds the inset on both axes and shows only what every clipping ancestor leaves", function()
+		local built = Lute.chunk.load(OBJECTS, {
+			environment = { string = string, table = table },
+		})()
+		local services = Vm.read(built, "services")
+		local target = Roblox.guiTarget.of(function(): unknown
+			return Vm.read(built, "button")
+		end, { playerGui = Vm.read(services, "playerGui"), guiService = Vm.read(services, "guiService") })
+		local seen = assert(target.see())
+		expect(seen.rect):toEqual { x = 88, y = 286, width = 60, height = 90 }
+		expect(seen.shown):toEqual { x = 108, y = 286, width = 40, height = 50 }
+		expect(seen.scroll):toBe(nil)
+		local reached: { [string]: boolean } = {}
+		for _, name in { "label", "active", "button", "box", "inert", "nothing" } do
+			Vm.invoke(Vm.read(built, "cover"), name)
+			reached[name] = target.reaches { x = 120, y = 300 }
+		end
+		expect(reached):toEqual {
+			label = true,
+			active = false,
+			button = false,
+			box = false,
+			inert = true,
+			nothing = false,
+		}
+		expect(Vm.read(Vm.read(built, "asked"), 1)):toEqual { 112, 264 }
 	end)
 
 	it("gives the outcomes that the native fixture expects", function(own)

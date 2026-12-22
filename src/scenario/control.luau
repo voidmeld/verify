@@ -1,6 +1,8 @@
 --!strict
 
+local GuiActivation = require "./gui-activation"
 local Input = require "./input"
+local Player = require "./player"
 local Shape = require "../core/shape"
 local Wait = require "../core/wait"
 
@@ -75,6 +77,7 @@ type Limits = { timeout: number, confirm: number, still: number, poll: number, a
 type Ready = { reason: Reason, press: (() -> ())? }
 
 local MOVED_PIXELS = 0.5
+local MAX_TURNS = 1
 local FRACTIONS = table.freeze { 0.5, 0.25, 0.75, 0.1, 0.9 }
 local SWIPE_SECONDS = 0.3
 local SWIPE_STEPS = 8
@@ -182,14 +185,8 @@ local function act(timing: Timing, outcome: Outcome, look: (still: number) -> Re
 		end
 		outcome.presses += 1
 		send()
-		local confirmBy = clock.now() + limits.confirm
-		while true do
-			if confirmed() then
-				return finish "confirmed"
-			elseif clock.now() >= confirmBy then
-				break
-			end
-			clock.sleep(math.min(limits.poll, confirmBy - clock.now()))
+		if GuiActivation.awaitCompletion(confirmed, clock.now, clock.sleep, limits.poll, limits.confirm) then
+			return finish "confirmed"
 		end
 	end
 	return finish "unconfirmed"
@@ -202,6 +199,8 @@ local function press(options: PressOptions): Outcome
 	local rest: Rect? = nil
 	local since = 0
 	local scrolledFrom: Rect? = nil
+	local headed: { [string]: Toward } = {}
+	local turns = 0
 	return act(options.timing, outcome, function(still: number): Ready
 		local seen = target.see()
 		if seen == nil or not seen.visible then
@@ -233,9 +232,14 @@ local function press(options: PressOptions): Outcome
 			local toward = direction(seen.rect, area)
 			local from = scrolledFrom
 			if toward ~= nil and (from == nil or not same(from, seen.rect)) then
-				scrolledFrom, rest = seen.rect, nil
-				outcome.scrolls += 1
-				scroll(area, toward)
+				local axis = if toward == "up" or toward == "down" then "y" else "x"
+				turns += if (headed[axis] or toward) ~= toward then 1 else 0
+				headed[axis] = toward
+				if turns <= MAX_TURNS then
+					scrolledFrom, rest = seen.rect, nil
+					outcome.scrolls += 1
+					scroll(area, toward)
+				end
 			end
 		end
 		return { reason = if seen.shown == nil then "outside" else "covered" }
@@ -292,9 +296,7 @@ local function touch(device: TouchDevice, clock: Wait.Ops): Pointer
 	local finger = device.finger
 	return {
 		press = function(at: Point, seconds: number)
-			Input.press(function(down: boolean)
-				device.touch(at.x, at.y, down)
-			end, clock.sleep, seconds)
+			Player.tap(device, at.x, at.y, clock, seconds)
 		end,
 		scroll = if finger == nil
 			then nil
