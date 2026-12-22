@@ -26,7 +26,19 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 		lines {
 			refusalSource or "",
 			("local doneValue = if bound then f:FindFirstChild(%q) else nil"):format(names.done),
+			"local holds = {}",
+			("while bound and f:GetAttribute(%q .. #holds + 1) ~= nil do"):format(
+				fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
+			),
+			("\ttable.insert(holds, f:GetAttribute(%q .. #holds + 1))"):format(
+				fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
+			),
+			"end",
+			("if bound and #holds == 0 then holds = { f:GetAttribute(%q) } end"):format(
+				fields.LAST_CHECKPOINT_ATTRIBUTE
+			),
 			'return game:GetService("HttpService"):JSONEncode({',
+			"\tholds = holds,",
 			("\tcheckpoint = if bound then f:GetAttribute(%q) else nil,"):format(fields.CHECKPOINT_ATTRIBUTE),
 			("\theld = bound and f:GetAttribute(%q) == %q,"):format(fields.STATE_ATTRIBUTE, fields.HELD_STATE),
 			("\tfailure = if bound then f:GetAttribute(%q) else nil,"):format(

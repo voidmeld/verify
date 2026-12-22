@@ -155,7 +155,10 @@ describe("scenario checkpoint emitter", function()
 		state.values[fields.CHECKPOINT_ATTRIBUTE] = "exit"
 		state.values[fields.LAST_CHECKPOINT_ATTRIBUTE] = "exit"
 		state.values[failure] = "the hold at exit failed: no camera"
+		local holds = assert(fields.HOLD_ATTRIBUTE)
+		state.values[holds .. 1], state.values[holds .. 2] = "entry", "exit"
 		Checkpoints.new { attributes = state.attributes, clock = clock(nil) }
+		expect({ state.values[holds .. 1], state.values[holds .. 2] }):toEqual {}
 		expect({
 			state.values[fields.CHECKPOINT_ATTRIBUTE],
 			state.values[fields.LAST_CHECKPOINT_ATTRIBUTE],
@@ -308,7 +311,12 @@ describe("scenario checkpoint emitter", function()
 			{ name = "entry", held = false },
 			{ name = "exit", checkpoint = "entry", held = false },
 		}
-		expect(Lute.parse(execute(commands.poll))):toEqual { checkpoint = "exit", held = false, done = false }
+		expect(Lute.parse(execute(commands.poll))):toEqual {
+			checkpoint = "exit",
+			holds = { "entry", "exit" },
+			held = false,
+			done = false,
+		}
 		expect(execute(commands.release "exit")):toBe "released|exit"
 		expect((pcall(execute, commands.release "entry"))):toBe(false)
 		local undriven = Checkpoints.new { attributes = Checkpoints.attributesOf(folder), clock = clock(nil) }
@@ -326,12 +334,24 @@ describe("scenario checkpoint emitter", function()
 		expect((pcall(faulty.hold, "blocked", nil))):toBe(false)
 		expect(Lute.parse(execute(commands.poll))):toEqual {
 			failure = "the hold at blocked failed: no camera",
+			holds = { "blocked" },
 			held = false,
 			done = false,
 		}
 		Scenario.readback.write(sink, NAMES, "run-1", '{"score":1}')
 		Checkpoints.new { attributes = Checkpoints.attributesOf(folder), clock = clock(nil) }
-		expect(Lute.parse(execute(commands.poll))):toEqual { held = false, done = true }
+		expect(Lute.parse(execute(commands.poll))):toEqual { holds = {}, held = false, done = true }
+		folder:SetAttribute("last", "exit")
+		folder:SetAttribute("state", "running")
+		local custom = Lute.scenario.sources(NAMES, "run-1", {
+			STATE_ATTRIBUTE = "state",
+			HELD_STATE = "waiting",
+			CHECKPOINT_ATTRIBUTE = "next",
+			LAST_CHECKPOINT_ATTRIBUTE = "last",
+			ACK_ATTRIBUTE = "ack",
+			HOLD_ATTRIBUTE = "count",
+		})
+		expect(Lute.parse(execute(custom.poll))):toEqual { holds = { "exit" }, held = false, done = true }
 		expect(execute(commands.result(1, 100))):toBe '{"score":1}'
 	end)
 end)

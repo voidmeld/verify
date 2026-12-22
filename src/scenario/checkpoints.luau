@@ -10,6 +10,7 @@ export type Fields = {
 	read ACK_ATTRIBUTE: string,
 	read RUNNING_STATE: string?,
 	read FAILURE_ATTRIBUTE: string?,
+	read HOLD_ATTRIBUTE: string?,
 }
 export type Attributes = {
 	read get: (name: string) -> unknown,
@@ -42,6 +43,7 @@ export type Emitter = {
 
 local RUNNING = "running"
 local FAILURE = "VerifyCheckpointFailure"
+local HOLD = "VerifyCheckpointHold"
 local FIELDS: Fields = table.freeze {
 	STATE_ATTRIBUTE = "VerifyCheckpointState",
 	HELD_STATE = "held",
@@ -50,6 +52,7 @@ local FIELDS: Fields = table.freeze {
 	LAST_CHECKPOINT_ATTRIBUTE = "VerifyCheckpointReleased",
 	ACK_ATTRIBUTE = "VerifyCheckpointAck",
 	FAILURE_ATTRIBUTE = FAILURE,
+	HOLD_ATTRIBUTE = HOLD,
 }
 local DEFAULT_TIMEOUT_SECONDS = 30
 local DEFAULT_POLL_SECONDS = 0.05
@@ -75,6 +78,7 @@ local function new(options: Options): Emitter
 	local attributes, clock = options.attributes, options.clock
 	local running = fields.RUNNING_STATE or RUNNING
 	local failureAttribute = fields.FAILURE_ATTRIBUTE or FAILURE
+	local holdAttribute = fields.HOLD_ATTRIBUTE or HOLD
 	local defaultTimeout = bounded(options.timeoutSeconds or DEFAULT_TIMEOUT_SECONDS, "checkpoint timeout")
 	local pollSeconds = bounded(options.pollSeconds or DEFAULT_POLL_SECONDS, "checkpoint poll interval")
 	assert(fields.HELD_STATE ~= running, "held and running states must differ")
@@ -89,6 +93,12 @@ local function new(options: Options): Emitter
 			attributes.set(name, nil)
 		end
 	end
+	local holds = 0
+	while attributes.get(holdAttribute .. holds + 1) ~= nil do
+		holds += 1
+		attributes.set(holdAttribute .. holds, nil)
+	end
+	holds = 0
 
 	local function pause(name: string, timeout: number): Outcome
 		current = name
@@ -98,6 +108,8 @@ local function new(options: Options): Emitter
 			if options.onHold then
 				options.onHold(name)
 			end
+			attributes.set(holdAttribute .. holds + 1, name)
+			holds += 1
 			attributes.set(fields.CHECKPOINT_ATTRIBUTE, name)
 			attributes.set(fields.STATE_ATTRIBUTE, fields.HELD_STATE)
 			local deadline = clock.now() + timeout

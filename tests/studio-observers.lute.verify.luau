@@ -313,6 +313,39 @@ describe("checkpoint drive observers", function()
 		end
 	end)
 
+	it("sees a hold that came and went between two polls", function(_, context)
+		local root = temporary(context, "verify-observers-fast-hold")
+		local observers: { Checkpoints.Observer } = { { name = "frames", install = "watch", read = "read frames" } }
+		local missed = "its hold ended before the driver captured it"
+		local second = '{"checkpoint":"exit","held":true,"holds":["entry","exit"]}'
+		local both = '{"checkpoint":"exit","held":false,"holds":["entry","exit"]}'
+		local cases: { { states: { string }, late: { [string]: string }, observed: string } } = {
+			{ states = { second, DONE }, late = { entry = missed }, observed = "failed" },
+			{ states = { both, DONE }, late = { entry = missed, exit = missed }, observed = "failed" },
+			{ states = { '{"done":true,"holds":["entry"]}' }, late = { entry = missed }, observed = "failed" },
+			{ states = { Scripted.IDLE, second, DONE }, late = { entry = missed }, observed = "read" },
+		}
+		for _, case in cases do
+			local self = Scripted.fake(root, case.states)
+			local outcome = drive(self, root, observers)
+			local late: { [string]: string } = {}
+			for _, row in outcome.checkpoints do
+				if row.late then
+					expect(row.image):toBeNil()
+					late[row.name] = tostring(row.detail)
+				end
+			end
+			expect(outcome.status):toBe "done"
+			expect(late):toEqual(case.late)
+			expect(observation(outcome, "frames").status):toBe(case.observed)
+			expect(Scripted.at(self, "watch") ~= nil):toBe(case.observed == "read")
+		end
+		local broken = Scripted.fake(root, { '{"held":false,"holds":[1]}' })
+		local outcome = drive(broken, root, observers)
+		expect(outcome.status):toBe "timed_out"
+		expect(tostring(outcome.detail)):toContain "unreadable poll"
+	end)
+
 	it("fails a read that returns nothing", function(_, context)
 		local root = temporary(context, "verify-observers-empty")
 		local self = Scripted.fake(root, { DONE })

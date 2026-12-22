@@ -4,6 +4,7 @@ local task = require "@std/task"
 local Attach = require "./studio-attach"
 local Observers = require "./studio-observers"
 local Readback = require "./scenario-readback"
+local Shape = require "../core/shape"
 local Reply = require "./studio-reply"
 local Wire = require "./wire"
 local Viewport = require "./studio-viewport"
@@ -80,7 +81,14 @@ export type Outcome = {
 
 type Active = { record: ClipRecord, stopAt: number? }
 
-type State = { checkpoint: string?, held: boolean, done: boolean, refused: string?, failure: string? }
+type State = {
+	checkpoint: string?,
+	held: boolean,
+	done: boolean,
+	holds: { string },
+	refused: string?,
+	failure: string?,
+}
 
 local describe = Observers.describe
 
@@ -93,10 +101,19 @@ local function decodeState(text: string?): State?
 	local function named(raw: unknown): string?
 		return if type(raw) == "string" and raw ~= "" then raw else nil
 	end
+	local checkpoint = named(fields.checkpoint)
+	local read, holds = pcall(Shape.copyStrings, if fields.holds == nil then {} else fields.holds, "holds")
+	if not read then
+		return nil
+	end
+	if checkpoint ~= nil then
+		table.insert(holds, checkpoint)
+	end
 	return {
-		checkpoint = named(fields.checkpoint),
+		checkpoint = checkpoint,
 		held = fields.held == true,
 		done = fields.done == true,
+		holds = holds,
 		refused = named(fields.refused),
 		failure = named(fields.failure),
 	}
@@ -384,8 +401,10 @@ local function drive(session: Session, options: Options): Outcome
 				outcome.detail = "the scenario failed: " .. current.failure
 				return
 			end
-			if current ~= nil and current.checkpoint ~= nil and table.find(named, current.checkpoint) == nil then
-				table.insert(named, current.checkpoint)
+			for _, name in if current ~= nil then current.holds else {} do
+				if table.find(named, name) == nil then
+					table.insert(named, name)
+				end
 			end
 			local blocked: Observers.Blocked? = nil
 			if current ~= nil then
