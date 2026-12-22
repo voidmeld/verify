@@ -54,6 +54,7 @@ for class in MEASURED do
 	table.insert(EVERY, class)
 end
 local TALLEST = 100
+local BROKEN_ROOM = "RichText with TextWrapped in a width that is not a whole number of pixels"
 local NO_ROOM = -1
 
 local function refusalOf(failure: unknown): string
@@ -389,7 +390,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			largest -= 1
 		end
 		type Attempt = { width: number, ink: number, lines: number, whole: boolean, heightOf: (number) -> number }
-		local function attempt(size: number): Attempt
+		local function attempt(size: number, width: number): Attempt
 			local parameters: Values.TextParameters =
 				{ Text = text, Font = font, Size = size, Width = width, RichText = rich, Gui = true }
 			local strut = strutAt(size)
@@ -412,14 +413,15 @@ local function attach(environment: Environment.Environment, options: Options): C
 				end,
 			}
 		end
-		local function fits(tried: Attempt): boolean
+		local function fits(size: number, width: number): boolean
+			local tried = attempt(size, width)
 			return tried.whole and tried.ink <= width and tried.heightOf(tried.lines) <= height
 		end
 		local low, high = smallest, largest
 		local chosen: number? = nil
 		while low <= high do
 			local middle = (low + high) // 2
-			if fits(attempt(middle)) then
+			if fits(middle, width) then
 				chosen, low = middle, middle + 1
 			else
 				high = middle - 1
@@ -432,7 +434,17 @@ local function attach(environment: Environment.Environment, options: Options): C
 		elseif chosen == nil and enum(object, "TextTruncate", "None") ~= "None" then
 			unsupported(object, "TextScaled with TextTruncate on text that does not fit at its smallest size")
 		end
-		local result = attempt(chosen or smallest)
+		local result = attempt(chosen or smallest, width)
+		local whole = math.ceil(width)
+		if rich and whole > width then
+			local larger = (chosen or smallest - 1) + 1
+			if
+				larger <= largest and fits(larger, whole)
+				or attempt(chosen or smallest, whole).width ~= result.width
+			then
+				unsupported(object, BROKEN_ROOM)
+			end
+		end
 		local full = result.heightOf(result.lines)
 		if chosen ~= nil and chosen < largest then
 			local strut = strutAt(chosen)
@@ -505,12 +517,19 @@ local function attach(environment: Environment.Environment, options: Options): C
 		)
 		local truncation = enum(object, "TextTruncate", "None")
 		local truncated = truncation ~= "None" and not intrinsic
-		local measured = Values.vector(
-			options.measureBounds(
-				parameters,
-				if wrapped or truncated then nil elseif autoX then roomX else contentWidth
-			)
+		local bounds, shape = options.measureBounds(
+			parameters,
+			if wrapped or truncated then nil elseif autoX then roomX else contentWidth
 		)
+		local measured = Values.vector(bounds)
+		if marked and math.ceil(parameters.Width) > parameters.Width then
+			local whole = table.clone(parameters)
+			whole.Width = math.ceil(parameters.Width)
+			local wider = Values.vector(options.measureBounds(whole))
+			if wider.X ~= measured.X or wider.Y ~= measured.Y then
+				unsupported(object, BROKEN_ROOM)
+			end
+		end
 		local lines = math.round(measured.Y / strut.Y)
 		local step = Float.f32(Float.f32(number(object, "LineHeight", 1)) * strut.Y)
 		local function height(count: number): number
@@ -530,6 +549,11 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end
 		local shortened = truncated and (kept < lines or measured.X > contentWidth)
 		if shortened or truncated and respaced then
+			if truncation == "SplitWord" and object:IsA "TextBox" then
+				unsupported(object, "TextTruncate SplitWord in a TextBox on text that does not fit")
+			elseif truncation == "SplitWord" and step ~= strut.Y and shape and not shape.whole then
+				unsupported(object, "TextTruncate SplitWord with LineHeight on a word wider than the label")
+			end
 			local truncate = options.truncateBounds
 			local shown: number?, count: number? = nil, nil
 			if truncate then

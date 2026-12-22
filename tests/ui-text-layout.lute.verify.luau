@@ -136,6 +136,24 @@ it("refuses scaled and cut-off text whose size is not known", function(_, caseCo
 			local limit = Instance.new("UITextSizeConstraint")
 			limit.MinTextSize, limit.Parent = 12, label
 		]=],
+		["TextTruncate SplitWord in a TextBox on text that does not fit"] = [=[
+			label = Instance.new("TextBox")
+			label.FontFace, label.Text = Font.new("rbxasset://fonts/families/BuilderSans.json"), "Write something nice"
+			label.TextTruncate, label.TextSize, label.Size = Enum.TextTruncate.SplitWord, 16, UDim2.fromOffset(70, 40)
+		]=],
+		["RichText with TextWrapped in a width that is not a whole number of pixels"] = [=[
+			label.TextScaled, label.TextWrapped, label.RichText = false, true, true
+			label.FontFace, label.TextSize = Font.new("rbxasset://fonts/families/Fondamento.json"), 36
+			label.Text, label.Size = "<b>Kettle:</b>WAIT FOR ME", UDim2.fromOffset(210, 400)
+			local scale = Instance.new("UIScale")
+			scale.Scale, scale.Parent = 0.75, parent
+		]=],
+		["TextTruncate SplitWord with LineHeight on a word wider than the label"] = [=[
+			label.TextScaled, label.TextWrapped = false, true
+			label.FontFace = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Bold)
+			label.Text, label.TextSize, label.LineHeight = "• Fixed the elevator", 18, 1.25
+			label.TextTruncate, label.Size = Enum.TextTruncate.SplitWord, UDim2.fromOffset(37, 47)
+		]=],
 		["TextTruncate with RichText and TextWrapped on text that does not fit"] = [=[
 			label.TextScaled, label.TextWrapped, label.RichText = false, true, true
 			label.TextTruncate, label.TextSize, label.Size = Enum.TextTruncate.AtEnd, 16, UDim2.fromOffset(60, 20)

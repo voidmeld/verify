@@ -78,6 +78,8 @@ The native gate compares [each recorded label](../../tests/fixtures/text-label-c
 | TextScaled with RichText and AutomaticSize, or with RichText that still fits at size 100 | `unsupported_ui_layout` |
 | TextScaled with AutomaticSize in a parent that is automatic on the same axis or has less room than the label, or in a size that the layout changed | `unsupported_ui_layout` |
 | TextScaled at a height between two text sizes of its font | `unsupported_ui_layout` |
+| `SplitWord` in a TextBox whose text does not fit, or with LineHeight on a word wider than the label | `unsupported_ui_layout` |
+| RichText with TextWrapped in a width that is not a whole number of pixels, where the next whole width gives another size | `unsupported_ui_layout` |
 
 A label that uses RichText, TextWrapped and TextTruncate together is refused whenever its text does not fit. Test it in two parts. In the simulated host, use the longest text that the design must show in full and assert `TextFits`. For the cut-off text, assert `TextFits == false` in Studio or inspect a [checkpoint frame](../execution.md). When only the position of other objects matters, a `ui.truncateBounds` adapter can return a width of your choice.
 
