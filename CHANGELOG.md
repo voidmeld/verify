@@ -3,7 +3,7 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.21.1
 
 - A layout pass writes every size and position [before the first signal fires](docs/api/roblox-fakes.md). Before, a
   handler could read the new size of a parent with the old size of its child. If it wrote a size from both, the layout
