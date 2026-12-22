@@ -124,6 +124,84 @@ release may change a public contract.
 - The benchmark example counts work steps instead of reading a clock, so it prints the same result on every machine.
   Add `--wall` to measure elapsed time. Specifications of gates, processes and attached sessions prove their deadlines
   with a supplied clock or an event, so a busy machine no longer fails them.
+- `Roblox.bootMultiplayerPlace` boots one Rojo project once as a server and connects isolated clients to it. Each client
+  has its own data model, LocalPlayer, PlayerGui, scripts, module results, camera, device, input and remote callbacks.
+  Clients join late, disconnect, rejoin and respawn. Before, a multiplayer rule in place scripts needed a hand-written
+  authority or a real Studio. The [multiplayer guide](docs/multiplayer.md) lists what is isolated, shared and refused.
+- A multiplayer place runs on one deterministic scheduler. `seed` and `network` repeat a run with delays, reordering
+  between clients and lost unreliable events. Behaviour without a model raises `unsupported_replication`,
+  `unsupported_remote` or `unsupported_remote_argument`, also when place code catches the error.
+- Clients of a multiplayer place get creations, moves, removals, changes, reliable events and replies as one ordered
+  stream, in the order that Studio showed. A script stops when it leaves a place where it may run, and starts again
+  when it returns. Joining, spawning and leaving follow the measured order of events.
+- `examples/multiplayer-place.luau` runs the same server, client and case files in the simulated place and in Studio,
+  and prints each observation that differs. The native gate runs it. A spec compares the simulated place with 24
+  repeatable random runs, in which clients also join and rejoin half way.
+- The input drivers of `Roblox.inputHost` send mouse moves, the wheel, the middle button, analog sticks and triggers,
+  controller buttons and several touches with ids, in the simulated engine and through Studio's `VirtualInput`.
+  `Roblox.inputHost.device(driver)` gives the matching `Scenario` device. `native` raises `unsupported_native_input`
+  for an input that Studio cannot send. `lute run tools/native-input-driver.luau` checks the rows in Studio.
+- `Scenario.player` gains `click`, `drag`, `scroll`, `stick`, `trigger`, `swipe` and `pinch`. The new members of its
+  device are optional.
+- `Scenario.inputLog` version 2 records mouse, wheel, stick, trigger and finger events. It reads version 1 logs, and
+  `encode` still writes version 1 when a log needs nothing newer.
+- An engine record for `Roblox.experienceHost` and `Roblox.multiplayer` accepts `simulated = true`. Such a host reports
+  itself as `roblox-simulator`, not as a Player.
+- Fixed in every place runtime: errors of event handlers and delayed callbacks now reach `engine.diagnostics` and the
+  boot report, with the script that owns them. Before, they were lost.
+- Fixed: `task.cancel` in place code cancels the thread. Before, it did nothing.
+- Fixed: `RunService:BindToRenderStep` callbacks run by priority, in the context of the script that bound them. Before,
+  the order was undefined and `RunService:IsClient()` was false inside a client callback. A coroutine that waits also
+  keeps its script context.
+- Fixed: `UserInputService:IsGamepadButtonDown` reports held buttons of the simulated controller. Before, it was always
+  false. `Scale` and `Vector2Scale` of an InputBinding now apply to a simulated thumbstick.
+- Fixed: simulated input queries take the arguments that the engine takes. An enum item, its name or its value answers,
+  for any code and kind, and `false` means not held. Another value raises `Unable to cast UserInputType to KeyCode` or
+  `Argument 1 missing or nil`. A place without an input driver answers `IsKeyDown`, `IsMouseButtonPressed`,
+  `GetKeysPressed` and `IsNavigationGamepad`. Before, they had no simulation there. `Enum.KeyCode.Unknown` is `None`.
+- `src/roblox/native-input.luau` is a small module with the Studio input driver, its `Scenario` device and
+  `screenCenter`. It needs 4 files and 509 lines. The input host before needed 78 files and 20,383 lines, because it
+  also loaded the simulated engine. A mounted game script, a Studio tool command that refuses `getfenv`, headless Lute
+  and each isolated client of a multiplayer place can load it.
+- Fixed: `Roblox.inputHost.native()` and `screenCenter` work where `getfenv` is not available.
+- Fixed: simulated virtual mouse input follows Studio. A sent button or move reaches the place after the Heartbeat
+  handlers of the frame. Buttons keep their order. Moves of one frame become one move, which arrives last. A press at a
+  new position changes `GetMouseLocation` and fires no `MouseEnter` before the pointer moves.
+- Fixed: a `LogService.MessageOut` handler that raises or prints no longer stops the place. The simulated engine now
+  follows Studio: output from inside such a handler is not logged and does not fire the event again. Before, the
+  handler called itself without an end.
+- Fixed: `GetFullName` no longer starts with `DataModel.`. The engine gives `Workspace.Part`.
+- A simulated place stops with an error when it runs away inside one frame. More than 10,000 lines raise
+  `runaway_output` with the last line and its script. More than 100,000 waiting threads raise `runaway_threads`. Before,
+  such a place ran until the memory of the machine was full.
+- Fixed: `step` runs the signals of a frame in the order of the engine: `BindToRenderStep`, `RenderStepped`,
+  `PreRender`, `PreAnimation`, `Stepped`, `PreSimulation`, `PostSimulation`, `Heartbeat`. Before, bound render steps ran
+  last, `RenderStepped` ran after the simulation signals, and `PreAnimation` never fired.
+- Fixed: tasks resume between the signals of a frame, as measured in Studio. A `task.defer` thread runs before the next
+  signal, except between `RenderStepped` and `PreRender` and between `Stepped` and `PreSimulation`. Due threads of
+  `task.wait` and `task.delay` run between `PostSimulation` and `Heartbeat`. Tweens advance after `PreRender` on a
+  client and after `Heartbeat` on a server. Before, such threads ran only at the start or the end of a frame.
+- Fixed: a place waits for a `host.load` that suspends, for example one that reads a file. Before, other scripts ran
+  first and the loaded script went on outside the place.
+- Fixed: a callback such as `OnClientInvoke` runs in the context of the script that set it. When that script goes, the
+  callback raises the message of the engine.
+- Fixed: `Orientation`, `Rotation` and `Position` of a part or an attachment stay in step with its `CFrame`. Before,
+  only `Position` did.
+- Fixed: an old character is destroyed one second after a respawn, as in Studio. Before, it was destroyed at once.
+- Fixed: hovering with the mouse and moving a finger fire `MouseMoved`, `MouseEnter`, `InputBegan`, `InputChanged`,
+  `InputEnded` and `MouseLeave` in the order of the engine. Before, `MouseMoved` never fired.
+- Fixed: simulated events follow the order measured in Studio with engine 0.751, on the client and the server. The order
+  is the same with Immediate and Deferred signals. No live server was measured. Roblox promises no order between
+  handlers, so code must not depend on it. The newest handler of a signal runs first, and a thread in
+  `Signal:Wait()` resumes inside the fire. `DescendantAdded` fires before `ChildAdded`. `AncestryChanged` fires from
+  the leaves up, before `Changed`. `Changed` fires before the property signal, and `AttributeChanged` before the
+  attribute signal. `Changed` of a value object gives the new value, and fires for `Value` alone.
+  `CollectionService:GetTagged` lists a new instance once its added signal fires.
+- Fixed: `tostring` of a simulated instance gives its name. Before, it gave a table address.
+- `lute run tools/native-event-order.luau` checks the frame order and the event order in Studio, on the client and the
+  server, with Immediate and with Deferred signals. The native gate runs it, so a change in the engine shows there.
+- `environment.connectFirst(signal, handler)` connects a handler that runs before the others, for a fake of an engine
+  service.
 
 Migration:
 
@@ -193,6 +271,34 @@ Migration:
   | Consumer diagnostics | `docs/api/consumer.md` |
   | Agent evaluation | `docs/api/agent-eval.md` |
   | Repository checks | `docs/api/checks.md` |
+- A headless boot that checks `report.lines` or `engine.diagnostics` can now report errors that handlers and delayed
+  callbacks raised before without a trace. Fix the script, or expect the line.
+- A place test that relied on a cancelled task still running must stop cancelling it.
+- `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
+- A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first.
+- Text that a test compares with `GetFullName`, or with the script name in a diagnostic, loses its `DataModel.` prefix.
+- `Signal:Wait()` resumes inside the fire. `PreRender:Wait()` followed by `Heartbeat:Wait()` now ends in the same frame.
+  Wait for the same signal twice to reach the next frame.
+- `task.wait` and `task.delay` resume just before `Heartbeat`. A test that expected them before the render signals of
+  the frame must step once more, or connect to the signal that it needs.
+- Newest first also applies to `newSignal()` in a plain `testEnvironment`. A fake that connected first in order to run
+  first must use `connectFirst`.
+- Two frame handlers can now act in one frame. A test that pokes positions by hand must move them when the frame
+  scrolls, not one frame later.
+- A simulated press at a new position arrives before the pointer moves, as in Studio. No `MouseMoved` or `MouseEnter`
+  comes before it. Move the pointer first when the code under test needs the hover.
+- A test that defines its own `GuiObject` class must declare the events `MouseMoved` and `InputChanged`.
+- A test that read an old character right after a respawn must expect it to stay without a parent for one second.
+- A test that relied on the old frame order must follow the new one. A value that a bound render step writes is now
+  ready in `RenderStepped`, `Stepped` and `Heartbeat` of the same frame. A hand-written engine that declares the events
+  of `RunService` must also declare `PreAnimation`.
+- A test that relied on handlers running oldest first must not: the engine runs the newest first. A handler that must
+  run before another belongs in the same function. Joined messages of `handlerErrors = "raise"` follow the same order.
+- A `Changed` handler of an `IntValue`, `StringValue` or other value object gets the new value, not `"Value"`.
+- A test that writes more than 10,000 lines in one frame must step the place between them.
+- Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
+- The device of `Scenario.player` has new optional members. From luau-lsp 1.71.0, strict code that keeps an own
+  `{ key, touch, gamepad }` table in a variable gives it the type: `local device: Scenario.Device = { ... }`.
 
 ## 0.20.0
 

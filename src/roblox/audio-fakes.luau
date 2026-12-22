@@ -1,12 +1,16 @@
 --!strict
 
 local Environment = require "./environment-types"
+local Hidden = require "./hidden-state"
 
 type Instance = Environment.Instance
 
 local destroyed: Environment.ObserveFilter = { operations = { "destroy" } }
 local seeking: Environment.ObserveFilter = { operations = { "setProperty" }, members = { "TimePosition" } }
 type Curve = { [number]: number }
+local attachCurves = Hidden.registry<<Curve>>("distance attenuation", function(curve: Curve): Curve
+	return table.clone(curve)
+end)
 
 local function attach(environment: Environment.Environment)
 	local seeks: { [Instance]: number } = {}
@@ -115,8 +119,7 @@ local function attach(environment: Environment.Environment)
 			end
 		)
 	end
-	local curves: { [Instance]: Curve } = {}
-	setmetatable(curves, { __mode = "ks" })
+	local curves = attachCurves(environment)
 	environment.fake("AudioEmitter.SetDistanceAttenuation", function(object: Instance, curve: { [unknown]: unknown }?)
 		local nextCurve: Curve = {}
 		local count = 0
@@ -131,6 +134,7 @@ local function attach(environment: Environment.Environment)
 			nextCurve[math.max(0, distance)] = math.clamp(volume, 0, 1)
 		end
 		curves[object] = nextCurve
+		environment.hiddenChanged(object, "distance attenuation")
 	end)
 	environment.fake("AudioEmitter.GetDistanceAttenuation", function(object: Instance): Curve
 		return table.clone(curves[object] or {})

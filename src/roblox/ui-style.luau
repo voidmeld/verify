@@ -317,18 +317,18 @@ local function create(
 		local function drop()
 			invalidate(sheet)
 		end
-		table.insert(index.connections, sheet.ChildAdded:Connect(drop))
-		table.insert(index.connections, sheet.ChildRemoved:Connect(drop))
+		table.insert(index.connections, env.connectFirst(sheet.ChildAdded, drop))
+		table.insert(index.connections, env.connectFirst(sheet.ChildRemoved, drop))
 		for _, candidate in sheet:GetChildren() do
 			if not candidate:IsA "StyleRule" then
 				continue
 			end
 			table.insert(index.rules, candidate)
 			index.nested[candidate] = #candidate:GetChildren() > 0
-			table.insert(index.connections, candidate:GetPropertyChangedSignal("Selector"):Connect(drop))
-			table.insert(index.connections, candidate:GetPropertyChangedSignal("Priority"):Connect(drop))
-			table.insert(index.connections, candidate.DescendantAdded:Connect(drop))
-			table.insert(index.connections, candidate.DescendantRemoving:Connect(drop))
+			table.insert(index.connections, env.connectFirst(candidate:GetPropertyChangedSignal "Selector", drop))
+			table.insert(index.connections, env.connectFirst(candidate:GetPropertyChangedSignal "Priority", drop))
+			table.insert(index.connections, env.connectFirst(candidate.DescendantAdded, drop))
+			table.insert(index.connections, env.connectFirst(candidate.DescendantRemoving, drop))
 			local names: { [string]: boolean } = {}
 			local own = properties[candidate]
 			if own then

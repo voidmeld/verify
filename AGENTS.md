@@ -12,6 +12,7 @@ Verify is a testing library for Luau. It owns host-neutral cases, execution and 
 | [Evaluate agents](docs/agent-eval.md) · [source](src/agent-eval/init.luau), [check](tests/agent-eval-model.lute.verify.luau) | `rg -n "decodeSuite|judge" src/agent-eval/init.luau` |
 | [Run host checks](docs/running.md) · [source](src/lute/init.luau), [check](tests/loader.lute.verify.luau) | `rg -n "evidenceStore|player" src/lute/init.luau` |
 | [Inspect engine observations](docs/experience.md) · [source](src/roblox/init.luau), [check](tests/ui-audit.verify.luau) | `rg -n "bootPlace|buildPlaceTree" src/roblox/init.luau` |
+| [Connect several clients](docs/multiplayer.md) · [source](src/roblox/multiplayer-place.luau), [check](tests/multiplayer-place.lute.verify.luau) | `rg -n "rejoin|settle" src/roblox/multiplayer-place.luau` |
 | [Drive scenarios](docs/scenarios.md) · [source](src/scenario/init.luau), [check](tests/scenario-checkpoints.lute.verify.luau) | `rg -n "hold|sweep" src/scenario/checkpoints.luau src/lute/studio-scenario.luau` |
 | [Declare scenario checks](docs/scenarios.md#declare-the-checks) · [source](src/scenario/checks.luau), [check](tests/scenario-checks.verify.luau) | `rg -n "define|judge" src/scenario/checks.luau` |
 | [Walk to and press a control](docs/scenarios.md#use-a-control-or-a-prompt) · [source](src/scenario/control.luau), [check](tests/scenario-control.verify.luau) | `rg -n "^local function (run|press)" src/scenario` |

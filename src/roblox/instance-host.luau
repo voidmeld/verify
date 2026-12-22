@@ -1,9 +1,9 @@
 --!strict
---!nolint DeprecatedApi
 
 local Shape = require "../core/shape"
 local Operations = require "../core/operations"
 local Environment = require "./environment"
+local engineGlobals = require "./engine-globals/read"
 local Native = require "./experience-host"
 
 export type Node = Environment.Instance
@@ -269,7 +269,7 @@ end
 type NativeGlobals = { Instance: { new: (string) -> Node }, task: { wait: (number) -> number } }
 local function native(actor: string, borrowed: { [string]: Node }?, codec: Codec?): Host
 	local engine = Native.nativeEngine()
-	local globals: NativeGlobals = getfenv(0)
+	local globals: NativeGlobals = engineGlobals()
 	local bound = registry { actor = actor, createInstance = globals.Instance.new, borrowed = borrowed, codec = codec }
 	local host = Native.create {
 		engine = engine,

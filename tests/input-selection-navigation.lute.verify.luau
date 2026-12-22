@@ -249,9 +249,9 @@ it("a hot-plugged virtual controller connects, takes primacy on pad input and di
 	}
 	input.pointer { x = 10, y = 10, button = "left", down = true }
 	input.pointer { x = 10, y = 10, button = "left", down = false }
-	expect(changes[4]):toBe "Enum.UserInputType.MouseMovement"
-	expect(changes[5]):toBe "Enum.UserInputType.MouseButton1"
-	expect(env.method(service, "GetLastInputType")(service)):toBe(library.Enum.UserInputType.MouseButton1)
+	expect(changes[4]):toBe "Enum.UserInputType.MouseButton1"
+	expect(changes[5]):toBe "Enum.UserInputType.MouseMovement"
+	expect(env.method(service, "GetLastInputType")(service)):toBe(library.Enum.UserInputType.MouseMovement)
 end)
 
 it("gamepad state publication keeps authored geometry revisions for callback writes", function(own)
@@ -566,6 +566,8 @@ return true
 ]=],
 		},
 		{ name = "idle gamepad state exposes each control", source = require "./fixtures/input-gamepad-state" },
+		{ name = "input queries answer for every code and kind", source = require "./fixtures/input-queries" },
+		{ name = "mouse events keep the engine order", source = require "./fixtures/input-mouse-order" },
 		{
 			name = "action teardown retains its last preferred binding",
 			source = require "./fixtures/input-action-teardown",

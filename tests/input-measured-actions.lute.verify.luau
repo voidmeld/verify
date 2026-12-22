@@ -139,6 +139,9 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	local virtual = Environment.assertObject(env.method(service, "CreateVirtualInput")(service))
 	local function hover(at: Point)
 		env.method(virtual, "SendMousePosition")(virtual, library.Vector2.new(at.X, at.Y))
+		if not (options and options.touch) then
+			step()
+		end
 	end
 	local function wheel(at: Point, amount: number)
 		env.method(virtual, "SendPointerAction")(virtual, library.Vector2.new(at.X, at.Y), { Wheel = amount })

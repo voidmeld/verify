@@ -29,6 +29,7 @@ First, run one case with the [quickstart](docs/quickstart.md).
 | Gates and evidence | Declarative gates with verdicts, and evidence that records its source, host and review | [Declarative gates](docs/api/gate.md#declarative-gates), [Evidence provenance](docs/api/evidence.md#evidence-provenance) |
 | Scenarios | Portable input, walking, aiming and frame measurement for a play session, and recorded Studio runs with checkpoint frames and clips | [Scenarios](docs/api/scenario.md#scenarios) |
 | Simulated players | Several simulated clients acting through one server authority | [`SimulatedPlayers.run`](docs/api/simulated-players.md#simulatedplayersrun) |
+| Multiplayer places | One Rojo project booted as a server with isolated clients that join, leave and respawn | [Multiplayer places](docs/multiplayer.md) |
 | Benchmarks | Benchmark cases, samples and paired comparisons for time and retained memory | [Benchmarks](docs/api/benchmark.md#benchmarks) |
 | Memory | Retained-heap measurement that is stable across garbage collector timing | [`Lute.memory`](docs/api/lute.md#lutememory) |
 | Repository checks | Reusable checks for a Luau repository: types, lint, public surface, leaked secrets, provenance | [Repository checks](docs/api/checks.md#repository-checks) |
@@ -116,6 +117,7 @@ through adopting it in a repository. To work on this repository, install the too
 | Run cases and check this repository | [Run guide](docs/running.md) |
 | Use plans, workers, gates and external hosts | [Execution](docs/execution.md) |
 | Use Roblox hosts, simulation and benchmarks | [Experience verification](docs/experience.md) |
+| Test several clients in one headless place | [Multiplayer places](docs/multiplayer.md) |
 | Drive and record a Studio scenario | [Studio scenarios](docs/scenarios.md) |
 | Find a runnable example or a shared technical name | [Examples and terms](docs/README.md) |
 | Read the lifecycle and evidence rules | [Verification laws](docs/laws.md) |

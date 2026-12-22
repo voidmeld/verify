@@ -8,6 +8,8 @@ local cases: { { name: string, source: string, limitations: { string }? } } = {
 		name = "touch contact events and button activation match native input",
 		source = require "./fixtures/input-touch-button",
 	},
+	{ name = "touch events keep the engine order", source = require "./fixtures/input-touch-order" },
+	{ name = "a part keeps its position, turn and CFrame together", source = require "./fixtures/part-turns" },
 	{ name = "touch drag capture matches native input", source = require "./fixtures/input-touch-drag" },
 	{
 		name = "touch long press matches native gesture boundaries",

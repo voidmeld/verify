@@ -19,6 +19,7 @@ Use sessions, plans and host adapters to coordinate sources or collect observati
 | Plan captures or move reports from a native host | [Host adapters](api/lute.md#host-adapters) |
 | Drive, record or measure a Studio scenario | [Scenarios](api/scenario.md#scenarios) |
 | Run several simulated clients against one authority | [`SimulatedPlayers.run`](api/simulated-players.md#simulatedplayersrun) |
+| Boot one project as a server with isolated clients | [`Roblox.bootMultiplayerPlace`](api/roblox-place.md#robloxbootmultiplayerplace) |
 | Test engine-facing logic without Roblox | [Simulated environment](api/roblox-environment.md#simulated-environment) |
 | Compose reflection, UI fakes and the engine seam | [Reflection and explicit UI fakes](api/roblox-fakes.md#reflection-and-explicit-ui-fakes) |
 | Capture native models, meshes and animations for the engine double | [Native content facts](api/roblox-place.md#native-content-facts) |

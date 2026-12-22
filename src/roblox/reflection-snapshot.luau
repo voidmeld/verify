@@ -2,6 +2,7 @@
 
 local Datatypes = require "./datatypes"
 local Environment = require "./environment"
+local Scheduler = require "./scheduler"
 local FixtureBridge = require "./fixture-bridge"
 local Reflection = require "./reflection"
 local UiFakes = require "./ui-fakes"
@@ -27,6 +28,7 @@ export type Snapshot = {
 	fonts: Datatypes.FontCatalog?,
 }
 export type Options = {
+	scheduler: Scheduler.Scheduler?,
 	content: ContentFakes.Options?,
 	ui: (UiFakes.Options | false)?,
 	layout: UiLayout.Options?,
@@ -374,6 +376,7 @@ end
 local function bridge(snapshot: Snapshot, options: Options?): FixtureBridge.Bridge
 	local settings: Options = options or {}
 	return FixtureBridge.create {
+		scheduler = settings.scheduler,
 		content = settings.content,
 		database = database(snapshot),
 		typeName = Environment.typeName,

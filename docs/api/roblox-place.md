@@ -76,7 +76,9 @@ Runtime defaults preserve methods configured before runtime creation. `environme
 
 `bridge.placeEngine()` returns one cached engine for runtime and boot. The engine uses the bridge environment and reflection metadata. It owns a DataModel. Its service lookup creates only reflected services. Script construction restrictions still apply. The boot report keeps source diagnostics and observed roots. No separate diagnostic adapter is necessary.
 
-The optional `client = { name, userId, viewport = { x, y } }` creates a Player, PlayerGui and camera. Viewport dimensions must be positive and finite. This sets `runtime.localPlayer` and `Players.LocalPlayer`. It does not start scripts or create a character. `runtime.step(seconds)` advances the scheduler and simulated RunService frame events. It calls `beforeRender()` before render events. Hosts can use `bridge.layout.step` there. Reader errors stop execution before render publication. These frames do not prove native rendering or physics. `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for `iphone_14`, `xbox`, `hd_1080` and `generic_handheld_720`. `GetDeviceAsync()` returns that id, or `default` when no device is simulated. `StopSimulationAsync()` and `SetDeviceAsync("default")` end the simulation. The client viewport returns, or in a runtime without `client` the values that the device replaced. [`Roblox.deviceProfiles`](roblox-fakes.md#robloxdeviceprofiles) names the first three devices. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
+The optional `client = { name, userId, viewport = { x, y } }` creates a Player, PlayerGui and camera. Viewport dimensions must be positive and finite. This sets `runtime.localPlayer` and `Players.LocalPlayer`. It does not start scripts or create a character. `runtime.step(seconds)` advances the clock and runs one frame. It calls `beforeRender()` before render events. Hosts can use `bridge.layout.step` there. The frame follows the order measured in Studio: virtual input, bound render steps, `RenderStepped`, `PreRender`, `PreAnimation`, `Stepped`, `PreSimulation`, `PostSimulation`, the due threads of `task.wait` and `task.delay`, `Heartbeat`. Threads of `task.defer` run after `PreRender`, `PreAnimation`, `PreSimulation`, `PostSimulation`, the due threads and `Heartbeat`. A thread in `Signal:Wait()` resumes inside the fire. Reader errors stop execution before render publication. These frames do not prove native rendering or physics. `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for every built-in device except headsets, such as `iphone_14`. `GetDeviceAsync()` returns that id, or `default` when no device is simulated. `StopSimulationAsync()` and `SetDeviceAsync("default")` end the simulation. The client viewport returns, or in a runtime without `client` the values that the device replaced. [`Roblox.deviceProfiles`](roblox-fakes.md#robloxdeviceprofiles) names the common ones. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
+
+The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it.
 
 ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure.
 
@@ -142,6 +144,45 @@ Failures: An invalid boot configuration raises. Boot operation errors propagate,
 
 ```luau
 local boot = Roblox.bootPlace(bootConfig, bootDependencies)
+```
+
+### `Roblox.bootMultiplayerPlace`
+
+Source: [src/roblox/multiplayer-place.luau](../../src/roblox/multiplayer-place.luau). The [multiplayer guide](../multiplayer.md) owns the behaviour, the limits and the cost. The [shared example](../../examples/multiplayer-place.luau) is a complete program.
+
+`bootMultiplayerPlace<B>(config: MultiplayerPlaceConfig, dependencies: MultiplayerPlaceDeps<B>) -> MultiplayerPlace`
+
+Returns: A booted server with its connected clients, after every client in `config.clients` settled.
+
+Failures: Invalid configuration, an unmodelled place setting and a client that does not settle raise. `step`, `sleep`, `settle`, `run` and `close` raise `unsupported_` messages for refused behaviour, prefixed with the actor. `close` also raises, after it has released everything, when a `BindToClose` callback did not finish. A call that waits outside `run` raises `outside_place`. Script errors do not raise. They appear in `lines()` and `diagnostics()`. After `close()`, every other call raises.
+
+`MultiplayerPlaceConfig` is `{ projectPath, identity, aliases, engineProvidedInput, clients?, network?, seed?, frameSeconds?, settleSeconds?, layoutEachFrame?, streaming?, observe? }`. `identity`, `aliases` and `engineProvidedInput` mean the same as for `bootPlace`. `observe(stage, view)` receives `{ actor, engine, runtime, player? }`.
+`MultiplayerPlaceDeps` is `{ newBridge, cache, host, files }`. `newBridge(options: ReflectionSnapshotOptions, actor: string) -> FixtureBridge` must build a new bridge with the given `scheduler` and `layout`.
+`MultiplayerSubject` is `{ name, userId, device?, viewport?, network?, joinData? }`. `joinData` answers `Player:GetJoinData()`. Two connected clients cannot share a `userId`.
+`MultiplayerNetwork` is `{ seed?, delaySeconds?, unreliableLoss? }`. `delaySeconds` is a number or `{ minimum, maximum }`.
+
+`MultiplayerPlace` has these members:
+
+| Member | Signature |
+| --- | --- |
+| `server` | `MultiplayerPlaceActor`, `{ actor, engine, runtime, bridge, run, scripts }` |
+| `clients`, `client` | `() -> { MultiplayerPlaceClient }`; `(actor: string) -> MultiplayerPlaceClient` |
+| `join`, `rejoin` | `(subject) -> MultiplayerPlaceClient`; `(actor, subject?) -> MultiplayerPlaceClient` |
+| `disconnect`, `respawn` | `(actor) -> ()` |
+| `settle`, `step`, `sleep` | `(seconds?) -> ()`; `(seconds?) -> ()`; `(seconds) -> ()` |
+| `now` | `() -> number` |
+| `diagnostics`, `lines` | `() -> { { actor, kind, text, source } }`; `() -> { string }` |
+| `host` | `(MultiplayerPlaceHostOptions?) -> CaseHost`, where the options are `{ server?, client?, capabilities?, capture? }` |
+| `close` | `() -> ()` |
+
+A `MultiplayerPlaceClient` adds `{ subject, player, playerGui, camera, serverPlayer, input, device, stage, network }` to the actor fields. `input` is the [simulated input driver](roblox-fakes.md#input-drivers) and `device` its scenario device. `network()` counts the unreliable messages that the network dropped and those that no listener received.
+
+```luau
+local place = Roblox.bootMultiplayerPlace(multiplayerConfig, multiplayerDependencies)
+local late = place.join { name = "Cy", userId = 3, device = "console" }
+place.settle()
+assert(late.stage() == "character")
+place.close()
 ```
 
 ### `Roblox.guiTarget`

@@ -107,6 +107,7 @@ export type Options<P = { [string]: unknown }, M = { [string]: unknown }, F = { 
 	builtins: boolean?,
 	fakes: F?,
 	limits: Limits?,
+	scheduler: Scheduler.Scheduler?,
 }
 
 export type Computed = ((object: Instance) -> unknown) | { get: (object: Instance) -> unknown, writable: boolean? }
@@ -129,6 +130,18 @@ export type ObserveFilter = {
 
 export type CloneHook = (source: Instance, copy: Instance, remap: (Instance) -> Instance) -> ()
 export type CreateHook = (object: Object) -> ()
+export type Mutation = "property" | "attribute" | "tag" | "parent" | "destroy" | "hidden"
+export type Restore = (target: Environment, counterpart: Instance, map: (Instance) -> Instance?) -> ()
+export type Hidden = (object: Instance) -> Restore?
+export type MutationHook = (object: Instance, mutation: Mutation, member: string) -> ()
+export type Facts = {
+	className: string,
+	properties: { [string]: unknown },
+	attributes: { [string]: unknown },
+	tags: { string },
+	hidden: { [string]: Restore },
+	worldPivotSet: boolean?,
+}
 
 export type SignalHandle = {
 	fire: (...unknown) -> (),
@@ -139,6 +152,7 @@ export type SignalHandle = {
 export type Environment = {
 	root: Instance,
 	heartbeat: Signal<number>,
+	tweens: Signal<number>,
 	tagChanged: Signal<Instance, string, boolean>,
 	scheduler: Scheduler.Scheduler,
 	task: {
@@ -162,6 +176,7 @@ export type Environment = {
 	snapshot: (object: Instance) -> Snapshot,
 	newSignal: <A...>() -> Signal<A...>,
 	connect: (signal: unknown, handler: (...unknown) -> ()) -> Connection,
+	connectFirst: (signal: unknown, handler: (...unknown) -> ()) -> Connection,
 	step: (seconds: number) -> (),
 	now: () -> number,
 	childrenOf: (object: Instance) -> { Instance },
@@ -173,6 +188,7 @@ export type Environment = {
 	isPropertyModified: (object: Instance, property: string) -> boolean,
 	descendantOrderOf: (ancestor: Instance, object: Instance) -> number?,
 	propertyOf: (object: Object, key: string) -> unknown,
+	callbackContext: (object: Object, key: string) -> unknown,
 	method: (object: Object, name: string) -> InstanceMethod,
 	event: (object: Object, name: string) -> Signal,
 	assertInstance: (unknown) -> Instance,
@@ -200,6 +216,14 @@ export type Environment = {
 	stampLayout: (Instance) -> (),
 	onClone: (hook: CloneHook) -> Connection,
 	onCreate: (hook: CreateHook) -> Connection,
+	onMutation: (hook: MutationHook) -> Connection,
+	onHandlerError: (hook: (message: string) -> ()) -> Connection,
+	hide: (name: string, read: Hidden) -> (),
+	hiddenChanged: (object: Instance, name: string) -> (),
+	hiddenOf: (object: Instance, name: string) -> Restore?,
+	factsOf: (object: Instance) -> Facts,
+	adopt: (facts: Facts) -> Instance,
+	replaceAttributes: (object: Instance, attributes: { [string]: unknown }) -> (),
 	onMemberWrite: (members: { string }, callback: (Instance, string) -> ()) -> Connection,
 	signalOf: (object: Instance, event: string) -> SignalHandle,
 	connectionsOf: <A...>(signal: Signal<A...>) -> number,
@@ -216,7 +240,14 @@ export type Resolved = {
 	methods: { [string]: unknown },
 }
 
-export type Override = { bound: InstanceMethod?, handler: Vm.Value?, previous: Override?, active: boolean }
+export type Override = {
+	bound: InstanceMethod?,
+	handler: Vm.Value?,
+	previous: Override?,
+	active: boolean,
+	context: unknown,
+	release: (() -> ())?,
+}
 
 export type State = {
 	object: Instance,
@@ -241,4 +272,4 @@ export type State = {
 	removing: boolean,
 }
 
-return {}
+return { CALLBACK_GONE = "Script that implemented this callback has been destroyed while calling async callback" }

@@ -64,7 +64,7 @@ Test.describe("scenario components", function()
 		local function event(name: string, down: boolean)
 			table.insert(events, name .. tostring(down))
 		end
-		local device = {
+		local device: Player.Device = {
 			key = event,
 			gamepad = event,
 			touch = function(x: number, y: number, down: boolean)

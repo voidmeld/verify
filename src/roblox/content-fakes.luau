@@ -5,6 +5,7 @@ local Names = require "./datatypes/names"
 local Enum = require "./datatypes/enum"
 local Facts = require "./content-facts"
 local Datatypes = require "./datatypes"
+local Hidden = require "./hidden-state"
 
 export type Options = {
 	facts: unknown?,
@@ -12,6 +13,13 @@ export type Options = {
 	assetVersion: ((number) -> Environment.Instance?)?,
 	terrainMaterialColor: ((Enum.EnumItem) -> unknown)?,
 }
+
+local attachColors = Hidden.registry<<{ [string]: unknown }>>(
+	"terrain colors",
+	function(palette: { [string]: unknown }): { [string]: unknown }
+		return table.clone(palette)
+	end
+)
 
 local function attach(environment: Environment.Environment, options: Options?)
 	local settings: Options = options or {}
@@ -42,7 +50,7 @@ local function attach(environment: Environment.Environment, options: Options?)
 		end
 		return model
 	end)
-	local colors: { [Environment.Instance]: { [string]: unknown } } = setmetatable({}, { __mode = "ks" })
+	local colors = attachColors(environment)
 	local function material(value: Enum.EnumItem): string
 		assert(Names.kind(value) == "EnumItem" and value:IsA "Material", "terrain material must be Enum.Material")
 		assert(value.Name ~= "Air" and value.Name ~= "Water", "terrain material does not support custom colors")
@@ -60,6 +68,7 @@ local function attach(environment: Environment.Environment, options: Options?)
 			local palette = colors[terrain] or {}
 			palette[key] = checked
 			colors[terrain] = palette
+			environment.hiddenChanged(terrain, "terrain colors")
 		end
 	)
 	environment.fake("Terrain.GetMaterialColor", function(terrain: Environment.Instance, value: Enum.EnumItem): unknown

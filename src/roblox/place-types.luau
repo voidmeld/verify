@@ -4,6 +4,7 @@ local Environment = require "./environment"
 local Datatypes = require "./datatypes"
 local DeviceCatalog = require "./device-catalog"
 local Vm = require "./value"
+local Generator = require "../core/random"
 
 export type Chunk = () -> Vm.Value
 export type Instance = Environment.Instance
@@ -30,6 +31,7 @@ export type ServiceRuntime = {
 	localPlayer: Instance?,
 	closeHandlers: { () -> () },
 	renderSteps: { [string]: (number) -> () },
+	renderBindings: { [string]: { priority: number, context: unknown } },
 	tagAdded: { [string]: Environment.Signal },
 	tagRemoved: { [string]: Environment.Signal },
 	guidCount: number,
@@ -50,6 +52,18 @@ export type Runtime = ServiceRuntime & {
 	step: (seconds: number) -> (),
 	screenArea: (screen: Instance) -> { x: number, y: number, width: number, height: number },
 	device: () -> DeviceCatalog.Device,
+}
+
+export type Seat = {
+	role: "server" | "client",
+	ordinal: number,
+	startedAt: number,
+	random: Generator.Generator,
+	methods: { [string]: { [string]: unknown } },
+}
+export type SeatRuntime = Runtime & {
+	frame: (seconds: number) -> (),
+	stopScript: (Instance) -> (),
 }
 
 export type Host<B = unknown, C = Chunk> = {

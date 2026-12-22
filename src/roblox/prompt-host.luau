@@ -132,7 +132,7 @@ local function simulated(engine: Types.Engine, options: Options): Environment.Co
 	env.fake("ProximityPrompt.InputHoldBegin", begin)
 	env.fake("ProximityPrompt.InputHoldEnd", cancel)
 	local input = engine.service "UserInputService"
-	local began = env.event(input, "InputBegan"):Connect(function(value: unknown, processed: unknown)
+	local began = env.connectFirst(env.event(input, "InputBegan"), function(value: unknown, processed: unknown)
 		if processed == true then
 			return
 		end
@@ -143,14 +143,16 @@ local function simulated(engine: Types.Engine, options: Options): Environment.Co
 			end
 		end
 	end)
-	local ended = env.event(input, "InputEnded"):Connect(function(value: unknown)
+
+	local ended = env.connectFirst(env.event(input, "InputEnded"), function(value: unknown)
 		for _, prompt in prompts do
 			if env.isAlive(prompt) and prompt.KeyboardKeyCode == Environment.read(value, "KeyCode") then
 				cancel(prompt)
 			end
 		end
 	end)
-	local heartbeat = env.event(engine.service "RunService", "Heartbeat"):Connect(refresh)
+
+	local heartbeat = env.connectFirst(env.event(engine.service "RunService", "Heartbeat"), refresh)
 	return {
 		Connected = true,
 		Disconnect = function(self: Environment.Connection)

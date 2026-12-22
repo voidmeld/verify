@@ -134,7 +134,7 @@ Returns: `decode` and `validate` give checked events. `encode` gives the log tex
 
 Failures: `decode` raises for a missing header, another version, a line that is not a JSON object, an unknown kind, a missing or mistyped field and a time that goes backwards. Each message names the line. `replay` raises for a speed that is not positive and finite. A device error raises after every held input is released.
 
-The format is line-delimited JSON. Lines end with a line feed, a carriage return and line feed, or a bare carriage return, and blank lines are skipped but counted. The first line is the header `{"format":"verify-input-log","version":1}`. Each later line is one event with `t`, the seconds since the start of the log, and a `kind`.
+The format is line-delimited JSON. Lines end with a line feed, a carriage return and line feed, or a bare carriage return, and blank lines are skipped but counted. The first line is the header `{"format":"verify-input-log","version":2}`. Each later line is one event with `t`, the seconds since the start of the log, and a `kind`.
 
 | Kind | Fields | Meaning |
 | --- | --- | --- |
@@ -142,10 +142,16 @@ The format is line-delimited JSON. Lines end with a line feed, a carriage return
 | `gamepad` | `button`, `down` | A controller button by key code name. |
 | `touch` | `x`, `y`, `down` | One touch in screen pixels. |
 | `mark` | `name` | A label, such as a checkpoint. It sends no input. |
+| `mouse` | `button`, `x`, `y`, `down` | A `left`, `right` or `middle` button. Version 2. |
+| `move` | `x`, `y` | A mouse move. Version 2. |
+| `wheel` | `x`, `y`, `delta` | Wheel notches. Version 2. |
+| `stick` | `stick`, `x`, `y` | A stick, each axis from -1 to 1. Version 2. |
+| `trigger` | `trigger`, `value` | A trigger, from 0 to 1. Version 2. |
+| `finger` | `id`, `x`, `y`, `phase` | One of several touches, with phase `begin`, `move` or `end`. Version 2. |
 
-Version 1 covers exactly what the `Scenario.player` device can send: key presses, controller buttons and one touch point. It has no mouse buttons or movement, no analog stick or trigger values, no second touch and no text input, because that device has no call for them.
-A reader refuses a version that it does not know. A later version keeps the header line, raises `version` and may add kinds or fields. When the device contract gains an input, the format gains a version with it.
-`replay` sleeps until each event is due and sends it to the [`Scenario.player`](#scenarioplayer) device. `speed` divides the times. `onMark(name, t)` runs at each mark. Inputs that the log leaves down are released in reverse order when the replay ends, and their names are in `released`.
+The reader reads versions 1 and 2, and `VERSION` is the newest. `encode` writes version 1 when every event is a version 1 kind, so older readers and stored logs keep working. A version 1 log that holds a version 2 kind raises.
+Text input has no kind, because the device has no call for it. A later version keeps the header line, raises `version` and may add kinds or fields.
+`replay` sleeps until each event is due and sends it to the [`Scenario.player`](#scenarioplayer) device. A log that needs a device call which the device lacks raises before any input is sent. `speed` divides the times. `onMark(name, t)` runs at each mark. Inputs that the log leaves down are released in reverse order when the replay ends, and their names are in `released`.
 `recorder` wraps a device. It forwards each call and records it with the elapsed time, so a scenario can save the inputs that it sent.
 To replay into a booted place, bind the device to your input host, take `now` from `engine.environment.scheduler.clock` and step the runtime in `sleep`. A replay repeats inputs, not outcomes. It proves nothing about a build whose timing or layout changed.
 
@@ -159,13 +165,13 @@ assert(#replay.released == 0, "the log ended with inputs held")
 
 Source: [src/scenario/player.luau](../../src/scenario/player.luau).
 
-`keyboard(device, code: string, clock: Clock, seconds: number) -> ()`; `gamepad(device, button: string, clock: Clock, seconds: number) -> ()`; `tap(device, x: number, y: number, clock: Clock, seconds: number) -> ()`; `walk<P>(points: { P }, leg: (P) -> (number, string)) -> (boolean, number?, string?)`; `act<T>(target: T, face: (T) -> boolean, interact: (T) -> ()) -> boolean`; `waitForControl`
+`keyboard(device, code: string, clock: Clock, seconds: number) -> ()`; `gamepad(device, button: string, clock: Clock, seconds: number) -> ()`; `tap(device, x: number, y: number, clock: Clock, seconds: number) -> ()`; `click(device, button, at: Point, clock, seconds)`; `drag(device, button, from: Point, to: Point, clock, seconds, steps: number?)`; `scroll(device, at: Point, notches: number, clock, interval)`; `stick(device, name, tilt: Point, clock, seconds)`; `trigger(device, name, value: number, clock, seconds)`; `swipe(device, from: Point, to: Point, clock, seconds, steps: number?)`; `pinch(device, center: Point, fromGap: number, toGap: number, clock, seconds, steps: number?)`; `walk<P>(points: { P }, leg: (P) -> (number, string)) -> (boolean, number?, string?)`; `act<T>(target: T, face: (T) -> boolean, interact: (T) -> ()) -> boolean`; `waitForControl`
 
 Returns: The press functions return no value. `walk` returns true, or false with the index and stop reason of the first leg that ended with a reason other than `arrived` or `destination_reached`. `act` returns false without interacting when `face` refuses. `waitForControl` is [`Core.awaitValue`](core.md#coreawaitvalue).
 
-Failures: A device or clock error propagates after the release attempt. A negative or nonfinite duration raises.
+Failures: A device or clock error propagates after the release attempt. A negative or nonfinite duration raises. A function whose device member is missing raises with its name.
 
-`Device` is `{ key(code, down), touch(x, y, down), gamepad(button, down) }`. Each function needs only the member it calls. `Clock` supplies `now` and `sleep`. Bind them to the host's virtual input and scheduler.
+`Device` is `{ key(code, down), touch(x, y, down), gamepad(button, down), mouse?(button, x, y, down), move?(x, y), wheel?(x, y, delta), stick?(name, x, y), trigger?(name, value), finger?(id, x, y, phase) }`. [`Roblox.inputHost.device`](roblox-fakes.md#input-drivers) builds a complete one. A `Point` is `{ x, y }` in screen pixels, or a stick position for `stick`. `drag`, `swipe` and `pinch` move in `steps` equal parts, 8 by default. Each function needs only the member it calls. `Clock` supplies `now` and `sleep`. Bind them to the host's virtual input and scheduler.
 
 ```luau
 Scenario.player.keyboard(device, "E", waitOps, 0.05)

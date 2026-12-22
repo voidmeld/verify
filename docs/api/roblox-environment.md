@@ -45,6 +45,7 @@ The simulator proves Luau logic over the declared surface, ordering and disposal
 - `handlerErrors`: `"collect"` (default) or `"raise"`. See [handler errors](#handler-errors).
 - `computed`: a table of `["Class.Property"] = function(object) -> value`. See [computed reads](#computed-reads).
 - `undeclaredWrites = true` accepts a write to a property that the class does not declare. See [undeclared writes](#undeclared-writes).
+- `scheduler`: a scheduler to use instead of a new one, so that several environments run on one clock.
 - `functionDoubles = true` lets a function assignment install a method double. See [method doubles](#method-doubles).
 
 The result has these members:
@@ -65,6 +66,10 @@ The result has these members:
 - `scopeMethods(classes)` takes a map of class names to method handlers. It returns an installer for individual objects and a cleanup function. Objects enrolled in the same scope share their class defaults. An existing method implementation or explicit double takes precedence.
 - `provideModifierKeys(provider)` makes every InputObject answer `IsModifierKeyDown` through `provider(name)`, where `name` is `Shift`, `Ctrl`, `Alt` or `Meta`. It returns cleanup. With no provider the answer is false. The simulated input host installs one while it is open.
 - `connectionsOf(signal)`, `firesOf(signal)` and `connectionsOfInstance(object)`.
+- `onHandlerError(hook)` calls the hook with each handler error that `"collect"` keeps, in the context of the connected handler. It returns a connection.
+- `onMutation(hook)` calls the hook after each change with the object, the kind of change (`property`, `attribute`, `tag`, `parent`, `destroy` or `hidden`) and the member, before any signal fires. It returns a connection.
+- `factsOf(object)` returns the class, the properties that differ from their defaults, the attributes, the tags and the state that the simulated engine keeps beside properties, such as terrain edits. `adopt(facts)` creates an unparented instance from them, without that side state.
+- `hiddenOf`, `hide` and `hiddenChanged` serve that side state. The simulated engine owns them.
 
 `createInstance` takes children in the array part: `createInstance("Model", {Name = "m", childA, childB, Parent = root})`. `Roblox.isInstance(value)` and `Roblox.typeName(value)` identify instances and datatypes. `Roblox.assertInstance(value: unknown)` returns the registered simulated `Instance`. It raises an error for other values. Use it when an unknown or native type contains a simulated instance. It keeps identity after destruction. It rejects lookalike tables, native instances and Object-only values. The weak registry does not keep instances. `isInstance` rejects Objects that do not inherit Instance. `typeName` returns `Object` for those Objects. A Studio Client capture, version `0.744.0.7441077`, confirmed this identity for VirtualInput, its distinct factory objects and its Object-only members.
 
@@ -115,7 +120,7 @@ The default library has no catalog. Its `Enum` is permissive: any family and any
 - `WaitForChild(name, timeout?)` returns an existing direct child without yielding. Otherwise it waits on the virtual scheduler until a child is added or renamed to `name`. A positive timeout returns nil when it expires; nil waits indefinitely. Nonpositive timeouts raise before the existing-child lookup. The simulator does not print the engine's infinite-yield warning.
 - `Destroy` locks the parent, destroys the descendants and disconnects the signals of the instance.
 - Attributes have change signals. Property change signals fire only on change.
-- Signals start listeners in connect order on separate scheduler coroutines. A yielding listener does not suspend the emitter or other listeners. A connection that disconnects before its listener starts is skipped; a started listener may finish after disconnection.
+- Signals start the newest listener first, on separate scheduler coroutines. Engine 0.751 does this in Studio, for Immediate and Deferred signals. Roblox promises no order, so code must not depend on it. The simulated engine runs every signal as Immediate. `connectFirst(signal, handler)` runs its handler before the others, which a fake of an engine service needs. A yielding listener does not suspend the emitter or other listeners. A connection that disconnects before its listener starts is skipped; a started listener may finish after disconnection.
 - `signal:Wait()` yields through the existing scheduler until the next fire and returns its complete argument tuple. It ignores previous fires. Resumption and task cancellation release the wait listener.
 - `signal:Once(handler)` connects a listener that disconnects before its first run and returns the connection. Disconnecting it earlier skips the listener.
 - `signalOf(object, event)` returns `{ fire, connections, fires }` for one event.

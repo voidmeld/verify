@@ -22,6 +22,8 @@ local WalkArrival = require "@self/walk-arrival"
 local WalkTraversal = require "@self/walk-traversal"
 
 export type Device = Player.Device
+export type MouseButton = Player.Button
+export type TouchPhase = Player.Phase
 export type Clock = Player.Clock
 export type CheckpointFields = Checkpoints.Fields
 export type CheckpointAttributes = Checkpoints.Attributes

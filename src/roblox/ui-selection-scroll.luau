@@ -72,7 +72,7 @@ local function attach(
 	end
 	local function watch(object: Instance)
 		if not closed and object:IsA "GuiService" and connections[object] == nil then
-			connections[object] = object:GetPropertyChangedSignal("SelectedObject"):Connect(function()
+			connections[object] = environment.connectFirst(object:GetPropertyChangedSignal "SelectedObject", function()
 				reveal(object)
 			end)
 		end

@@ -11,6 +11,8 @@ require "./native-facts"()
 require "./native-script-context"()
 require "./native-scenario"()
 require "./native-gui-control"()
+require "./lib/native-input-driver"()
+require "./lib/native-event-order"()
 
 local Files = require "../src/lute/files"
 local Place = require "../src/lute/place"

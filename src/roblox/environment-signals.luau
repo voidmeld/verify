@@ -6,6 +6,12 @@ local Names = require "./datatypes/names"
 type Signal<A... = ...unknown> = Types.Signal<A...>
 type Connection = Types.Connection
 
+type Meter = {
+	connections: () -> number,
+	fires: () -> number,
+	connect: ((...unknown) -> (), early: boolean?) -> Connection,
+}
+
 local heldWait: unknown
 local waitSlot: { <A...>(Signal<A...>) -> A... } = setmetatable({}, {
 	__index = function(): unknown
@@ -13,7 +19,12 @@ local waitSlot: { <A...>(Signal<A...>) -> A... } = setmetatable({}, {
 	end,
 })
 
-local function create(scheduler: Scheduler.Scheduler, errors: { string }, raising: boolean)
+local function create(
+	scheduler: Scheduler.Scheduler,
+	errors: { string },
+	raising: boolean,
+	collected: (message: string) -> ()
+)
 	local function first(...: unknown): unknown
 		local values: { unknown } = { ... }
 		return values[1]
@@ -21,14 +32,7 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 	local connections = 0
 	local running: { [thread]: boolean } = {}
 	setmetatable(running, { __mode = "ks" })
-	local meters: {
-		[unknown]: {
-			connections: () -> number,
-			fires: () -> number,
-			connect: ((...unknown) -> ()) -> Connection,
-		},
-	} =
-		{}
+	local meters: { [unknown]: Meter } = {}
 	setmetatable(meters, { __mode = "ks" })
 
 	local function finish<R...>(thread: thread, start: number, ok: boolean, ...: R...): R...
@@ -62,13 +66,16 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 	end
 
 	local function newSignal<A...>(initialFires: number?): Signal<A...>
-		type Record = { run: (A...) -> (), connected: boolean, connection: Connection, context: unknown }
+		type Record =
+			{ run: (A...) -> (), connected: boolean, early: boolean, connection: Connection, context: unknown }
 		local live: { Record } = {}
+		local leading = 0
 		local fired = initialFires or 0
 		local signal: Signal<A...>
-		local function attach(handler: (A...) -> ()): Connection
+		local function attach(handler: (A...) -> (), early: boolean?): Connection
 			local connection: Connection
 			local record: Record
+			local forget: () -> ()
 			connection = {
 				Connected = true,
 				Disconnect = function(_self: Connection)
@@ -78,9 +85,13 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 					record.connected = false
 					connection.Connected = false
 					connections -= 1
+					forget()
 					local index = table.find(live, record)
 					if index ~= nil then
 						table.remove(live, index)
+						if record.early then
+							leading -= 1
+						end
 					end
 				end,
 			}
@@ -90,13 +101,23 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 					local ok, thrown: unknown = pcall(handler, ...)
 					if not ok then
 						table.insert(errors, tostring(thrown))
+						if not raising then
+							collected(tostring(thrown))
+						end
 					end
 				end,
 				connected = true,
+				early = early == true,
 				connection = connection,
 				context = scheduler.context(),
 			}
+			forget = scheduler.own(record.context, function()
+				connection:Disconnect()
+			end)
 			table.insert(live, record)
+			if record.early then
+				leading += 1
+			end
 			connections += 1
 			return connection
 		end
@@ -112,34 +133,44 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 				local function resume(...: unknown)
 					cleanup()
 					if coroutine.status(waiter) ~= "dead" then
-						scheduler.resume(waiter, ...)
+						scheduler.spawn(waiter, ...)
 					end
 				end
 				connection = attach(resume)
 				return cleanup
 			end)
 		end
+		local function run(record: Record, ...: A...)
+			if not record.connected then
+				return
+			elseif record.context ~= nil then
+				scheduler.spawnTagged(record.context, record.run, ...)
+			else
+				scheduler.spawn(record.run, ...)
+			end
+		end
 		local function dispatch(_self: Signal<A...>, ...: A...)
 			fired += 1
-			if #live == 0 then
+			if #live == 0 or scheduler.halted() then
 				return
 			end
 			if #live == 1 then
-				local record = live[1]
-				if record.context ~= nil then
-					scheduler.spawnTagged(record.context, record.run, ...)
-				else
-					scheduler.spawn(record.run, ...)
-				end
+				run(live[1], ...)
 				return
 			end
-			for _, record in table.clone(live) do
-				if record.connected then
-					if record.context ~= nil then
-						scheduler.spawnTagged(record.context, record.run, ...)
-					else
-						scheduler.spawn(record.run, ...)
+			local current = table.clone(live)
+			local mixed = leading > 0
+			if mixed then
+				for _, record in current do
+					if record.early then
+						run(record, ...)
 					end
+				end
+			end
+			for index = #current, 1, -1 do
+				local record = current[index]
+				if not mixed or not record.early then
+					run(record, ...)
 				end
 			end
 		end
@@ -181,11 +212,18 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 		return signal
 	end
 
+	local function meterOf(value: unknown): Meter
+		local meter = meters[value]
+		assert(meter ~= nil, "expected a signal from this environment")
+		return meter
+	end
+
 	return {
 		connect = function(value: unknown, handler: (...unknown) -> ()): Connection
-			local meter = meters[value]
-			assert(meter ~= nil, "expected a signal from this environment")
-			return meter.connect(handler)
+			return meterOf(value).connect(handler)
+		end,
+		connectFirst = function(value: unknown, handler: (...unknown) -> ()): Connection
+			return meterOf(value).connect(handler, true)
 		end,
 		newSignal = newSignal,
 		operation = operation,

@@ -6,6 +6,7 @@ local DeviceProfiles = require "@self/device-profiles"
 
 local PlaceBoot = require "@self/place-boot"
 local PlaceRuntime = require "@self/place-runtime"
+local MultiplayerPlace = require "@self/multiplayer-place"
 local ContentFacts = require "@self/content-facts"
 
 local CaseEntry = require "@self/case-entry"
@@ -47,6 +48,16 @@ export type EnvironmentClass<P = { [string]: unknown }, M = { [string]: unknown 
 export type MultiplayerRemote = Multiplayer.Remote
 export type GuiTargetServices = GuiTarget.Services
 export type InputGuiTarget = InputHost.GuiTarget
+export type InputDevice = InputHost.Device
+export type InputDriver = InputHost.Driver
+export type MultiplayerPlace = MultiplayerPlace.Place
+export type MultiplayerPlaceActor = MultiplayerPlace.Actor
+export type MultiplayerPlaceClient = MultiplayerPlace.Client
+export type MultiplayerPlaceConfig = MultiplayerPlace.Config
+export type MultiplayerPlaceDeps<B = unknown> = MultiplayerPlace.Deps<B>
+export type MultiplayerPlaceHostOptions = MultiplayerPlace.HostOptions
+export type MultiplayerNetwork = MultiplayerPlace.Network
+export type MultiplayerSubject = MultiplayerPlace.Subject
 export type UiLayoutOptions = UiLayout.Options
 export type UiProjectionHost = UiLayout.ProjectionHost
 export type UiLayoutController = UiLayout.Controller
@@ -96,6 +107,7 @@ return {
 	deviceProfiles = DeviceProfiles,
 	contentFacts = ContentFacts,
 	bootPlace = PlaceBoot.run,
+	bootMultiplayerPlace = MultiplayerPlace.boot,
 	buildPlaceTree = PlaceBoot.buildTree,
 	createPlaceCache = PlaceBoot.createCache,
 	createPlaceRuntime = PlaceBoot.createRuntime,

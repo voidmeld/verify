@@ -27,7 +27,7 @@ These `Roblox` exports bind reflection, UI, input, devices and other engine beha
 - `ui.requirePlayerGui = true` requires the target to descend from a `PlayerGui`.
 - `GuiService.GetGuiInset` requires an explicit `ui.methods["GuiService.GetGuiInset"]` handler that returns both current inset vectors. There is no inferred inset or relationship to `TopbarInset`. A provider provides representative host state; it does not establish native inset or safe-area coverage.
 
-The options `defaultProperty`, `computed`, `handlerErrors`, `undeclaredWrites` and `functionDoubles` pass to the environment. `Lute.fixture.bridge` accepts the same options.
+The options `defaultProperty`, `computed`, `handlerErrors`, `undeclaredWrites`, `functionDoubles` and `scheduler` pass to the environment. `Lute.fixture.bridge` accepts the same options.
 
 The bridge returns `{ environment, engine, ui, layout, unavailable, faults, hasClass, observe, track, record, instanceHost, accounting, close }`.
 
@@ -405,9 +405,9 @@ It supplies fixed deltas to callbacks. It does not model rollback or native prop
 
 Source: [src/roblox/input-host.luau](../../src/roblox/input-host.luau).
 
-`simulated(environment, options: SimulatedOptions) -> Simulated`; `native() -> Backend?`; `registry(backend) -> Registry`; `screenCenter(target: GuiTarget) -> { x, y }`
+`simulated(environment, options: SimulatedOptions) -> Simulated`; `native(options: { controller: boolean? }?) -> InputDriver?`; `device(driver: InputDriver) -> InputDevice`; `registry(backend) -> Registry`; `screenCenter(target: GuiTarget) -> { x, y }`
 
-Returns: An input binding, native backend when available, operation registry or screen point. `key`, `pointer` and `text` are typed operations.
+Returns: An input binding, native driver when available, scenario device, operation registry or screen point. `key`, `pointer`, `text`, `move`, `wheel`, `touch`, `gamepad`, `stick` and `trigger` are typed operations. `registry` binds an operation only when the backend has its function.
 
 Failures: Unsupported native input returns nil. Invalid input or unsupported simulated geometry raises.
 Virtual mouse-button input uses its explicit coordinates without requiring a preceding pointer move.
@@ -417,7 +417,7 @@ Virtual mouse-button input uses its explicit coordinates without requiring a pre
 local point = Roblox.inputHost.screenCenter(guiTarget)
 ```
 
-When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input creates touch contacts. Each press creates one InputObject that persists through movement and release. The host emits GUI contact events, the general input events, and TouchStarted, TouchMoved and TouchEnded. It uses the device's `GetInsetArea(None)` origin for touch coordinates. Shared native cases check entry, movement, exit, release, button activation and UIDragDetector capture with TranslatePlane and CustomOffset. Long press begins after 0.5 virtual seconds; movement of five pixels or more before recognition cancels it. Recognized movement emits Change and release emits End. GUI long-press positions include the GUI inset; service positions match the InputObject. Other gestures, GUI events for a second contact and native touch scrolling remain unmodeled.
+When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input creates touch contacts. Each press creates one InputObject that persists through movement and release. The host emits GUI contact events, the general input events, and TouchStarted, TouchMoved and TouchEnded. It uses the device's `GetInsetArea(None)` origin for touch coordinates. Shared native cases check entry, movement, exit, release, button activation and UIDragDetector capture with TranslatePlane and CustomOffset. Long press begins after 0.5 virtual seconds; movement of five pixels or more before recognition cancels it. Recognized movement emits Change and release emits End. GUI long-press positions include the GUI inset; service positions match the InputObject. Other gestures and native touch scrolling remain unmodeled. [Input drivers](#input-drivers) describes several simultaneous touches.
 
 Pointer focus passes through Frames and TextLabels, stops at buttons, and can focus a read-only TextBox. ClearTextOnFocus clears before caret placement. Trailing caret placement supports alignment and physical padding; an existing edit also supports a leading click. Interior, wrapped and rotated placement remains unsupported. Cursor positions use byte offsets. Text input replaces the selection in either direction; Backspace removes the selection or one complete UTF-8 codepoint. IsMouseButtonPressed reports the modeled left button state.
 
@@ -432,6 +432,55 @@ Controller emulation sets `GamepadEnabled` and `PreferredInput` to gamepad. It p
 `connectGamepad()` starts controller emulation on an open host, as when a player connects a pad. It sets `GamepadEnabled`, fires `GamepadConnected` with `Gamepad1` and answers `GetConnectedGamepads` and `GetGamepadConnected`. It does not change `PreferredInput`. `disconnectGamepad()` stops emulation, restores the values from before the connection and fires `GamepadDisconnected`. Keys then reach the keyboard again. A second connection or a disconnection without a pad is unsupported. In either mode, gamepad input sets `PreferredInput` to gamepad. Keyboard and mouse input do not change `PreferredInput` back.
 
 Repeated thumbstick key presses accumulate axis values, including values outside -1 to 1. Each release subtracts one press. The system menu remains unsupported. The mode supports raw input and boolean action bindings. It does not model the character controller or its processed-input flags.
+
+#### Input drivers
+
+`simulated` and `native` return the same driver, so one input script runs on both hosts. `device(driver)` turns a driver into the device that `Scenario.player` and `Scenario.inputLog` use.
+
+| Driver call | Device call | Effect |
+| --- | --- | --- |
+| `key { code, down }` | `key(code, down)` | A keyboard key. |
+| `pointer { x, y, button, down }` | `mouse(button, x, y, down)` | A left, right or middle button at a screen position. |
+| `move { x, y }` | `move(x, y)` | A mouse move. A move between a press and a release is a drag. |
+| `wheel { x, y, delta }` | `wheel(x, y, delta)` | Wheel notches. A positive delta scrolls up. |
+| `touch { id, x, y, phase }` | `finger(id, x, y, phase)` | One of several touches. `phase` is `begin`, `move` or `end`. |
+| | `touch(x, y, down)` | The single touch of older scripts, sent as finger 0. |
+| `gamepad { button, down }` | `gamepad(button, down)` | A controller button by key code name. |
+| `stick { stick, x, y }` | `stick(name, x, y)` | `Thumbstick1` or `Thumbstick2`, each axis from -1 to 1. |
+| `trigger { trigger, value }` | `trigger(name, value)` | `ButtonL2` or `ButtonR2`, from 0 to 1. |
+| `text(value)` | | Text for the focused TextBox. |
+
+Mouse calls need a device with a mouse and touch calls need a touch device. Controller calls need a connected controller, from `connectGamepad()` or a device profile that has one.
+
+In the simulated engine:
+
+- Each touch has its own InputObject and its own GUI press, so two fingers can hold two buttons. The first finger drives the touch input actions.
+- A trigger begins when it leaves zero and ends when it returns to zero. A stick reports `InputChanged` until it returns to zero, then `InputEnded`.
+- A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared.
+- `Scale` and `Vector2Scale` multiply a full stick or trigger value.
+
+These raise `unsupported_simulated_input`, because their engine behaviour was not measured:
+
+- A stick or trigger held part way on a bound direction action, where `Deadzone` shapes the value.
+- A stick held part way while a GuiObject is selected.
+- A middle press on a GuiObject, and two mouse buttons at once.
+- Two fingers in one ScrollingFrame, and a second finger while the service has a pan, pinch, rotate, swipe or tap gesture listener.
+- Touch actions with three fingers, or after the first finger lifted.
+
+In Studio, `native` uses `VirtualInput`. It raises `unsupported_native_input` where that has no equivalent:
+
+- Without `VirtualInput:SendTouch`, only one touch can be down.
+- `VirtualInput` has no controller call. Turn on the Controller Emulator and pass `controller = true`. The emulator holds only -1, 0 or 1 on a stick axis and 0 or 1 on a trigger, and maps no key to `DPadUp`.
+
+`close()` releases every input that the driver still holds.
+
+```luau
+local driver = assert(Roblox.inputHost.native())
+local device = Roblox.inputHost.device(driver)
+device.finger(1, 200, 300, "begin")
+device.finger(2, 600, 300, "begin")
+driver.close()
+```
 
 #### Input actions from device input
 
@@ -477,7 +526,7 @@ Modelling choices, not measured:
 These raise `unsupported_simulated_input` because they were not measured:
 
 - A right press on a GuiObject other than a button.
-- Lifting the first finger while the second is down.
+- Lifting the first finger while the second is down, when a touch action is bound or `secondFinger` placed the second.
 - A second finger while a `TouchDelta` action is bound.
 - A second finger with bound `TouchPosition` or `TouchPinch` actions when the first touch began on a consuming GuiObject or the second lands on a GuiObject.
 - A `TouchPosition`, `TouchDelta`, `TouchPinch`, `MousePosition`, `MouseLeftButton` or `MouseRightButton` binding on an action of the wrong Type.

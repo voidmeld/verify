@@ -44,6 +44,7 @@ for _, row in {
  virtual:SendMousePosition(point)
  virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,true)
  virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,false)
+ task.wait(0.1)
  assert(clicks-before == row.clicks,`{row.name}: clicks {clicks-before}`)
  virtual:SendPointerAction(Vector2.new(40,300),{Wheel=-1})
  rest()

@@ -79,7 +79,7 @@ Rules for instances:
 
 `Roblox.experienceHost.nativeEngine()` needs a running Roblox simulation. It reads the Studio or Player, server or client, place and engine identity.
 
-`create(options)` binds that engine, a local actor, actor contexts, an operation registry and an optional transport, capture and judge. Injected engine records remain fixture evidence. Registered operations and given collectors and reviewers advertise their capabilities automatically. Declare extra capabilities in `options.capabilities`. `endpoint(decode, body, requires?)` validates payloads before the handler runs. Local registry operations and remote responses keep their actor and operation bindings.
+`create(options)` binds that engine, a local actor, actor contexts, an operation registry and an optional transport, capture and judge. Injected engine records remain fixture evidence. Set `simulated = true` on the engine record of a simulated place, so that the host reports itself as `roblox-simulator`. Registered operations and given collectors and reviewers advertise their capabilities automatically. Declare extra capabilities in `options.capabilities`. `endpoint(decode, body, requires?)` validates payloads before the handler runs. Local registry operations and remote responses keep their actor and operation bindings.
 
 `remoteTransport(context, remote, actors, playerFor?)` wraps a RemoteFunction that the caller provides. Server routing needs a player resolver. Bind native callbacks with `remoteResponder(registry, capabilities, now, actor, authorize)`. The required authorization callback checks the caller before dispatch.
 
@@ -105,7 +105,7 @@ The [place boot example](../examples/place-boot.luau) boots a small [project](..
 
 Use `SimulatedPlayers.run` to check a multi-client rule in a plain Luau process, through the same server authority that the place uses. The [reference entry](api/simulated-players.md#simulatedplayersrun) owns the authority contract and the lifecycle rules.
 The [relay example](../examples/simulated-players.luau) shares one goal across three clients and takes one of them through disconnect and rejoin.
-Use [coordinated native clients](#coordinated-native-clients) when the claim needs real clients, input or replication.
+Use a [multiplayer place](multiplayer.md) when the rule lives in the scripts of a place rather than in one authority. Use [coordinated native clients](#coordinated-native-clients) when the claim needs real clients, input or replication.
 
 ## Performance observations
 
@@ -138,7 +138,7 @@ The server assigns `client-1` through `client-N` in join order. These are run-lo
 
 The [runnable example](../examples/multiplayer.luau) clicks UI in one client and observes the replicated counter on the server and on the second client. Its native client images are temporary and explicitly limited evidence. Use a durable capture callback to keep per-client images.
 
-`Roblox.inputHost` declares the operations `key`, `pointer` and `text`.
+`Roblox.inputHost` declares the operations `key`, `pointer`, `text`, `move`, `wheel`, `touch`, `gamepad`, `stick` and `trigger`. [Input drivers](api/roblox-fakes.md#input-drivers) owns their payloads and limits.
 
 - `native()` uses `UserInputService:CreateVirtualInput()`. It returns nil when that is unavailable.
 - Register only the available capabilities. Unavailable input is not a pass.
@@ -149,7 +149,7 @@ The [runnable example](../examples/multiplayer.luau) clicks UI in one client and
 
 The native backend uses real virtual input.
 
-`simulated(environment, { playerGui, inputService, layout, inset, library, read? })` returns the same backend interface over the existing simulated environment. It also binds `GetGuiObjectsAtPosition`, `CreateVirtualInput`, `GetMouseLocation` and `GetLastInputType` on the given instances. `layout` is the fixture's layout controller. `inset()` provides the current captured profile inset; there is no built-in top-bar constant. `library` provides the reflection-bound datatypes. `activationWindowSeconds` is a finite positive interval given by the caller. Repeated activation counts use release-to-release time and separate history for each target. A Windows Studio Client capture, version `0.744.0.7441077`, counted releases 0.495 seconds apart together and reset after 0.518 seconds. Its tests use a 0.5-second modeled interval. This capture does not establish a universal platform interval. Styled scenes require the same effective-property reader for layout and input.
+`simulated(environment, { playerGui, inputService, layout, inset, library, read? })` returns the same driver interface over the existing simulated environment. It also binds `GetGuiObjectsAtPosition`, `CreateVirtualInput`, `GetMouseLocation` and `GetLastInputType` on the given instances. `layout` is the fixture's layout controller. `inset()` provides the current captured profile inset; there is no built-in top-bar constant. `library` provides the reflection-bound datatypes. `activationWindowSeconds` is a finite positive interval given by the caller. Repeated activation counts use release-to-release time and separate history for each target. A Windows Studio Client capture, version `0.744.0.7441077`, counted releases 0.495 seconds apart together and reset after 0.518 seconds. Its tests use a 0.5-second modeled interval. This capture does not establish a universal platform interval. Styled scenes require the same effective-property reader for layout and input.
 
 The current modeled subset is rectangular ScreenGui geometry, left-button press/release, right-button press/release with click events on buttons, hover events and repeated activation. Global and Sibling ordering, clipping, hidden ancestry and non-interactable ancestry are modeled. InputObject and VirtualInput use engine-owned objects in the same environment. InputObject positions exclude the GUI inset; mouse event coordinates include it. Virtual mouse movement has zero Delta, including explicit moves to the same coordinates. Button Delta is the screen displacement since the previous button event. Held button objects keep their position until the next button event. This subset starts with a warmed MouseMovement Change state. It does not model the initial Begin state observed in a fresh Studio process. Closing cancels retained input without activating a target and releases owned input Objects. It also disconnects heartbeat reconciliation and disposes its scoped method overrides. Later method owners remain installed. This is modeled cleanup, not a native input cancellation claim.
 

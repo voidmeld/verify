@@ -18,6 +18,7 @@ Each program under [examples](../examples) runs from the repository root with `l
 | [benchmark.luau](../examples/benchmark.luau) | A benchmark case with limits. |
 | [multiplayer.luau](../examples/multiplayer.luau) | One case across coordinated clients, simulated or in Studio. |
 | [simulated-players.luau](../examples/simulated-players.luau) | Three simulated clients over one server authority. |
+| [multiplayer-place.luau](../examples/multiplayer-place.luau) | One place with a server and two isolated clients, simulated or compared with Studio. |
 | [place-boot.luau](../examples/place-boot.luau) | A Rojo project booted headless, with a server and a client script. |
 | [scenario.luau](../examples/scenario.luau) | A portable scenario that walks, faces a target and taps a control. |
 | [studio-scenario.luau](../examples/studio-scenario.luau) | Both halves of a recorded Studio scenario declared as data: checkpoints, a route, observers, checks, clips, and a sweep over viewports and hours. |
