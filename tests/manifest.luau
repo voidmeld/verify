@@ -121,6 +121,7 @@ return table.freeze {
 	"tests/studio-install.lute.verify.luau",
 	"tests/studio-launch.lute.verify.luau",
 	"tests/studio-logs.lute.verify.luau",
+	"tests/studio-mcp.lute.verify.luau",
 	"tests/studio-observers.lute.verify.luau",
 	"tests/studio-processes.lute.verify.luau",
 	"tests/studio-reconnect.lute.verify.luau",
