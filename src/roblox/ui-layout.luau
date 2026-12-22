@@ -776,7 +776,13 @@ local function attach(environment: Environment.Environment, options: Options): C
 			if alongY and dimensions.Y.Scale ~= 0 and (automatic == "Y" or automatic == "XY") and not isText(child) then
 				reference.height = 0
 			end
-			if alongX and dimensions.X.Scale ~= 0 and automatic == "Y" and read(child, "TextWrapped") == true then
+			if
+				alongX
+				and dimensions.X.Scale ~= 0
+				and automatic == "Y"
+				and isText(child)
+				and read(child, "TextWrapped") == true
+			then
 				local first = size(child, reference)
 				local natural = textBounds(child, reference, first, true, true)
 				if natural then
@@ -1173,9 +1179,6 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end
 		type Canvas = { content: Rectangle, window: Vector, canvas: Vector, position: Vector }
 		local function canvasOf(object: Instance, rectangle: Rectangle, parent: Rectangle): Canvas
-			if rectangle.width < 0 or rectangle.height < 0 then
-				unsupported(object, "a size that is not negative")
-			end
 			local scale = rectangle.scale
 			local thickness = (number(object, "ScrollBarThickness", 12) + number(object, "BorderSizePixel", 1)) * scale
 			local direction = enum(object, "ScrollingDirection", "XY")

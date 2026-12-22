@@ -146,4 +146,35 @@ it("asks for a withheld box in a hit test only where it can decide the answer", 
 	end):toThrow(REFUSAL)
 end)
 
+it("lays out every object class with a relative width in a parent that sizes itself", function(_, caseContext)
+	local ui = mounted(caseContext)
+	local scale, automatic = ui.library.UDim2.fromScale, ui.library.Enum.AutomaticSize
+	local classes = { "Frame", "ScrollingFrame", "CanvasGroup", "ImageLabel", "ImageButton", "TextLabel", "TextButton" }
+	local children: { Roblox.Instance } = {}
+	for _, className in classes do
+		for _, growth in { automatic.None, automatic.X, automatic.Y, automatic.XY } do
+			local parent = ui.add("Frame", ui.screen, { AutomaticSize = automatic.X })
+			table.insert(children, ui.add(className, parent, { AutomaticSize = growth, Size = scale(1, 0) }))
+		end
+	end
+	ui.layout.step()
+	for _, child in children do
+		expect(child.AbsolutePosition):toEqual(ui.library.Vector2.new(0, 0))
+	end
+end)
+
+it("keeps the layout of a screen that holds a scrolling frame of negative height", function(_, caseContext)
+	local ui = mounted(caseContext)
+	local size = ui.library.UDim2.fromOffset
+	local panel = ui.add("Frame", ui.screen, { Size = size(100, 10) })
+	local scroller = ui.add("ScrollingFrame", panel, { Size = ui.library.UDim2.new(1, 0, 1, -40) })
+	local beside = ui.add("Frame", ui.screen, { Size = size(30, 20) })
+	ui.layout.step()
+	expect(scroller.AbsoluteSize):toEqual(ui.library.Vector2.new(100, -30))
+	for _, property in { "AbsoluteWindowSize", "AbsoluteCanvasSize", "CanvasPosition" } do
+		expect(scroller[property] ~= nil):toBe(true)
+	end
+	expect(beside.AbsoluteSize):toEqual(ui.library.Vector2.new(30, 20))
+end)
+
 return nil
