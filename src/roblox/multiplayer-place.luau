@@ -1,93 +1,38 @@
 --!strict
 
 local Cases = require "./multiplayer-cases"
+local CharacterFakes = require "./character-fakes"
 local Characters = require "./multiplayer-characters"
 local Core = require "../core"
 local Courier = require "./multiplayer-courier"
-local DeviceCatalog = require "./device-catalog"
-local DeviceProfiles = require "./device-profiles"
-local Environment = require "./environment"
 local FixtureBridge = require "./fixture-bridge"
 local Generator = require "../core/random"
-local InputHost = require "./input-host"
+local MultiplayerTypes = require "./multiplayer-types"
 local Native = require "./experience-host"
 local Ownership = require "./multiplayer-ownership"
 local PlaceBoot = require "./place-boot"
 local PlaceRuntime = require "./place-runtime"
-local ReflectionSnapshot = require "./reflection-snapshot"
 local Remotes = require "./multiplayer-remotes"
 local Replication = require "./multiplayer-replication"
 local Scheduler = require "./scheduler"
 local Scripts = require "./multiplayer-scripts"
-local TeleportFakes = require "./teleport-fakes"
+local Seats = require "./multiplayer-seat"
 local Types = require "./place-types"
 local UiLayout = require "./ui-layout"
 
 type Instance = Types.Instance
-export type Stage = "server" | "player" | "client" | "character" | "disconnected"
-export type Transition = "respawn" | "disconnect" | "rejoin"
-export type Network = Courier.Network
-export type Subject = {
-	name: string,
-	userId: number,
-	device: string?,
-	viewport: { x: number, y: number }?,
-	displaySize: DeviceCatalog.DisplaySize?,
-	network: Network?,
-	joinData: { [string]: unknown }?,
-}
-export type View = { actor: string, engine: Types.Engine, runtime: Types.Runtime, player: Instance? }
-export type Config = {
-	projectPath: string,
-	identity: PlaceBoot.Identity,
-	jobId: string?,
-	aliases: { [string]: string },
-	engineProvidedInput: boolean,
-	clients: { Subject }?,
-	network: Network?,
-	seed: number?,
-	frameSeconds: number?,
-	serverFrames: number?,
-	settleSeconds: number?,
-	layoutEachFrame: boolean?,
-	streaming: "everything"?,
-	opaque: PlaceBoot.Opaque?,
-	observe: ((stage: Stage, view: View) -> ())?,
-}
-export type BridgeOptions = ReflectionSnapshot.Options
-export type Deps<B = unknown> = {
-	newBridge: (options: BridgeOptions, actor: string) -> FixtureBridge.Bridge,
-	cache: PlaceBoot.Cache<B>,
-	host: PlaceBoot.Host<B>,
-	files: PlaceBoot.Files,
-}
-export type Run = (body: () -> ...unknown, seconds: number?) -> ...unknown
-export type Actor = {
-	actor: string,
-	engine: Types.Engine,
-	runtime: Types.Runtime,
-	bridge: FixtureBridge.Bridge,
-	run: Run,
-	scripts: () -> { string },
-}
-export type Client = Actor & {
-	subject: Subject,
-	player: Instance,
-	playerGui: Instance,
-	camera: Instance,
-	serverPlayer: Instance,
-	input: InputHost.Simulated,
-	device: InputHost.Device,
-	stage: () -> Stage,
-	network: () -> { dropped: number, discarded: number },
-}
-export type Diagnostic = { actor: string, kind: string, text: string, source: string }
-export type HostOptions = {
-	server: Native.Registry?,
-	client: ((client: Client) -> Native.Registry)?,
-	capabilities: { string }?,
-	capture: ((actor: string, checkpoint: string) -> { Core.Artifact })?,
-}
+type Stage = MultiplayerTypes.Stage
+type Seat = MultiplayerTypes.Seat
+type Phase = MultiplayerTypes.Phase
+type Run = MultiplayerTypes.Run
+type Diagnostic = MultiplayerTypes.Diagnostic
+export type Network = MultiplayerTypes.Network
+export type Subject = MultiplayerTypes.Subject
+export type Config = MultiplayerTypes.Config
+export type Deps<B = unknown> = MultiplayerTypes.Deps<B>
+export type Actor = MultiplayerTypes.Actor
+export type Client = MultiplayerTypes.Client
+export type HostOptions = MultiplayerTypes.HostOptions
 export type Place = {
 	server: Actor,
 	clients: () -> { Client },
@@ -96,7 +41,6 @@ export type Place = {
 	disconnect: (actor: string) -> (),
 	rejoin: (actor: string, subject: Subject?) -> Client,
 	respawn: (actor: string) -> (),
-	lifecycle: (actor: string, transition: Transition) -> (),
 	settle: (seconds: number?) -> (),
 	step: (seconds: number?) -> (),
 	sleep: (seconds: number) -> (),
@@ -114,46 +58,17 @@ local SERVER_FRAMES = 4
 local SETTLE_SECONDS = 10
 local RUN_SECONDS = 10
 local CLOSE_SECONDS = 30
-local DEFAULT_VIEWPORT = { x = 1280, y = 720 }
 local FIRST_CONTAINERS = { "ReplicatedFirst" }
 local CLIENT_CONTAINERS = { "PlayerScripts", "ReplicatedStorage", "Workspace", "PlayerGui", "Backpack", "Character" }
 local SERVER_CONTAINERS =
 	{ "ServerScriptService", "Workspace", "ReplicatedStorage", "ReplicatedFirst", "ServerStorage", "Backpack" }
-local SERVER_SERVICES: { [string]: { string } } = {
-	DataStoreService = { "GetDataStore", "GetOrderedDataStore", "GetGlobalDataStore" },
-	MemoryStoreService = { "GetHashMap" },
-}
-
-type Push = { value: unknown, stamp: number }
-type Phase = "waiting" | "first" | "loaded"
-type Seat = {
-	link: Remotes.Link,
-	client: Client,
-	mirror: Replication.Mirror,
-	runtime: Types.SeatRuntime,
-	runner: Scripts.Runner,
-	state: { up: Courier.Lane, down: Courier.Lane },
-	phase: Phase,
-	stage: Stage,
-	connected: boolean,
-	snapshots: number,
-	pushed: { { object: Instance, member: string } },
-	values: { [Instance]: { [string]: Push } },
-	close: () -> (),
-}
-
-local function serverService(service: string, method: string): (Instance) -> never
-	return function(_object: Instance): never
-		error(("%s:%s can only be called from the server"):format(service, method), 0)
-	end
-end
 
 local function boot<B>(config: Config, deps: Deps<B>): Place
 	local frameSeconds = config.frameSeconds or PlaceBoot.FRAME_SECONDS
 	assert(frameSeconds > 0 and frameSeconds < math.huge, "frame duration must be positive and finite")
 	local settleSeconds = config.settleSeconds or SETTLE_SECONDS
 	local seed = config.seed or 0
-	local group = Scheduler.group()
+	local group = Scheduler.group { strict = true }
 	local courier = Courier.create(group.clock)
 	local refused: { string } = {}
 	local closed = false
@@ -161,6 +76,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 	local seats: { Seat } = {}
 	local history: { { actor: string, engine: Types.Engine } } = {}
 	local departures: { string } = {}
+	local hosts: { (client: Client) -> () } = {}
 	local actors: { [string]: { subject: Subject, visits: number, ordinal: number } } = {}
 	local joined = 0
 
@@ -187,7 +103,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		environment.poke(game, "GameId", config.identity.universeId)
 		environment.poke(game, "PlaceId", config.identity.placeId)
 		environment.poke(game, "PlaceVersion", config.identity.placeVersion)
-		environment.poke(game, "JobId", config.jobId or "simulated-multiplayer-place")
+		environment.poke(game, "JobId", "simulated-multiplayer-place")
 	end
 
 	local function observe(stage: Stage, actor: Actor, player: Instance?)
@@ -197,6 +113,21 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 				{ actor = actor.actor, engine = actor.engine, runtime = actor.runtime, player = player }
 			)
 		end
+	end
+
+	local function refusals(failure: string?): string?
+		local messages = refused
+		refused = {}
+		if failure ~= nil then
+			local known = false
+			for _, message in messages do
+				known = known or string.find(message, failure, 1, true) ~= nil
+			end
+			if not known then
+				table.insert(messages, failure)
+			end
+		end
+		return if #messages > 0 then table.concat(messages, "\n") else nil
 	end
 
 	local step: (number?) -> ()
@@ -209,19 +140,33 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			local limit = seconds or RUN_SECONDS
 			assert(limit > 0 and limit < math.huge, "run needs a finite positive time limit")
 			local results: { n: number, [number]: unknown }? = nil
-			engine.environment.scheduler.spawnTagged(tag, function()
+			local scheduler = engine.environment.scheduler
+			local thread = scheduler.spawnTagged(tag, function()
 				results = table.pack(pcall(body))
 			end)
 			local deadline = group.clock() + limit
-			while results == nil do
-				assert(not stepping, "run cannot wait inside a frame")
-				assert(alive(), "actor disconnected: " .. actor)
-				assert(group.clock() < deadline, ("%s did not finish within %g simulated seconds"):format(actor, limit))
-				step()
+			local waited, problem = pcall(function(): nil
+				while results == nil do
+					assert(not stepping, "run cannot wait inside a frame")
+					assert(alive(), "actor disconnected: " .. actor)
+					assert(
+						group.clock() < deadline,
+						("%s did not finish within %g simulated seconds"):format(actor, limit)
+					)
+					step()
+				end
+				return nil
+			end)
+			if not waited then
+				scheduler.cancel(thread)
+				error(problem, 0)
 			end
 			local finished = assert(results)
-			if finished[1] ~= true then
-				error(finished[2], 0)
+			local failure = if finished[1] == true then nil else finished[2]
+			if #refused > 0 and not stepping then
+				error(refusals(if failure == nil then nil else tostring(failure)), 0)
+			elseif finished[1] ~= true then
+				error(failure, 0)
 			end
 			return table.unpack(finished, 2, finished.n)
 		end
@@ -243,7 +188,6 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		cache = deps.cache,
 		host = deps.host,
 		files = deps.files,
-		opaque = config.opaque,
 	})
 	setmetatable(mounted.sources, { __mode = "ks" })
 	local workspace = server.service "Workspace"
@@ -299,6 +243,12 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			end
 		end
 	end
+	local serverPlayers = server.service "Players"
+	local arrivals = serverPlayers.ChildAdded:Connect(function(child: Instance)
+		if child.ClassName == "Player" then
+			serverEnvironment.fire(serverPlayers, "PlayerAdded", child)
+		end
+	end)
 	local shutdown: { () -> () } = {}
 	local serverMethods = remotes.serverMethods()
 	serverMethods.DataModel = {
@@ -368,6 +318,9 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			engine.environment.fire(engine.game, "Loaded")
 			seat.runner.open(CLIENT_CONTAINERS)
 			reach(seat, "client")
+			if seat.client.player.Character ~= nil then
+				reach(seat, "character")
+			end
 			seat.link.up.reliable.send(function()
 				if characters.autoLoads() and seat.link.player.Character == nil then
 					characters.spawn(seat.link.player)
@@ -384,8 +337,28 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		end)
 	end
 
-	local function transmit()
+	local function dispatch()
 		tracker.flush()
+		for _, seat in seats do
+			local pushed, values = seat.pushed, seat.values
+			seat.pushed, seat.values = {}, {}
+			for _, entry in pushed do
+				local push = values[entry.object][entry.member]
+				seat.state.up.send(function()
+					if not serverEnvironment.isAlive(entry.object) then
+						return
+					elseif ownership.ownerOf(entry.object) == seat.link.player then
+						tracker.relay(entry.object, entry.member, push.value, seat.link.player, push.stamp)
+					else
+						tracker.resend(entry.object, entry.member)
+					end
+				end)
+			end
+		end
+	end
+
+	local function transmit()
+		dispatch()
 		for _, seat in seats do
 			if seat.phase == "waiting" and seat.snapshots == 0 then
 				local batch = tracker.snapshot(seat.link.player, "first")
@@ -410,20 +383,6 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 				end, "loaded")
 				tracker.loaded(seat.link.player)
 			end
-			local pushed, values = seat.pushed, seat.values
-			seat.pushed, seat.values = {}, {}
-			for _, entry in pushed do
-				local push = values[entry.object][entry.member]
-				seat.state.up.send(function()
-					if not serverEnvironment.isAlive(entry.object) then
-						return
-					elseif ownership.ownerOf(entry.object) == seat.link.player then
-						tracker.relay(entry.object, entry.member, push.value, seat.link.player, push.stamp)
-					else
-						tracker.resend(entry.object, entry.member)
-					end
-				end)
-			end
 		end
 	end
 
@@ -431,25 +390,36 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		local seat = seatOf(actor)
 		local player = seat.link.player
 		local environment = serverEnvironment
+		local current = player.Character
+		local character = if current ~= nil then environment.assertInstance(current) else nil
+		if character then
+			environment.fire(player, "CharacterRemoving", character)
+			if environment.isAlive(character) then
+				character.Parent = nil
+			end
+			environment.poke(player, "Character", nil)
+		end
+		local playerGui = environment.childWhichIsA(player, "PlayerGui")
+		if playerGui then
+			playerGui:Destroy()
+		end
 		environment.fire(server.service "Players", "PlayerRemoving", player)
 		seat.connected = false
 		seat.stage = "disconnected"
 		table.remove(seats, assert(table.find(seats, seat)))
 		remotes.disconnect(seat.link)
 		tracker.detach(player)
-		local character = player.Character
-		if character ~= nil then
-			environment.assertInstance(character):Destroy()
+		player.Parent = nil
+		if character then
+			CharacterFakes.retire(environment, character)
 		end
-		player:Destroy()
 		seat.close()
 		observe("disconnected", seat.client, nil)
 	end
 
 	local function raise()
-		if #refused > 0 then
-			local text = table.concat(refused, "\n")
-			table.clear(refused)
+		local text = refusals()
+		if text then
 			error(text, 0)
 		end
 	end
@@ -461,26 +431,23 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		assert(duration >= 0 and duration < math.huge, "frame duration must be finite and nonnegative")
 		stepping = true
 		local ok, failure = pcall(function(): nil
-			group.advance(duration)
+			dispatch()
+			group.elapse(duration)
 			courier.advance()
 			group.drain(DRAIN_ROUNDS)
 			local arriving: { Courier.Lane } = {}
 			for _, seat in seats do
-				table.insert(arriving, seat.state.up)
-				table.insert(arriving, seat.link.up.reliable)
-				table.insert(arriving, seat.link.up.unreliable)
+				table.move(seat.lanes.arriving, 1, #seat.lanes.arriving, #arriving + 1, arriving)
 			end
 			courier.deliver(arriving)
 			remotes.flush(serverSide)
 			group.drain(DRAIN_ROUNDS)
 			serverRuntime.frame(duration)
-			group.drain(DRAIN_ROUNDS)
 			for _, seat in table.clone(seats) do
-				courier.deliver { seat.state.down, seat.link.down.reliable, seat.link.down.unreliable }
+				courier.deliver(seat.lanes.leaving)
 				remotes.flush(seat.link)
 				group.drain(DRAIN_ROUNDS)
 				seat.runtime.frame(duration)
-				group.drain(DRAIN_ROUNDS)
 			end
 			transmit()
 			local leaving = departures
@@ -501,6 +468,27 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		end
 	end
 
+	local world: Seats.World<B> = {
+		config = config,
+		deps = deps,
+		seed = seed,
+		group = group,
+		courier = courier,
+		server = serverSide,
+		sources = mounted.sources,
+		remotes = remotes,
+		post = tracker.post,
+		ownership = ownership,
+		newBridge = newBridge,
+		identify = identify,
+		refuser = refuser,
+		runner = runner,
+		reach = reach,
+		depart = function(actor: string)
+			table.insert(departures, actor)
+		end,
+	}
+
 	local function connect(subject: Subject, actor: string, ordinal: number, visit: number): Client
 		assert(subject.name ~= "", "a client needs a name")
 		assert(subject.userId % 1 == 0, "a client userId must be a whole number")
@@ -511,326 +499,14 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 				("userId %d is already connected"):format(subject.userId)
 			)
 		end
-		local profile = if subject.device then DeviceProfiles.get(subject.device) else nil
-		assert(profile == nil or subject.viewport == nil, "choose a client device or a viewport, not both")
-		local viewport = if profile
-			then { x = profile.width, y = profile.height }
-			else subject.viewport or DEFAULT_VIEWPORT
-
-		local placed: Types.SeatRuntime? = nil
-		local interface: Instance? = nil
-		local bridge, member = newBridge(actor, {
-			roots = function(): { Instance }
-				return if interface then { interface } else {}
-			end,
-			viewport = function()
-				local size = assert(placed).device().viewport
-				return { X = size[1], Y = size[2] }
-			end,
-			screenArea = function(screen: Instance)
-				return assert(placed).screenArea(screen)
-			end,
-		})
-		local engine = bridge.placeEngine()
-		local environment: Environment.Environment = engine.environment
-		identify(engine)
-		local layout = assert(bridge.layout, "newBridge must pass options.layout to the bridge of a client")
-		local label = actor .. ":" .. tostring(visit)
-		local chosen: Network = subject.network or config.network or {}
-		local network: Network = table.clone(chosen)
-		network.seed = network.seed or seed
-
-		local serverPlayer = server.newInstance("Player", true)
-		serverEnvironment.poke(serverPlayer, "Name", subject.name)
-		serverEnvironment.poke(serverPlayer, "DisplayName", subject.name)
-		serverEnvironment.poke(serverPlayer, "UserId", subject.userId)
-		local serverGui = PlaceBoot.named(server, "PlayerGui", "PlayerGui", serverPlayer)
-		PlaceBoot.named(server, "Backpack", "Backpack", serverPlayer)
-		PlaceBoot.named(server, "StarterGear", "StarterGear", serverPlayer)
-		if subject.joinData then
-			TeleportFakes.setJoinData(serverEnvironment, serverPlayer, subject.joinData)
-		end
-
-		local bound: { mirror: Replication.Mirror?, seat: Seat? } = {}
-		local function seated(): Seat
-			return assert(bound.seat, "the client is still joining")
-		end
-		local function mirrored(): Replication.Mirror
-			return assert(bound.mirror, "the client is still joining")
-		end
-		local refuse = refuser(actor)
-		local clientLink: Remotes.Link = {
-			actor = actor,
-			engine = engine,
-			tag = { source = "network" },
-			refuse = refuse,
-			player = serverPlayer,
-			up = {
-				reliable = courier.lane(label .. ":up:reliable", "reliable", network),
-				unreliable = courier.lane(label .. ":up:unreliable", "unreliable", network),
-			},
-			down = {
-				reliable = courier.lane(label .. ":down:reliable", "reliable", network),
-				unreliable = courier.lane(label .. ":down:unreliable", "unreliable", network),
-			},
-			toServer = function(object: Instance): Instance?
-				return mirrored().toServer(object)
-			end,
-			toClient = function(object: Instance): Instance?
-				return mirrored().toClient(object)
-			end,
-			retired = function(object: Instance): boolean
-				return mirrored().retired(object)
-			end,
-		}
-		local methods = remotes.clientMethods(clientLink)
-		methods.Player = {
-			LoadCharacterAsync = serverService("Player", "LoadCharacterAsync"),
-			LoadCharacter = serverService("Player", "LoadCharacter"),
-			Kick = function(player: Instance)
-				if mirrored().toServer(player) ~= serverPlayer then
-					error("Cannot kick a non-local Player from a LocalScript", 0)
-				end
-				table.insert(departures, actor)
-			end,
-		}
-		for service, names in SERVER_SERVICES do
-			methods[service] = {}
-			for _, name in names do
-				methods[service][name] = serverService(service, name)
-			end
-		end
-		methods.DataModel = {
-			IsLoaded = function(): boolean
-				return seated().phase == "loaded"
-			end,
-			BindToClose = serverService("DataModel", "BindToClose"),
-		}
-		for _, name in { "PublishAsync", "SubscribeAsync" } do
-			environment.fake("MessagingService." .. name, serverService("MessagingService", name))
-		end
-		for _, name in { "SetNetworkOwner", "SetNetworkOwnershipAuto", "GetNetworkOwner" } do
-			environment.fake("BasePart." .. name, function(): never
-				error("Network Ownership API can only be called from the Server", 0)
-			end)
-		end
-
-		local sources: { [Instance]: string } = {}
-		setmetatable(sources, { __mode = "ks" })
-		local runtime = PlaceRuntime.create(engine, { root = engine.game, scripts = {}, sources = sources }, {
-			aliases = config.aliases,
-			cache = deps.cache,
-			host = deps.host,
-			client = {
-				name = subject.name,
-				userId = subject.userId,
-				viewport = viewport,
-				displaySize = subject.displaySize,
-			},
-			beforeRender = if config.layoutEachFrame == false
-				then nil
-				else function()
-					layout.step()
-				end,
-		}, {
-			role = "client",
-			ordinal = ordinal,
-			startedAt = group.clock(),
-			random = Generator.generator(Generator.derive(seed, label)),
-			methods = methods,
-		})
-		placed = runtime
-		if subject.device then
-			DeviceProfiles.apply(engine, subject.device)
-		end
-
-		local players = engine.service "Players"
-		local player = engine.newInstance("Player", true)
-		environment.poke(player, "Name", subject.name)
-		environment.poke(player, "DisplayName", subject.name)
-		environment.poke(player, "UserId", subject.userId)
-		local playerGui = PlaceBoot.named(engine, "PlayerGui", "PlayerGui", player)
-		PlaceBoot.named(engine, "PlayerScripts", "PlayerScripts", player)
-		environment.poke(players, "LocalPlayer", player)
-		runtime.localPlayer = player
-		player.Parent = players
-		interface = playerGui
-		if config.engineProvidedInput then
-			PlaceBoot.mountCharacterInput(engine, player)
-		end
-
-		local spawned = false
-		local function characterChanged(owner: Instance, value: unknown)
-			local previous = owner.Character
-			if previous ~= nil then
-				environment.fire(owner, "CharacterRemoving", previous)
-			end
-			environment.poke(owner, "Character", value)
-			if value == nil then
-				return
-			end
-			if owner == player then
-				if spawned and engine.service("StarterGui").ResetPlayerGuiOnSpawn ~= false then
-					Characters.clearInterface(playerGui, function(child: Instance): boolean
-						return mirrored().toServer(child) ~= nil
-					end)
-				end
-				spawned = true
-			end
-			environment.fire(owner, "CharacterAdded", value)
-			if owner == player then
-				local seat = seated()
-				seat.runner.open {}
-				if seat.phase == "loaded" and seat.stage ~= "character" then
-					reach(seat, "character")
-				end
-			end
-		end
-		local mirror = Replication.mirror(
-			{ engine = server, sources = mounted.sources, refuse = serverSide.refuse },
-			{ engine = engine, sources = sources, refuse = refuse },
-			{
-				created = function(object: Instance)
-					if object.ClassName == "Player" then
-						environment.fire(players, "PlayerAdded", object)
-					end
-				end,
-				property = function(object: Instance, name: string, value: unknown): boolean
-					if name == "Character" and object.ClassName == "Player" then
-						characterChanged(object, value)
-						return true
-					elseif name == "Playing" and object.ClassName == "Sound" then
-						environment.method(object, if value == true then "Play" else "Stop")(object)
-						return true
-					end
-					return false
-				end,
-				removing = function(object: Instance)
-					if object.ClassName == "Player" then
-						environment.fire(players, "PlayerRemoving", object)
-					end
-				end,
-				owns = function(object: Instance): "client" | "other" | "automatic"
-					local owner = ownership.ownerOf(object)
-					return if owner == "automatic"
-						then "automatic"
-						elseif owner == serverPlayer then "client"
-						else "other"
-				end,
-				carries = function(object: Instance): boolean
-					return ownership.carriedBy(object) == serverPlayer
-				end,
-				push = function(object: Instance, name: string, value: unknown, stamp: number)
-					local seat = seated()
-					local values = seat.values[object]
-					if values == nil then
-						values = {}
-						seat.values[object] = values
-					end
-					if values[name] == nil then
-						table.insert(seat.pushed, { object = object, member = name })
-					end
-					values[name] = { value = value, stamp = stamp }
-				end,
-			}
-		)
-		bound.mirror = mirror
-		mirror.pair(serverPlayer, player)
-		mirror.pair(serverGui, playerGui)
-
-		local health = Characters.watchHealth(engine, function() end)
-		local scriptsRunner = Scripts.create {
-			engine = engine,
-			runtime = runtime,
-			role = "client",
-			player = function(): Instance?
-				return player
-			end,
-			sources = sources,
-		}
-		local input = InputHost.simulated(environment, {
-			playerGui = playerGui,
-			inputService = engine.service "UserInputService",
-			layout = layout,
-			inset = function()
-				local inset = runtime.device().guiInset
-				return { X = inset[1], Y = inset[2] }
-			end,
-			library = engine.datatypes,
-			activationWindowSeconds = 0.5,
-			read = if bridge.ui then bridge.ui.styled else nil,
-		})
-		local camera = assert(engine.service("Workspace"):FindFirstChildOfClass "Camera")
-		if config.engineProvidedInput then
-			environment.poke(camera, "CameraType", engine.datatypes.Enum.CameraType.Custom)
-		end
-		local lanes = {
-			up = courier.lane(label .. ":up:state", "state", network),
-			down = courier.lane(label .. ":down:state", "state", network),
-		}
-		local client: Client = {
-			actor = actor,
-			subject = subject,
-			engine = engine,
-			runtime = runtime,
-			bridge = bridge,
-			run = runner(engine, actor, function(): boolean
-				return seated().connected
-			end),
-			scripts = scriptsRunner.names,
-			player = player,
-			playerGui = playerGui,
-			camera = camera,
-			serverPlayer = serverPlayer,
-			input = input,
-			device = input.device(),
-			stage = function(): Stage
-				return seated().stage
-			end,
-			network = function()
-				return {
-					dropped = clientLink.up.unreliable.dropped() + clientLink.down.unreliable.dropped(),
-					discarded = remotes.discarded(clientLink),
-				}
-			end,
-		}
-		local seat: Seat = {
-			link = clientLink,
-			client = client,
-			mirror = mirror,
-			runtime = runtime,
-			runner = scriptsRunner,
-			state = lanes,
-			phase = "waiting",
-			stage = "server",
-			connected = true,
-			snapshots = 0,
-			pushed = {},
-			values = {},
-			close = function()
-				for _, lane in { lanes.up, lanes.down, clientLink.up.reliable, clientLink.up.unreliable } do
-					lane.close()
-				end
-				clientLink.down.reliable.close()
-				clientLink.down.unreliable.close()
-				mirror.close()
-				scriptsRunner.close()
-				health:Disconnect()
-				input.close()
-				for index = #runtime.closeHandlers, 1, -1 do
-					runtime.closeHandlers[index]()
-				end
-				bridge.close()
-				group.close(member)
-			end,
-		}
-		bound.seat = seat
+		local seat = Seats.create(world, { subject = subject, actor = actor, ordinal = ordinal, visit = visit })
 		table.insert(seats, seat)
-		table.insert(history, { actor = actor, engine = engine })
-		local serverPlayers = server.service "Players"
-		serverPlayer.Parent = serverPlayers
-		serverEnvironment.fire(serverPlayers, "PlayerAdded", serverPlayer)
-		return client
+		table.insert(history, { actor = actor, engine = seat.client.engine })
+		seat.link.player.Parent = serverPlayers
+		for _, welcome in hosts do
+			welcome(seat.client)
+		end
+		return seat.client
 	end
 
 	local function join(subject: Subject): Client
@@ -870,13 +546,22 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		characters.spawn(seatOf(actor).link.player)
 	end
 
-	local function ready(seat: Seat): boolean
-		local expected = seat.link.player.Character
-		if expected ~= nil and tracker.visible(serverEnvironment.assertInstance(expected), seat.link.player) then
+	local function missing(seat: Seat): string?
+		local player = seat.link.player
+		local expected = player.Character
+		if characters.autoLoads() and characters.dead(player) then
+			return "waits for its respawn"
+		elseif expected ~= nil and tracker.visible(serverEnvironment.assertInstance(expected), player) then
 			local copy = seat.mirror.toClient(serverEnvironment.assertInstance(expected))
-			return seat.stage == "character" and copy ~= nil and seat.client.player.Character == copy
+			if seat.stage == "character" then
+				return if copy ~= nil and seat.client.player.Character == copy
+					then nil
+					else "waits for its new character"
+			end
+		elseif seat.stage == "character" or seat.stage == "client" and not characters.autoLoads() then
+			return nil
 		end
-		return seat.stage == "character" or seat.stage == "client" and not characters.autoLoads()
+		return "at stage " .. seat.stage
 	end
 
 	local function settle(seconds: number?)
@@ -885,8 +570,9 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		while true do
 			local waiting: { string } = {}
 			for _, seat in seats do
-				if not ready(seat) then
-					table.insert(waiting, seat.link.actor .. " at stage " .. seat.stage)
+				local reason = missing(seat)
+				if reason then
+					table.insert(waiting, seat.link.actor .. " " .. reason)
 				end
 			end
 			if #waiting == 0 then
@@ -963,6 +649,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		end
 		closed = true
 		table.clear(seats)
+		arrivals:Disconnect()
 		characters.close()
 		serverRunner.close()
 		ownership.close()
@@ -971,8 +658,9 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			serverRuntime.closeHandlers[index]()
 		end
 		serverBridge.close()
-		if unfinished then
-			error(unfinished, 0)
+		local problems = refusals(unfinished)
+		if problems then
+			error(problems, 0)
 		end
 	end
 
@@ -992,7 +680,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			table.insert(clients, seat.client)
 		end
 		local settings: HostOptions = options or {}
-		return Cases.host {
+		local made, welcome = Cases.host {
 			executor = EXECUTOR,
 			environment = { host = "simulator", clients = tostring(#seats), seed = tostring(seed) },
 			server = serverActor,
@@ -1011,13 +699,14 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			now = group.clock,
 			sleep = sleep,
 			frameSeconds = frameSeconds,
-			close = close,
 		}
+		table.insert(hosts, welcome)
+		return made
 	end
 
 	local booted, problem = pcall(function(): nil
 		serverRunner.open(SERVER_CONTAINERS)
-		for _ = 1, config.serverFrames or SERVER_FRAMES do
+		for _ = 1, SERVER_FRAMES do
 			step()
 		end
 		observe("server", serverActor, nil)
@@ -1049,16 +738,6 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		disconnect = disconnect,
 		rejoin = rejoin,
 		respawn = respawn,
-		lifecycle = function(actor: string, transition: Transition)
-			if transition == "respawn" then
-				respawn(actor)
-			elseif transition == "disconnect" then
-				disconnect(actor)
-			else
-				assert(transition == "rejoin", "unknown transition")
-				rejoin(actor)
-			end
-		end,
 		settle = settle,
 		step = step,
 		sleep = sleep,

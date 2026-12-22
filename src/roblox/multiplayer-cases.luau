@@ -19,14 +19,13 @@ export type Options = {
 	now: () -> number,
 	sleep: (seconds: number) -> (),
 	frameSeconds: number,
-	close: () -> (),
 }
 
 local function same(object: Instance): Instance?
 	return object
 end
 
-local function host(options: Options): Core.CaseHost
+local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 	local capabilities = table.clone(options.capabilities)
 	local registries: { [Actor]: Native.Registry } = {}
 	setmetatable(registries, { __mode = "ks" })
@@ -60,7 +59,7 @@ local function host(options: Options): Core.CaseHost
 		table.insert(capabilities, "capture")
 	end
 	table.sort(capabilities)
-	return {
+	local made: Core.CaseHost = {
 		name = options.executor,
 		capabilities = capabilities,
 		environment = options.environment,
@@ -83,8 +82,12 @@ local function host(options: Options): Core.CaseHost
 			local value = Arguments.unpack(result, same)
 			return value
 		end,
-		close = options.close,
+		close = function() end,
 	}
+	return made, function(client: Actor)
+		advertise(client)
+		table.sort(capabilities)
+	end
 end
 
 return { host = host }

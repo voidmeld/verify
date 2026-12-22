@@ -1,9 +1,11 @@
 --!strict
 
 local Core = require "../../src/core"
+local Order = require "./order"
 local Probe = require "./probe"
 
 local SETTLE = 0.5
+local STEP = 0.25
 local ARGUMENTS = {
 	"table",
 	"local instance",
@@ -71,6 +73,19 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 			sleep(SETTLE)
 			see("announcement on client 1", "client-1", "received", nil)
 			see("announcement on client 2", "client-2", "received", nil)
+
+			for _, kind in { "stored", "destroyed" } do
+				ask("server", "announce gap", kind)
+				sleep(SETTLE)
+				see(kind .. " instance in an array", "client-1", "received", nil)
+			end
+			ask("client-2", "received", nil)
+
+			for _, step in Order.STEPS do
+				ask("server", "order", step)
+				sleep(STEP)
+				see("order of " .. step, "client-1", "traced", nil)
+			end
 
 			for _, kind in ARGUMENTS do
 				see("argument " .. kind, "client-1", "argument", kind)
@@ -186,6 +201,35 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 			ask("client-2", "shift", "other")
 			sleep(SETTLE)
 			see("character moved by another client", "server", "shifted", names[1])
+			ask("client-1", "anchor", "on")
+			ask("client-1", "shift", "own")
+			sleep(SETTLE)
+			see("character moved while its client anchors it", "server", "shifted", names[1])
+			ask("client-1", "anchor", "off")
+			sleep(SETTLE)
+			see("character after its client released it", "server", "shifted", names[1])
+			local before = tonumber(ask("server", "where", names[1])) or 0
+			ask("client-1", "walk", "start")
+			sleep(1)
+			ask("server", "teleport", names[1])
+			sleep(1)
+			for _, actor in { "server", "client-1", "client-2" } do
+				local at = tonumber(ask(actor, "where", names[1])) or 0
+				note("walking player after a teleport on " .. actor, tostring(at - before > 1000))
+			end
+			ask("client-1", "walk", "stop")
+			sleep(1)
+			local final = tonumber(ask("server", "where", names[1])) or 0
+			for _, actor in { "client-1", "client-2" } do
+				local at = tonumber(ask(actor, "where", names[1])) or 0
+				note("player who stopped, on " .. actor, tostring(math.abs(at - final) < 2))
+			end
+			ask("server", "home again", names[1])
+			ask("server", "properties", "create")
+			sleep(SETTLE)
+			ask("server", "properties", "change")
+			sleep(SETTLE)
+			see("properties that the server changed", "client-1", "properties", nil)
 
 			ask("client-1", "characters", nil)
 			ask("client-1", "remember interface", nil)
@@ -208,10 +252,47 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 			see("character events after RespawnTime", "client-1", "characters", nil)
 			see("server order of a respawn after death", "server", "spawn order", names[1])
 			see("starter copies on their client after a death", "client-1", "copies", nil)
+			ask("server", "spawn order", names[2])
 			ask("server", "kick", names[2])
-			sleep(2)
+			sleep(3)
 			see("departures on the server", "server", "departures", nil)
+			see("server order of a leave", "server", "spawn order", names[2])
 			see("departures on the other client", "client-1", "departures", nil)
+
+			local function beats(label: string, actor: string)
+				sleep(SETTLE)
+				ask(actor, "script beats", nil)
+				sleep(STEP)
+				see("script " .. label, actor, "script beats", nil)
+			end
+			ask("server", "add script", "client")
+			for _, visit in { "first", "second" } do
+				ask("server", "respawn", names[1])
+				sleep(1)
+				beats(("in the %s character"):format(visit), "client-1")
+			end
+			ask("server", "take script", names[1])
+			for index, target in { "ServerStorage", names[1], "nil", names[1], "Workspace" } do
+				ask("server", "move script", target)
+				local place = if target == names[1] then "the character" else target
+				beats(("moved to %s by the server, move %d"):format(place, index), "client-1")
+			end
+			ask("server", "respawn", names[1])
+			sleep(1)
+			for _, target in { "nil", "the character", "Workspace" } do
+				ask("client-1", "move script", target)
+				beats(("moved to %s by its client"):format(target), "client-1")
+			end
+			ask("server", "add script", "server")
+			beats("of the server", "server")
+			for index, target in { "ServerStorage", "Workspace", "nil", "Workspace" } do
+				ask("server", "move script", target)
+				beats(("of the server moved to %s, move %d"):format(target, index), "server")
+			end
+			ask("client-1", "traced", nil)
+			ask("server", "order", Order.LATE)
+			sleep(SETTLE)
+			see(Order.LATE, "client-1", "traced", nil)
 			context:attach("observations.tsv", "text/tab-separated-values", table.concat(rows, "\n"))
 		end,
 	}

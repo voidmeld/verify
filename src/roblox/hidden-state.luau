@@ -6,25 +6,22 @@ type Instance = Types.Instance
 type Map = (Instance) -> Instance?
 type Store<T> = { [Instance]: T }
 type Changed = (Instance) -> ()
+type Held<T> = { values: Store<T>, changed: Changed? }
 
 local function same(object: Instance): Instance?
 	return object
 end
 
 local function registry<T>(name: string, copy: (T, Map) -> T): (Types.Environment, Changed?) -> Store<T>
-	local stores: { [Types.Environment]: Store<T> } = {}
+	local stores: { [Types.Environment]: Held<T> } = {}
 	setmetatable(stores, { __mode = "kvs" })
-	local listeners: { [Types.Environment]: Changed } = {}
-	setmetatable(listeners, { __mode = "kvs" })
 	return function(environment: Types.Environment, changed: Changed?): Store<T>
 		local store: Store<T> = {}
 		setmetatable(store, { __mode = "ks" })
-		stores[environment] = store
-		if changed then
-			listeners[environment] = changed
-		end
+		local held: Held<T> = { values = store, changed = changed }
+		stores[environment] = held
 		environment.hide(name, function(object: Instance): Types.Restore?
-			local value = store[object]
+			local value = held.values[object]
 			if value == nil then
 				return nil
 			end
@@ -34,10 +31,9 @@ local function registry<T>(name: string, copy: (T, Map) -> T): (Types.Environmen
 				if other == nil then
 					return
 				end
-				other[counterpart] = copy(kept, map)
-				local listener = listeners[target]
-				if listener then
-					listener(counterpart)
+				other.values[counterpart] = copy(kept, map)
+				if other.changed then
+					other.changed(counterpart)
 				end
 			end
 		end)

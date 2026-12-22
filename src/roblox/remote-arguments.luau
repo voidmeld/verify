@@ -187,14 +187,17 @@ local function unpack(packed: Packed, resolve: Resolve): ...unknown
 		end
 		local source = Vm.value(value)
 		if type(source) == "table" then
-			local result: { [unknown]: unknown } = {}
 			local length = rawlen(source)
-			for key, item in next, source do
-				local copied = copy(item)
-				if copied == nil and type(key) == "number" and key < length then
-					unsupported "an array holds an instance that the receiver does not have, which leaves a gap"
+			if length > 0 then
+				local list: { unknown } = table.create(length)
+				for index = 1, length do
+					list[index] = copy(source[index])
 				end
-				result[key] = copied
+				return list
+			end
+			local result: { [unknown]: unknown } = {}
+			for key, item in next, source do
+				result[key] = copy(item)
 			end
 			return result
 		end

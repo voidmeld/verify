@@ -69,7 +69,7 @@ local function create(options: Options): Runner
 	end
 
 	local function runnable(object: Instance): boolean
-		if object.Enabled == false or object.Disabled == true then
+		if object.Enabled == false or object.Disabled == true or not object:IsDescendantOf(engine.game) then
 			return false
 		end
 		local mode = if object.ClassName == "Script"
@@ -115,13 +115,39 @@ local function create(options: Options): Runner
 		end
 	end
 
-	local added = engine.game.DescendantAdded:Connect(consider)
 	local cloned = environment.onClone(function(source: Instance, copy: Instance)
 		if options.sources[source] ~= nil then
 			options.sources[copy] = options.sources[source]
 		end
 	end)
+	local function stop(object: Instance)
+		if started[object] then
+			started[object] = nil
+			runtime.stopScript(object)
+		end
+	end
+	local function moved(object: Instance)
+		if started[object] and not runnable(object) then
+			if options.role == "server" or not object:IsDescendantOf(engine.game) then
+				stop(object)
+			else
+				environment.scheduler.defer(function()
+					if not runnable(object) then
+						stop(object)
+					end
+				end)
+			end
+		end
+		consider(object)
+		for _, child in environment.childrenOf(object) do
+			moved(child)
+		end
+	end
 	local mutated = environment.onMutation(function(object, mutation, member)
+		if mutation == "parent" then
+			moved(object)
+			return
+		end
 		if mutation ~= "destroy" and not (mutation == "property" and (member == "Enabled" or member == "Disabled")) then
 			return
 		end
@@ -129,10 +155,7 @@ local function create(options: Options): Runner
 			return
 		end
 		if mutation == "destroy" or object.Enabled == false or object.Disabled == true then
-			if started[object] then
-				started[object] = nil
-				runtime.stopScript(object)
-			end
+			stop(object)
 		else
 			consider(object)
 		end
@@ -153,7 +176,6 @@ local function create(options: Options): Runner
 			return table.clone(names)
 		end,
 		close = function()
-			added:Disconnect()
 			cloned:Disconnect()
 			mutated:Disconnect()
 			for object in table.clone(started) do

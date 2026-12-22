@@ -1,12 +1,23 @@
 --!strict
 
+local Environment = require "./environment"
 local Types = require "./place-types"
 local Frames = require "./datatypes/cframe"
 local Datatypes = require "./datatypes"
 local Enums = require "./datatypes/enum"
 type Instance = Types.Instance
 
+local DESTROYED_AFTER_SECONDS = 1
+
 export type Stages = { equip: (character: Instance) -> (), dress: () -> () }
+
+local function retire(environment: Environment.Environment, character: Instance)
+	environment.scheduler.delay(DESTROYED_AFTER_SECONDS, function()
+		if environment.isAlive(character) then
+			character:Destroy()
+		end
+	end)
+end
 
 local function load(engine: Types.Engine, player: Instance, stages: Stages?): Instance
 	assert(
@@ -53,7 +64,7 @@ local function load(engine: Types.Engine, player: Instance, stages: Stages?): In
 	end
 	character.Parent = engine.service "Workspace"
 	if old then
-		old:Destroy()
+		retire(environment, old)
 	end
 	local spawn = player.RespawnLocation
 	if spawn ~= nil then
@@ -102,4 +113,4 @@ local function replace(engine: Types.Engine, humanoid: Instance, bodyPart: unkno
 	return true
 end
 
-return { load = load, replace = replace }
+return { load = load, replace = replace, retire = retire }

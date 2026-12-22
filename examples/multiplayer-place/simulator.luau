@@ -7,7 +7,7 @@ local Roblox = require "../../src/roblox"
 local MODULES = 'game:GetService("ReplicatedStorage"):WaitForChild("VerifyModules")'
 local EXAMPLE = MODULES .. '.examples["multiplayer-place"]'
 local SOURCES: { [string]: string } = {
-	["world.server.luau"] = "require(" .. EXAMPLE .. ".world)()",
+	["world.server.luau"] = "require(" .. EXAMPLE .. ".world)(script)",
 	["runner.server.luau"] = ([[
 local Entry = require(%s.src.roblox["case-entry"])
 local factory = require(%s.entry)
@@ -16,7 +16,7 @@ report.Name = "Report"
 report.Value = game:GetService("HttpService"):JSONEncode(Entry.run(factory, "simulator"))
 report.Parent = game:GetService("ServerStorage")
 ]]):format(MODULES, EXAMPLE),
-	["client.client.luau"] = "require(" .. EXAMPLE .. ".client)()",
+	["client.client.luau"] = "require(" .. EXAMPLE .. ".client)(script)",
 }
 
 return function(): Core.Report

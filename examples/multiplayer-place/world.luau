@@ -1,6 +1,7 @@
 --!strict
 --!nolint DeprecatedApi
 
+local Order = require "./order"
 local Probe = require "./probe"
 
 type Object = {
@@ -17,7 +18,10 @@ type Globals = {
 	Instance: { new: (string) -> Object },
 }
 
-return function()
+return function(own: { read Name: string }?)
+	if Order.beats(own, "server") then
+		return
+	end
 	local globals: Globals = getfenv(0)
 	local storage = globals.game:GetService "ReplicatedStorage"
 	local folder = globals.Instance.new "Folder"
@@ -25,6 +29,7 @@ return function()
 	folder:SetAttribute("Score", 0)
 	local remotes: { [string]: string } = {
 		Event = "RemoteEvent",
+		Trace = "RemoteEvent",
 		Loose = "UnreliableRemoteEvent",
 		Ask = "RemoteFunction",
 		Late = "RemoteFunction",

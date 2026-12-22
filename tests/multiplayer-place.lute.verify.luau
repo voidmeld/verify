@@ -291,18 +291,6 @@ describe("lifecycle of a multiplayer place", function()
 		expect(#place.clients()):toBe(0)
 		expect(printed(place, "server")):toEqual { "+Ada", "+Bo", "-Bo", "-Ada" }
 	end)
-
-	it("maps SimulatedPlayers transitions onto the same clients", function(own)
-		local place = boot(own, {})
-		local before = place.client("client-1").serverPlayer.Character
-		place.lifecycle("client-1", "respawn")
-		expect(place.client("client-1").serverPlayer.Character == before):toBe(false)
-		place.lifecycle("client-1", "disconnect")
-		expect(#place.clients()):toBe(1)
-		place.lifecycle("client-1", "rejoin")
-		place.settle()
-		expect(#place.clients()):toBe(2)
-	end)
 end)
 
 describe("running a multiplayer place", function()
@@ -432,9 +420,87 @@ describe("running a multiplayer place", function()
 		expect(report.failed):toBe(0)
 		expect(report.passed):toBe(1)
 		expect(report.executor):toBe "simulated-multiplayer"
+		place.step()
+		place.close()
 		expect(failure(function()
 			place.step()
 		end)):toContain "the multiplayer place is closed"
+	end)
+
+	it("gives a client that joined or rejoined after the host its own operations", function(own)
+		local place = boot(own, {})
+		local whoami = Core.operation {
+			kind = "query",
+			name = "whoami",
+			input = function(value: unknown): nil
+				assert(value == nil)
+				return nil
+			end,
+			output = function(value: unknown): string
+				assert(type(value) == "string")
+				return value
+			end,
+		}
+		local function answer(text: string): Native.Registry
+			return {
+				actions = {},
+				queries = {
+					whoami = Core.bindOperation(whoami, function(): string
+						return text
+					end),
+				},
+			}
+		end
+		local bound = 0
+		local host = place.host {
+			server = answer "server",
+			client = function(client)
+				bound += 1
+				return answer(("%s %s %d"):format(client.actor, client.subject.name, bound))
+			end,
+		}
+		local function ask(actor: string): unknown
+			return host.invoke { kind = "query", actor = actor, name = "whoami", deadline = host.now() + 1 }
+		end
+		expect(ask "client-1"):toBe "client-1 Ada 1"
+		expect(ask "client-1"):toBe "client-1 Ada 1"
+		place.join { name = "Cy", userId = 3 }
+		place.disconnect "client-1"
+		place.rejoin "client-1"
+		place.settle()
+		expect(ask "client-3"):toBe "client-3 Cy 3"
+		expect(ask "client-1"):toBe "client-1 Ada 4"
+		expect(ask "server"):toBe "server"
+		expect(table.find(host.capabilities, "client-3:query:whoami") ~= nil):toBe(true)
+	end)
+
+	it("waits for BindToClose callbacks and then returns", function(own)
+		local place = boot(own, {
+			["server/save.server.luau"] = [[
+				game:BindToClose(function()
+					task.wait(2)
+					print("saved")
+				end)
+				game:BindToClose(function() print("closing") end)
+			]],
+		})
+		local before = place.now()
+		place.close()
+		expect(printed(place, "server")):toEqual { "closing", "saved" }
+		expect(place.now() - before >= 2):toBe(true)
+	end)
+
+	it("raises after the cleanup when a BindToClose callback never ends", function(own)
+		local place = boot(own, {
+			["server/save.server.luau"] = [[
+				game:BindToClose(function() while true do task.wait(1) end end)
+				game:BindToClose(function() error("no store") end)
+			]],
+		})
+		expect(failure(place.close)):toContain "1 BindToClose callback(s) did not finish within 30 simulated seconds"
+		expect(place.server.bridge.accounting().connections):toBe(0)
+		expect(#place.lines()):toBe(1)
+		expect(place.lines()[1]):toContain "no store"
 	end)
 
 	it("names the client that did not settle and the bridge that ignored its options", function(own)

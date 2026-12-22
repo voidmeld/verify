@@ -2,6 +2,7 @@
 --!nolint DeprecatedApi
 
 local Case = require "./case"
+local Order = require "./order"
 local Probe = require "./probe"
 local Entry = require "../../src/roblox/case-entry"
 local Multi = require "../../src/roblox/multiplayer"
@@ -21,10 +22,19 @@ local factory: Entry.Factory = function(host)
 	local departures = 0
 	local deaths = 0
 	local crate, parcel = globals.nothing, globals.nothing
+	local body = globals.nothing
+	local orders = Order.steps()
 
 	players.RespawnTime = 1
-	players.PlayerRemoving:Connect(function()
+	players.PlayerRemoving:Connect(function(player)
 		departures += 1
+		Probe.write(
+			player,
+			("PlayerRemoving with parent %s and character in %s"):format(
+				show(player.Parent),
+				show(if player.Character then player.Character.Parent else nil)
+			)
+		)
 	end)
 	lobby.Event.OnServerEvent:Connect(function(player, value)
 		table.insert(received, tostring(player.Name) .. " sent " .. show(value))
@@ -76,6 +86,96 @@ local factory: Entry.Factory = function(host)
 		announce = function(value: unknown): unknown
 			lobby.Event:FireAllClients(value)
 			return "sent"
+		end,
+		["announce gap"] = function(value: unknown): unknown
+			local item = Instance.new "Folder"
+			item.Parent = if value == "stored" then game:GetService "ServerStorage" else workspace
+			lobby.Event:FireAllClients { 1, item, 3 }
+			lobby.Event:FireAllClients { 1, 2, item }
+			lobby.Event:FireAllClients { "after", value }
+			if value == "destroyed" then
+				item:Destroy()
+			end
+			return "sent"
+		end,
+		order = function(value: unknown): unknown
+			assert(type(value) == "string")
+			orders[value]()
+			return "done"
+		end,
+		["add script"] = function(value: unknown): unknown
+			local starterPlayer = game:GetService "StarterPlayer"
+			local client = starterPlayer.StarterPlayerScripts:FindFirstChildWhichIsA("LocalScript", true)
+			client = client or storage:FindFirstChildWhichIsA("LocalScript", true)
+			local source = if value == "client"
+				then client
+				else game:GetService("ServerScriptService"):FindFirstChildWhichIsA("Script", true)
+			local copy = source:Clone()
+			copy.Name = Order.BEATER
+			copy.Parent = if value == "client" then starterPlayer.StarterCharacterScripts else workspace
+			body = copy
+			return "added"
+		end,
+		["script beats"] = function(): unknown
+			return Order.beating(workspace)
+		end,
+		["take script"] = function(value: unknown): unknown
+			body = named(value).Character[Order.BEATER]
+			return "taken"
+		end,
+		["move script"] = function(value: unknown): unknown
+			if value == "nil" then
+				body.Parent = nil
+			elseif value == "Workspace" or value == "ServerStorage" then
+				body.Parent = game:GetService(value)
+			else
+				body.Parent = named(value).Character
+			end
+			return value
+		end,
+		where = function(name: unknown): unknown
+			return ("%.2f"):format(rootOf(name).Position.X)
+		end,
+		teleport = function(value: unknown): unknown
+			local character = named(value).Character
+			character:PivotTo(character:GetPivot() + globals.Vector3.new(1000, 0, 0))
+			return "teleported"
+		end,
+		["home again"] = function(value: unknown): unknown
+			local character = named(value).Character
+			assert(type(value) == "string")
+			character:PivotTo(globals.CFrame.new(origins[value] + 30, 5, 0))
+			return "home"
+		end,
+		properties = function(value: unknown): unknown
+			local Vector3 = globals.Vector3
+			if value == "create" then
+				local block = Instance.new "Part"
+				block.Name, block.Anchored = "Block", true
+				block.Position = Vector3.new(0, 80, 80)
+				for _, class in { "Attachment", "Decal", "Sound" } do
+					Instance.new(class, block).Name = class
+				end
+				block.Parent = workspace
+				return value
+			end
+			local block = workspace.Block
+			block.Position = Vector3.new(4, 80, 80)
+			block.Orientation = Vector3.new(0, 90, 0)
+			block.Attachment.Position = Vector3.new(1, 2, 3)
+			block.Attachment.Orientation = Vector3.new(0, 45, 0)
+			block.Transparency = 0.5
+			block.LocalTransparencyModifier = 0.5
+			block.Decal.LocalTransparencyModifier = 0.5
+			block.Archivable = false
+			block.Sound.Volume = 0.25
+			block.Sound.TimePosition = 3
+			workspace.CurrentCamera.FieldOfView = 33
+			players.RespawnTime = 0.75
+			for _, player in players:GetPlayers() do
+				player.Character.Humanoid.WalkSpeed = 21
+			end
+			return value
 		end,
 		invoke = function(value: unknown): unknown
 			assert(type(value) == "table")

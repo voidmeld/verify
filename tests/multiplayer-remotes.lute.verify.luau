@@ -282,6 +282,67 @@ describe("remotes of a multiplayer place", function()
 		place.step()
 	end)
 
+	it("delivers an array whose instance the receiver lacks, with the later events of the frame", function(own)
+		local place = boot(own, {
+			["server/a.server.luau"] = REMOTES,
+			["client/b.client.luau"] = [[
+				game:GetService("ReplicatedStorage"):WaitForChild("Event").OnClientEvent:Connect(function(value)
+					print(#value, value[1], value[2], value[3])
+				end)
+			]],
+		}, { network = { delaySeconds = 0.05 } })
+		local part = place.server.engine.newInstance "Part"
+		part.Parent = place.server.engine.service "ServerStorage"
+		local event = remote(place.server, "Event")
+		local fire = place.server.engine.environment.method(event, "FireAllClients")
+		place.server.engine.environment.scheduler.defer(function()
+			fire(event, { 1, part, 3 })
+			fire(event, { 4, 5 })
+		end)
+		place.sleep(0.2)
+		expect(printed(place, "client-1")):toEqual { "3 1 nil 3", "2 4 5 nil" }
+		expect(printed(place, "client-2")):toEqual { "3 1 nil 3", "2 4 5 nil" }
+	end)
+
+	it("runs an invocation handler as the script that set it, until that script goes", function(own)
+		local place = boot(own, {
+			["server/a.server.luau"] = REMOTES,
+			["character/b.client.luau"] = [[
+				local ask = game:GetService("ReplicatedStorage"):WaitForChild("Ask")
+				ask.OnClientInvoke = function(text)
+					if text == "wait" then
+						task.wait(10)
+					end
+					task.spawn(function()
+						while true do
+							task.wait(0.05)
+							print("loop")
+						end
+					end)
+					return text .. "!"
+				end
+			]],
+		})
+		local ada = place.client "client-1"
+		expect(call(place.server, "Ask", "InvokeClient", ada.serverPlayer, "a")):toBe "a!"
+		place.sleep(0.2)
+		expect(#printed(place, "client-1")):toBeGreaterThan(1)
+		local waiting = ""
+		place.server.engine.environment.scheduler.spawn(function()
+			local ask = remote(place.server, "Ask")
+			local invoke = place.server.engine.environment.method(ask, "InvokeClient")
+			waiting = message(pcall(invoke, ask, ada.serverPlayer, "wait"))
+		end)
+		place.sleep(0.1)
+		place.respawn "client-1"
+		place.settle()
+		local before = #printed(place, "client-1")
+		place.sleep(0.5)
+		expect(#printed(place, "client-1")):toBe(before)
+		expect(waiting):toContain "Script that implemented this callback has been destroyed"
+		expect(call(place.server, "Ask", "InvokeClient", ada.serverPlayer, "b")):toBe "b!"
+	end)
+
 	it("fails a server invocation when its client disconnects", function(own)
 		local place = boot(own, {
 			["server/a.server.luau"] = REMOTES,

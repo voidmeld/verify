@@ -1,12 +1,18 @@
 --!strict
 --!nolint DeprecatedApi
 
+local Order = require "./order"
 local Probe = require "./probe"
 local Roblox = require "../../src/roblox/multiplayer"
 
+type Point = { read X: number, read Y: number, read Z: number }
+
 local show = Probe.show
 
-return function()
+return function(own: { read Name: string }?)
+	if Order.beats(own, "client") then
+		return
+	end
 	local globals = getfenv(0)
 	local game, task, Instance = globals.game, globals.task, globals.Instance
 	local storage = game:GetService "ReplicatedStorage"
@@ -29,11 +35,22 @@ return function()
 	local characters: { string } = {}
 	local departures: { string } = {}
 	local deaths = 0
+	local walking = false
+	local traced = Order.trace()
+	local body = globals.nothing
 	local spawns: { unknown } = {}
 	local crate, held = globals.nothing, globals.nothing
 	local kept, reset = globals.nothing, globals.nothing
 
 	event.OnClientEvent:Connect(function(...)
+		local first = ...
+		if type(first) == "table" then
+			table.insert(
+				received,
+				("%d items: %s, %s, %s"):format(#first, show(first[1]), show(first[2]), show(first[3]))
+			)
+			return
+		end
 		table.insert(received, show { ... } .. " at score " .. show(lobby:GetAttribute "Score"))
 	end)
 	lobby:GetAttributeChangedSignal("Score"):Connect(function()
@@ -331,8 +348,64 @@ return function()
 			root.CFrame += globals.Vector3.new(30, 0, 0)
 			return "moved"
 		end,
+		where = function(name: unknown): unknown
+			local walker = players:FindFirstChild(name)
+			return ("%.2f"):format(walker.Character.HumanoidRootPart.Position.X)
+		end,
+		anchor = function(value: unknown): unknown
+			player.Character.HumanoidRootPart.Anchored = value == "on"
+			return value
+		end,
+		walk = function(value: unknown): unknown
+			walking = value == "start"
+			if walking then
+				local root = player.Character.HumanoidRootPart
+				local height = root.Position.Y
+				task.spawn(function()
+					while walking do
+						local seconds = game:GetService("RunService").Heartbeat:Wait()
+						local at = root.Position
+						root.AssemblyLinearVelocity = globals.Vector3.zero
+						root.CFrame = globals.CFrame.new(at.X + 20 * seconds, height, at.Z)
+					end
+				end)
+			end
+			return value
+		end,
+		properties = function(): unknown
+			local block = workspace:WaitForChild "Block"
+			local function near(at: Point, x: number, y: number, z: number): boolean
+				return math.abs(at.X - x) + math.abs(at.Y - y) + math.abs(at.Z - z) < 0.01
+			end
+			return {
+				position = near(block.Position, 4, 80, 80),
+				orientation = near(block.Orientation, 0, 90, 0),
+				attachment = near(block.Attachment.Position, 1, 2, 3),
+				turned = near(block.Attachment.Orientation, 0, 45, 0),
+				transparency = block.Transparency,
+				localTransparency = block.LocalTransparencyModifier,
+				decal = block.Decal.LocalTransparencyModifier,
+				archivable = block.Archivable,
+				volume = block.Sound.Volume,
+				timePosition = block.Sound.TimePosition,
+				camera = workspace.CurrentCamera.FieldOfView == 33,
+				respawnTime = players.RespawnTime,
+				walkSpeed = player.Character.Humanoid.WalkSpeed,
+			}
+		end,
 		departures = function(): unknown
 			return departures
+		end,
+		traced = function(): unknown
+			return traced()
+		end,
+		["script beats"] = function(): unknown
+			return Order.beating(player)
+		end,
+		["move script"] = function(value: unknown): unknown
+			body = player.Character:FindFirstChild(Order.BEATER) or body
+			body.Parent = if value == "nil" then nil elseif value == "Workspace" then workspace else player.Character
+			return value
 		end,
 	}
 

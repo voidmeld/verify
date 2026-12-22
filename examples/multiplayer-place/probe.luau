@@ -48,7 +48,7 @@ local function endpoint(probes: Probes)
 	end)
 end
 
-type Node = {
+export type Node = {
 	read Name: string,
 	read Parent: Node?,
 	read ChildAdded: Signal<Node>,
@@ -62,6 +62,10 @@ export type Spawner = Node & {
 	read CharacterAdded: Signal<Node>,
 	read CharacterRemoving: Signal<Node>,
 	read CharacterAppearanceLoaded: Signal<Node>,
+}
+export type Board = {
+	read GetAttribute: (Board, string) -> unknown,
+	read SetAttribute: (Board, string, unknown) -> (),
 }
 type Owner = { read PlayerGui: Node, read Backpack: Node, read Character: Node }
 type Logs = { read GetService: (unknown, string) -> { read GetLogHistory: (unknown) -> { { message: string } } } }
@@ -113,6 +117,9 @@ local function journal(player: Spawner)
 	player.CharacterRemoving:Connect(function()
 		table.insert(rows, "CharacterRemoving")
 	end)
+	player.AncestryChanged:Connect(function(_, parent)
+		table.insert(rows, "player parent " .. tostring(parent))
+	end)
 	player.CharacterAppearanceLoaded:Connect(function()
 		table.insert(rows, "CharacterAppearanceLoaded")
 	end)
@@ -125,6 +132,10 @@ local function journal(player: Spawner)
 			end
 		end)
 	end)
+end
+
+local function write(player: Node, text: string)
+	table.insert(assert(journals[player.Name], "no journal"), text)
 end
 
 local function journaled(name: unknown): { string }
@@ -165,4 +176,5 @@ return {
 	copies = copies,
 	journal = journal,
 	journaled = journaled,
+	write = write,
 }

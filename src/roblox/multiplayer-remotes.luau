@@ -1,14 +1,15 @@
 --!strict
 
 local Arguments = require "./remote-arguments"
-local Courier = require "./multiplayer-courier"
 local Environment = require "./environment"
+local EnvironmentTypes = require "./environment-types"
 local Every = require "./every"
 local Types = require "./place-types"
 local Vm = require "./value"
 
 type Instance = Environment.Instance
 type Methods = { [string]: { [string]: unknown } }
+type Sender = { read send: (run: () -> ()) -> () }
 export type Side = {
 	actor: string,
 	engine: Types.Engine,
@@ -17,16 +18,25 @@ export type Side = {
 }
 export type Link = Side & {
 	player: Instance,
-	up: { reliable: Courier.Lane, unreliable: Courier.Lane },
-	down: { reliable: Courier.Lane, unreliable: Courier.Lane },
+	up: { reliable: Sender, unreliable: Sender },
+	down: { reliable: Sender, unreliable: Sender },
 	toServer: (Instance) -> Instance?,
 	toClient: (Instance) -> Instance?,
+	receivedByServer: (Instance) -> Instance?,
+	receivedByClient: (Instance) -> Instance?,
 	retired: (Instance) -> boolean,
 }
 export type Options = {
 	server: Side,
 	links: () -> { Link },
 	visible: (remote: Instance, player: Instance) -> boolean,
+}
+export type Remotes = {
+	serverMethods: () -> Methods,
+	clientMethods: (link: Link) -> Methods,
+	flush: (side: Side) -> (),
+	disconnect: (link: Link) -> (),
+	discarded: (side: Side) -> number,
 }
 type Backlog = { remote: Instance, event: string, queue: { () -> () }, dropped: number }
 type Waiting = { remote: Instance, ready: () -> boolean, run: () -> () }
@@ -35,7 +45,7 @@ type Inbox = { backlogs: { Backlog }, waiting: { Waiting }, missed: { [Instance]
 
 local QUEUE_LIMIT = 256
 
-local function create(options: Options)
+local function create(options: Options): Remotes
 	local server = options.server
 	local inboxes: { [Side]: Inbox } = {}
 	setmetatable(inboxes, { __mode = "ks" })
@@ -209,7 +219,9 @@ local function create(options: Options)
 		lane.send(function()
 			onClient(link, remote, reliable, function(copy)
 				receive(link, copy, "OnClientEvent", reliable, function()
-					link.engine.environment.event(copy, "OnClientEvent"):Fire(Arguments.unpack(packed, link.toClient))
+					link.engine.environment
+						.event(copy, "OnClientEvent")
+						:Fire(Arguments.unpack(packed, link.receivedByClient))
 				end)
 			end)
 		end)
@@ -241,7 +253,7 @@ local function create(options: Options)
 	local function invoke(
 		side: Side,
 		link: Link,
-		lanes: { send: Courier.Lane, reply: Courier.Lane },
+		lanes: { send: Sender, reply: Sender },
 		start: (settle: (boolean, Arguments.Packed?, string?) -> ()) -> (),
 		resolve: Arguments.Resolve
 	): ...unknown
@@ -304,10 +316,15 @@ local function create(options: Options)
 			if type(handler) ~= "function" then
 				return
 			end
-			environment.scheduler.spawnTagged(side.tag, function()
+			local context = environment.callbackContext(remote, callbackName)
+			local release = environment.scheduler.own(context, function()
+				settle(false, nil, EnvironmentTypes.CALLBACK_GONE)
+			end)
+			environment.scheduler.spawnTagged(context or side.tag, function()
 				local ok, result = pcall(function(): Arguments.Packed
 					return pack(side, run(handler))
 				end)
+				release()
 				if ok then
 					settle(true, result, nil)
 				else
@@ -378,11 +395,11 @@ local function create(options: Options)
 						function(settle)
 							onClient(target, remote, true, function(copy)
 								serve(target, copy, "OnClientInvoke", function(callback)
-									return callback(Arguments.unpack(packed, target.toClient))
+									return callback(Arguments.unpack(packed, target.receivedByClient))
 								end, settle)
 							end)
 						end,
-						target.toServer
+						target.receivedByServer
 					)
 				end,
 			},
@@ -425,7 +442,7 @@ local function create(options: Options)
 					receive(server, target, "OnServerEvent", reliable, function()
 						server.engine.environment
 							.event(target, "OnServerEvent")
-							:Fire(link.player, Arguments.unpack(packed, link.toServer))
+							:Fire(link.player, Arguments.unpack(packed, link.receivedByServer))
 					end)
 				end)
 			end,
@@ -445,9 +462,9 @@ local function create(options: Options)
 					local packed = pack(link, ...)
 					return invoke(link, link, { send = link.up.reliable, reply = link.down.reliable }, function(settle)
 						serve(server, target, "OnServerInvoke", function(callback)
-							return callback(link.player, Arguments.unpack(packed, link.toServer))
+							return callback(link.player, Arguments.unpack(packed, link.receivedByServer))
 						end, settle)
-					end, link.toClient)
+					end, link.receivedByClient)
 				end,
 			},
 		}

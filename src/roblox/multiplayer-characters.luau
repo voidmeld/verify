@@ -13,6 +13,7 @@ export type Options = {
 export type Characters = {
 	spawn: (player: Instance) -> Instance,
 	autoLoads: () -> boolean,
+	dead: (player: Instance) -> boolean,
 	close: () -> (),
 }
 
@@ -141,6 +142,13 @@ local function create(options: Options): Characters
 	return {
 		spawn = spawn,
 		autoLoads = autoLoads,
+		dead = function(player: Instance): boolean
+			local character = player.Character
+			local model = if character ~= nil then environment.assertInstance(character) else nil
+			local humanoid = if model then model:FindFirstChildOfClass "Humanoid" else nil
+			local health = if humanoid then humanoid.Health else nil
+			return type(health) == "number" and health <= 0
+		end,
 		close = function()
 			health:Disconnect()
 		end,
