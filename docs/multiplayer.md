@@ -53,6 +53,8 @@ Time moves only when you step it. `place.step(seconds?)` runs one frame for the 
 
 Work that a test does between two steps reaches the clients in the next step.
 
+Event handlers run inside `Fire`, whatever `Workspace.SignalBehavior` the project sets. A place with deferred signals boots, but check code that depends on deferred handlers in Studio.
+
 `place.server` and each client hold `engine`, `runtime`, `bridge`, `run` and `scripts`. `run(body, seconds?)` runs a function as a scheduled thread of that actor, steps the place until the function returns, and gives back its results.
 It cancels the function when the time is up or the client leaves, and raises. Work that the function started on a client stops when that client leaves.
 A call that waits, such as `task.wait` or `Signal:Wait()`, belongs inside `run`. Outside, it raises `outside_place`.
@@ -87,10 +89,14 @@ The server makes the copies of StarterPack, StarterCharacterScripts and StarterG
 4. A respawn removes the interfaces with `ResetOnSpawn`, also one that the server added in `CharacterAdded`. Fresh copies arrive.
 5. The character enters the Workspace.
 
+A client sees the character before the fresh interface copies. An event that the server fires after the spawn finds those copies in place.
+
 The server destroys the old character one second after it left. A player who leaves goes in this order: `CharacterRemoving`, the character leaves the Workspace, `Player.Character` becomes nil, the PlayerGui goes, `PlayerRemoving` fires, and the Player leaves `Players`.
 
 A humanoid whose health reaches zero on the server fires `Died` on both sides. Its player respawns after `Players.RespawnTime`. `Player:Kick` disconnects the client at the end of the frame.
-A script stops when it is destroyed or disabled, and when it leaves a place where it may run, also through a parent. Its threads end and its connections disconnect, so a respawned character leaves no old handlers behind. When the script returns to such a place, it starts again from the top.
+A script stops when it is destroyed or disabled, and when it leaves a place where it may run, also through a parent. Its threads end and its connections disconnect, so a respawned character leaves no old handlers behind. When the script returns to such a place, it starts again from the top, also within one frame.
+
+`DataStoreService` keeps its values until the place closes, so a player who rejoins gets what `PlayerRemoving` saved. The [place sources entry](api/roblox-place.md#mounted-place-sources) lists the calls that it answers.
 
 ## What a client sees
 
@@ -99,10 +105,10 @@ The server sends its changes once per frame, as one ordered stream. A client app
 - New instances, moves, removals, changes, reliable events and replies arrive in the order in which the server made them.
 - A property, attribute or tag that changes several times in one frame arrives once, in the place of its first change and with its last value. A new instance arrives with its last values.
 - An instance that the server makes and destroys in one frame still appears on the clients and goes again.
-- An event that is fired before its instance has a parent carries nil. An instance that left the client later still arrives as an argument.
+- An event that is fired before its instance has a parent carries nil. An instance that left the client still arrives as an argument while the server holds it.
 - An instance that leaves the replicated containers is removed from the clients. If it returns, clients see the same instance with the values of the server. Its attributes change without their signals. Children that a client added stay.
 - This order is measured in Studio. Roblox does not promise it, so use a [network delay](#network-conditions) to find code that depends on it.
-- Server changes to ReplicatedFirst after a client joined do not reach that client.
+- Server changes to ReplicatedFirst after a client joined do not reach that client. An instance that moves out of ReplicatedFirst does. It takes its copy along and has the children that the server has now.
 - A client change stays on that client until the server changes the same property.
 - A client moves the parts of its own character, and parts that `SetNetworkOwner` gave it. Their CFrame and velocity reach the server and then the other clients.
 
@@ -128,6 +134,8 @@ These raise from the call. They raise again from the next `step`, `sleep`, `sett
 
 - `Workspace.StreamingEnabled`, at boot. Set `streaming = "everything"` to accept that every client receives every instance.
 - A remote argument that mixes numeric and named keys, has gaps, or holds a type that remotes do not carry. An array whose instance the receiver does not have arrives with nil in its place, as in Studio.
+- A remote argument that was destroyed more than one second ago. In Studio, one such instance still arrived after 22 seconds and another no longer after 4, because the garbage collector decides.
+- A data store value with gaps, mixed keys or a number that is not finite. The engine's result for these is not measured.
 - An unreliable payload whose size is too close to the 1000-byte limit to judge.
 - A remote that the other side does not have.
 - A client write to the CFrame or velocity of an unanchored part whose network owner is automatic.

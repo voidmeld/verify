@@ -2,6 +2,7 @@
 
 local Shape = require "../core/shape"
 local Experience = require "../core/operations"
+local Registries = require "./experience-registry"
 local Types = require "../core/types"
 local engineGlobals = require "./engine-globals/read"
 
@@ -15,11 +16,8 @@ export type Engine = {
 	now: () -> number,
 	simulated: boolean?,
 }
-export type Endpoint = {
-	run: (payload: unknown, request: Experience.Request) -> unknown,
-	requires: { string }?,
-}
-export type Registry = { actions: { [string]: Endpoint }, queries: { [string]: Endpoint } }
+export type Endpoint = Registries.Endpoint
+export type Registry = Registries.Registry
 export type WireRequest = {
 	kind: "action" | "query",
 	actor: string,
@@ -137,17 +135,6 @@ local function wireRequest(value: unknown, now: number): Experience.Request
 	}
 end
 
-local function dispatch(registry: Registry, capabilities: { [string]: true }, invocation: Experience.Request): unknown
-	local entries = if invocation.kind == "action" then registry.actions else registry.queries
-	local operation = entries[invocation.name]
-	assert(operation ~= nil, "experience-host: unavailable " .. invocation.kind .. " " .. invocation.name)
-	local required: { string } = operation.requires or {}
-	for _, capability in required do
-		assert(capabilities[capability] == true, "experience-host: unavailable capability " .. capability)
-	end
-	return operation.run(invocation.payload, invocation)
-end
-
 local function respondRequest(
 	registry: Registry,
 	capabilities: { string },
@@ -165,7 +152,7 @@ local function respondRequest(
 	end
 	local ok, result: unknown = pcall(function(): unknown
 		assert(now() < invocation.deadline, "experience-host: request deadline expired")
-		local output = dispatch(registry, available, invocation)
+		local output = Registries.dispatch(registry, available, invocation)
 		assert(now() < invocation.deadline, "experience-host: request exceeded its deadline")
 		return output
 	end)
@@ -264,11 +251,8 @@ local function create(options: Options): Experience.Host
 	if options.judge ~= nil then
 		table.insert(capabilities, "judgment")
 	end
-	for name in options.registry.actions do
-		table.insert(capabilities, "action:" .. name)
-	end
-	for name in options.registry.queries do
-		table.insert(capabilities, "query:" .. name)
+	for _, capability in Registries.capabilities(options.registry) do
+		table.insert(capabilities, capability)
 	end
 	local available: { [string]: true } = {}
 	for _, capability in capabilities do
@@ -307,7 +291,7 @@ local function create(options: Options): Experience.Host
 			inFlight += 1
 			local ok, output: unknown = pcall(function(): unknown
 				if invocation.actor == options.actor then
-					return dispatch(options.registry, available, invocation)
+					return Registries.dispatch(options.registry, available, invocation)
 				end
 				local transport = options.transport
 				assert(transport ~= nil, "experience-host: another actor requires a supplied transport")

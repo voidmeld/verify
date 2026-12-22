@@ -2,6 +2,7 @@
 
 local Core = require "../../src/core"
 local Lute = require "../../src/lute"
+local Overlay = require "./overlay"
 local Roblox = require "../../src/roblox"
 
 local MODULES = 'game:GetService("ReplicatedStorage"):WaitForChild("VerifyModules")'
@@ -20,7 +21,6 @@ report.Parent = game:GetService("ServerStorage")
 }
 
 return function(): Core.Report
-	local base = Lute.fixture.host
 	local files: { [string]: string } = table.clone(SOURCES)
 	files["place.project.json"] = Lute.encode {
 		name = "MultiplayerPlace",
@@ -55,15 +55,8 @@ return function(): Core.Report
 			},
 		},
 	}
-	local host: Lute.FixturePlaceHost = {
-		readFile = function(path: string): string
-			return files[path] or base.readFile(path)
-		end,
-		compile = base.compile,
-		load = base.load,
-		encodeJson = base.encodeJson,
-		decodeJson = base.decodeJson,
-	}
+	local overlay = Overlay(files)
+	local host = overlay.host
 	local place = Roblox.bootMultiplayerPlace({
 		projectPath = "place.project.json",
 		identity = { universeId = 0, placeId = 0, placeVersion = 0 },
@@ -79,15 +72,7 @@ return function(): Core.Report
 		end,
 		cache = Roblox.createPlaceCache(host),
 		host = host,
-		files = {
-			exists = function(path: string): boolean
-				return files[path] ~= nil or Lute.fixture.files.exists(path)
-			end,
-			fileType = function(path: string): string
-				return if files[path] ~= nil then "file" else Lute.fixture.files.fileType(path)
-			end,
-			listDirectory = Lute.fixture.files.listDirectory,
-		},
+		files = overlay.files,
 	})
 	local ok, result = pcall(function(): Core.Report
 		local storage = place.server.engine.service "ServerStorage"

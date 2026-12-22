@@ -245,9 +245,13 @@ describe("run and close of a multiplayer place", function()
 		place.sleep(0.5)
 		local before = #bo.engine.diagnostics
 		expect(before):toBeGreaterThan(3)
+		for _ = 1, 50 do
+			bo.engine.environment.scheduler.delay(100, print)
+		end
 		place.disconnect "client-2"
 		place.sleep(0.5)
 		expect(#bo.engine.diagnostics):toBe(before)
+		expect(place.server.engine.environment.scheduler.pending()):toBeLessThan(50)
 		place.server.engine.service("Workspace"):SetAttribute("After", 1)
 		place.step()
 		expect(bo.engine.service("Workspace"):GetAttribute "After"):toBe(nil)

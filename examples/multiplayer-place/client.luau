@@ -41,6 +41,8 @@ return function(own: { read Name: string }?)
 	local spawns: { unknown } = {}
 	local crate, held = globals.nothing, globals.nothing
 	local kept, reset = globals.nothing, globals.nothing
+	local early = game:GetService("ReplicatedFirst"):WaitForChild "OrderEarly1"
+	Instance.new("Folder", early).Name = "Mine"
 
 	event.OnClientEvent:Connect(function(...)
 		local first = ...
@@ -277,6 +279,22 @@ return function(own: { read Name: string }?)
 				children = if early then Probe.names(early) else "none",
 			}
 		end,
+		["first copy"] = function(): unknown
+			return {
+				children = Probe.names(early),
+				parent = tostring(early.Parent),
+				same = early == workspace:FindFirstChild "OrderEarly1",
+			}
+		end,
+		["first tree"] = function(): unknown
+			local tree: { [string]: unknown } = {}
+			for _, child in game:GetService("ReplicatedFirst"):GetChildren() do
+				if string.sub(child.Name, 1, 5) == "Order" then
+					tree[child.Name] = Probe.names(child)
+				end
+			end
+			return tree
+		end,
 		nested = function(): unknown
 			local box = workspace:FindFirstChild "NestedBox"
 			return if box then Probe.names(box) else "none"
@@ -404,6 +422,12 @@ return function(own: { read Name: string }?)
 		end,
 		["move script"] = function(value: unknown): unknown
 			body = player.Character:FindFirstChild(Order.BEATER) or body
+			if value == "out and back" then
+				local parent = body.Parent
+				body.Parent = nil
+				body.Parent = parent
+				return value
+			end
 			body.Parent = if value == "nil" then nil elseif value == "Workspace" then workspace else player.Character
 			return value
 		end,

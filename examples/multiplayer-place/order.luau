@@ -21,9 +21,9 @@ local STEPS = {
 	"set, then out and back",
 	"event, then destroyed",
 	"destroyed, then event",
-	"set, then destroyed",
 	"moved, event, moved back",
 	"stored, then event",
+	"set, then destroyed",
 	"event with instances that left before",
 	"event with a child of a stored instance",
 	"stored instance returned with a change",
@@ -36,6 +36,13 @@ local STEPS = {
 	"event, then tag",
 	"child moved out, then parent destroyed",
 	"new child, then parent stored",
+	"taken out of the place",
+	"moved out of ReplicatedFirst",
+	"changed in ReplicatedFirst",
+	"moved out of ReplicatedFirst after the change",
+	"child moved out of ReplicatedFirst",
+	"moved into ReplicatedFirst",
+	"moved out of ReplicatedFirst again",
 }
 
 local function steps(): { [string]: () -> () }
@@ -43,6 +50,7 @@ local function steps(): { [string]: () -> () }
 	local game, task, Instance, Vector3 = globals.game, globals.task, globals.Instance, globals.Vector3
 	local workspace, stored = game:GetService "Workspace", game:GetService "ServerStorage"
 	local lobby = game:GetService("ReplicatedStorage"):WaitForChild "Lobby"
+	local first = game:GetService "ReplicatedFirst"
 	local kept = globals.table.create(16)
 	local function new(name: string)
 		local item = Instance.new "Folder"
@@ -150,11 +158,34 @@ local function steps(): { [string]: () -> () }
 		end,
 		["event with instances that left before"] = function()
 			fire("stored", kept[6])
-			fire("destroyed", kept[3])
+			fire("destroyed", kept[4])
+		end,
+		["taken out of the place"] = function()
+			kept[12].Parent = nil
+		end,
+		["moved out of ReplicatedFirst"] = function()
+			first.OrderEarly1.Parent = workspace
+		end,
+		["changed in ReplicatedFirst"] = function()
+			first.OrderEarly2:SetAttribute("Kind", "new")
+			first.OrderEarly2.OrderChild:Destroy()
+			new("Extra").Parent = first.OrderEarly2
+		end,
+		["moved out of ReplicatedFirst after the change"] = function()
+			first.OrderEarly2.Parent = workspace
+		end,
+		["child moved out of ReplicatedFirst"] = function()
+			first.OrderEarly3.OrderChild.Parent = workspace
+		end,
+		["moved into ReplicatedFirst"] = function()
+			kept[11].Parent = first
+		end,
+		["moved out of ReplicatedFirst again"] = function()
+			kept[11].Parent = workspace
 		end,
 		[LATE] = function()
 			fire("stored", kept[7])
-			fire("destroyed", kept[3])
+			fire("taken out", kept[12])
 		end,
 		["event with a child of a stored instance"] = function()
 			local child = kept[7]:FindFirstChild(PREFIX .. "Child")
@@ -206,6 +237,37 @@ local function steps(): { [string]: () -> () }
 	}
 end
 
+local function respawn(player)
+	local globals = getfenv(0)
+	local game, task, Instance = globals.game, globals.task, globals.Instance
+	local trace = game:GetService("ReplicatedStorage"):WaitForChild("Lobby").Trace
+	local function interface(name: string, resets: boolean, parent)
+		local gui = Instance.new "ScreenGui"
+		gui.Name, gui.ResetOnSpawn = PREFIX .. name, resets
+		gui.Parent = parent
+		return gui
+	end
+	local host = interface("Host", false, player.PlayerGui)
+	local badge = Instance.new "Folder"
+	badge.Name = PREFIX .. "Badge"
+	badge.Parent = host
+	interface("Menu", true, game:GetService "StarterGui")
+	task.wait(0.1)
+	player.CharacterAdded:Once(function()
+		trace:FireClient(player, "added", host)
+		task.defer(function()
+			local menu = player.PlayerGui[PREFIX .. "Menu"]
+			badge.Parent = menu
+			trace:FireClient(player, "copy", menu)
+			menu:SetAttribute("Kind", "new")
+			trace:FireClient(player, "badge", badge)
+			host:SetAttribute("Kind", "new")
+			trace:FireClient(player, "host", host)
+		end)
+	end)
+	player:LoadCharacter()
+end
+
 local function ours(name: string): boolean
 	return string.sub(name, 1, #PREFIX) == PREFIX
 end
@@ -224,7 +286,11 @@ local function trace(): () -> { string }
 	local game = globals.game
 	local lobby = game:GetService("ReplicatedStorage"):WaitForChild "Lobby"
 	local rows: { string } = {}
-	for _, root in { game:GetService "Workspace", lobby } do
+	local player = game:GetService("Players").LocalPlayer
+	player.CharacterAdded:Connect(function(character)
+		table.insert(rows, "character in " .. tostring(character.Parent))
+	end)
+	for _, root in { game:GetService "Workspace", lobby, player.PlayerGui } do
 		root.DescendantAdded:Connect(function(object)
 			if not ours(object.Name) then
 				return
@@ -289,4 +355,13 @@ local function beating(board: Probe.Board): string
 	return if visit == nil then "stopped" else "visit " .. tostring(visit)
 end
 
-return { STEPS = STEPS, LATE = LATE, BEATER = BEATER, steps = steps, trace = trace, beats = beats, beating = beating }
+return {
+	STEPS = STEPS,
+	LATE = LATE,
+	BEATER = BEATER,
+	steps = steps,
+	respawn = respawn,
+	trace = trace,
+	beats = beats,
+	beating = beating,
+}

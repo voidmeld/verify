@@ -474,6 +474,29 @@ describe("running a multiplayer place", function()
 		expect(table.find(host.capabilities, "client-3:query:whoami") ~= nil):toBe(true)
 	end)
 
+	it("refuses an operation that needs a capability which the host lacks", function(own)
+		local place = boot(own, {})
+		local host = place.host {
+			server = {
+				actions = {},
+				queries = {
+					frame = {
+						run = function(): string
+							return "taken"
+						end,
+						requires = { "capture" },
+					},
+				},
+			},
+		}
+		expect(failure(function()
+			host.invoke { kind = "query", actor = "server", name = "frame", deadline = host.now() + 1 }
+		end)):toContain "unavailable capability capture"
+		expect(failure(function()
+			host.invoke { kind = "query", actor = "client-1", name = "frame", deadline = host.now() + 1 }
+		end)):toContain "unavailable query frame"
+	end)
+
 	it("waits for BindToClose callbacks and then returns", function(own)
 		local place = boot(own, {
 			["server/save.server.luau"] = [[

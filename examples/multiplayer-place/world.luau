@@ -56,6 +56,12 @@ return function(own: { read Name: string }?)
 	local early = globals.Instance.new "Folder"
 	early.Name = "Early"
 	early.Parent = globals.game:GetService "ReplicatedFirst"
+	for index = 1, 3 do
+		local item, child = globals.Instance.new "Folder", globals.Instance.new "Folder"
+		item.Name, child.Name = "OrderEarly" .. index, "OrderChild"
+		child.Parent = item
+		item.Parent = early.Parent
+	end
 	local marker = globals.Instance.new "Folder"
 	marker.Name = "Marker"
 	marker.Parent = globals.game:GetService("StarterPlayer"):FindFirstChildOfClass "StarterCharacterScripts"

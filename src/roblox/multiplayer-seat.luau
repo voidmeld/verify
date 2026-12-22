@@ -42,6 +42,7 @@ export type World<B> = {
 	reach: (seat: Seat, stage: Stage) -> (),
 	depart: (actor: string) -> (),
 	post: (player: Instance, run: () -> ()) -> boolean,
+	destroyedAt: (object: Instance) -> number?,
 }
 export type Visit = { subject: Subject, actor: string, ordinal: number, visit: number }
 
@@ -208,6 +209,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 		startedAt = group.clock(),
 		random = Generator.generator(Generator.derive(seed, label)),
 		methods = methods,
+		refuse = refuse,
 	})
 	placed = runtime
 	if subject.device then
@@ -287,6 +289,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 				local owner = ownership.ownerOf(object)
 				return if owner == "automatic" then "automatic" elseif owner == serverPlayer then "client" else "other"
 			end,
+			destroyedAt = world.destroyedAt,
 			carries = function(object: Instance): boolean
 				return ownership.carriedBy(object) == serverPlayer
 			end,

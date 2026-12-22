@@ -382,9 +382,10 @@ local function createGroup(options: { strict: boolean }?): Group
 			local thread = coroutine.running()
 			admit()
 			adopt(thread)
-			timers[#timers + 1] = { at = now + math.max(seconds or 0, 0), thread = thread, arguments = pack() }
+			local started = now
+			timers[#timers + 1] = { at = started + math.max(seconds or 0, 0), thread = thread, arguments = pack() }
 			coroutine.yield()
-			return seconds or 0
+			return now - started
 		end
 
 		function scheduler.block(register: (thread) -> ...unknown): ...unknown

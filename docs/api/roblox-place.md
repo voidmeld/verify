@@ -62,13 +62,17 @@ The modeled `ContentProvider.PreloadAsync` accepts an empty request without call
 
 `PlaceRuntimeEngine.environment` owns the simulated environment. The binding gives the runtime its DataModel, instance constructor, service lookup, datatypes and source diagnostics. Runtime and boot use public environment operations for properties, events and method doubles. The engine contract has no mutable `stateOf` or `serviceMethods` table.
 
-Construct it with `Lute.fixture.bridge().placeEngine()`. Use `engine.environment.scheduler` for time, `environment.fire(instance, event, ...)` for events and `environment.fake` or `fakeOn` for explicit method doubles. `Position`, `Orientation` and `Rotation` of a part or an attachment stay in step with its `CFrame`. The reflected environment models pivots, descendant placement and oriented model bounds; it does not simulate joints, collisions or physics. Set a model's primary part or world pivot when its orientation matters; an unset pivot uses the largest descendant part as its basis.
+Construct it with `Lute.fixture.bridge().placeEngine()`. Use `engine.environment.scheduler` for time, `environment.fire(instance, event, ...)` for events and `environment.fake` or `fakeOn` for explicit method doubles. `Position`, `Orientation` and `Rotation` of a part or an attachment stay in step with its `CFrame`. One write that moves or turns a part fires `Changed` for all four, in the order of the engine. A write that changes nothing fires nothing. The reflected environment models pivots, descendant placement and oriented model bounds; it does not simulate joints, collisions or physics. Set a model's primary part or world pivot when its orientation matters; an unset pivot uses the largest descendant part as its basis.
 
 Runtime options are `{ aliases, cache, host, methodDoubles?, client?, beforeRender? }`. `methodDoubles` selects classes for the existing runtime method doubles. Omit it to use the standard simulation. Give an explicit list to restrict the methods. An empty list installs none. The runtime applies this selection to existing and new instances. Call each function in `runtime.closeHandlers` when the host closes. This stops registration. Unselected media and physics methods get no behavior.
 
 Runtime defaults preserve methods configured before runtime creation. `environment.hasFake(instance, member)` finds object overrides, inherited class fakes and class handlers. Closing removes only runtime overrides and listeners. It keeps caller methods.
 
 `MemoryStoreService:GetHashMap()` gives cached handles with native structure when the game ID is positive. Reads, writes, expiry, contention and sharing across servers need explicit injected behavior. Handle creation proves none of these operations.
+
+`DataStoreService` opens one store for each name, scope and kind, and keeps values until the place closes. `GetAsync`, `SetAsync`, `UpdateAsync`, `IncrementAsync` and `RemoveAsync` answer at once and copy every value. A value that the engine cannot store raises `104: Can't store ... in DataStore.` Tables with gaps or mixed keys and numbers that are not finite raise `unsupported_data_store_value`. Every other member raises `unsupported_method`. Budgets, failures, versions, metadata and other servers have no model. Use `environment.fake` for them.
+
+Signals call their handlers inside `Fire`. The `SignalBehavior` of the project changes nothing in this model.
 
 `Players:GetPlayers()`, `GetPlayerByUserId(id)` and `GetPlayerFromCharacter(character)` are simulated by default over the Player children of the service, with no place runtime. A configured fake or method double for any of them replaces the default; the other two still call `GetPlayers`.
 
@@ -80,7 +84,7 @@ The optional `client = { name, userId, viewport = { x, y } }` creates a Player, 
 
 `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for the 41 built-in devices that are not headsets, such as `iphone_14`. A phone or tablet starts in the orientation that Studio gives it, which is Portrait for `iphone_14`. In Portrait, `SetResolutionAsync` takes the long side first, so `(844, 390)` gives a screen 390 wide. `SetScalingModeAsync` stores the mode that `GetScalingModeAsync` answers and changes no size. `GetDeviceAsync()` returns the current id, or `default` when no device is simulated. `StopSimulationAsync()` and `SetDeviceAsync("default")` end the simulation. The client viewport returns, or in a runtime without `client` the values that the device replaced. [`Roblox.deviceProfiles`](roblox-fakes.md#robloxdeviceprofiles) names the common ones. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
 
-The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it. A callback such as `OnClientInvoke` runs in the context of the script that set it, and raises the message of the engine when that script is gone.
+The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. `task.wait` and `wait` return the simulated time until the frame that resumed them, so a loop that adds it up ends. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it. A callback such as `OnClientInvoke` runs in the context of the script that set it, and raises the message of the engine when that script is gone.
 
 A place that runs away inside one frame stops with an error. More than 10,000 lines raise `runaway_output`, with the last line and its script. More than 100,000 waiting threads raise `runaway_threads`.
 
@@ -88,7 +92,7 @@ A place that runs away inside one frame stops with an error. More than 10,000 li
 
 `Player:LoadCharacterAsync()` takes the old character out of the tree and destroys it one second later, as Studio does.
 
-ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure.
+ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure. Modules that require each other raise `Requested module was required recursively`.
 
 ### `Roblox.buildPlaceTree`
 

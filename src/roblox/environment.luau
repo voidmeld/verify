@@ -22,6 +22,10 @@ local InputActionFakes = require "./input-action-fakes"
 local HapticFakes = require "./haptic-fakes"
 local TweenFakes = require "./tween-fakes"
 local SpatialQueryFakes = require "./spatial-query-fakes"
+type Angles = {
+	read: (FrameTypes.CFrameValue) -> (number, number, number),
+	make: (number, number, number) -> FrameTypes.CFrameValue,
+}
 local PAINT_PROPERTIES: { [string]: boolean } = {
 	BackgroundColor3 = true,
 	BackgroundTransparency = true,
@@ -36,7 +40,22 @@ local PAINT_PROPERTIES: { [string]: boolean } = {
 	GroupTransparency = true,
 }
 
-local ANGLES = { "Orientation", "Rotation" }
+local PART_POSE = { "CFrame", "Position", "Orientation", "Rotation" }
+local ATTACHMENT_POSE = { "Position", "Orientation", "Rotation", "CFrame" }
+local ANGLES: { [string]: Angles } = {
+	Orientation = {
+		read = function(frame)
+			return frame:ToOrientation()
+		end,
+		make = FrameTypes.CFrame.fromOrientation,
+	},
+	Rotation = {
+		read = function(frame)
+			return frame:ToEulerAnglesXYZ()
+		end,
+		make = FrameTypes.CFrame.fromEulerAnglesXYZ,
+	},
+}
 
 export type Connection = Types.Connection
 export type Signal<A... = ...unknown> = Types.Signal<A...>
@@ -354,15 +373,48 @@ local function create(options: Options?): Environment
 		end
 	end
 
-	local function turn(state: State, frame: FrameTypes.CFrameValue, coupled: { string })
-		local x, y, z = frame:ToOrientation()
-		local angles = VectorTypes.Vector3.new(math.deg(x) + 0, math.deg(y) + 0, math.deg(z) + 0)
-		for _, name in ANGLES do
-			if state.class.properties[name] ~= nil and VectorTypes.find3(state.values[name]) ~= angles then
-				state.values[name] = angles
-				table.insert(coupled, name)
+	local function placed(state: State, key: string, value: unknown): FrameTypes.CFrameValue?
+		if key == "CFrame" and Names.of(value) == "CFrame" and state.class.properties.Position ~= nil then
+			return FrameTypes.expect(value, 1)
+		elseif Names.of(value) ~= "Vector3" or Names.of(state.values.CFrame) ~= "CFrame" then
+			return nil
+		end
+		local current = FrameTypes.expect(state.values.CFrame, 1)
+		local given = VectorTypes.expect3(value, 1)
+		if key == "Position" then
+			return current + (given - current.Position)
+		elseif ANGLES[key] ~= nil then
+			return ANGLES[key].make(math.rad(given.X), math.rad(given.Y), math.rad(given.Z)) + current.Position
+		end
+		return nil
+	end
+
+	local function pose(state: State, key: string, value: unknown): { string }?
+		local part = isA(state.className, "BasePart")
+		if not part and not isA(state.className, "Attachment") then
+			return nil
+		end
+		local frame = placed(state, key, value)
+		if frame == nil then
+			return nil
+		end
+		local values, class = state.values, state.class.properties
+		if values.CFrame == frame then
+			return {}
+		end
+		local turned: { [string]: unknown } = { CFrame = frame, Position = frame.Position }
+		for name, angle in ANGLES do
+			local x, y, z = angle.read(frame)
+			turned[name] = VectorTypes.Vector3.new(math.deg(x) + 0, math.deg(y) + 0, math.deg(z) + 0)
+		end
+		local changes: { string } = {}
+		for _, name in if part then PART_POSE else ATTACHMENT_POSE do
+			if class[name] ~= nil and (part or name == key or values[name] ~= turned[name]) then
+				values[name] = turned[name]
+				table.insert(changes, name)
 			end
 		end
+		return changes
 	end
 
 	local function assign(object: Instance, state: State, key: string, value: unknown)
@@ -381,37 +433,14 @@ local function create(options: Options?): Environment
 		end
 		local selecting = key == "SelectedObject" and state.className == "GuiService"
 		local previous = if selecting then state.values[key] else nil
-		local coupled: { string } = {}
-		if isA(state.className, "BasePart") or isA(state.className, "Attachment") then
-			if key == "CFrame" and Names.of(value) == "CFrame" and state.class.properties.Position ~= nil then
-				local frame = FrameTypes.expect(value, 1)
-				if VectorTypes.find3(state.values.Position) ~= frame.Position then
-					state.values.Position = frame.Position
-					table.insert(coupled, "Position")
-				end
-				turn(state, frame, coupled)
-			elseif key == "Position" and Names.of(value) == "Vector3" and Names.of(state.values.CFrame) == "CFrame" then
-				local frame = FrameTypes.expect(state.values.CFrame, 1)
-				state.values.CFrame = frame + (VectorTypes.expect3(value, 1) - frame.Position)
-				table.insert(coupled, "CFrame")
-			elseif
-				table.find(ANGLES, key)
-				and Names.of(value) == "Vector3"
-				and Names.of(state.values.CFrame) == "CFrame"
-			then
-				local angles = VectorTypes.expect3(value, 1)
-				local frame = FrameTypes.CFrame.fromOrientation(
-					math.rad(angles.X),
-					math.rad(angles.Y),
-					math.rad(angles.Z)
-				) + FrameTypes.expect(state.values.CFrame, 1).Position
-				state.values.CFrame = frame
-				table.insert(coupled, "CFrame")
-				state.values[key] = value
-				turn(state, frame, coupled)
-				value = state.values[key]
+		local posed = pose(state, key, value)
+		if posed then
+			for _, name in posed do
+				changed(object, state, name)
 			end
+			return
 		end
+		local coupled: string? = nil
 		if key == "IgnoreGuiInset" and type(value) == "boolean" and isA(state.className, "ScreenGui") then
 			local insets = EnumTypes.itemValue(state.values.ScreenInsets)
 			local family = if insets then insets.EnumType else nil
@@ -420,7 +449,7 @@ local function create(options: Options?): Environment
 				else nil
 			if replacement and replacement ~= insets then
 				state.values.ScreenInsets = replacement
-				table.insert(coupled, "ScreenInsets")
+				coupled = "ScreenInsets"
 			end
 		end
 		state.values[key] = value
@@ -442,10 +471,8 @@ local function create(options: Options?): Environment
 				fireSignal(selected, "SelectionGained")
 			end
 		end
-		for _, name in coupled do
-			if name ~= key then
-				changed(object, state, name)
-			end
+		if coupled then
+			changed(object, state, coupled)
 		end
 	end
 

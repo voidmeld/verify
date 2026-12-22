@@ -72,6 +72,17 @@ local function describe(actor: Actor, root: Instance): { [string]: number }
 	return lines
 end
 
+local function interfaces(actor: Actor, player: Instance): { [string]: number }
+	local found: { [string]: number } = {}
+	for _, gui in assert(actor.engine.environment.childWhichIsA(player, "PlayerGui")):GetChildren() do
+		for line, count in describe(actor, gui) do
+			local seen: number = found[line] or 0
+			found[line] = seen + count
+		end
+	end
+	return found
+end
+
 local function compare(place: Roblox.MultiplayerPlace, label: string, differences: { string }): number
 	local compared = 0
 	local function against(client: Client, wanted: { [string]: number }, found: { [string]: number })
@@ -93,6 +104,9 @@ local function compare(place: Roblox.MultiplayerPlace, label: string, difference
 			against(client, wanted, describe(client, client.engine.service(name)))
 		end
 	end
+	for _, client in place.clients() do
+		against(client, interfaces(place.server, client.serverPlayer), interfaces(client, client.player))
+	end
 	return compared
 end
 
@@ -109,9 +123,63 @@ local function run(own: (() -> ()) -> (), seed: number, frames: number): Outcome
 	local engine, environment = server.engine, server.engine.environment
 	local types = engine.datatypes
 	local storage = engine.service "ServerStorage"
-	local containers = { engine.service "Workspace", engine.service "ReplicatedStorage", engine.service "Lighting" }
+	local replicated = { engine.service "Workspace", engine.service "ReplicatedStorage", engine.service "Lighting" }
+	local containers = table.clone(replicated)
+	table.insert(containers, engine.service "ReplicatedFirst")
 	local objects: { Instance } = {}
 	local changes, created = 0, 0
+	local differences: { string } = {}
+	local event = engine.newInstance "RemoteEvent"
+	event.Name, event.Parent = "Parcel", replicated[2]
+	local menu = engine.newInstance "ScreenGui"
+	menu.Name, menu.Parent = "Menu", engine.service "StarterGui"
+	engine.newInstance("Frame").Parent = menu
+	local sent, heard: { [Client]: number } = 0, {}
+	local function send(client: Client, object: Instance)
+		sent += 1
+		environment.method(event, "FireClient")(event, client.serverPlayer, sent, key(object), object)
+	end
+	local function listen(client: Client)
+		heard[client] = 0
+		local own = client.engine.environment
+		local parcel = assert(client.engine.service("ReplicatedStorage"):FindFirstChild "Parcel")
+		own.connect(parcel.OnClientEvent, function(index, wanted, object)
+			assert(type(index) == "number" and type(wanted) == "string")
+			if object == nil or key(own.assertInstance(object)) ~= wanted then
+				table.insert(differences, ("seed %d: %s lost %s in event %d"):format(seed, client.actor, wanted, index))
+			end
+			if index <= heard[client] then
+				table.insert(differences, ("seed %d: %s got event %d late"):format(seed, client.actor, index))
+			end
+			heard[client] = index
+		end)
+	end
+	local function dress(client: Client)
+		local player = client.serverPlayer
+		local gui = assert(environment.childWhichIsA(player, "PlayerGui"))
+		local host, badge = engine.newInstance "ScreenGui", engine.newInstance "Folder"
+		host.Name, host.ResetOnSpawn = "Host", false
+		badge.Name, badge.Parent = "Badge", host
+		host.Parent = gui
+		environment.connect(player.CharacterAdded, function()
+			environment.scheduler.defer(function()
+				local copy = assert(gui:FindFirstChild "Menu", "a spawn copies the starter interface")
+				if environment.isAlive(badge) then
+					badge.Parent = copy
+				end
+				if heard[client] then
+					send(client, copy)
+				end
+				badge = engine.newInstance "Folder"
+				badge.Name, badge.Parent = "Badge", host
+			end)
+		end)
+	end
+	place.sleep(0.5)
+	for _, client in place.clients() do
+		listen(client)
+		dress(client)
+	end
 
 	local function alive(object: Instance): boolean
 		return environment.isAlive(object)
@@ -210,6 +278,17 @@ local function run(own: (() -> ()) -> (), seed: number, frames: number): Outcome
 			end
 		end,
 		function(object)
+			for _, container in replicated do
+				if object:IsDescendantOf(container) then
+					for _, client in place.clients() do
+						if heard[client] then
+							send(client, object)
+						end
+					end
+				end
+			end
+		end,
+		function(object)
 			if next() < 0.35 then
 				object:Destroy()
 			elseif next() < 0.2 then
@@ -275,11 +354,11 @@ local function run(own: (() -> ()) -> (), seed: number, frames: number): Outcome
 			place.respawn(pick(place.clients()).actor)
 		end
 		if frame == math.floor(frames / 3) then
-			place.join { name = "Cy", userId = 3 }
+			dress(place.join { name = "Cy", userId = 3 })
 		elseif frame == math.floor(frames / 2) then
 			place.disconnect "client-2"
 		elseif frame == math.floor(frames * 2 / 3) then
-			place.rejoin "client-2"
+			dress(place.rejoin "client-2")
 		end
 		place.step()
 	end
@@ -288,7 +367,6 @@ local function run(own: (() -> ()) -> (), seed: number, frames: number): Outcome
 	end
 	place.settle()
 	place.sleep(0.5)
-	local differences: { string } = {}
 	local compared = compare(place, "seed " .. tostring(seed), differences)
 	return { compared = compared, changes = changes, differences = differences }
 end

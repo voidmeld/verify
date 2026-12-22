@@ -35,13 +35,6 @@ export type ServiceRuntime = {
 	tagAdded: { [string]: Environment.Signal },
 	tagRemoved: { [string]: Environment.Signal },
 	guidCount: number,
-	dataStore: {
-		GetAsync: () -> unknown,
-		SetAsync: () -> unknown,
-		UpdateAsync: (unknown, string, (unknown) -> unknown) -> unknown,
-		RemoveAsync: () -> unknown,
-		OnUpdate: () -> { Disconnect: () -> () },
-	},
 }
 
 export type Runtime = ServiceRuntime & {
@@ -60,6 +53,7 @@ export type Seat = {
 	startedAt: number,
 	random: Generator.Generator,
 	methods: { [string]: { [string]: unknown } },
+	refuse: (message: string) -> never,
 }
 export type SeatRuntime = Runtime & {
 	frame: (seconds: number) -> (),

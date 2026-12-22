@@ -56,18 +56,8 @@ export type SimulatedOptions = {
 	virtualController: boolean?,
 }
 local Parse = Inputs.parse
-local function fields(value: unknown): { [string]: unknown }
-	assert(type(value) == "table", "expected input record")
-	local result: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			result[key] = item
-		end
-	end
-	return result
-end
 local function finger(value: unknown): Finger
-	local record = fields(value)
+	local record = Inputs.fields(value)
 	assert(type(record.x) == "number" and math.abs(record.x) < math.huge, "invalid finger x")
 	assert(type(record.y) == "number" and math.abs(record.y) < math.huge, "invalid finger y")
 	assert(type(record.down) == "boolean", "invalid finger state")
@@ -1508,7 +1498,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		table.insert(owned, device)
 		install(device, "SendPointerAction", function(_self: Environment.Object, at: Position, action: unknown)
 			ensureOpen()
-			pointerController().send(at, fields(action))
+			pointerController().send(at, Inputs.fields(action))
 		end)
 		install(device, "SendMousePosition", function(_self: Environment.Object, at: Position)
 			if touchMode() then

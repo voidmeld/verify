@@ -85,7 +85,11 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 				ask("server", "order", step)
 				sleep(STEP)
 				see("order of " .. step, "client-1", "traced", nil)
+				if string.find(step, "ReplicatedFirst", 1, true) then
+					see("ReplicatedFirst when " .. step, "client-1", "first tree", nil)
+				end
 			end
+			see("held copy that left ReplicatedFirst", "client-1", "first copy", nil)
 
 			for _, kind in ARGUMENTS do
 				see("argument " .. kind, "client-1", "argument", kind)
@@ -265,6 +269,10 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 				sleep(STEP)
 				see("script " .. label, actor, "script beats", nil)
 			end
+			ask("client-1", "traced", nil)
+			ask("server", "respawn with changes", names[1])
+			sleep(1)
+			see("order of a respawn with changes to its starter copies", "client-1", "traced", nil)
 			ask("server", "add script", "client")
 			for _, visit in { "first", "second" } do
 				ask("server", "respawn", names[1])
@@ -272,20 +280,20 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 				beats(("in the %s character"):format(visit), "client-1")
 			end
 			ask("server", "take script", names[1])
-			for index, target in { "ServerStorage", names[1], "nil", names[1], "Workspace" } do
+			for index, target in { "ServerStorage", names[1], "nil", names[1], "out and back", "Workspace" } do
 				ask("server", "move script", target)
 				local place = if target == names[1] then "the character" else target
 				beats(("moved to %s by the server, move %d"):format(place, index), "client-1")
 			end
 			ask("server", "respawn", names[1])
 			sleep(1)
-			for _, target in { "nil", "the character", "Workspace" } do
+			for _, target in { "nil", "the character", "out and back", "Workspace" } do
 				ask("client-1", "move script", target)
 				beats(("moved to %s by its client"):format(target), "client-1")
 			end
 			ask("server", "add script", "server")
 			beats("of the server", "server")
-			for index, target in { "ServerStorage", "Workspace", "nil", "Workspace" } do
+			for index, target in { "ServerStorage", "Workspace", "nil", "Workspace", "out and back" } do
 				ask("server", "move script", target)
 				beats(("of the server moved to %s, move %d"):format(target, index), "server")
 			end

@@ -83,8 +83,11 @@ Simulated place:
   callbacks and coroutines keep the context of their script.
 - A place that runs away [stops with an error](docs/api/roblox-place.md#mounted-place-sources) instead of filling the
   memory. A `LogService.MessageOut` handler that prints [no longer calls itself](docs/api/lute.md#lutefixture).
-- A place waits for a [`host.load`](docs/api/roblox-place.md#mounted-place-sources) that suspends. An old character goes
-  one second after a respawn.
+- A place waits for a [`host.load`](docs/api/roblox-place.md#mounted-place-sources) that suspends, and raises for
+  modules that require each other. An old character goes one second after a respawn.
+- [`DataStoreService`](docs/api/roblox-place.md#mounted-place-sources) keeps what the code saves until the place closes.
+- [`task.wait`](docs/api/roblox-place.md#mounted-place-sources) returns the simulated time that passed.
+- The [datatype constructors](docs/api/roblox-environment.md#datatypes), such as `Vector3`, are read-only.
 - [`GetFullName` and `tostring`](docs/api/roblox-environment.md#instance-behavior) answer as the engine does.
   `Orientation` and `Rotation` follow `CFrame`.
 - A host with [`simulated = true`](docs/experience.md#native-roblox-hosts) reports itself as `roblox-simulator`. The
@@ -117,17 +120,21 @@ Any suite:
   Wait for the same signal twice to reach the next frame.
 - A `Changed` handler of an `IntValue`, `StringValue` or other value object gets the new value. Use it as
   `function(value)`, and drop a comparison with `"Value"`.
+- The datatype constructors are read-only. Keep a field of your own, such as `Vector3.half`, in a table of your own.
 
 Frames and tasks of a simulated place:
 
 - The signals of a frame run in the order of the engine, so a value that a bound render step writes is ready in
   `RenderStepped`, `Stepped` and `Heartbeat` of that frame. A test that moves positions by hand must do it in the frame
   that scrolls, not one frame later.
+- `task.wait()` returns about 0.017 at 60 frames per second, not 0. Allow for one frame when you compare its result.
 - `task.wait` and `task.delay` resume just before `Heartbeat`. A test that expects them before the render signals must
   call `runtime.step(1 / 60)` once more.
 - `engine.diagnostics` and `report.lines` now hold the errors of handlers and delayed callbacks. Fix the script, or
   expect the line.
 - `task.cancel` now cancels the thread. Remove the call when a test needs the thread to go on.
+- One write of `CFrame`, `Position`, `Orientation` or `Rotation` of a part fires `Changed` for all four. Check the name.
+- `DataStoreService` remembers, and `runtime.dataStore` is gone. Use a new store name, or fake the service.
 - `GetFullName` and the script name in a diagnostic lose the prefix `DataModel.`. Expect `Workspace.Part`.
 - A hand-written engine that declares the events of `RunService` must add `PreAnimation`. A hand-written `GuiObject`
   class must add `MouseMoved` and `InputChanged`.

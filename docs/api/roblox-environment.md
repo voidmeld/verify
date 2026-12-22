@@ -77,7 +77,7 @@ The package exports the types `Environment`, `EnvironmentOptions`, `EnvironmentD
 
 ### Datatypes
 
-`Roblox.datatypes` is a pure Luau copy of the Roblox datatypes. It needs no engine. Each value is a userdata, as in the engine. `type(value)` is `"userdata"`, and table functions refuse it. Values are read-only, compare by value and print with the engine format. Components are rounded to 32-bit floats, and `UDim` offsets are truncated to 32-bit integers, as in the engine. Arithmetic and member errors use the engine messages.
+`Roblox.datatypes` is a pure Luau copy of the Roblox datatypes. It needs no engine. Each value is a userdata, as in the engine. `type(value)` is `"userdata"`, and table functions refuse it. Values are read-only, compare by value and print with the engine format. So are the constructors: a script cannot add a field to `Vector3` or `CFrame`. Components are rounded to 32-bit floats, and `UDim` offsets are truncated to 32-bit integers, as in the engine. Arithmetic and member errors use the engine messages.
 
 | Datatype | Members |
 | --- | --- |
