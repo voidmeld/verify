@@ -96,7 +96,7 @@ Simulated place:
 Tools and documentation:
 
 - The gate runs on Lute `1.0.1-nightly.20261219`, luau-lsp 1.71.0, StyLua 2.7.0 and Rojo 7.8.1. Lute
-  `1.0.1-nightly.20261120` stays the oldest supported version.
+  `1.0.1-nightly.20261120` stays the oldest supported version. Sources and examples also pass with luau-lsp 1.70.1.
 - One capture [records native facts](docs/running.md#record-native-facts) about text, labels and devices. The native
   gate compares them all with Studio, and also checks [input, frame and event order](docs/running.md#multiplayer).
 - [`Checks.publicSurface`](docs/api/checks.md#checkspublicsurface) takes a list of documents.
@@ -134,7 +134,7 @@ Frames and tasks of a simulated place:
   expect the line.
 - `task.cancel` now cancels the thread. Remove the call when a test needs the thread to go on.
 - One write of `CFrame`, `Position`, `Orientation` or `Rotation` of a part fires `Changed` for all four. Check the name.
-- `DataStoreService` remembers, and `runtime.dataStore` is gone. Use a new store name, or fake the service.
+- `DataStoreService` remembers, `OnUpdate` raises and `runtime.dataStore` is gone. Use a new name, or fake the service.
 - `GetFullName` and the script name in a diagnostic lose the prefix `DataModel.`. Expect `Workspace.Part`.
 - A hand-written engine that declares the events of `RunService` must add `PreAnimation`. A hand-written `GuiObject`
   class must add `MouseMoved` and `InputChanged`.
