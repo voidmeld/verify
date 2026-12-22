@@ -21,7 +21,11 @@ local function attach(
 	environment.fake("LogService.ClearOutput", function()
 		table.clear(history)
 	end)
+	local delivering = false
 	return function(kind: string, message: string)
+		if delivering then
+			return
+		end
 		local level = if kind == "error"
 			then "MessageError"
 			elseif kind == "warn" then "MessageWarning"
@@ -31,7 +35,12 @@ local function attach(
 		if #history > 512 then
 			table.remove(history, 1)
 		end
-		environment.fire(service(), "MessageOut", message, messageType)
+		delivering = true
+		local ok, failure = pcall(environment.fire, service(), "MessageOut", message, messageType)
+		delivering = false
+		if not ok then
+			error(failure, 0)
+		end
 	end
 end
 

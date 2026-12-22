@@ -52,7 +52,7 @@ local function texts(engine: Roblox.PlaceRuntimeEngine): { string }
 	return found
 end
 
-local SUBJECT = "DataModel.ReplicatedFirst.Subject"
+local SUBJECT = "ReplicatedFirst.Subject"
 
 describe("scripts of a single-client place", function()
 	it("records errors of event handlers and delayed callbacks with their script", function(own)
@@ -75,6 +75,40 @@ describe("scripts of a single-client place", function()
 			("error %s: delayed"):format(SUBJECT),
 			("error %s: waited"):format(SUBJECT),
 		}
+	end)
+
+	it("returns from a log handler that raises or prints, and records it once", function(own)
+		local bodies: { [string]: number } =
+			{ ["local missing = nil; missing.y = 1"] = 3, ['error("handler", 0)'] = 3, ['print("nested")'] = 4 }
+		for body, recorded in bodies do
+			for _, signal in { "LogService.MessageOut", "ScriptContext.Error" } do
+				local service, event = string.match(signal, "(%a+)%.(%a+)")
+				local made, engine = runtime(
+					own,
+					([[
+						local bindable = Instance.new("BindableEvent")
+						bindable.Event:Connect(function() error("raised", 0) end)
+						local calls = 0
+						game:GetService(%q)[%q]:Connect(function()
+							calls += 1
+							%s
+						end)
+						print("one")
+						bindable:Fire()
+						task.wait()
+						script:SetAttribute("Calls", calls)
+						script:SetAttribute("Lines", #game:GetService("LogService"):GetLogHistory())
+					]]):format(assert(service), assert(event), body)
+				)
+				made.step(1 / 60)
+				made.step(1 / 60)
+				local script = assert(engine.service("ReplicatedFirst"):FindFirstChild "Subject")
+				local logged = service == "LogService"
+				expect(#engine.diagnostics):toBe(if logged then recorded else 2)
+				expect(script:GetAttribute "Calls"):toBe(if logged then 2 else 0)
+				expect(script:GetAttribute "Lines"):toBe(2)
+			end
+		end
 	end)
 
 	it("cancels a scheduled task", function(own)

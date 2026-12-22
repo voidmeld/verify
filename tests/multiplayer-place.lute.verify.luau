@@ -349,7 +349,7 @@ describe("running a multiplayer place", function()
 			]],
 		}, { keepLines = true })
 		place.sleep(0.2)
-		local source = "DataModel.Players.Bo.PlayerScripts.bad"
+		local source = "Players.Bo.PlayerScripts.bad"
 		expect(place.lines()):toEqual {
 			("error client-2 %s: handler"):format(source),
 			("error client-2 %s: script"):format(source),

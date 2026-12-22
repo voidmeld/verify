@@ -42,8 +42,8 @@ describe("clients of one multiplayer place stay isolated", function()
 		expect(first == second):toBe(false)
 		expect({ first:GetAttribute "Owner", second:GetAttribute "Owner" }):toEqual { "Ada", "Bo" }
 		expect({ first:GetAttribute "Script", second:GetAttribute "Script" }):toEqual {
-			"DataModel.Players.Ada.PlayerScripts.hud",
-			"DataModel.Players.Bo.PlayerScripts.hud",
+			"Players.Ada.PlayerScripts.hud",
+			"Players.Bo.PlayerScripts.hud",
 		}
 		expect(#ada.playerGui:GetChildren()):toBe(1)
 		expect(#find(ada.serverPlayer, "PlayerGui"):GetChildren()):toBe(0)

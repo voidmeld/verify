@@ -334,7 +334,7 @@ local function create(dependencies: Dependencies)
 			return function(): string
 				local parts: { string } = {}
 				local walk: Instance? = object
-				while walk ~= nil and walk ~= dependencies.root() do
+				while walk ~= nil and walk ~= dependencies.root() and stateOf(walk).className ~= "DataModel" do
 					table.insert(parts, 1, tostring(stateOf(walk).values.Name))
 					walk = stateOf(walk).parent
 				end

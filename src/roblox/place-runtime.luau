@@ -102,8 +102,17 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		engine.record("error", message, source())
 	end)
 
+	local recording = false
 	local handlerErrors = environment.onHandlerError(function(message: string)
-		engine.record("error", message, source())
+		if recording then
+			return
+		end
+		recording = true
+		local ok, failure = pcall(engine.record, "error", message, source())
+		recording = false
+		if not ok then
+			error(failure, 0)
+		end
 	end)
 
 	local resolveInstanceRequire: (Instance, string) -> Vm.Value

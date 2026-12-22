@@ -322,7 +322,7 @@ describe("client physics in a multiplayer place", function()
 		expect(raises(ada, function()
 			find(character(ada, "Ada"), "Head"):Destroy()
 		end)):toBe(true)
-		expect(refusal(place)):toContain "destroyed DataModel.Workspace.Ada.Head"
+		expect(refusal(place)):toContain "destroyed Workspace.Ada.Head"
 		expect(raises(ada, function()
 			find(character(ada, "Ada"), "Humanoid").Health = 0
 		end)):toBe(true)

@@ -40,6 +40,10 @@ release may change a public contract.
 - Fixed: simulated virtual mouse input follows Studio. A sent button or move reaches the place after the Heartbeat
   handlers of the frame. Buttons keep their order. Moves of one frame become one move, which arrives last. A press at a
   new position changes `GetMouseLocation` and fires no `MouseEnter` before the pointer moves.
+- Fixed: a `LogService.MessageOut` handler that raises or prints no longer stops the place. The simulated engine now
+  follows Studio: output from inside such a handler is not logged and does not fire the event again. Before, the
+  handler called itself without an end.
+- Fixed: `GetFullName` no longer starts with `DataModel.`. The engine gives `Workspace.Part`.
 
 Migration:
 
@@ -49,6 +53,7 @@ Migration:
 - `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
 - A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first. A test
   that expected a `MouseEnter` from a press must move the pointer first.
+- Text that a test compares with `GetFullName`, or with the script name in a diagnostic, loses its `DataModel.` prefix.
 - Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
 
 ## 0.20.0
