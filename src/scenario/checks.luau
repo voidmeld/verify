@@ -1,12 +1,16 @@
 --!strict
 
-local Metrics = require "./metrics"
+local Rows = require "./reported-rows"
 local Shape = require "../core/shape"
+local Values = require "./metric-values"
 
-export type Limits = { [string]: Metrics.Bar }
+export type Limits = { read [string]: Values.Limit }
 export type Row = { name: string, ok: boolean, detail: string }
-export type Reported = { read name: string, read ok: boolean, read detail: string? }
-export type Declaration = { read limits: { [string]: Limits }?, read reported: { string }? }
+export type Reported = Rows.Reported
+export type Declaration = {
+	read limits: { read [string]: Limits }?,
+	read reported: { read [number]: string }?,
+}
 export type Declared = {
 	read names: { string },
 	read limits: { [string]: Limits },
@@ -15,41 +19,17 @@ export type Declared = {
 export type Verdict = { ok: boolean, rows: { Row }, unreported: { string }, failures: { string } }
 
 local UNREPORTED = "nothing reported this check"
-local FIELDS: { [string]: boolean } = { mean = true, p90 = true, max = true, over = true, min = true, count = true }
-
-local function barOf(label: string, raw: unknown): Metrics.Bar
-	local fields = Shape.record(raw, label)
-	for field, limit in fields do
-		assert(FIELDS[field], ("%s has an unknown limit %s"):format(label, field))
-		assert(Shape.finite(limit), ("%s %s must be a finite number"):format(label, field))
-	end
-	local function limit(field: string): number?
-		local value = fields[field]
-		return if type(value) == "number" then value else nil
-	end
-	local bar: Metrics.Bar = {
-		mean = limit "mean",
-		p90 = limit "p90",
-		max = limit "max",
-		over = limit "over",
-		min = limit "min",
-		count = limit "count",
-	}
-	assert(bar.count == nil or Shape.nonnegativeInteger(bar.count), label .. " count must be a whole number")
-	assert(bar.min == nil or bar.max == nil or bar.min <= bar.max, label .. " has a min above its max")
-	return table.freeze(bar)
-end
 
 local function define(declaration: Declaration): Declared
 	local limits: { [string]: Limits } = {}
 	local reported: { [string]: boolean } = {}
 	local seen: { [string]: boolean } = {}
-	for name, bars in declaration.limits or {} do
+	for name, metrics in declaration.limits or {} do
 		assert(type(name) == "string" and name ~= "", "a check needs a name")
-		local copied: Limits = {}
-		for metric, bar in bars do
+		local copied: { [string]: Values.Limit } = {}
+		for metric, limit in metrics do
 			assert(type(metric) == "string" and metric ~= "", "check " .. name .. " has a limit without a metric")
-			copied[metric] = barOf(("check %s %s"):format(name, metric), bar)
+			copied[metric] = Values.limitOf(("check %s %s"):format(name, metric), limit)
 		end
 		assert(
 			next(copied) ~= nil,
@@ -72,14 +52,15 @@ local function define(declaration: Declaration): Declared
 end
 
 local function judge(declared: Declared, measurements: unknown, rows: { read [number]: Reported }?): Verdict
-	local readings = Metrics.readings(measurements)
+	local summaries, malformed = Values.summaries(measurements)
+	local reported, problems = Rows.parse(rows)
 	local given: { [string]: { Reported } } = {}
-	for _, row in rows or {} do
+	for _, row in reported do
 		local list = given[row.name] or {}
 		given[row.name] = list
 		table.insert(list, row)
 	end
-	local verdict: Verdict = { ok = true, rows = {}, unreported = {}, failures = {} }
+	local verdict: Verdict = { ok = #problems == 0, rows = {}, unreported = {}, failures = problems }
 	local function conclude(name: string, faults: { string }, note: string)
 		local ok = #faults == 0
 		table.insert(verdict.rows, { name = name, ok = ok, detail = if ok then note else table.concat(faults, "; ") })
@@ -92,15 +73,17 @@ local function judge(declared: Declared, measurements: unknown, rows: { read [nu
 		local faults: { string } = {}
 		local answered = 0
 		local note = ""
-		local bars = declared.limits[name]
-		for _, metric in Shape.sortedKeys(bars or {}) do
-			local reading = readings[metric]
-			if reading == nil then
-				table.insert(faults, metric .. " was not measured")
+		local limits: Limits = declared.limits[name] or {}
+		for _, metric in Shape.sortedKeys(limits) do
+			local summary = summaries[metric]
+			if summary == nil then
+				local broken = table.find(malformed, metric) ~= nil
+				answered += if broken then 1 else 0
+				table.insert(faults, metric .. (if broken then " is not a metric summary" else " was not measured"))
 				continue
 			end
 			answered += 1
-			local ok, reason = Metrics.judge(metric, reading, bars[metric])
+			local ok, reason = Values.judge(metric, summary, limits[metric])
 			if not ok then
 				table.insert(faults, reason or metric .. " failed")
 			end

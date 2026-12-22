@@ -4,11 +4,11 @@ local Attach = require "./studio-attach"
 
 export type Page = (offset: number, size: number) -> string
 export type Observer = {
-	name: string,
-	read: string | Page,
-	context: string?,
-	install: string?,
-	at: string?,
+	read name: string,
+	read read: string | Page,
+	read context: string?,
+	read install: string?,
+	read at: string?,
 }
 export type Observation = {
 	name: string,
@@ -21,9 +21,10 @@ export type Observation = {
 	detail: string?,
 }
 export type Execute = (datamodel: string, code: string) -> Attach.Response
+export type Blocked = { detail: string, lost: boolean }
 export type Set = {
-	install: () -> Attach.Response?,
-	read: (at: string?) -> (),
+	install: (late: string?) -> Blocked?,
+	read: (at: string?, limit: number) -> Blocked?,
 	settle: (detail: string?) -> (),
 }
 
@@ -35,25 +36,37 @@ local function describe(label: string, response: Attach.Response): string
 	return ("%s: %s (%s)"):format(label, response.detail or "failed", response.delivery)
 end
 
-local function pages(execute: Execute, context: string, page: Page, size: number, label: string): (string?, string?)
+export type Reader = { execute: Execute, now: () -> number, pageBytes: number }
+
+local function pages(
+	reader: Reader,
+	context: string,
+	page: Page,
+	label: string,
+	limit: number
+): (string?, string?, Attach.Response?)
+	local size = reader.pageBytes
 	local chunks: { string } = {}
 	local offset = 1
 	while true do
-		local response = execute(context, page(offset, size))
+		local response = reader.execute(context, page(offset, size))
 		if not response.ok then
-			return nil, describe(label, response)
+			return nil, describe(label, response), response
 		end
 		local text = response.text or ""
 		table.insert(chunks, text)
 		if #text < size then
-			return table.concat(chunks), nil
+			return table.concat(chunks), nil, nil
 		end
 		offset += size
+		if reader.now() >= limit then
+			return nil, ("%s: more pages remained after %d bytes at the deadline"):format(label, offset - 1), nil
+		end
 	end
 end
 
 local function plan(
-	observers: { Observer }?,
+	observers: { read [number]: Observer }?,
 	context: string,
 	sanitize: (string) -> string
 ): ({ Observation }?, string?)
@@ -64,13 +77,18 @@ local function plan(
 		if type(name) ~= "string" or name == "" then
 			return nil, ("observer %d needs a name"):format(index)
 		end
-		if names[sanitize(name)] then
-			return nil, ("observer name %s is used twice"):format(name)
+		local file = string.lower(sanitize(name))
+		if names[file] then
+			return nil, ("observer name %s is used twice, ignoring case"):format(name)
 		end
-		names[sanitize(name)] = true
+		names[file] = true
 		local where = observer.context or context
 		if not CONTEXTS[where] then
 			return nil, ("observer %s needs the context Client or Server, not %s"):format(name, tostring(where))
+		end
+		local read: unknown = observer.read
+		if type(read) ~= "string" and type(read) ~= "function" then
+			return nil, ("observer %s needs a read, as Luau text or a page function"):format(name)
 		end
 		if observer.at == "" or observer.read == "" or observer.install == "" then
 			return nil, ("observer %s has an empty at, read or install"):format(name)
@@ -82,27 +100,24 @@ local function plan(
 end
 
 local function create(
-	observers: { Observer },
+	observers: { read [number]: Observer },
 	observations: { Observation },
-	options: {
-		context: string,
-		execute: Execute,
-		now: () -> number,
-		pageBytes: number,
-		warn: (string) -> (),
-	}
+	reader: Reader,
+	options: { context: string, warn: (string) -> () }
 ): Set
-	local execute = options.execute
+	local execute = reader.execute
 	local ready: { [string]: boolean } = { [options.context] = true }
 	local installed = #observers == 0
 	local waiting = NOT_INSTALLED
 
-	local function fail(record: Observation, detail: string)
+	local function fail(record: Observation, detail: string): string
 		record.status, record.detail = "failed", detail
-		options.warn(("observer %s: %s"):format(record.name, detail))
+		local line = ("observer %s: %s"):format(record.name, detail)
+		options.warn(line)
+		return line
 	end
 
-	local function install(): Attach.Response?
+	local function install(late: string?): Blocked?
 		if installed then
 			return nil
 		end
@@ -110,8 +125,9 @@ local function create(
 			if not ready[record.context] then
 				local probe = execute(record.context, PROBE)
 				if not probe.ok then
-					waiting = NOT_INSTALLED .. "; last " .. describe(record.context .. " readiness", probe)
-					return probe
+					local detail = describe(record.context .. " readiness", probe)
+					waiting = NOT_INSTALLED .. "; last " .. detail
+					return { detail = detail, lost = probe.sessionLost == true }
 				end
 				ready[record.context] = true
 			end
@@ -119,14 +135,16 @@ local function create(
 		installed = true
 		for index, record in observations do
 			local code = observers[index].install
-			if code ~= nil then
+			if code ~= nil and late ~= nil then
+				fail(record, "install: " .. late)
+			elseif code ~= nil then
 				local reply = execute(record.context, code)
 				if reply.ok then
-					record.installedAt = options.now()
+					record.installedAt = reader.now()
 				else
-					fail(record, describe("install", reply))
-					if reply.sessionLost then
-						return reply
+					local line = fail(record, describe("install", reply))
+					if reply.sessionLost == true then
+						return { detail = line, lost = true }
 					end
 				end
 			end
@@ -134,31 +152,44 @@ local function create(
 		return nil
 	end
 
-	local function fetch(context: string, source: string | Page): (string?, string?)
+	local function fetch(context: string, source: string | Page, limit: number): (string?, string?, Attach.Response?)
 		if type(source) ~= "string" then
-			return pages(execute, context, source, options.pageBytes, "read")
+			return pages(reader, context, source, "read", limit)
 		end
 		local reply = execute(context, source)
 		if not reply.ok then
-			return nil, describe("read", reply)
+			return nil, describe("read", reply), reply
 		end
-		return reply.text or "", nil
+		local text = reply.text or ""
+		if #text >= reader.pageBytes then
+			return nil, ("read: %d bytes may be cut off; give read as a function of offset and size"):format(#text), nil
+		end
+		return text, nil, nil
 	end
 
-	local function read(at: string?)
+	local function read(at: string?, limit: number): Blocked?
 		if not installed then
-			return
+			return nil
 		end
 		for index, record in observations do
-			if record.at == at and record.status == "skipped" then
-				local text, problem = fetch(record.context, observers[index].read)
-				if text ~= nil then
-					record.status, record.text, record.readAt = "read", text, options.now()
-				else
-					fail(record, problem or "read: failed")
+			if record.at ~= at or record.status ~= "skipped" then
+				continue
+			end
+			local ran, text, problem, refused = pcall(fetch, record.context, observers[index].read, limit)
+			if not ran then
+				fail(record, "read raised: " .. tostring(text))
+			elseif text == nil then
+				local line = fail(record, problem or "read: failed")
+				if refused ~= nil and refused.sessionLost == true then
+					return { detail = line, lost = true }
 				end
+			elseif text == "" then
+				fail(record, "read: returned nothing")
+			else
+				record.status, record.text, record.readAt = "read", text, reader.now()
 			end
 		end
+		return nil
 	end
 
 	local function settle(cause: string?)

@@ -29,6 +29,9 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 			'return game:GetService("HttpService"):JSONEncode({',
 			("\tcheckpoint = if bound then f:GetAttribute(%q) else nil,"):format(fields.CHECKPOINT_ATTRIBUTE),
 			("\theld = bound and f:GetAttribute(%q) == %q,"):format(fields.STATE_ATTRIBUTE, fields.HELD_STATE),
+			("\tfailure = if bound then f:GetAttribute(%q) else nil,"):format(
+				fields.FAILURE_ATTRIBUTE or assert(Checkpoints.FIELDS.FAILURE_ATTRIBUTE)
+			),
 			'\tdone = doneValue ~= nil and doneValue:IsA("BoolValue") and doneValue.Value == true,',
 			"})",
 		}

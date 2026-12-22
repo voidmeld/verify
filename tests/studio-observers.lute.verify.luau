@@ -9,7 +9,8 @@ local Scripted = require "./scripted-studio"
 local Lute = require "../src/lute"
 local Checkpoints = require "../src/lute/studio-checkpoints"
 
-local IDLE, DONE, held = Scripted.IDLE, Scripted.DONE, Scripted.held
+local IDLE, DONE, LOST = Scripted.IDLE, Scripted.DONE, Scripted.LOST
+local held, passed = Scripted.held, Scripted.passed
 
 local function drive(
 	self: Scripted.Fake,
@@ -202,11 +203,199 @@ describe("checkpoint drive observers", function()
 			expect(outcome.status):toBe "faulted"
 			return outcome.detail
 		end
-		expect(detail { { name = "a b", read = "x" }, { name = "a_b", read = "y" } }):toBe "observer name a_b is used twice"
+		expect(detail { { name = "a b", read = "x" }, { name = "a_b", read = "y" } }):toBe "observer name a_b is used twice, ignoring case"
+		expect(detail { { name = "HUD", read = "x" }, { name = "hud", read = "y" } }):toBe "observer name hud is used twice, ignoring case"
 		expect(detail { { name = "a", context = "Edit", read = "x" } }):toBe "observer a needs the context Client or Server, not Edit"
 		expect(detail { { name = "a", read = "x", at = "" } }):toBe "observer a has an empty at, read or install"
 		expect(detail { { name = "", read = "x" } }):toBe "observer 1 needs a name"
+		local decoded: { Checkpoints.Observer } = {}
+		Lute.chunk.load(
+			"table.insert(observers, { name = 'a' })",
+			{ environment = { table = table, observers = decoded } }
+		)()
+		expect(detail(decoded)):toBe "observer a needs a read, as Luau text or a page function"
 		expect(Scripted.at(self, "play")):toBeNil()
+	end)
+
+	it("fails an install that comes after the first hold or after the scenario finished", function(_, context)
+		local root = temporary(context, "verify-observers-too-late")
+		local observers: { Checkpoints.Observer } = {
+			{ name = "frames", install = "watch", read = "read frames" },
+			{ name = "clock", read = "read clock" },
+		}
+		local cases = {
+			{ states = { passed "entry", DONE }, detail = "install: the hold at entry had ended" },
+			{ states = { DONE }, detail = "install: the scenario had finished" },
+		}
+		for _, case in cases do
+			local self = Scripted.fake(root, case.states)
+			local outcome = drive(self, root, observers)
+			local frames = observation(outcome, "frames")
+			expect({ frames.status, frames.detail }):toEqual { "failed", case.detail }
+			expect(Scripted.at(self, "watch")):toBeNil()
+			expect(Scripted.at(self, "read frames")):toBeNil()
+			expect(observation(outcome, "clock").status):toBe "read"
+		end
+	end)
+
+	it("fails an install when the first hold ended while a data model was not ready", function(_, context)
+		local root = temporary(context, "verify-observers-slow-model")
+		local observers: { Checkpoints.Observer } = {
+			{ name = "ledger", context = "Server", install = "watch", read = "read" },
+		}
+		for _, states in { { held "entry", held "exit", DONE }, { held "entry", passed "entry", DONE } } do
+			local self = Scripted.fake(root, states)
+			local probes = 0
+			self.respond = function(code: string): Lute.StudioExchange?
+				if code ~= "return 'verify-observer-ready'" then
+					return nil
+				end
+				probes += 1
+				return if probes == 1 then { status = "answered", result = Scripted.failure "no Server" } else nil
+			end
+			local outcome = drive(self, root, observers)
+			expect(observation(outcome, "ledger").status):toBe "failed"
+			expect(observation(outcome, "ledger").detail):toBe "install: the hold at entry had ended"
+			expect(outcome.checkpoints[#outcome.checkpoints].name):toBe "entry"
+			expect(outcome.checkpoints[#outcome.checkpoints].image):toBeNil()
+		end
+	end)
+
+	it("fails a read that returns nothing", function(_, context)
+		local root = temporary(context, "verify-observers-empty")
+		local self = Scripted.fake(root, { DONE })
+		self.replies["read frames"] = ""
+		self.replies.page = ""
+		local outcome = drive(self, root, {
+			{ name = "frames", read = "read frames" },
+			{
+				name = "trace",
+				read = function(): string
+					return "read frames"
+				end,
+			},
+		})
+		for _, record in outcome.observations do
+			expect({ record.status, record.detail, record.text }):toEqual { "failed", "read: returned nothing" }
+		end
+	end)
+
+	it("keeps reading after a page function raises, at a hold and at the end", function(_, context)
+		local root = temporary(context, "verify-observers-raise")
+		local function broken(): string
+			error("no offset", 0)
+		end
+		local self = Scripted.fake(root, { held "entry", DONE })
+		local outcome = drive(self, root, {
+			{ name = "a", read = broken, at = "entry" },
+			{ name = "b", read = "read b", at = "entry" },
+			{ name = "c", read = broken },
+			{ name = "d", read = "read d" },
+		})
+		expect(outcome.status):toBe "done"
+		for _, name in { "a", "c" } do
+			expect(observation(outcome, name).status):toBe "failed"
+			expect(observation(outcome, name).detail):toBe "read raised: no offset"
+		end
+		for _, name in { "b", "d" } do
+			expect(observation(outcome, name).status):toBe "read"
+		end
+		expect(Scripted.at(self, "release:entry") ~= nil):toBe(true)
+	end)
+
+	it("fails a text read that fills a whole page, because the rest may be cut off", function(_, context)
+		local root = temporary(context, "verify-observers-cut")
+		local self = Scripted.fake(root, { DONE })
+		self.replies = { ["read long"] = "abcd", ["read short"] = "abc" }
+		local outcome = drive(self, root, {
+			{ name = "long", read = "read long" },
+			{ name = "short", read = "read short" },
+		}, function(options)
+			options.pageBytes = 4
+		end)
+		expect(observation(outcome, "long").detail):toBe "read: 4 bytes may be cut off; give read as a function of offset and size"
+		expect(observation(outcome, "short").text):toBe "abc"
+	end)
+
+	it("stops reading pages at the deadline of the drive", function(_, context)
+		local root = temporary(context, "verify-observers-endless")
+		local self = Scripted.fake(root, { held "entry", DONE })
+		self.respond = function(code: string): Lute.StudioExchange?
+			if code ~= "endless" then
+				return nil
+			end
+			self.clock.now += 10
+			return { status = "answered", result = Scripted.text "abcd" }
+		end
+		local function endless(): string
+			return "endless"
+		end
+		local outcome = drive(self, root, {
+			{ name = "hold", read = endless, at = "entry" },
+			{ name = "last", read = endless },
+		}, function(options)
+			options.pageBytes = 4
+			options.deadlineSeconds = 60
+		end)
+		expect(observation(outcome, "hold").detail):toBe "read: more pages remained after 24 bytes at the deadline"
+		expect(observation(outcome, "last").detail):toBe "read: more pages remained after 12 bytes at the deadline"
+		expect(Scripted.at(self, "stop play") ~= nil):toBe(true)
+	end)
+
+	it("stops at once and names the cause wherever the session is lost", function(_, context)
+		local root = temporary(context, "verify-observers-lost")
+		local observers: { Checkpoints.Observer } = {
+			{ name = "a", context = "Server", install = "watch a", read = "read a", at = "entry" },
+			{ name = "b", context = "Server", install = "watch b", read = "read b", at = "entry" },
+			{ name = "c", read = "read c" },
+			{ name = "d", read = "read d" },
+		}
+		local lost = "studio_mcp_exited; the request may have been applied (possibly_sent)"
+		local gone = "the session was lost"
+		local cases = {
+			{
+				at = "return 'verify-observer-ready'",
+				status = "faulted",
+				detail = "Server readiness: " .. lost,
+				details = { gone, gone, gone, gone },
+				never = "watch a",
+			},
+			{
+				at = "watch a",
+				status = "faulted",
+				detail = "observer a: install: " .. lost,
+				details = { "install: " .. lost, gone, gone, gone },
+				never = "watch b",
+			},
+			{
+				at = "read a",
+				status = "faulted",
+				detail = "observer a: read: " .. lost,
+				details = { "read: " .. lost, gone, gone, gone },
+				never = "read b",
+			},
+			{
+				at = "read c",
+				status = "done",
+				detail = nil,
+				details = { nil, nil, "read: " .. lost, gone },
+				never = "read d",
+			},
+		}
+		for _, case in cases do
+			local self = Scripted.fake(root, { held "entry", DONE })
+			self.exchanges[case.at] = LOST
+			local outcome = drive(self, root, observers)
+			expect({ status = outcome.status, detail = outcome.detail }):toEqual {
+				status = case.status,
+				detail = case.detail,
+			}
+			for index, record in outcome.observations do
+				expect(record.detail):toBe(case.details[index])
+			end
+			expect(Scripted.at(self, case.never)):toBeNil()
+			expect(Scripted.at(self, "stop play") ~= nil):toBe(true)
+		end
 	end)
 
 	it("marks a checkpoint whose hold ended before the driver released it", function(_, context)

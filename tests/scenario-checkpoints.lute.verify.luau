@@ -71,7 +71,7 @@ describe("scenario checkpoint emitter", function()
 		state.values[fields.ACK_ATTRIBUTE] = "stale"
 		expect(emitter.hold "entry"):toBe "acknowledged"
 		expect(time.now()):toBeNear(0.2, 1e-9)
-		expect(events):toEqual { "hold:entry:held", "release:entry:acknowledged" }
+		expect(events):toEqual { "hold:entry:nil", "release:entry:acknowledged" }
 		expect(state.values[fields.STATE_ATTRIBUTE]):toBe "running"
 		expect(state.values[fields.CHECKPOINT_ATTRIBUTE]):toBe "entry"
 		expect(state.values[fields.LAST_CHECKPOINT_ATTRIBUTE]):toBe "entry"
@@ -122,6 +122,46 @@ describe("scenario checkpoint emitter", function()
 		expect((pcall(function()
 			Checkpoints.new { attributes = state.attributes, clock = clock(nil), pollSeconds = 0 }
 		end))):toBe(false)
+	end)
+
+	it("fails the hold when onHold raises, and publishes the reason instead of the held state", function()
+		local state = store()
+		local fields = Checkpoints.FIELDS
+		local broken = true
+		local emitter = Checkpoints.new {
+			attributes = state.attributes,
+			clock = clock(function()
+				state.values[fields.ACK_ATTRIBUTE] = "exit"
+			end),
+			onHold = function()
+				if broken then
+					error("no camera", 0)
+				end
+			end,
+		}
+		local ok, reason: unknown = pcall(emitter.hold, "entry", nil)
+		expect({ ok, reason }):toEqual { false, "no camera" }
+		expect(table.find(state.writes, fields.STATE_ATTRIBUTE .. "=held")):toBeNil()
+		expect(table.find(state.writes, fields.CHECKPOINT_ATTRIBUTE .. "=entry")):toBeNil()
+		expect(state.values[assert(fields.FAILURE_ATTRIBUTE)]):toBe "the hold at entry failed: no camera"
+		expect(emitter.released()):toEqual {}
+		broken = false
+		expect(emitter.hold "exit"):toBe "acknowledged"
+	end)
+
+	it("clears what an earlier run left on the same folder", function()
+		local state = store()
+		local fields = Checkpoints.FIELDS
+		local failure = assert(fields.FAILURE_ATTRIBUTE)
+		state.values[fields.CHECKPOINT_ATTRIBUTE] = "exit"
+		state.values[fields.LAST_CHECKPOINT_ATTRIBUTE] = "exit"
+		state.values[failure] = "the hold at exit failed: no camera"
+		Checkpoints.new { attributes = state.attributes, clock = clock(nil) }
+		expect({
+			state.values[fields.CHECKPOINT_ATTRIBUTE],
+			state.values[fields.LAST_CHECKPOINT_ATTRIBUTE],
+			state.values[failure],
+		}):toEqual {}
 	end)
 
 	it("stops pausing once closed, including a hold in progress", function()
@@ -242,13 +282,22 @@ describe("scenario checkpoint emitter", function()
 				expect(execute(commands.release(checkpoint))):toBe("released|" .. checkpoint)
 			end
 		end)
+		local preparing: { unknown } = {}
 		local emitter = Checkpoints.new {
 			attributes = Checkpoints.attributesOf(folder),
 			clock = time,
+			onHold = function(name: string)
+				local state = Core.shape.record(Lute.parse(execute(commands.poll)), "poll")
+				table.insert(preparing, { name = name, checkpoint = state.checkpoint, held = state.held })
+			end,
 		}
 		expect(emitter.hold "entry"):toBe "acknowledged"
 		expect(emitter.hold "exit"):toBe "acknowledged"
 		expect(polls):toEqual { "entry", "exit" }
+		expect(preparing):toEqual {
+			{ name = "entry", held = false },
+			{ name = "exit", checkpoint = "entry", held = false },
+		}
 		expect(Lute.parse(execute(commands.poll))):toEqual { checkpoint = "exit", held = false, done = false }
 		expect(execute(commands.release "exit")):toBe "released|exit"
 		expect((pcall(execute, commands.release "entry"))):toBe(false)
@@ -257,8 +306,22 @@ describe("scenario checkpoint emitter", function()
 		expect(execute(commands.release "missed")):toBe "late|missed"
 		expect(execute(commands.release "missed")):toBe "released|missed"
 		expect((pcall(execute, Lute.scenario.sources(NAMES, "run-2", Checkpoints.FIELDS).release "exit"))):toBe(false)
+		local faulty = Checkpoints.new {
+			attributes = Checkpoints.attributesOf(folder),
+			clock = clock(nil),
+			onHold = function()
+				error("no camera", 0)
+			end,
+		}
+		expect((pcall(faulty.hold, "blocked", nil))):toBe(false)
+		expect(Lute.parse(execute(commands.poll))):toEqual {
+			failure = "the hold at blocked failed: no camera",
+			held = false,
+			done = false,
+		}
 		Scenario.readback.write(sink, NAMES, "run-1", '{"score":1}')
-		expect(Lute.parse(execute(commands.poll))):toEqual { checkpoint = "missed", held = false, done = true }
+		Checkpoints.new { attributes = Checkpoints.attributesOf(folder), clock = clock(nil) }
+		expect(Lute.parse(execute(commands.poll))):toEqual { held = false, done = true }
 		expect(execute(commands.result(1, 100))):toBe '{"score":1}'
 	end)
 end)

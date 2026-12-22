@@ -3,6 +3,7 @@
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
+local Rows = require "../src/scenario/reported-rows"
 local Scenario = require "../src/scenario"
 
 local Checks, Metrics = Scenario.checks, Scenario.metrics
@@ -28,14 +29,14 @@ describe("metric limits in both directions", function()
 		expect({ summary.min, summary.max, summary.count }):toEqual { 0, 5, 3 }
 		local ok, reason = Metrics.judge("hits", summary, { min = 1 })
 		expect(ok):toBe(false)
-		expect(reason):toBe "hits min=0 under the bar 1"
+		expect(reason):toBe "hits min=0 under the limit 1"
 		expect((Metrics.judge("hits", summary, { min = 0, max = 5 }))):toBe(true)
 		expect((Metrics.judge("hits", Metrics.reduce { 0 }, { min = 1 }))):toBe(false)
 	end)
 
 	it("names every broken limit of a metric", function()
 		local _, reason = Metrics.judge("gap", Metrics.reduce { -2, 9 }, { min = 0, max = 5, mean = 1 })
-		expect(reason):toBe "gap mean=3.5 over the bar 1; gap max=9 over the bar 5; gap min=-2 under the bar 0"
+		expect(reason):toBe "gap mean=3.5 over the limit 1; gap max=9 over the limit 5; gap min=-2 under the limit 0"
 	end)
 
 	it("fails an empty or absent series, and a series with too few samples", function()
@@ -71,9 +72,40 @@ describe("metric limits in both directions", function()
 		expect(#string.split(rows[3], "|")):toBe(#string.split(rows[1], "|"))
 	end)
 
-	it("decodes published summaries under a prefix and refuses a malformed one", function()
-		local decoded = Metrics.decode(Metrics.reduceAll { hits = { 2 } }, "server_")
-		expect(decoded.server_hits.min):toBe(2)
+	it("fails a limit on over when the series was reduced without a threshold", function()
+		local unset = "gap was reduced without the threshold that its over limit needs"
+		local samples = { 1000, 9999 }
+		expect(Metrics.report({ gap = Metrics.reduce(samples) }, { gap = { over = 0 } }).failures):toEqual { unset }
+		expect(Metrics.report({ gap = Metrics.reduce {} }, { gap = { count = 0, over = 0 } }).failures):toEqual { unset }
+		local summary = Metrics.reduce(samples, 5000)
+		expect({ summary.over, summary.threshold }):toEqual { 1, 5000 }
+		expect(Metrics.report({ gap = summary }, { gap = { over = 0 } }).failures):toEqual {
+			"gap over=1 over the limit 0",
+		}
+		expect(Metrics.report(Metrics.reduceAll({ gap = samples }, { gap = 9999 }), { gap = { over = 0 } }).ok):toBe(
+			true
+		)
+		expect(refusal(function()
+			Metrics.reduce(samples, math.nan)
+		end)):toContain "finite"
+	end)
+
+	it("refuses the same limits as a declaration", function()
+		local typo: { [string]: number } = { maximum = 3 }
+		expect(refusal(function()
+			Metrics.report({}, { gap = typo })
+		end)):toContain "metric gap has an unknown limit maximum"
+		expect(refusal(function()
+			Metrics.report({}, { gap = { min = 2, max = 1 } })
+		end)):toContain "metric gap has a min above its max"
+		expect(refusal(function()
+			Metrics.judge("gap", Metrics.reduce { 1 }, { count = 1.5 })
+		end)):toContain "metric gap count must be a whole number"
+	end)
+
+	it("decodes published summaries and refuses a malformed one", function()
+		local decoded = Metrics.decode(Metrics.reduceAll { hits = { 2 } })
+		expect(decoded.hits.min):toBe(2)
 		expect(refusal(function()
 			Metrics.decode { hits = { count = 1 } }
 		end)):toContain "hits is not a metric summary"
@@ -138,8 +170,8 @@ describe("declared scenario checks", function()
 		)
 		expect(verdict.failures):toEqual {
 			"console_clean: 2 errors",
-			"hero_lands: land_gap max=0.4 over the bar 0.15",
-			"target_defeated: hits min=0 under the bar 1",
+			"hero_lands: land_gap max=0.4 over the limit 0.15",
+			"target_defeated: hits min=0 under the limit 1",
 		}
 	end)
 
@@ -157,11 +189,38 @@ describe("declared scenario checks", function()
 		}
 	end)
 
+	it("names a malformed measurement and does not call its check unreported", function()
+		local broken = { hits = { count = 1 }, health_end = clean.health_end, land_gap = clean.land_gap }
+		local verdict = Checks.judge(declared, broken, { { name = "console_clean", ok = true } })
+		expect(verdict.failures):toEqual { "target_defeated: hits is not a metric summary" }
+		expect(verdict.unreported):toEqual {}
+	end)
+
+	it("reads reported rows without raising and gives a reason for each malformed one", function()
+		local rows: { unknown } = {
+			{ name = "console_clean", ok = true },
+			"console_clean",
+			{ ok = true },
+			{ name = "a", ok = "yes" },
+			{ name = "b", ok = true, detail = 3 },
+		}
+		local reported, problems = Rows.parse(rows)
+		expect(reported):toEqual { { name = "console_clean", ok = true } }
+		expect(problems):toEqual {
+			"reported row 2 is not a table",
+			"reported row 3 has no name",
+			"reported row a needs ok = true or false",
+			"reported row b has a detail that is not text",
+		}
+		expect((select(2, Rows.parse "console_clean"))):toEqual { "the reported rows are not a list" }
+		expect((select(2, Rows.parse(nil)))):toEqual {}
+	end)
+
 	it("judges a check by its limits and its row when it declares both", function()
 		local both = Checks.define { limits = { lift = { studs = { min = 1 } } }, reported = { "lift" } }
-		local readings = Metrics.reduceAll { studs = { 2 } }
-		expect(Checks.judge(both, readings, { { name = "lift", ok = true } }).ok):toBe(true)
-		local verdict = Checks.judge(both, readings, nil)
+		local summaries = Metrics.reduceAll { studs = { 2 } }
+		expect(Checks.judge(both, summaries, { { name = "lift", ok = true } }).ok):toBe(true)
+		local verdict = Checks.judge(both, summaries, nil)
 		expect(verdict.failures):toEqual { "lift: nothing reported this check" }
 		expect(verdict.unreported):toEqual {}
 	end)

@@ -19,6 +19,7 @@ export type Fake = {
 	source: string,
 	replies: { [string]: string },
 	errors: { [string]: string },
+	exchanges: { [string]: Lute.StudioExchange },
 	respond: ((code: string, datamodel: string) -> Lute.StudioExchange?)?,
 }
 
@@ -42,6 +43,7 @@ local function fake(directory: string, states: { string }): Fake
 		source = directory .. "/studio-recording.mp4",
 		replies = {},
 		errors = {},
+		exchanges = {},
 		respond = nil,
 		transport = {
 			call = function(): Lute.StudioExchange
@@ -62,6 +64,10 @@ local function fake(directory: string, states: { string }): Fake
 				label = if arguments.is_start == true then "play" else "stop play"
 			end
 			table.insert(self.events, { label = label, at = self.clock.now, arguments = arguments })
+			local exchange = self.exchanges[label]
+			if exchange ~= nil then
+				return exchange
+			end
 			if tool == "list_roblox_studios" then
 				return { status = "answered", result = text '[{"id":"studio-a","name":"Gallery"}]' }
 			elseif tool == "execute_luau" then
@@ -170,6 +176,7 @@ local function at(self: Fake, label: string): number?
 	return nil
 end
 
+local LOST: Lute.StudioExchange = { status = "unanswered", detail = "studio_mcp_exited", lost = true }
 local IDLE = "{}"
 local DONE = '{"done":true}'
 
@@ -177,10 +184,16 @@ local function held(name: string): string
 	return ('{"checkpoint":"%s","held":true}'):format(name)
 end
 
+local function passed(name: string): string
+	return ('{"checkpoint":"%s","held":false}'):format(name)
+end
+
 return {
+	LOST = LOST,
 	IDLE = IDLE,
 	DONE = DONE,
 	held = held,
+	passed = passed,
 	text = text,
 	failure = failure,
 	fake = fake,

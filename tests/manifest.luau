@@ -99,6 +99,7 @@ return table.freeze {
 	"tests/scenario-checkpoints.lute.verify.luau",
 	"tests/scenario-checks.verify.luau",
 	"tests/scenario-input-log.lute.verify.luau",
+	"tests/scenario-judgments.lute.verify.luau",
 	"tests/scenario-measure.verify.luau",
 	"tests/scenario-receipts.lute.verify.luau",
 	"tests/scenario-result.verify.luau",

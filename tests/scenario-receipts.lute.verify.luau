@@ -5,53 +5,48 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
 local temporary = require "./temporary"
+local Recorded = require "./recorded-scenario"
 local Scripted = require "./scripted-studio"
 local Checkpoints = require "../src/lute/studio-checkpoints"
 local Core = require "../src/core"
+local Lute = require "../src/lute"
 local Scenario = require "../src/lute/studio-scenario"
 local Place = require "../src/scenario"
 local Wire = require "../src/lute/wire"
 
 local DONE, held = Scripted.DONE, Scripted.held
-local BUILD = { commit = "abc", tree = "def", clean = true, digest = "build-id" }
-
-local function settings(self: Scripted.Fake, root: string): Scenario.RecordOptions
-	return {
-		attach = {
-			studioId = "studio-a",
-			transport = self.transport,
-			authorize = function()
-				return { ok = true }
-			end,
-		},
-		place = { placeId = "12", localFile = "gallery.rbxl" },
-		root = root,
-		runId = "sample-1",
-		scenarioId = "visit",
-		prepare = function(_, directory)
-			local drive = Scripted.options(self, directory, nil)
-			drive.expected = { "entry" }
-			return drive, BUILD
-		end,
-		judge = function()
-			return { ok = true }
-		end,
-	}
-end
-
-local function readRun(path: string): { [string]: unknown }
-	return Wire.record(Wire.parse(fs.readFileToString(path)))
-end
-
-local function refusedRun(config: Scenario.RecordOptions): ({ [string]: unknown }, string)
-	local ok, reason: unknown = pcall(Scenario.record, config)
-	expect(ok):toBe(false)
-	local path = config.root .. "/" .. config.runId .. "/run.json"
-	expect(tostring(reason)):toContain(path)
-	return readRun(path), tostring(reason)
-end
+local settings, readRun, refusedRun, driving =
+	Recorded.settings, Recorded.readRun, Recorded.refusedRun, Recorded.driving
 
 describe("receipts of runs that never started", function()
+	it("leaves a started receipt, not ok, for a host that dies during the run", function(_, context)
+		local root = temporary(context, "verify-receipt-started")
+		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		config.device = "desktop"
+		config.case = { hour = 22 }
+		config.checks = Place.checks.define { reported = { "console_clean" } }
+		local during: { [string]: unknown } = {}
+		driving(config, function()
+			during = readRun(root .. "/sample-1/run.json")
+		end)
+		Scenario.record(config)
+		expect(during):toEqual {
+			runId = "sample-1",
+			scenarioId = "visit",
+			viewport = "desktop",
+			case = { hour = 22 },
+			status = "started",
+			stage = "started",
+			detail = "the run has not finished",
+			checks = { { name = "console_clean", ok = false, detail = "nothing reported this check" } },
+			unreported = { "console_clean" },
+			ok = false,
+		}
+		local finished = readRun(root .. "/sample-1/run.json")
+		expect({ finished.status, finished.stage }):toEqual { "done" }
+		expect(fs.exists(root .. "/sample-1/run.json.part")):toBe(false)
+	end)
+
 	it("writes the reason when the lock is held by another owner", function(_, context)
 		local root = temporary(context, "verify-receipt-lock")
 		local self = Scripted.fake(root, { DONE })
@@ -103,6 +98,16 @@ describe("receipts of runs that never started", function()
 		end
 		local run = refusedRun(config)
 		expect({ run.stage, run.detail, run.ok }):toEqual { "prepare", "the build is stale", false }
+	end)
+
+	it("refuses undeclared checks before it reserves a directory", function(_, context)
+		local root = temporary(context, "verify-receipt-undeclared")
+		local config = settings(Scripted.fake(root, { DONE }), root)
+		Lute.chunk.load("config.checks = { reported = { 'console_clean' } }", { environment = { config = config } })()
+		local ok, reason: unknown = pcall(Scenario.record, config)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toContain "scenario checks needs the result of Scenario.checks.define"
+		expect(fs.exists(root .. "/sample-1")):toBe(false)
 	end)
 
 	it("refuses to reuse a run id and leaves the earlier receipt alone", function(_, context)
@@ -200,6 +205,7 @@ describe("declared checks in a receipt", function()
 			}
 		end
 		local receipt = Scenario.record(config)
+		expect(receipt.checks):toEqual { { name = "door_opens", ok = false, detail = "still shut" } }
 		expect(receipt.detail):toBe "measurement hits is not a metric summary; check door_opens: still shut"
 	end)
 
@@ -212,7 +218,7 @@ describe("declared checks in a receipt", function()
 		local base = config.prepare
 		config.prepare = function(session, directory)
 			local drive, build = base(session, directory)
-			drive.observers = { { name = "frames", read = "read frames" } }
+			drive.observers = table.freeze { table.freeze { name = "frames", read = "read frames" } }
 			return drive, build
 		end
 		local receipt = Scenario.record(config)
@@ -330,10 +336,29 @@ describe("sweeps over several axes", function()
 		locked.lock = { path = root .. "/lock", owner = "worker" }
 		fs.writeStringToFile(root .. "/lock", "other")
 		local refused = Scenario.sweep(locked)
+		expect(assert(refused.entries[1].receipt).stage):toBe "lock"
 		expect(refused.failed):toEqual { "desktop" }
 		expect(refused.entries[1].case):toEqual { name = "desktop", viewport = desktop, values = {} }
 		expect(readRun(assert(refused.entries[1].receipt).path).stage):toBe "lock"
 		expect(readRun(assert(refused.entries[1].receipt).path).case):toBe(nil)
+	end)
+
+	it("refuses a case without declared checks before it attaches", function(_, context)
+		local root = temporary(context, "verify-axes-undeclared")
+		local self = Scripted.fake(root, { DONE })
+		local config = sweepOptions(self, root, { { name = "hour", values = { 13, 22 } } })
+		config.runId = function(_, case)
+			return "undeclared-" .. case.name
+		end
+		Lute.chunk.load(
+			"config.checks = function(_, case) if case.values.hour == 13 then return declared end end",
+			{ environment = { config = config, declared = Place.checks.define { reported = { "route_readable" } } } }
+		)()
+		local ok, reason: unknown = pcall(Scenario.sweep, config)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toContain "the sweep case desktop-hour_22 needs the result of Scenario.checks.define"
+		expect(#self.events):toBe(0)
+		expect(fs.exists(root .. "/undeclared-desktop-hour_13")):toBe(false)
 	end)
 
 	it("refuses an empty axis, a repeated value and a repeated axis before it attaches", function(_, context)

@@ -410,6 +410,11 @@ describe("checkpoint clips", function()
 		local negative =
 			Checkpoints.drive(session(self), options(self, root, { { from = "strike", tailSeconds = -1 } }))
 		expect(negative.detail):toBe "clip 1 needs finite, non-negative leadSeconds and tailSeconds"
+		local repeated = Checkpoints.drive(
+			session(self),
+			options(self, root, { { from = "strike", name = "Hit" }, { from = "fall", name = "hit" } })
+		)
+		expect(repeated.detail):toBe "clip name hit is used twice, ignoring case"
 	end)
 
 	it("warns when the session cannot record video", function()
@@ -445,7 +450,7 @@ describe("checkpoint clips", function()
 				return "release:" .. name
 			end,
 			pollSeconds = 0,
-			clips = { { from = "strike" } },
+			clips = table.freeze { table.freeze { from = "strike" } },
 		})
 		expect(outcome.status):toBe "done"
 		expect(outcome.clips[1].status):toBe "failed"

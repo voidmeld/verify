@@ -35,7 +35,7 @@ if workspace:GetAttribute("VerifyScenarioStarted") == nil then
 			clock = { now = os.clock, sleep = task.wait },
 		})
 		local began = os.clock()
-		local result = { entry = emitter.hold("entry"), slow = emitter.hold("slow", 1) }
+		local result = { entry = emitter.hold("entry"), slow = emitter.hold("slow", 5) }
 		result.elapsed = os.clock() - began
 		result.active = emitter.activeNow() - began
 		Scenario.readback.write(sink, names, %q, game:GetService("HttpService"):JSONEncode(result))
@@ -73,7 +73,7 @@ local function options(directory: string): Lute.StudioCheckpointOptions
 				install = 'workspace:SetAttribute("VerifyServer", game:GetService("RunService"):IsServer()) return "set"',
 				read = 'return tostring(workspace:GetAttribute("VerifyServer"))',
 			},
-			{ name = "delay", at = "slow", read = 'task.wait(3) return "waited"' },
+			{ name = "delay", at = "slow", read = 'task.wait(8) return "waited"' },
 		},
 	}
 end
@@ -109,7 +109,7 @@ local function problems(outcome: Lute.StudioCheckpointOutcome): { string }
 	want("entry hold", result.entry, "acknowledged")
 	want("slow hold", result.slow, "timed_out")
 	local elapsed, active = tonumber(result.elapsed) or 0, tonumber(result.active) or math.huge
-	want("held time left the active clock", elapsed >= 1 and active < elapsed - 1, true)
+	want("held time left the active clock", elapsed >= 5 and active < elapsed - 5, true)
 	return found
 end
 

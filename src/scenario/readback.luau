@@ -1,10 +1,10 @@
 --!strict
 
-export type Names = { folder: string, run: string, results: string, done: string }
+export type Names = { read folder: string, read run: string, read results: string, read done: string }
 export type Sink<N> = {
-	createFolder: (string) -> N,
-	writeString: (N, string, string) -> (),
-	writeBool: (N, string, boolean) -> (),
+	read createFolder: (string) -> N,
+	read writeString: (N, string, string) -> (),
+	read writeBool: (N, string, boolean) -> (),
 }
 
 local function write<N>(sink: Sink<N>, names: Names, runId: string, payload: string?): N

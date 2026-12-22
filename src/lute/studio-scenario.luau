@@ -8,10 +8,11 @@ local Checkpoints = require "./studio-checkpoints"
 local Files = require "./files"
 local Readback = require "./scenario-readback"
 local Receipt = require "./studio-receipt"
+local Shape = require "../core/shape"
 local Viewport = require "./studio-viewport"
 local Checks = require "../scenario/checks"
 
-export type Place = { placeId: string, localFile: string }
+export type Place = { read placeId: string, read localFile: string }
 
 local function matches(place: Place, id: string?, name: string?): boolean
 	return (place.placeId ~= "0" and id == place.placeId) or (id == "0" and name == place.localFile)
@@ -57,7 +58,7 @@ export type Clip = Checkpoints.Clip
 export type Observer = Checkpoints.Observer
 export type Observation = Checkpoints.Observation
 export type Judgment = Receipt.Judgment
-export type Lock = { path: string, owner: string }
+export type Lock = { read path: string, read owner: string }
 export type Receipt = Receipt.Receipt
 
 export type RecordOptions = {
@@ -70,7 +71,7 @@ export type RecordOptions = {
 	actor: string?,
 	device: string?,
 	case: Receipt.Values?,
-	requiredImages: { string }?,
+	requiredImages: { read [number]: string }?,
 	requireClips: boolean?,
 	checks: Checks.Declared?,
 	prepare: (Attach.Session, string) -> (Checkpoints.Options, Core.EvidenceBuild),
@@ -98,10 +99,18 @@ local function reserve(root: string, id: string): string
 	return directory
 end
 
+local function checkDeclared(declared: unknown, label: string)
+	local complaint = label .. " needs the result of Scenario.checks.define"
+	assert(type(declared) == "table" and type(Shape.record(declared, label).names) == "table", complaint)
+end
+
 local function checkIdentity(options: RecordOptions)
 	assert(options.root ~= "" and options.runId:match "^[%w_%-][%w_.%-]*$", "scenario needs a root and a plain run id")
 	assert(options.scenarioId ~= "" and options.actor ~= "" and options.device ~= "", "empty scenario identity")
 	assert(options.attach.mode ~= "play", "recorded scenarios start in Edit")
+	if options.checks ~= nil then
+		checkDeclared(options.checks, "scenario checks")
+	end
 end
 
 local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
@@ -109,8 +118,18 @@ local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
 	local id = options.runId
 	local directory = reserve(options.root, id)
 	local started = os.clock()
+	local identity: Receipt.Identity = {
+		directory = directory,
+		runId = id,
+		scenarioId = options.scenarioId,
+		device = options.device,
+		case = options.case,
+		checks = options.checks,
+	}
+	Receipt.begin(identity)
 	local stage: Receipt.Stage = "lock"
 	local driven: Checkpoints.Outcome? = nil
+	local closed: Attach.Cleanup? = nil
 	local ok, written = pcall(function(): Receipt.Receipt
 		checkLock(options.lock)
 		stage = "attach"
@@ -123,7 +142,7 @@ local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
 			stage = "drive"
 			return settings, { settings = settings, build = copied }
 		end)
-		driven = outcome
+		driven, closed = outcome, cleanup
 		stage = "receipt"
 		local held, problem = pcall(checkLock, options.lock)
 		if not held then
@@ -151,17 +170,12 @@ local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
 		return written, nil
 	end
 	local detail = tostring(written)
-	local saved, receipt = pcall(Receipt.stopped, {
-		directory = directory,
-		runId = id,
-		scenarioId = options.scenarioId,
-		device = options.device,
-		case = options.case,
-		checks = options.checks,
+	local saved, receipt = pcall(Receipt.stopped, identity, {
 		elapsedSeconds = os.clock() - started,
 		stage = stage,
 		detail = detail,
 		outcome = driven,
+		cleanup = closed,
 	})
 	if not saved then
 		error(("%s\nthe receipt could not be written: %s"):format(detail, tostring(receipt)), 0)
@@ -187,11 +201,11 @@ export type SweepOptions = {
 	root: string,
 	scenarioId: string,
 	actor: string?,
-	requiredImages: { string }?,
+	requiredImages: { read [number]: string }?,
 	requireClips: boolean?,
 	stopAfterFailure: boolean?,
-	viewports: { Viewport },
-	axes: { Axis }?,
+	viewports: { read [number]: Viewport },
+	axes: { read [number]: Axis }?,
 	checks: ((viewport: Viewport, case: Case) -> Checks.Declared)?,
 	runId: (viewport: Viewport, case: Case) -> string,
 	prepare: (Attach.Session, string, Viewport, Case) -> (Checkpoints.Options, Core.EvidenceBuild),
@@ -213,8 +227,10 @@ local function crossed(list: { Case }, axis: Axis): { Case }
 	local taken: { [string]: boolean } = {}
 	for _, case in list do
 		for _, value in axis.values do
-			local values = table.clone(case.values)
-			values[axis.name] = value
+			local values: { [string]: string | number } = { [axis.name] = value }
+			for other, chosen in case.values do
+				values[other] = chosen
+			end
 			local name = Checkpoints.sanitize(("%s-%s_%s"):format(case.name, axis.name, tostring(value)))
 			assert(not taken[name], ("sweep axis %s repeats the value %s"):format(axis.name, tostring(value)))
 			taken[name] = true
@@ -224,7 +240,7 @@ local function crossed(list: { Case }, axis: Axis): { Case }
 	return grown
 end
 
-local function cases(viewports: { Viewport }, axes: { Axis }?): { Case }
+local function cases(viewports: { read [number]: Viewport }, axes: { read [number]: Axis }?): { Case }
 	assert(#viewports > 0, "a sweep needs at least one viewport")
 	local list: { Case } = {}
 	local views: { [string]: boolean } = {}
@@ -244,12 +260,18 @@ end
 
 local function sweep(options: SweepOptions): Sweep
 	local ids: { [string]: boolean } = {}
-	local planned: { { case: Case, runId: string } } = {}
+	local planned: { { case: Case, runId: string, checks: Checks.Declared? } } = {}
+	local declare = options.checks
 	for _, case in cases(options.viewports, options.axes) do
 		local id = options.runId(case.viewport, case)
 		assert(not ids[id], "sweep run ids must differ for each case: " .. id)
 		ids[id] = true
-		table.insert(planned, { case = case, runId = id })
+		local declared: Checks.Declared? = nil
+		if declare ~= nil then
+			declared = declare(case.viewport, case)
+			checkDeclared(declared, "the sweep case " .. case.name)
+		end
+		table.insert(planned, { case = case, runId = id, checks = declared })
 	end
 	local result: Sweep = { ok = true, entries = {}, failed = {}, skipped = {} }
 	for _, plan in planned do
@@ -272,7 +294,7 @@ local function sweep(options: SweepOptions): Sweep
 				case = if options.axes ~= nil then case.values else nil,
 				requiredImages = options.requiredImages,
 				requireClips = options.requireClips,
-				checks = if options.checks ~= nil then options.checks(view, case) else nil,
+				checks = plan.checks,
 				prepare = function(
 					session: Attach.Session,
 					directory: string

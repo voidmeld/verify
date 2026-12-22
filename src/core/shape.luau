@@ -13,7 +13,7 @@ local function micros(seconds: number): number
 	return math.max(0, math.floor(seconds * 1e6 + 0.5))
 end
 
-local function sortedKeys<T>(map: { [string]: T }): { string }
+local function sortedKeys<T>(map: { read [string]: T }): { string }
 	local keys: { string } = {}
 	for key in map do
 		table.insert(keys, key)

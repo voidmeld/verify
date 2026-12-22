@@ -42,8 +42,12 @@ local function judge(outcome: Lute.StudioCheckpointOutcome, hour: string | numbe
 		end
 	end
 	local rows: { Scenario.ReportedCheck } = {}
-	if published.unacknowledged ~= nil then
-		local missed = Core.shape.strings(published.unacknowledged, "unacknowledged holds")
+	local unacknowledged = published.unacknowledged
+	if type(unacknowledged) == "table" then
+		local missed: { string } = {}
+		for _, name in unacknowledged do
+			table.insert(missed, tostring(name))
+		end
 		table.insert(rows, {
 			name = "every_hold_was_captured",
 			ok = #missed == 0,
@@ -59,7 +63,6 @@ local function judge(outcome: Lute.StudioCheckpointOutcome, hour: string | numbe
 		})
 	end
 	return {
-		ok = true,
 		fields = { stoppedAt = published.stoppedAt, stopReason = published.reason },
 		measurements = measurements,
 		rows = rows,

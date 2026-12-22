@@ -16,7 +16,13 @@ export type Session = {
 	read video: ((start: boolean, save: Attach.VideoSave?) -> Attach.Response)?,
 }
 
-export type Clip = { from: string, to: string?, name: string?, leadSeconds: number?, tailSeconds: number? }
+export type Clip = {
+	read from: string,
+	read to: string?,
+	read name: string?,
+	read leadSeconds: number?,
+	read tailSeconds: number?,
+}
 
 export type Observer = Observers.Observer
 export type Observation = Observers.Observation
@@ -29,12 +35,12 @@ export type Options = {
 	result: ((offset: number, size: number) -> string)?,
 	reset: string?,
 	context: string?,
-	expected: { string }?,
+	expected: { read [number]: string }?,
 	deadlineSeconds: number?,
 	pollSeconds: number?,
 	pageBytes: number?,
-	clips: { Clip }?,
-	observers: { Observer }?,
+	clips: { read [number]: Clip }?,
+	observers: { read [number]: Observer }?,
 	viewport: Viewport.Viewport?,
 	now: (() -> number)?,
 	wait: ((seconds: number) -> ())?,
@@ -74,7 +80,7 @@ export type Outcome = {
 
 type Active = { record: ClipRecord, stopAt: number? }
 
-type State = { checkpoint: string?, held: boolean, done: boolean, refused: string? }
+type State = { checkpoint: string?, held: boolean, done: boolean, refused: string?, failure: string? }
 
 local describe = Observers.describe
 
@@ -84,18 +90,21 @@ local function decodeState(text: string?): State?
 		return nil
 	end
 	local fields = Wire.record(value)
-	local checkpoint = fields.checkpoint
-	local refused = fields.refused
+	local function named(raw: unknown): string?
+		return if type(raw) == "string" and raw ~= "" then raw else nil
+	end
 	return {
-		checkpoint = if type(checkpoint) == "string" and checkpoint ~= "" then checkpoint else nil,
+		checkpoint = named(fields.checkpoint),
 		held = fields.held == true,
 		done = fields.done == true,
-		refused = if type(refused) == "string" and refused ~= "" then refused else nil,
+		refused = named(fields.refused),
+		failure = named(fields.failure),
 	}
 end
 
 local DEFAULT_LEAD_SECONDS = 1
 local DEFAULT_TAIL_SECONDS = 2
+local LAST_READ_SECONDS = 30
 
 local function sanitize(name: string): string
 	return (string.gsub(name, "[^%w_.-]", "_"))
@@ -105,7 +114,7 @@ local function stem(index: number, name: string): string
 	return ("%02d-%s"):format(index, sanitize(name))
 end
 
-local function planClips(requests: { Clip }?): ({ ClipRecord }?, string?)
+local function planClips(requests: { read [number]: Clip }?): ({ ClipRecord }?, string?)
 	local records: { ClipRecord } = {}
 	local names: { [string]: boolean } = {}
 	local starts: { [string]: boolean } = {}
@@ -121,13 +130,13 @@ local function planClips(requests: { Clip }?): ({ ClipRecord }?, string?)
 			return nil, ("clip %d needs finite, non-negative leadSeconds and tailSeconds"):format(index)
 		end
 		local name = sanitize(request.name or (if to == from then from else from .. "-" .. to))
-		if names[name] then
-			return nil, ("clip name %s is used twice"):format(name)
+		if names[string.lower(name)] then
+			return nil, ("clip name %s is used twice, ignoring case"):format(name)
 		end
 		if starts[from] then
 			return nil, ("two clips start at checkpoint %s"):format(from)
 		end
-		names[name], starts[from] = true, true
+		names[string.lower(name)], starts[from] = true, true
 		local record: ClipRecord = {
 			name = name,
 			from = from,
@@ -160,10 +169,12 @@ local function drive(session: Session, options: Options): Outcome
 		observations = {},
 		warnings = {},
 	}
-	local pageBytes = options.pageBytes or 60000
+	local reader: Observers.Reader = { execute = session.execute, now = now, pageBytes = options.pageBytes or 60000 }
 	local observing: Observers.Set? = nil
 	local played, lost = false, false
 	local seen: { [string]: boolean } = {}
+	local named: { string } = {}
+	local latest: State? = nil
 	local playing = false
 	local configured: Viewport.Viewport? = nil
 	local resetNeeded = false
@@ -263,6 +274,40 @@ local function drive(session: Session, options: Options): Outcome
 		end
 	end
 
+	local function lastReads(): number
+		return math.max(deadline, now() + LAST_READ_SECONDS)
+	end
+
+	local function tooLate(current: State): string?
+		local first = named[1]
+		if current.done then
+			return "the scenario had finished"
+		elseif first ~= nil and not (current.held and current.checkpoint == first) then
+			return ("the hold at %s had ended"):format(first)
+		end
+		return nil
+	end
+
+	local function recordMissed()
+		local last = latest
+		for _, name in named do
+			if seen[name] then
+				continue
+			end
+			local held = last ~= nil and last.held and last.checkpoint == name
+			local detail = if held
+				then "the run ended before the driver captured it"
+				else "its hold ended before the driver captured it"
+			table.insert(outcome.checkpoints, {
+				name = name,
+				at = now(),
+				detail = detail,
+				late = if held then nil else true,
+			})
+			table.insert(outcome.warnings, ("checkpoint %s: %s"):format(name, detail))
+		end
+	end
+
 	local function body()
 		local planned, invalid = planClips(options.clips)
 		if planned == nil then
@@ -278,11 +323,8 @@ local function drive(session: Session, options: Options): Outcome
 		for _, record in planned do
 			starts[record.from] = record
 		end
-		local observers = Observers.create(options.observers or {}, observations, {
+		local observers = Observers.create(options.observers or {}, observations, reader, {
 			context = context,
-			execute = session.execute,
-			now = now,
-			pageBytes = pageBytes,
 			warn = function(line: string)
 				table.insert(outcome.warnings, line)
 			end,
@@ -331,17 +373,25 @@ local function drive(session: Session, options: Options): Outcome
 				lastProblem = if polled.ok then "unreadable poll: " .. (polled.text or "") else describe("poll", polled)
 			end
 			local current = state
+			latest = current or latest
 			if current ~= nil and current.refused ~= nil then
 				outcome.status = "refused"
 				outcome.detail = "the scenario refused: " .. current.refused
 				return
 			end
-			local pendingInstall: Attach.Response? = nil
+			if current ~= nil and current.failure ~= nil then
+				outcome.detail = "the scenario failed: " .. current.failure
+				return
+			end
+			if current ~= nil and current.checkpoint ~= nil and table.find(named, current.checkpoint) == nil then
+				table.insert(named, current.checkpoint)
+			end
+			local blocked: Observers.Blocked? = nil
 			if current ~= nil then
-				pendingInstall = observers.install()
-				if pendingInstall ~= nil then
-					lastProblem = describe("observer readiness", pendingInstall)
-					if pendingInstall.sessionLost == true then
+				blocked = observers.install(tooLate(current))
+				if blocked ~= nil then
+					lastProblem = blocked.detail
+					if blocked.lost then
 						lost = true
 						outcome.detail = lastProblem
 						return
@@ -350,7 +400,7 @@ local function drive(session: Session, options: Options): Outcome
 			end
 			if
 				current ~= nil
-				and pendingInstall == nil
+				and blocked == nil
 				and current.held
 				and current.checkpoint ~= nil
 				and not seen[current.checkpoint]
@@ -368,7 +418,12 @@ local function drive(session: Session, options: Options): Outcome
 					row.detail = describe("capture", image)
 				end
 				table.insert(outcome.checkpoints, row)
-				observers.read(name)
+				local gone = observers.read(name, deadline)
+				if gone ~= nil then
+					lost = true
+					outcome.detail = gone.detail
+					return
+				end
 				startClip(name)
 				local release = session.execute(context, options.release(name))
 				if not release.ok then
@@ -407,7 +462,7 @@ local function drive(session: Session, options: Options): Outcome
 			return
 		end
 		if options.result ~= nil then
-			local text, unread = Observers.pages(session.execute, context, options.result, pageBytes, "result")
+			local text, unread = Observers.pages(reader, context, options.result, "result", lastReads())
 			if text == nil then
 				outcome.detail = unread
 				return
@@ -422,6 +477,7 @@ local function drive(session: Session, options: Options): Outcome
 		outcome.status = "faulted"
 		outcome.detail = "checkpoint drive raised: " .. tostring(thrown)
 	end
+	recordMissed()
 	local unfinished = active
 	if unfinished ~= nil then
 		local early = if unfinished.stopAt == nil
@@ -441,10 +497,7 @@ local function drive(session: Session, options: Options): Outcome
 	local observers = observing
 	if observers ~= nil then
 		if played and not lost then
-			local finished, raised: unknown = pcall(observers.read, nil)
-			if not finished then
-				table.insert(outcome.warnings, "an observer raised: " .. tostring(raised))
-			end
+			lost = observers.read(nil, lastReads()) ~= nil
 		end
 		observers.settle(if not played then "Play did not start" elseif lost then "the session was lost" else nil)
 	end

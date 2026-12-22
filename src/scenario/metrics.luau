@@ -1,28 +1,27 @@
 --!strict
 
+local Shape = require "../core/shape"
+local Values = require "./metric-values"
+
 local Metrics = {}
 
-export type Summary = { count: number, mean: number, p90: number, max: number, over: number, min: number }
-export type Reading = {
-	read count: number,
-	read mean: number,
-	read p90: number,
-	read max: number,
-	read over: number,
-	read min: number?,
-}
-export type Bar = { mean: number?, p90: number?, max: number?, over: number?, min: number?, count: number? }
-export type Series = { [string]: { number } }
+export type Summary = Values.Summary
+export type Limit = Values.Limit
+export type Series = { read [string]: { read [number]: number } }
 
 Metrics.PREFIX = "metric|"
 Metrics.FIELDS = table.freeze { "count", "mean", "p90", "max", "over", "min" }
 
-function Metrics.reduce(values: { number }, threshold: number?): Summary
-	local sorted = table.clone(values)
+function Metrics.reduce(values: { read [number]: number }, threshold: number?): Summary
+	assert(threshold == nil or Shape.finite(threshold), "a metric threshold must be a finite number")
+	local sorted: { number } = {}
+	for _, value in values do
+		table.insert(sorted, value)
+	end
 	table.sort(sorted)
 	local count = #sorted
 	if count == 0 then
-		return { count = 0, mean = 0, p90 = 0, max = 0, over = 0, min = 0 }
+		return { count = 0, mean = 0, p90 = 0, max = 0, over = 0, min = 0, threshold = threshold }
 	end
 	local sum, over = 0, 0
 	for _, value in sorted do
@@ -38,10 +37,11 @@ function Metrics.reduce(values: { number }, threshold: number?): Summary
 		max = sorted[count],
 		over = over,
 		min = sorted[1],
+		threshold = threshold,
 	}
 end
 
-function Metrics.reduceAll(series: Series, thresholds: { [string]: number }?): { [string]: Summary }
+function Metrics.reduceAll(series: Series, thresholds: { read [string]: number }?): { [string]: Summary }
 	local out: { [string]: Summary } = {}
 	for name, values in series do
 		out[name] = Metrics.reduce(values, if thresholds ~= nil then thresholds[name] else nil)
@@ -53,7 +53,7 @@ local function number(value: number): string
 	return (string.gsub(string.gsub(("%.3f"):format(value), "0+$", ""), "%.$", ""))
 end
 
-function Metrics.line(name: string, summary: Reading): string
+function Metrics.line(name: string, summary: Summary): string
 	local line = ("%s%s|%d|%s|%s|%s|%d"):format(
 		Metrics.PREFIX,
 		name,
@@ -67,135 +67,43 @@ function Metrics.line(name: string, summary: Reading): string
 	return if lowest ~= nil then line .. "|" .. number(lowest) else line
 end
 
-local function shown(value: number): string
-	return ("%.10g"):format(value)
-end
-
-function Metrics.judge(name: string, summary: Reading, bar: Bar?): (boolean, string?)
-	if bar == nil then
+function Metrics.judge(name: string, summary: Summary, limit: Limit?): (boolean, string?)
+	if limit == nil then
 		return true, nil
 	end
-	local required = bar.count or 1
-	if not (summary.count >= required) then
-		return false, ("%s has %s of %s required samples"):format(name, shown(summary.count), shown(required))
-	end
-	if summary.count == 0 then
-		return true, nil
-	end
-	if summary.mean ~= summary.mean then
-		return false, name .. " has a sample that is not a number"
-	end
-	local broken: { string } = {}
-	local function under(field: string, value: number, limit: number?)
-		if limit ~= nil and not (value <= limit) then
-			table.insert(broken, ("%s %s=%s over the bar %s"):format(name, field, shown(value), shown(limit)))
-		end
-	end
-	under("mean", summary.mean, bar.mean)
-	under("p90", summary.p90, bar.p90)
-	under("max", summary.max, bar.max)
-	under("over", summary.over, bar.over)
-	local floor, lowest = bar.min, summary.min
-	if floor ~= nil then
-		if lowest == nil then
-			table.insert(broken, name .. " was published without its minimum")
-		elseif not (lowest >= floor) then
-			table.insert(broken, ("%s min=%s under the bar %s"):format(name, shown(lowest), shown(floor)))
-		end
-	end
-	if #broken > 0 then
-		return false, table.concat(broken, "; ")
-	end
-	return true, nil
+	return Values.judge(name, summary, Values.limitOf("metric " .. name, limit))
 end
 
 export type Judged = { lines: { string }, ok: boolean, failures: { string } }
 
-local function readingOf(raw: unknown): Reading?
-	if type(raw) ~= "table" then
-		return nil
+function Metrics.decode(summaries: unknown): { [string]: Summary }
+	assert(type(summaries) == "table", "metric summaries must be a table")
+	local found, malformed = Values.summaries(summaries)
+	if #malformed > 0 then
+		error(table.concat(malformed, ", ") .. " is not a metric summary", 0)
 	end
-	local row: { [string]: unknown } = {}
-	for key, value in raw do
-		if type(key) == "string" then
-			row[key] = value
-		end
-	end
-	local count, mean, p90, max, over, min = row.count, row.mean, row.p90, row.max, row.over, row.min
-	if
-		type(count) ~= "number"
-		or type(mean) ~= "number"
-		or type(p90) ~= "number"
-		or type(max) ~= "number"
-		or type(over) ~= "number"
-		or mean ~= mean
-		or p90 ~= p90
-		or max ~= max
-	then
-		return nil
-	end
-	return {
-		count = count,
-		mean = mean,
-		p90 = p90,
-		max = max,
-		over = over,
-		min = if type(min) == "number" and min == min then min else nil,
-	}
+	return found
 end
 
-function Metrics.readings(summaries: unknown): { [string]: Reading }
-	local out: { [string]: Reading } = {}
-	if type(summaries) == "table" then
-		for name, raw in summaries do
-			local reading = readingOf(raw)
-			if type(name) == "string" and reading ~= nil then
-				out[name] = reading
+function Metrics.report(summaries: unknown, limits: { read [string]: Limit }?): Judged
+	local lines: { string } = {}
+	local failures: { string } = {}
+	local checked: { [string]: Limit } = {}
+	for name, limit in limits or {} do
+		checked[name] = Values.limitOf("metric " .. name, limit)
+	end
+	local named = Values.summaries(summaries)
+	for _, name in Shape.sortedKeys(named) do
+		local summary, limit = named[name], checked[name]
+		table.insert(lines, Metrics.line(name, summary))
+		if limit ~= nil then
+			local ok, reason = Values.judge(name, summary, limit)
+			if not ok and reason ~= nil then
+				table.insert(failures, reason)
 			end
 		end
 	end
-	return out
-end
-
-function Metrics.decode(summaries: unknown, prefix: string?): { [string]: Summary }
-	assert(type(summaries) == "table", "metric summaries must be a table")
-	local out: { [string]: Summary } = {}
-	for name, raw in summaries do
-		assert(type(name) == "string", "a metric summary needs a name")
-		local reading = readingOf(raw)
-		if reading == nil or reading.min == nil then
-			error(name .. " is not a metric summary", 0)
-		end
-		out[(prefix or "") .. name] = {
-			count = reading.count,
-			mean = reading.mean,
-			p90 = reading.p90,
-			max = reading.max,
-			over = reading.over,
-			min = reading.min,
-		}
-	end
-	return out
-end
-
-function Metrics.report(summaries: unknown, bars: { [string]: Bar }?): Judged
-	local lines: { string } = {}
-	local failures: { string } = {}
-	local named = Metrics.readings(summaries)
-	local names: { string } = {}
-	for name in named do
-		table.insert(names, name)
-	end
-	table.sort(names)
-	for _, name in names do
-		local summary = named[name]
-		table.insert(lines, Metrics.line(name, summary))
-		local ok, reason = Metrics.judge(name, summary, if bars ~= nil then bars[name] else nil)
-		if not ok and reason ~= nil then
-			table.insert(failures, reason)
-		end
-	end
-	for name in bars or {} do
+	for name in checked do
 		if named[name] == nil then
 			table.insert(failures, name .. " was not measured")
 		end

@@ -20,7 +20,7 @@ type ControlContext = {
 	clock: (() -> number)?,
 	holds: () -> boolean,
 	pan: (units: number) -> (),
-	wait: (seconds: number) -> (),
+	wait: (seconds: number) -> ...unknown,
 	log: ((line: string) -> ())?,
 }
 
@@ -38,7 +38,7 @@ export type PanContext = {
 	deadline: number?,
 	clock: (() -> number)?,
 	panStep: (units: number) -> boolean,
-	wait: (seconds: number) -> (),
+	wait: (seconds: number) -> ...unknown,
 }
 
 local function expired(context: { deadline: number?, clock: (() -> number)? }): boolean
@@ -46,7 +46,7 @@ local function expired(context: { deadline: number?, clock: (() -> number)? }): 
 end
 
 local function waitWithin(
-	context: { deadline: number?, clock: (() -> number)?, wait: (number) -> () },
+	context: { deadline: number?, clock: (() -> number)?, wait: (number) -> ...unknown },
 	seconds: number
 ): boolean
 	if expired(context) then

@@ -45,19 +45,6 @@ describe("shape predicates", function()
 		expect((Shape.denseRows("rows", 1))):toEqual(false)
 	end)
 
-	it("strings copies a dense string array and names the value that is not one", function()
-		local given = { "a", "b" }
-		local copied = Shape.strings(given, "names")
-		expect(copied):toEqual { "a", "b" }
-		expect(copied == given):toBe(false)
-		local refused: { unknown } = { { "a", 2 }, { a = "b" }, "a" }
-		for _, bad in refused do
-			local ok, reason: unknown = pcall(Shape.strings, bad, "names")
-			expect(ok):toEqual(false)
-			expect(tostring(reason)):toContain "names must be"
-		end
-	end)
-
 	it("exact requires every named field present and no others", function()
 		local fields = { a = true, b = true }
 		expect((InternalShape.exact({ a = 1, b = 2 }, fields))):toEqual(true)

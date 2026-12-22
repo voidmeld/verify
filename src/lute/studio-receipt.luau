@@ -3,7 +3,9 @@
 local fs = require "@std/fs"
 local Core = require "../core"
 local Checks = require "../scenario/checks"
+local MetricValues = require "../scenario/metric-values"
 local Metrics = require "../scenario/metrics"
+local Rows = require "../scenario/reported-rows"
 local Attach = require "./studio-attach"
 local Checkpoints = require "./studio-checkpoints"
 local Files = require "./files"
@@ -11,10 +13,11 @@ local Shape = require "../core/shape"
 local Store = require "./evidence-store"
 local Wire = require "./wire"
 
-export type Values = { [string]: string | number }
+export type Values = { read [string]: string | number }
 export type Judgment = {
-	ok: boolean,
+	ok: boolean?,
 	fields: { [string]: unknown }?,
+	markdown: string?,
 	metrics: string?,
 	read measurements: unknown?,
 	read rows: { read [number]: Checks.Reported }?,
@@ -25,6 +28,7 @@ export type Receipt = {
 	outcome: Checkpoints.Outcome,
 	detail: string?,
 	checks: { Checks.Row }?,
+	stage: Stage?,
 }
 export type Run = {
 	directory: string,
@@ -38,23 +42,62 @@ export type Run = {
 	actor: string,
 	device: string?,
 	case: Values?,
-	requiredImages: { string }?,
+	requiredImages: { read [number]: string }?,
 	requireClips: boolean?,
 	checks: Checks.Declared?,
 	judge: (Checkpoints.Outcome, string) -> Judgment,
 }
-export type Stage = "lock" | "attach" | "prepare" | "drive" | "receipt"
-export type Stopped = {
+export type Stage = "started" | "lock" | "attach" | "prepare" | "drive" | "receipt"
+export type Identity = {
 	directory: string,
 	runId: string,
 	scenarioId: string,
 	device: string?,
 	case: Values?,
 	checks: Checks.Declared?,
+}
+export type Stopped = {
 	elapsedSeconds: number,
 	stage: Stage,
 	detail: string,
 	outcome: Checkpoints.Outcome?,
+	cleanup: Attach.Cleanup?,
+}
+type Decision = {
+	fields: { [string]: unknown },
+	markdown: string?,
+	measurements: { [string]: MetricValues.Summary }?,
+	checks: { Checks.Row }?,
+	unreported: { string }?,
+}
+
+local FIELDS: { [string]: boolean } = {
+	runId = true,
+	scenarioId = true,
+	studioId = true,
+	commit = true,
+	tree = true,
+	viewport = true,
+	case = true,
+	elapsedSeconds = true,
+	status = true,
+	stage = true,
+	checkpoints = true,
+	recordings = true,
+	observations = true,
+	unobserved = true,
+	missingImages = true,
+	stopped = true,
+	reset = true,
+	cleanup = true,
+	warnings = true,
+	measurements = true,
+	checks = true,
+	unreported = true,
+	sealIssues = true,
+	evidence = true,
+	ok = true,
+	detail = true,
 }
 
 local function missingImages(
@@ -190,15 +233,20 @@ local function driveReasons(run: Run, outcome: Checkpoints.Outcome, missing: { s
 	return reasons
 end
 
-local function savedTexts(run: Run, outcome: Checkpoints.Outcome): ({ { [string]: unknown } }, { Core.Artifact })
+local function saveDrive(
+	directory: string,
+	outcome: Checkpoints.Outcome
+): ({ { [string]: unknown } }, { Core.Artifact })
+	fs.writeStringToFile(directory .. "/console.txt", outcome.console or "")
+	fs.writeStringToFile(directory .. "/result.json", outcome.result or "")
 	local rows: { { [string]: unknown } } = {}
 	local files: { Core.Artifact } = {}
 	for _, observation in outcome.observations do
 		local path: string? = nil
-		if observation.text ~= nil and observation.text ~= "" then
+		if observation.text ~= nil then
 			local name = Checkpoints.sanitize(observation.name) .. ".txt"
-			local target = run.directory .. "/observations/" .. name
-			Files.ensureDirectory(run.directory .. "/observations")
+			local target = directory .. "/observations/" .. name
+			Files.ensureDirectory(directory .. "/observations")
 			fs.writeStringToFile(target, observation.text)
 			table.insert(files, { name = "observation-" .. name, mediaType = "text/plain", reference = target })
 			path = target
@@ -218,61 +266,90 @@ local function savedTexts(run: Run, outcome: Checkpoints.Outcome): ({ { [string]
 	return rows, files
 end
 
-local function judged(
-	run: Run,
-	outcome: Checkpoints.Outcome,
-	reasons: { string }
-): (Judgment, { Checks.Row }?, { string }?)
+local function save(directory: string, receipt: { [string]: unknown }): string
+	local path = directory .. "/run.json"
+	local pending = path .. ".part"
+	fs.writeStringToFile(pending, Wire.pretty(receipt))
+	fs.move(pending, path)
+	return path
+end
+
+local function verdictOf(run: Run, judgment: Judgment, reasons: { string }): Decision
+	local ok, fields, markdown = judgment.ok, judgment.fields, judgment.markdown or judgment.metrics
+	local measurements, rows = judgment.measurements, judgment.rows
+	local decision: Decision = { fields = {} }
+	if ok == nil and run.checks == nil then
+		table.insert(reasons, "the judge returned no ok and the run declares no checks")
+	elseif ok ~= nil and ok ~= true then
+		table.insert(reasons, "the judge rejected the run")
+	end
+	if type(fields) == "table" then
+		for key, value in fields do
+			if type(key) == "string" then
+				decision.fields[key] = value
+			else
+				table.insert(reasons, ("judgment fields has the key %s, which is not text"):format(tostring(key)))
+			end
+		end
+	elseif fields ~= nil then
+		table.insert(reasons, "judgment fields is not a table")
+	end
+	if type(markdown) == "string" then
+		decision.markdown = markdown
+	elseif markdown ~= nil then
+		table.insert(reasons, "judgment markdown is not text; give metric summaries as measurements")
+	end
+	if type(measurements) == "table" then
+		local summaries, malformed = MetricValues.summaries(measurements)
+		for _, name in malformed do
+			table.insert(reasons, ("measurement %s is not a metric summary"):format(name))
+		end
+		decision.measurements = summaries
+	elseif measurements ~= nil then
+		table.insert(reasons, "judgment measurements is not a table")
+	end
+	if run.checks ~= nil then
+		local verdict = Checks.judge(run.checks, measurements, rows)
+		for _, failure in verdict.failures do
+			table.insert(reasons, "check " .. failure)
+		end
+		decision.checks, decision.unreported = verdict.rows, verdict.unreported
+	elseif rows ~= nil then
+		local reported, problems = Rows.parse(rows)
+		for _, problem in problems do
+			table.insert(reasons, "check " .. problem)
+		end
+		local checks: { Checks.Row } = {}
+		for _, row in reported do
+			local detail = row.detail or if row.ok then "" else "failed without a detail"
+			table.insert(checks, { name = row.name, ok = row.ok, detail = detail })
+			if not row.ok then
+				table.insert(reasons, ("check %s: %s"):format(row.name, detail))
+			end
+		end
+		decision.checks = checks
+	end
+	return decision
+end
+
+local function judged(run: Run, outcome: Checkpoints.Outcome, reasons: { string }): Decision
 	local answered, judgment = pcall(function(): Judgment
 		local returned = run.judge(outcome, run.directory)
 		assert(type(returned) == "table", "the judge returned no judgment")
 		return returned
 	end)
-	local decision: Judgment = { ok = false }
 	if answered then
-		decision = judgment
+		return verdictOf(run, judgment, reasons)
 	end
-	if not answered then
-		local problem = tostring(judgment)
-		decision.fields = { judgeError = problem }
-		table.insert(reasons, "the judge raised: " .. problem)
-	elseif decision.ok ~= true then
-		table.insert(reasons, "the judge rejected the run")
-	end
-	local measured = Metrics.readings(decision.measurements)
-	if type(decision.measurements) == "table" then
-		for name in decision.measurements do
-			if type(name) ~= "string" or measured[name] == nil then
-				table.insert(reasons, ("measurement %s is not a metric summary"):format(tostring(name)))
-			end
-		end
-	end
-	if run.checks ~= nil then
-		local verdict = Checks.judge(run.checks, decision.measurements, decision.rows)
-		for _, failure in verdict.failures do
-			table.insert(reasons, "check " .. failure)
-		end
-		return decision, verdict.rows, verdict.unreported
-	end
-	if decision.rows == nil then
-		return decision, nil, nil
-	end
-	local rows: { Checks.Row } = {}
-	for _, row in decision.rows do
-		local ok = row.ok == true
-		local detail = row.detail or if ok then "" else "failed without a detail"
-		table.insert(rows, { name = row.name, ok = ok, detail = detail })
-		if not ok then
-			table.insert(reasons, ("check %s: %s"):format(row.name, detail))
-		end
-	end
-	return decision, rows, nil
+	local problem = tostring(judgment)
+	table.insert(reasons, "the judge raised: " .. problem)
+	return verdictOf(run, { ok = if run.checks ~= nil then nil else true, fields = { judgeError = problem } }, reasons)
 end
 
 local function include(receipt: { [string]: unknown }, fields: { [string]: unknown }, reasons: { string })
 	for _, key in Shape.sortedKeys(fields) do
 		local encodable, problem = pcall(Wire.encode, fields[key])
-		if receipt[key] ~= nil or key == "viewport" or key == "detail" or key == "recordings" then
+		if FIELDS[key] then
 			table.insert(reasons, "judge field " .. key .. " is already a receipt field")
 		elseif not encodable then
 			table.insert(reasons, ("judge field %s cannot be written: %s"):format(key, tostring(problem)))
@@ -282,21 +359,36 @@ local function include(receipt: { [string]: unknown }, fields: { [string]: unkno
 	end
 end
 
+local function requiredFrames(run: Run, outcome: Checkpoints.Outcome): { string }
+	local names: { string } = {}
+	local listed: { [string]: boolean } = {}
+	local function add(name: string)
+		if not listed[name] then
+			listed[name] = true
+			table.insert(names, name)
+		end
+	end
+	for _, name in run.settings.expected or {} do
+		add(name)
+	end
+	for _, name in run.requiredImages or {} do
+		add(name)
+	end
+	for _, row in outcome.checkpoints do
+		add(row.name)
+	end
+	return names
+end
+
 local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 	local directory = run.directory
-	local required = table.clone(run.settings.expected or {})
-	for _, name in run.requiredImages or {} do
-		table.insert(required, name)
-	end
-	local missing = missingImages(required, outcome.checkpoints)
+	local missing = missingImages(requiredFrames(run, outcome), outcome.checkpoints)
 	local reasons = driveReasons(run, outcome, missing)
-	local decision, checks, unreported = judged(run, outcome, reasons)
+	local decision = judged(run, outcome, reasons)
 	if run.settings.result and (outcome.result == nil or outcome.result == "") then
 		table.insert(reasons, "the scenario published no result")
 	end
-	fs.writeStringToFile(directory .. "/console.txt", outcome.console or "")
-	fs.writeStringToFile(directory .. "/result.json", outcome.result or "")
-	local observations, texts = savedTexts(run, outcome)
+	local observations, texts = saveDrive(directory, outcome)
 	local viewport = run.settings.viewport
 	local receipt: { [string]: unknown } = {
 		runId = run.runId,
@@ -319,19 +411,26 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 		warnings = outcome.warnings,
 		sealIssues = {},
 		evidence = directory .. "/evidence.json",
+		checks = decision.checks,
+		unreported = decision.unreported,
 		ok = false,
 	}
-	receipt.checks, receipt.unreported = checks, unreported
-	local metrics = decision.metrics
-	if decision.measurements ~= nil then
-		local readings = Metrics.readings(decision.measurements)
-		include(receipt, { measurements = readings }, reasons)
-		metrics = metrics or Metrics.format { { check = run.scenarioId, lines = Metrics.report(readings, nil).lines } }
+	local markdown = decision.markdown
+	local measurements = decision.measurements
+	if measurements ~= nil then
+		local encodable, problem = pcall(Wire.encode, measurements)
+		if encodable then
+			receipt.measurements = measurements
+		else
+			table.insert(reasons, "the measurements cannot be written: " .. tostring(problem))
+		end
+		markdown = markdown
+			or Metrics.format { { check = run.scenarioId, lines = Metrics.report(measurements, nil).lines } }
 	end
-	if metrics then
-		fs.writeStringToFile(directory .. "/metrics.md", metrics .. "\n")
+	if markdown then
+		fs.writeStringToFile(directory .. "/metrics.md", markdown .. "\n")
 	end
-	include(receipt, decision.fields or {}, reasons)
+	include(receipt, decision.fields, reasons)
 	local sealed = Store.seal(report(run, outcome, reasons, texts), {
 		runId = run.runId,
 		build = run.build,
@@ -359,16 +458,52 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 	local ok = #reasons == 0
 	local detail = if ok then nil else table.concat(reasons, "; ")
 	receipt.sealIssues, receipt.ok, receipt.detail = sealed.issues, ok, detail
-	local path = directory .. "/run.json"
-	fs.writeStringToFile(path, Wire.pretty(receipt))
-	return { ok = ok, path = path, outcome = outcome, detail = detail, checks = checks }
+	return { ok = ok, path = save(directory, receipt), outcome = outcome, detail = detail, checks = decision.checks }
 end
 
-local function stopped(run: Stopped): Receipt
-	local outcome: Checkpoints.Outcome = run.outcome
+local function unfinished(
+	run: Identity,
+	status: string,
+	stage: Stage,
+	detail: string
+): ({ [string]: unknown }, { Checks.Row }?)
+	local verdict = if run.checks then Checks.judge(run.checks, nil, nil) else nil
+	local rows = if verdict then verdict.rows else nil
+	return {
+		runId = run.runId,
+		scenarioId = run.scenarioId,
+		viewport = run.device,
+		case = run.case,
+		status = status,
+		stage = stage,
+		detail = detail,
+		checks = rows,
+		unreported = if verdict then verdict.unreported else nil,
+		ok = false,
+	},
+		rows
+end
+
+local function begin(run: Identity)
+	save(run.directory, unfinished(run, "started", "started", "the run has not finished"))
+end
+
+local function stopped(run: Identity, stop: Stopped): Receipt
+	local receipt, checks = unfinished(run, "faulted", stop.stage, stop.detail)
+	receipt.elapsedSeconds = stop.elapsedSeconds
+	local driven = stop.outcome
+	if driven ~= nil then
+		receipt.checkpoints, receipt.unobserved = driven.checkpoints, driven.missing
+		receipt.recordings = driven.clips
+		receipt.stopped, receipt.reset, receipt.cleanup = driven.stopped, driven.reset, stop.cleanup
+		receipt.warnings = driven.warnings
+		local saved, observations = pcall(saveDrive, run.directory, driven)
+		receipt.observations = if saved then observations else nil
+	end
+	local outcome: Checkpoints.Outcome = driven
 		or {
 			status = "faulted",
-			detail = run.detail,
+			detail = stop.detail,
 			checkpoints = {},
 			missing = {},
 			stopped = true,
@@ -377,31 +512,14 @@ local function stopped(run: Stopped): Receipt
 			observations = {},
 			warnings = {},
 		}
-	local verdict = if run.checks then Checks.judge(run.checks, nil, nil) else nil
-	local path = run.directory .. "/run.json"
-	fs.writeStringToFile(
-		path,
-		Wire.pretty {
-			runId = run.runId,
-			scenarioId = run.scenarioId,
-			viewport = run.device,
-			case = run.case,
-			elapsedSeconds = run.elapsedSeconds,
-			status = "faulted",
-			stage = run.stage,
-			detail = run.detail,
-			checks = if verdict then verdict.rows else nil,
-			unreported = if verdict then verdict.unreported else nil,
-			ok = false,
-		}
-	)
 	return {
 		ok = false,
-		path = path,
+		path = save(run.directory, receipt),
 		outcome = outcome,
-		detail = run.detail,
-		checks = if verdict then verdict.rows else nil,
+		detail = stop.detail,
+		checks = checks,
+		stage = stop.stage,
 	}
 end
 
-return { write = write, stopped = stopped, missingImages = missingImages }
+return { write = write, begin = begin, stopped = stopped, missingImages = missingImages }

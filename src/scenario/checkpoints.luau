@@ -9,6 +9,7 @@ export type Fields = {
 	read LAST_CHECKPOINT_ATTRIBUTE: string,
 	read ACK_ATTRIBUTE: string,
 	read RUNNING_STATE: string?,
+	read FAILURE_ATTRIBUTE: string?,
 }
 export type Attributes = {
 	read get: (name: string) -> unknown,
@@ -16,7 +17,7 @@ export type Attributes = {
 }
 export type Holder<T> = {
 	read GetAttribute: (self: T, name: string) -> unknown,
-	read SetAttribute: (self: T, name: string, value: unknown) -> (),
+	read SetAttribute: (self: T, name: string, value: unknown) -> ...unknown,
 }
 export type Clock = Wait.Ops
 export type Outcome = "acknowledged" | "timed_out" | "closed"
@@ -40,6 +41,7 @@ export type Emitter = {
 }
 
 local RUNNING = "running"
+local FAILURE = "VerifyCheckpointFailure"
 local FIELDS: Fields = table.freeze {
 	STATE_ATTRIBUTE = "VerifyCheckpointState",
 	HELD_STATE = "held",
@@ -47,6 +49,7 @@ local FIELDS: Fields = table.freeze {
 	CHECKPOINT_ATTRIBUTE = "VerifyCheckpoint",
 	LAST_CHECKPOINT_ATTRIBUTE = "VerifyCheckpointReleased",
 	ACK_ATTRIBUTE = "VerifyCheckpointAck",
+	FAILURE_ATTRIBUTE = FAILURE,
 }
 local DEFAULT_TIMEOUT_SECONDS = 30
 local DEFAULT_POLL_SECONDS = 0.05
@@ -71,6 +74,7 @@ local function new(options: Options): Emitter
 	local fields = options.fields or FIELDS
 	local attributes, clock = options.attributes, options.clock
 	local running = fields.RUNNING_STATE or RUNNING
+	local failureAttribute = fields.FAILURE_ATTRIBUTE or FAILURE
 	local defaultTimeout = bounded(options.timeoutSeconds or DEFAULT_TIMEOUT_SECONDS, "checkpoint timeout")
 	local pollSeconds = bounded(options.pollSeconds or DEFAULT_POLL_SECONDS, "checkpoint poll interval")
 	assert(fields.HELD_STATE ~= running, "held and running states must differ")
@@ -80,17 +84,22 @@ local function new(options: Options): Emitter
 	local closed = false
 	local heldAt: number? = nil
 	local heldSeconds = 0
+	for _, name in { fields.CHECKPOINT_ATTRIBUTE, fields.LAST_CHECKPOINT_ATTRIBUTE, failureAttribute } do
+		if attributes.get(name) ~= nil then
+			attributes.set(name, nil)
+		end
+	end
 
 	local function pause(name: string, timeout: number): Outcome
 		current = name
 		local outcome: Outcome = "timed_out"
 		local ok, failure: unknown = pcall(function()
 			attributes.set(fields.ACK_ATTRIBUTE, nil)
-			attributes.set(fields.CHECKPOINT_ATTRIBUTE, name)
-			attributes.set(fields.STATE_ATTRIBUTE, fields.HELD_STATE)
 			if options.onHold then
 				options.onHold(name)
 			end
+			attributes.set(fields.CHECKPOINT_ATTRIBUTE, name)
+			attributes.set(fields.STATE_ATTRIBUTE, fields.HELD_STATE)
 			local deadline = clock.now() + timeout
 			while true do
 				if attributes.get(fields.ACK_ATTRIBUTE) == name then
@@ -109,6 +118,9 @@ local function new(options: Options): Emitter
 			end
 		end)
 		current = nil
+		if not ok then
+			pcall(attributes.set, failureAttribute, ("the hold at %s failed: %s"):format(name, tostring(failure)))
+		end
 		local released, releaseFailure: unknown = pcall(function()
 			attributes.set(fields.LAST_CHECKPOINT_ATTRIBUTE, name)
 			attributes.set(fields.STATE_ATTRIBUTE, running)
