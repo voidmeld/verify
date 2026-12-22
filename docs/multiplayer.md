@@ -124,7 +124,7 @@ Remotes follow the [engine rules](https://create.roblox.com/docs/scripting/event
 ## Refused behaviour
 
 The boot refuses what it does not model, so that a test cannot pass on a wrong guess.
-These raise from the call. They raise again from the next `step`, `sleep`, `settle`, `run` or `close`, so a `pcall` in place code cannot hide them:
+These raise from the call. They raise again from the next `step`, `sleep`, `settle`, `run` or `close`, so a `pcall` in place code cannot hide them.:
 
 - `Workspace.StreamingEnabled`, at boot. Set `streaming = "everything"` to accept that every client receives every instance.
 - A remote argument that mixes numeric and named keys, has gaps, or holds a type that remotes do not carry. An array whose instance the receiver does not have arrives with nil in its place, as in Studio.
@@ -135,7 +135,9 @@ These raise from the call. They raise again from the next `step`, `sleep`, `sett
 - Content backed by an object, such as an editable image.
 - An interface that the simulated layout cannot model, unless `layoutEachFrame` is false.
 
-One runaway script stops the whole place, because the actors share one scheduler. More than 100,000 waiting threads or 10,000 lines in one frame raise `runaway_threads` or `runaway_output`.
+State raises `unsupported_replication`, a remote `unsupported_remote` and a value that it cannot carry `unsupported_remote_argument`. An interface keeps the [error of the layout](api/roblox-fakes.md#text-layout).
+
+One runaway script stops the whole place, because the actors share one scheduler. The [limits of a frame](api/roblox-place.md#mounted-place-sources) are those of every simulated place.
 
 Chat delivery, proximity prompts, tool equipping, animation replication, physics and voice have no model here. Their methods raise `unsupported_method`, or their events do not fire.
 

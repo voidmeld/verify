@@ -5,209 +5,106 @@ release may change a public contract.
 
 ## Unreleased
 
-- A command that a signal killed no longer counts as passed. In every release from 0.1.0 to 0.20.0, `Lute.bounded` and
-  the gate read exit code 0 when their watchdog shell was killed on macOS or Linux, so a gate could pass although the
-  command never finished. The `tree` watchdog did the same for the command itself. Such a command now fails with exit
-  code 128 plus the signal, for example 137. The host refuses the report of a killed worker, even a complete one, and an
-  agent run fails when its recorder was killed. Rerun a gate whose machine killed processes, for example for lack of
-  memory.
-- The workers of a killed gate now end within seconds. Before, a kill of the gate left them running until their time
-  limit, and on macOS and Linux often without any limit, because their timer ended when it wrote to the closed pipe of
-  the gate. The Windows watchdog has the same check. Its tests use a stand-in for `taskkill` and have not run on Windows.
-- A checkpoint drive takes `observers`. Each one installs Luau on the client or the server during the first hold and is
-  read at a named hold or before Play stops. The outcome holds one entry per observer in `observations`, with its text or
-  the reason that it was not read. A recorded scenario saves and seals each text and fails when an observer was not read,
-  came too late or returned nothing. Before, a caller wrapped the session and the poll commands to do this.
-- `Scenario.metrics` limits a value from below. A summary has `min`, and a limit takes `min` and `count`, the number of
-  samples that the series needs. A limit now fails an empty series, a sample that is not a number and every part that a
-  series breaks, not only the first. `decode` reads published summaries.
-- A limit on `over` fails a series that was reduced without a threshold. Before, `over = 0` passed for any samples. A
-  summary holds its `threshold`.
-- `Scenario.checks` declares what a run must prove: check names with metric limits, and names that host code reports.
-  `judge` compares numbers and rows and needs no host. A declared check that nothing reported fails, and so does a row
-  that repeats or that no check declares. `Lute.scenario.record` and `sweep` take the declaration as `checks` and judge
-  the `measurements` and `rows` that the caller's `judge` returns. The judgment then needs no `ok`.
-- `Lute.scenario.record` writes `run.json` as soon as it reserves the directory, with the stage `started`. It replaces
-  that with the reason and the step when the lock, attachment, place, build or preparation fails, and keeps the drive
-  data when a later step fails. Before, such a run left an empty directory. A sweep entry for it now has a receipt, which
-  names the step in `stage`.
-- Every checkpoint that a drive saw needs a frame. Before, a missed hold or a failed capture passed when `expected` did
-  not name the checkpoint. `Scenario.checkpoints` numbers its holds and the poll reports them, so a hold that began and
-  ended between two polls also fails the receipt.
-- `Scenario.runRecord.refusal` says why a receipt is no evidence: its drive did not finish, a check was not reported or
-  something other than a check failed. A receipt lists those last reasons in `unusable`. Sweeps and
-  `Lute.scenario.readRun`, which reads a saved receipt, both use this function.
-- `detail` in a receipt and in a sweep entry lists every reason that a run failed. Before, a run that its judge rejected
-  gave the detail `done`. A receipt returns its check rows in `checks`.
-- `Lute.scenario.sweep` takes `axes`, such as an hour or a character, and records every combination with the viewports.
-  Each callback gets the case as its last argument, and the receipt holds the values in `case`.
-- `Scenario.checkpoints` calls `onHold` before it publishes the hold. Before, a driver could capture the scene while
-  `onHold` still prepared it. A hold that raises writes its error to the run folder, and the driver ends the run with it.
-- `emitter.activeNow()` is the checkpoint clock without the time spent in holds.
-- A checkpoint whose hold ended before the driver released it is marked `late` and fails the receipt. Before, the driver
-  accepted a frame that could show a scene that had moved on.
-- A judge field that uses a reserved name or cannot be written as JSON, and a malformed judgment, fail the receipt with
-  a reason. Before, they raised after the run and left no `run.json`.
-- The scenario types fit strict code in a Roblox place. `Scenario.checkpoints.attributesOf` takes a real `Folder`, a
-  `Clock` takes `task.wait` as `sleep`, and names, fields, limits, declarations, observers and clips may be frozen
-  tables. The gate type-checks a place script against the engine's signatures. From luau-lsp 1.71.0, a table that leaves
-  out optional fields needs its type on the variable, for example `local CLOCK: Scenario.Clock = { ... }`.
-- The type that `Roblox.environmentEngine` returns names the optional `readProperty`, `writeProperty` and `phase`, so the
-  engine fits a scene library that declares them.
+- A command that a signal killed no longer counts as passed. From 0.1.0 to 0.20.0, `Lute.bounded` and the gate read exit
+  code 0 on macOS and Linux when their watchdog was killed, so a gate could pass although a command never finished. Such
+  a command now fails with [exit code 128 plus the signal](docs/execution.md#limits), and the report of a killed worker
+  is refused. Rerun a gate whose machine killed processes, for example for lack of memory.
+- The workers of a killed gate end [within seconds](docs/execution.md#limits), not at their time limit or never.
+
+Scenarios and receipts:
+
+- `Scenario.checks` [declares what a run must prove](docs/scenarios.md#declare-the-checks): metric limits and names that
+  host code reports. A declared check that nothing reported fails.
+- [`Scenario.metrics`](docs/api/scenario.md#scenariometrics) also limits a value from below and by its number of
+  samples. A limit fails an empty series and names every part that it breaks.
+- A receipt fails for [every checkpoint without a frame](docs/scenarios.md#record-a-run), and for a hold that ended
+  before its release or between two polls. It lists every reason in `detail` and every check row in `checks`.
+- A run that stops early [leaves a receipt](docs/scenarios.md#a-run-that-did-not-finish) with the reason and the step.
+  [`Scenario.runRecord.refusal`](docs/api/scenario.md#scenariorunrecord) says why a receipt is no evidence, and
+  `Lute.scenario.readRun` reads a saved one.
+- [Observers](docs/execution.md#checkpoint-observers) run Luau on the client or the server. The receipt seals the text.
+- `Lute.scenario.sweep` takes [`axes`](docs/scenarios.md#sweep-viewports-and-other-axes), such as an hour or a
+  character, and records every combination with the viewports.
+- [`Scenario.checkpoints`](docs/api/scenario.md#scenariocheckpoints) calls `onHold` before a driver can capture the
+  scene. `activeNow()` is a clock that stands still during holds.
+- [`Scenario.pathWalk`](docs/api/scenario.md#scenariopathwalk) walks a path that you compute, also to a moving target.
+  [`Scenario.control`](docs/api/scenario.md#scenariocontrol) presses a control only where a player could.
+- [`Scenario.readback.instances`](docs/api/scenario.md#scenarioreadback) publishes a result without functions of your
+  own. [`Lute.frames`](docs/api/lute.md#luteframes) reads saved stills and clips as pixels.
+- The [scenario types](docs/api/lute.md#lutescenario) fit strict place code, with frozen tables and a real `Folder`.
+
+Studio devices:
+
+- A [device profile](docs/api/roblox-fakes.md#robloxdeviceprofiles) has the true size of its device on both hosts, and a
+  frame no longer depends on the size of the Studio window. `tablet_portrait` and `tablet_landscape` are new.
+- A drive puts back the [scaling mode](docs/execution.md#checkpoint-viewport) that Studio had, also after a failed run.
+- The simulated [`StudioDeviceSimulatorService`](docs/api/roblox-place.md#mounted-place-sources) holds 41 Studio devices
+  instead of four, and starts, turns, resizes and stops them as Studio does.
+- A Studio call that was cut off while it was sent is [`possibly_sent`](docs/execution.md#attached-studio) instead of
+  `unsent`, and the next call starts a new child. `Lute.studio.attach` accepts a clock of your own in `now`.
+
+Text:
+
+- Simulated [text layout](docs/api/roblox-fakes.md#text-layout) follows engine 0.751 for 28 faces, with kerning,
+  wrapping, truncation, TextScaled and automatic sizes. Most measured sizes change.
+- Text whose size in Studio is not known [raises an error](docs/api/roblox-fakes.md#text-layout), so a check of it
+  cannot pass by accident. Heavy weights and every combination of recorded characters now have a size.
+- `ui.measureBounds` can also tell TextScaled [whether a word broke](docs/api/lute.md#lutefixture). `ui.truncateBounds`
+  also answers for rich text with TextWrapped.
+
+Several clients:
+
+- `Roblox.bootMultiplayerPlace` boots one Rojo project as a server with [isolated clients](docs/multiplayer.md) that
+  join late, leave, rejoin and respawn. Before, this needed a hand-written authority or a real Studio.
+- One seed repeats a run with [delays, reordering and lost events](docs/multiplayer.md#network-conditions). Behaviour
+  without a model [raises an error](docs/multiplayer.md#refused-behaviour), also when place code catches it.
+- `examples/multiplayer-place.luau` compares the simulated place [with
+  Studio](docs/multiplayer.md#run-one-case-on-both-hosts), row by row.
+
+Input:
+
+- The [input drivers](docs/api/roblox-fakes.md#input-drivers) send mouse moves, the wheel, the middle button, sticks,
+  triggers and several touches, with one interface for the simulated engine and Studio.
+- [`Scenario.player`](docs/api/scenario.md#scenarioplayer) gains `click`, `drag`, `scroll`, `stick`, `trigger`, `swipe`
+  and `pinch`. [`Scenario.inputLog`](docs/api/scenario.md#scenarioinputlog) version 2 records them.
+- [Simulated mouse and finger events](docs/api/roblox-fakes.md#input-drivers) follow the order and timing of the engine.
+- [Input queries](docs/api/roblox-fakes.md#robloxinputhost) such as `IsKeyDown` take every code, kind and name.
+  `IsGamepadButtonDown` sees held buttons, and `Scale` applies to a thumbstick.
+- The [Studio driver](docs/api/roblox-fakes.md#input-drivers) loads without the simulated engine and without `getfenv`.
+
+Simulated place:
+
+- [A frame](docs/api/roblox-place.md#mounted-place-sources) runs its signals, tasks and tweens in engine order.
+- Events follow [the order measured in Studio](docs/api/roblox-environment.md#instance-behavior): the newest handler
+  runs first. `environment.connectFirst` puts a handler before the others.
+- Errors of event handlers and delayed callbacks reach
+  [`engine.diagnostics`](docs/api/roblox-place.md#mounted-place-sources) with their script. Before, they were lost.
+- [`task.cancel`](docs/api/roblox-place.md#mounted-place-sources) cancels the thread. Render steps run by priority, and
+  callbacks and coroutines keep the context of their script.
+- A place that runs away [stops with an error](docs/api/roblox-place.md#mounted-place-sources) instead of filling the
+  memory. A `LogService.MessageOut` handler that prints [no longer calls itself](docs/api/lute.md#lutefixture).
+- A place waits for a [`host.load`](docs/api/roblox-place.md#mounted-place-sources) that suspends. An old character goes
+  one second after a respawn.
+- [`GetFullName` and `tostring`](docs/api/roblox-environment.md#instance-behavior) answer as the engine does.
+  `Orientation` and `Rotation` follow `CFrame`.
+- A host with [`simulated = true`](docs/experience.md#native-roblox-hosts) reports itself as `roblox-simulator`. The
+  type of [`Roblox.environmentEngine`](docs/api/roblox-fakes.md#robloxenvironmentengine) names its optional members.
+
+Tools and documentation:
+
 - The gate runs on Lute `1.0.1-nightly.20261219`, luau-lsp 1.71.0, StyLua 2.7.0 and Rojo 7.8.1. Lute
   `1.0.1-nightly.20261120` stays the oldest supported version.
-- The native gate drives a small scenario in a launched Studio: a client and a server observer, a read during a hold, a
-  release that comes too late and the active clock. The same commands run against the simulated place in every gate.
-- `Lute.studio.attach` accepts `now` with a custom `transport`. Every session deadline then uses that clock.
-- The deadline of a Studio MCP call now bounds its pipe write. Before, a write that took more than three seconds on a
-  loaded machine failed as `unsent`, although part of it could have reached the child. A write that was cut off is now
-  `possibly_sent`, and the next call starts a new child. A write to a child that exits ends at once with
-  `sessionLost = true`.
-- An observer's `install` can return `not_ready` or `not_ready|<reason>` when what it needs does not exist yet. Verify
-  asks again at each poll, keeps the first checkpoint held and fails with the last reason when it never becomes ready.
-- `Scenario.readback.instances(Instance.new, ReplicatedStorage)` gives a ready-made sink for `Scenario.readback.write`.
-  Before, each place wrote its own functions for the folder and its values.
-- `Scenario.pathWalk` walks a path that the caller computes. It plans again after a stall or when the target moves, stops
-  at a stand-off and keeps to a time budget. It asks for shorter paths when a request times out or when a far target is
-  unreachable, for example because its ground is not loaded yet.
-- `Scenario.control` presses a control only at a free, visible point once it rests, scrolls it into view and confirms
-  the effect. It reads the effect again before each press. `hold` does the same for a prompt. `Roblox.guiTarget` reads
-  the control from a GuiObject.
-- `Lute.frames` reads a saved still or clip into pixel frames through a decoder that the caller supplies.
-- A device profile has the true size of its device on both hosts. `desktop` and `console` are 1920 by 1080,
-  `phone_portrait` is 390 by 763 and `phone_landscape` is 750 by 390. Before, the simulated engine held 1919 by 1080 for
-  the first two, and both hosts held 389 by 762 and 749 by 389 for the phones. Studio reported those sizes because it
-  shrank the device to its window and rounded it. A headless test now runs the Studio viewport commands of every profile
-  unchanged.
-- `Roblox.deviceProfiles` and `Lute.scenario.viewport` add `tablet_portrait` (820 by 1180) and `tablet_landscape` (1180
-  by 820), recorded from the Studio device `ipad_10th_generation`.
-- A profile viewport sets the scaling mode `ActualResolution`, so a frame no longer depends on the size of the Studio
-  window. `Lute.studio.checkpoints` reads the scaling mode that Studio had and puts it back during cleanup, also after a
-  failed run. The capture tool limits a tall frame: `tablet_portrait` gives 750 by 1080. `Lute.scenario.viewport` adds
-  `scaling` and `scalingMode`, and `reset` accepts the mode to put back.
-- The simulated `StudioDeviceSimulatorService` supports `SetScalingModeAsync` and `GetScalingModeAsync`, and holds every
-  built-in Studio device except headsets, 41 in all. Before, it held four. A phone or tablet starts in the orientation that
-  Studio gives it, which is Portrait for `iphone_14`. Before, `iphone_14` started in LandscapeLeft.
-- In Portrait, `SetResolutionAsync` takes the long side first, as Studio does: `(844, 390)` gives a screen 390 wide. The
-  simulated device follows this, and `Lute.scenario.viewport` sends its default request in this order. Before, a
-  portrait viewport without a request size did not match in Studio.
-- The simulated `StudioDeviceSimulatorService` ends a simulation as Studio does. `StopSimulationAsync()` and
-  `SetDeviceAsync("default")` clear the device in every runtime. A runtime created without `client`, such as a booted
-  place, gets back the viewport and input values that the device replaced. Before, that runtime kept the device.
-  `GetDeviceAsync()` answers `default` when no device is simulated. Before, it raised `unsupported_method`.
-- Simulated text has the measurements of engine 0.751 for all 28 recorded faces. The old recordings came from engines
-  0.744 to 0.746 on a display at 150% scale, and differ from the current engine at most sizes. Positions now accumulate
-  in 1/64 pixel over the whole text, and kerning, ligatures, script changes, wrapping and truncation follow the engine.
-- The simulated engine measures unwrapped text with several lines, also below the label. TextScaled follows the engine
-  with a size constraint, padding and each automatic size, from the room that the parent leaves at the position and
-  anchor of the label.
-- Text whose size in Studio is not known raises an error that names the properties, so a check of it cannot pass by
-  accident. This covers rich text with TextWrapped and TextTruncate that does not fit, some cut-off plain text and some
-  TextScaled labels. See [text layout](docs/api/roblox-fakes.md#text-layout).
-- `ui.measureBounds` can return a second value, `{ whole, ink }`, which tells TextScaled whether a word broke and how
-  wide the text is without trailing spaces. A provider that returns one value works as before. A
-  `ui.truncateBounds` provider now also answers for rich text with TextWrapped.
-- The simulated engine measures SourceSansPro, BuilderSans, Fondamento and Michroma at Heavy weight. A missing GUI font
-  family at Heavy weight measures as SourceSansPro Heavy. Before, both raised `unsupported_text_metrics`.
-- A text face covers every combination of its recorded characters. Before, a symbol that was recorded alone raised
-  `unsupported_text_metrics` next to a letter.
-- `lute run tools/capture-native-facts.luau <capture-directory>` records text faces, label readings and every built-in
-  simulator device from one Studio launch, and resumes an incomplete capture. `tools/pack-native-facts.luau` writes the
-  capture into the repository. The native gate measures every recorded fact again and fails on any difference. Before,
-  it printed how many text measurements differed and passed. See
-  [record native facts](docs/running.md#record-native-facts).
-- `Checks.publicSurface` accepts a list of reference documents in `docs`, and reports an export that two of them
-  document.
-- `Checks.lintRules.badStringEscape` accepts `\{` in an interpolated string, where it escapes the brace. Before, it
-  reported a valid escape.
-- The API reference has one page per root under [docs/api](docs/api.md#shared-setup). `docs/api.md` keeps the task
-  index, the shared setup and the type imports.
-- The benchmark example counts work steps instead of reading a clock, so it prints the same result on every machine.
-  Add `--wall` to measure elapsed time. Specifications of gates, processes and attached sessions prove their deadlines
-  with a supplied clock or an event, so a busy machine no longer fails them.
-- `Roblox.bootMultiplayerPlace` boots one Rojo project once as a server and connects isolated clients to it. Each client
-  has its own data model, LocalPlayer, PlayerGui, scripts, module results, camera, device, input and remote callbacks.
-  Clients join late, disconnect, rejoin and respawn. Before, a multiplayer rule in place scripts needed a hand-written
-  authority or a real Studio. The [multiplayer guide](docs/multiplayer.md) lists what is isolated, shared and refused.
-- A multiplayer place runs on one deterministic scheduler. `seed` and `network` repeat a run with delays, reordering
-  between clients and lost unreliable events. Behaviour without a model raises `unsupported_replication`,
-  `unsupported_remote` or `unsupported_remote_argument`, also when place code catches the error.
-- Clients of a multiplayer place get creations, moves, removals, changes, reliable events and replies as one ordered
-  stream, in the order that Studio showed. A script stops when it leaves a place where it may run, and starts again
-  when it returns. Joining, spawning and leaving follow the measured order of events.
-- `examples/multiplayer-place.luau` runs the same server, client and case files in the simulated place and in Studio,
-  and prints each observation that differs. The native gate runs it. A spec compares the simulated place with 24
-  repeatable random runs, in which clients also join and rejoin half way.
-- The input drivers of `Roblox.inputHost` send mouse moves, the wheel, the middle button, analog sticks and triggers,
-  controller buttons and several touches with ids, in the simulated engine and through Studio's `VirtualInput`.
-  `Roblox.inputHost.device(driver)` gives the matching `Scenario` device. `native` raises `unsupported_native_input`
-  for an input that Studio cannot send. `lute run tools/native-input-driver.luau` checks the rows in Studio.
-- `Scenario.player` gains `click`, `drag`, `scroll`, `stick`, `trigger`, `swipe` and `pinch`. The new members of its
-  device are optional.
-- `Scenario.inputLog` version 2 records mouse, wheel, stick, trigger and finger events. It reads version 1 logs, and
-  `encode` still writes version 1 when a log needs nothing newer.
-- An engine record for `Roblox.experienceHost` and `Roblox.multiplayer` accepts `simulated = true`. Such a host reports
-  itself as `roblox-simulator`, not as a Player.
-- Fixed in every place runtime: errors of event handlers and delayed callbacks now reach `engine.diagnostics` and the
-  boot report, with the script that owns them. Before, they were lost.
-- Fixed: `task.cancel` in place code cancels the thread. Before, it did nothing.
-- Fixed: `RunService:BindToRenderStep` callbacks run by priority, in the context of the script that bound them. Before,
-  the order was undefined and `RunService:IsClient()` was false inside a client callback. A coroutine that waits also
-  keeps its script context.
-- Fixed: `UserInputService:IsGamepadButtonDown` reports held buttons of the simulated controller. Before, it was always
-  false. `Scale` and `Vector2Scale` of an InputBinding now apply to a simulated thumbstick.
-- Fixed: simulated input queries take the arguments that the engine takes. An enum item, its name or its value answers,
-  for any code and kind, and `false` means not held. Another value raises `Unable to cast UserInputType to KeyCode` or
-  `Argument 1 missing or nil`. A place without an input driver answers `IsKeyDown`, `IsMouseButtonPressed`,
-  `GetKeysPressed` and `IsNavigationGamepad`. Before, they had no simulation there. `Enum.KeyCode.Unknown` is `None`.
-- `src/roblox/native-input.luau` is a small module with the Studio input driver, its `Scenario` device and
-  `screenCenter`. It needs 4 files and 509 lines. The input host before needed 78 files and 20,383 lines, because it
-  also loaded the simulated engine. A mounted game script, a Studio tool command that refuses `getfenv`, headless Lute
-  and each isolated client of a multiplayer place can load it.
-- Fixed: `Roblox.inputHost.native()` and `screenCenter` work where `getfenv` is not available.
-- Fixed: simulated virtual mouse input follows Studio. A sent button or move reaches the place after the Heartbeat
-  handlers of the frame. Buttons keep their order. Moves of one frame become one move, which arrives last. A press at a
-  new position changes `GetMouseLocation` and fires no `MouseEnter` before the pointer moves.
-- Fixed: a `LogService.MessageOut` handler that raises or prints no longer stops the place. The simulated engine now
-  follows Studio: output from inside such a handler is not logged and does not fire the event again. Before, the
-  handler called itself without an end.
-- Fixed: `GetFullName` no longer starts with `DataModel.`. The engine gives `Workspace.Part`.
-- A simulated place stops with an error when it runs away inside one frame. More than 10,000 lines raise
-  `runaway_output` with the last line and its script. More than 100,000 waiting threads raise `runaway_threads`. Before,
-  such a place ran until the memory of the machine was full.
-- Fixed: `step` runs the signals of a frame in the order of the engine: `BindToRenderStep`, `RenderStepped`,
-  `PreRender`, `PreAnimation`, `Stepped`, `PreSimulation`, `PostSimulation`, `Heartbeat`. Before, bound render steps ran
-  last, `RenderStepped` ran after the simulation signals, and `PreAnimation` never fired.
-- Fixed: tasks resume between the signals of a frame, as measured in Studio. A `task.defer` thread runs before the next
-  signal, except between `RenderStepped` and `PreRender` and between `Stepped` and `PreSimulation`. Due threads of
-  `task.wait` and `task.delay` run between `PostSimulation` and `Heartbeat`. Tweens advance after `PreRender` on a
-  client and after `Heartbeat` on a server. Before, such threads ran only at the start or the end of a frame.
-- Fixed: a place waits for a `host.load` that suspends, for example one that reads a file. Before, other scripts ran
-  first and the loaded script went on outside the place.
-- Fixed: a callback such as `OnClientInvoke` runs in the context of the script that set it. When that script goes, the
-  callback raises the message of the engine.
-- Fixed: `Orientation`, `Rotation` and `Position` of a part or an attachment stay in step with its `CFrame`. Before,
-  only `Position` did.
-- Fixed: an old character is destroyed one second after a respawn, as in Studio. Before, it was destroyed at once.
-- Fixed: hovering with the mouse and moving a finger fire `MouseMoved`, `MouseEnter`, `InputBegan`, `InputChanged`,
-  `InputEnded` and `MouseLeave` in the order of the engine. Before, `MouseMoved` never fired.
-- Fixed: simulated events follow the order measured in Studio with engine 0.751, on the client and the server. The order
-  is the same with Immediate and Deferred signals. No live server was measured. Roblox promises no order between
-  handlers, so code must not depend on it. The newest handler of a signal runs first, and a thread in
-  `Signal:Wait()` resumes inside the fire. `DescendantAdded` fires before `ChildAdded`. `AncestryChanged` fires from
-  the leaves up, before `Changed`. `Changed` fires before the property signal, and `AttributeChanged` before the
-  attribute signal. `Changed` of a value object gives the new value, and fires for `Value` alone.
-  `CollectionService:GetTagged` lists a new instance once its added signal fires.
-- Fixed: `tostring` of a simulated instance gives its name. Before, it gave a table address.
-- `lute run tools/native-event-order.luau` checks the frame order and the event order in Studio, on the client and the
-  server, with Immediate and with Deferred signals. The native gate runs it, so a change in the engine shows there.
-- `environment.connectFirst(signal, handler)` connects a handler that runs before the others, for a fake of an engine
-  service.
+- One capture [records native facts](docs/running.md#record-native-facts) about text, labels and devices. The native
+  gate compares them all with Studio, and also checks [input, frame and event order](docs/running.md#multiplayer).
+- [`Checks.publicSurface`](docs/api/checks.md#checkspublicsurface) takes a list of documents.
+  [`badStringEscape`](docs/checks.md#configuration) accepts `\{` in an interpolated string.
+- The API reference has [one page per root](docs/api.md#shared-setup). The benchmark example prints the same result on
+  every machine, or measured times with [`--wall`](docs/running.md#gates-and-benchmarks).
 
 Migration:
 
-Most suites need few changes. In a trial on five libraries, about 20 tests had to change in all. What most adopters meet
-comes first. Each later group concerns only the users of the part that it names.
+Most suites need few changes. What most adopters meet comes first. Each later group concerns only the users of the part
+that it names.
 
 Any suite:
 

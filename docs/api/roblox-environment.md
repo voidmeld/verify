@@ -116,10 +116,15 @@ The default library has no catalog. Its `Enum` is permissive: any family and any
 
 ### Instance behavior
 
-- Instances support `Parent`, `Name`, children events, find and ancestor lookups and `GetFullName`.
+- Instances support `Parent`, `Name`, children events, find and ancestor lookups and `GetFullName`. The full name leaves out the DataModel, for example `Workspace.Part`. `tostring` gives the name of an instance.
 - `WaitForChild(name, timeout?)` returns an existing direct child without yielding. Otherwise it waits on the virtual scheduler until a child is added or renamed to `name`. A positive timeout returns nil when it expires; nil waits indefinitely. Nonpositive timeouts raise before the existing-child lookup. The simulator does not print the engine's infinite-yield warning.
 - `Destroy` locks the parent, destroys the descendants and disconnects the signals of the instance.
 - Attributes have change signals. Property change signals fire only on change.
+- One change fires its events in the order of engine 0.751 in Studio, on the client and the server. No live server was measured.
+  `DescendantAdded` fires before `ChildAdded`. `AncestryChanged` fires from the leaves up, before `Changed`.
+  `Changed` fires before the property signal, and `AttributeChanged` before the attribute signal.
+  `Changed` of a value object gives the new value, and fires for `Value` alone.
+  `CollectionService:GetTagged` lists a new instance once its added signal fires.
 - Signals start the newest listener first, on separate scheduler coroutines. Engine 0.751 does this in Studio, for Immediate and Deferred signals. Roblox promises no order, so code must not depend on it. The simulated engine runs every signal as Immediate. `connectFirst(signal, handler)` runs its handler before the others, which a fake of an engine service needs. A yielding listener does not suspend the emitter or other listeners. A connection that disconnects before its listener starts is skipped; a started listener may finish after disconnection.
 - `signal:Wait()` yields through the existing scheduler until the next fire and returns its complete argument tuple. It ignores previous fires. Resumption and task cancellation release the wait listener.
 - `signal:Once(handler)` connects a listener that disconnects before its first run and returns the connection. Disconnecting it earlier skips the listener.

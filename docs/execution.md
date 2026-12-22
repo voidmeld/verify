@@ -71,7 +71,7 @@ The batch deadline kills the process tree of the worker, including grandchildren
 - On POSIX, `sh` kills the process group of the worker. Verify creates the group without a terminal. It tries shell job control, then `setsid`, then `perl` `setsid`, and it proves that the group exists before it starts the command.
 - On Windows, the Lute watchdog `src/lute/tree-watchdog.luau` starts a reporter process that records its process ID and runs the command. At the limit, the watchdog kills the tree of the reporter with `taskkill /T /F`. The watchdog returns the exit code, stdout and stderr in one length-framed record.
 
-Both watchdogs also end the command within seconds when the process that started it is gone, for example a gate that was killed.
+Both watchdogs also end the command within seconds when the process that started it is gone, for example a gate that was killed. The specs of the Windows check use a stand-in for `taskkill` and have not run on Windows.
 
 A command that a signal ended fails with exit code 128 plus the signal, as in a shell. So does a command whose watchdog was killed. The host refuses the report of a killed worker, even a complete one.
 
@@ -322,7 +322,7 @@ Set `deviceResolution = true` to keep the size that the device reports. Verify t
 
 Only use this option when the host authorizes device changes. Verify checks the active device and camera size in Edit. A failed readback prevents arming and Play. Once Play stops, Verify attempts the scenario reset and then stops simulation, even if the scenario reset failed. A failed stop prevents both Edit operations. The reset flag includes simulator cleanup. Studio keeps the scaling mode of its simulator between simulations. If the viewport sets `scalingMode`, Verify reads the earlier mode first and puts it back before it stops simulation, also after a failed run. A mode that cannot be read prevents arming. Cleanup leaves a default viewport and does not reinstate an earlier simulation or delete custom devices.
 
-A capture has the size of the camera in the mode `ActualResolution`, up to the limit of the Studio capture tool. The other modes shrink the device to the Studio window, so the size of a capture then depends on that window. With no viewport, Verify leaves the simulator alone. For a receipt with sealed files use [recorded scenarios](scenarios.md#record-a-run).
+A capture has the size of the camera in the mode `ActualResolution`, up to the limit of the Studio capture tool: a still of `tablet_portrait` is 750 by 1080. The other modes shrink the device to the Studio window, so the size of a capture then depends on that window. With no viewport, Verify leaves the simulator alone. For a receipt with sealed files use [recorded scenarios](scenarios.md#record-a-run).
 
 ### Checkpoint clips
 

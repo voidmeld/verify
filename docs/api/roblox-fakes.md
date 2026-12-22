@@ -59,7 +59,7 @@ Unresolved relative growth and padded relative positions remain unsupported. Rel
 
 #### Text layout
 
-`Lute.fixture.bridge` installs captured text measurements by default. `GetTextBoundsAsync`, `GetTextSize` and GUI layout answer from the font advances, kerning and line heights that Studio reported at sizes 1 to 100. [The face list](../../tools/lib/text-faces.luau) names the 28 recorded faces, all in Normal style. A face covers every combination of its recorded characters. A size counts as its whole part, and `GetTextBoundsAsync` takes a size outside 1 to 100 as the nearest end. `GetTextSize` limits height to whole lines within `frameSize.Y`, with at least one line, and its width includes all lines.
+`Lute.fixture.bridge` installs captured text measurements by default. `GetTextBoundsAsync`, `GetTextSize` and GUI layout answer from the font advances, kerning and line heights that Studio reported at sizes 1 to 100. [The face list](../../tools/lib/text-faces.luau) names the 28 faces recorded from engine 0.751, all in Normal style. SourceSansPro, BuilderSans, Fondamento and Michroma have a Heavy weight. A face covers every combination of its recorded characters. A size counts as its whole part, and `GetTextBoundsAsync` takes a size outside 1 to 100 as the nearest end. `GetTextSize` limits height to whole lines within `frameSize.Y`, with at least one line, and its width includes all lines.
 
 Plain text wraps between words and before a Japanese character, and breaks a word that is wider than the line. A line drops its trailing spaces, except the last line of a paragraph that a newline ends. `AtEnd` keeps whole words when they fill at least half of the width with the ellipsis, and otherwise cuts inside the word. `SplitWord` cuts after any character, and shows the spaces instead of an ellipsis when the cut falls before one. TextScaled takes the largest size at which no word breaks and all lines fit. It takes size 1 where the largest would be 2, unless a constraint allows nothing else. With AutomaticSize, the room on that axis is what the parent has left at the position and anchor of the label.
 
@@ -421,6 +421,8 @@ When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input cre
 
 Pointer focus passes through Frames and TextLabels, stops at buttons, and can focus a read-only TextBox. ClearTextOnFocus clears before caret placement. Trailing caret placement supports alignment and physical padding; an existing edit also supports a leading click. Interior, wrapped and rotated placement remains unsupported. Cursor positions use byte offsets. Text input replaces the selection in either direction; Backspace removes the selection or one complete UTF-8 codepoint. IsMouseButtonPressed reports the modeled left button state.
 
+Input queries such as `IsKeyDown` and `IsGamepadButtonDown` take an enum item, its name or its value, for any code and kind. False means not held. Another argument raises `Unable to cast UserInputType to KeyCode` or `Argument 1 missing or nil`. `Enum.KeyCode.Unknown` is `None`. A place without an input host answers `IsKeyDown`, `IsMouseButtonPressed`, `GetKeysPressed` and `IsNavigationGamepad` too.
+
 Directional selection prioritizes overlapping perpendicular rectangle spans. The shared geometry fixture checks wide controls, span boundaries and group escape/stop. Selection between overlapping targets along the travel axis remains uncalibrated. Destroying an InputAction or its context retains its last PreferredBinding without a replacement notification; live binding unparenting and reparenting still notify.
 
 `simulated` accepts `virtualController = true` to route keyboard keys through the default Studio controller mappings. Button, trigger and stick events update the same objects returned by `GetGamepadState`. Trigger changes precede button transitions. Opposing stick keys cancel an axis. Unmapped keys produce no keyboard events in this mode. The default keeps keyboard input.
@@ -454,6 +456,9 @@ Mouse calls need a device with a mouse and touch calls need a touch device. Cont
 
 In the simulated engine:
 
+- A `VirtualInput` button or mouse move reaches the place after the Heartbeat handlers of the frame. Buttons keep their order. The moves of one frame become one move, which arrives last.
+- A press at a new position changes `GetMouseLocation` and fires no `MouseEnter` before the pointer moves.
+- A move fires `MouseMoved` first, for the mouse and for a finger. Mouse events then follow in this order: `InputChanged` where the pointer stays, `MouseLeave` and `InputEnded` where it left, `MouseEnter` and `InputBegan` where it entered. A finger leaves old objects before the others get their event.
 - Each touch has its own InputObject and its own GUI press, so two fingers can hold two buttons. The first finger drives the touch input actions.
 - A trigger begins when it leaves zero and ends when it returns to zero. A stick reports `InputChanged` until it returns to zero, then `InputEnded`.
 - A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared.
@@ -473,6 +478,8 @@ In Studio, `native` uses `VirtualInput`. It raises `unsupported_native_input` wh
 - `VirtualInput` has no controller call. Turn on the Controller Emulator and pass `controller = true`. The emulator holds only -1, 0 or 1 on a stick axis and 0 or 1 on a trigger, and maps no key to `DPadUp`.
 
 `close()` releases every input that the driver still holds.
+
+[src/roblox/native-input.luau](../../src/roblox/native-input.luau) holds only `native`, `device` and `screenCenter`, without the simulated engine. Load it in a game script, in headless Lute or in one client of a multiplayer place. A Studio tool command that refuses `getfenv` can load it too.
 
 ```luau
 local driver = assert(Roblox.inputHost.native())
