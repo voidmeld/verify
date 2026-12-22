@@ -45,14 +45,9 @@ for _, face in Faces.faces do
 	readings[face.name] = TextRecord.readings(facts)
 	count += 1
 end
-fs.writeStringToFile(ARCHIVE, Archive.pack(faces))
-fs.writeStringToFile(FIXTURES .. "text-readings.json", json.serialize(readings))
-print(("wrote %d text faces to %s"):format(count, ARCHIVE))
-
 local labels = read "labels.json"
 versionOf(labels, "labels.json")
-fs.writeStringToFile(FIXTURES .. "text-label-readings.json", json.serialize(labels))
-print(("wrote %d label readings"):format(#assert(json.asArray(labels.facts))))
+local labelled = #assert(json.asArray(labels.facts), "labels.json holds no label readings")
 
 local devices = read "devices.json"
 local version = versionOf(devices, "devices.json")
@@ -63,7 +58,16 @@ assert(#ids > 0, "devices.json holds no device")
 for _, id in ids do
 	profiles[id] = DeviceRecord.profile(id, assert(json.asObject(client[id])))
 end
-fs.writeStringToFile(DEVICES, DeviceRecord.source(profiles, version, fs.readFileToString(DEVICES)))
+
+local archive = Archive.pack(faces)
+local source = DeviceRecord.source(profiles, version, fs.readFileToString(DEVICES))
+
+fs.writeStringToFile(ARCHIVE, archive)
+fs.writeStringToFile(FIXTURES .. "text-readings.json", json.serialize(readings))
+print(("wrote %d text faces to %s"):format(count, ARCHIVE))
+fs.writeStringToFile(FIXTURES .. "text-label-readings.json", json.serialize(labels))
+print(("wrote %d label readings"):format(labelled))
+fs.writeStringToFile(DEVICES, source)
 fs.writeStringToFile(FIXTURES .. "device-readings.json", json.serialize(devices))
 local formatted = process.run { "stylua", DEVICES }
 assert(formatted.ok, formatted.stderr)
