@@ -22,7 +22,9 @@ describe("scheduler groups", function()
 		end)
 		expect(group.pending()):toBe(2)
 		for _ = 1, 4 do
-			group.advance(0.1)
+			group.elapse(0.1)
+			second.expire()
+			first.expire()
 			group.drain(8)
 		end
 		expect(order):toEqual { "second", "resumed", "first" }
@@ -42,13 +44,39 @@ describe("scheduler groups", function()
 			end)
 		end
 		group.close(first)
+		expect(group.pending()):toBe(1)
 		first.spawn(function()
 			table.insert(ran, "spawned")
 		end)
-		group.advance(0.1)
-		group.drain(8)
+		group.elapse(0.1)
+		first.expire()
+		expect(ran):toEqual {}
+		second.expire()
 		expect(ran):toEqual { "second" }
 		expect((pcall(group.close, Scheduler.create()))):toBe(false)
+	end)
+
+	it("skip a timer that another timer of the same frame cancelled", function()
+		local scheduler = Scheduler.create()
+		local ran: { string } = {}
+		local later: thread? = nil
+		scheduler.delay(0.1, function()
+			table.insert(ran, "first")
+			scheduler.cancel(assert(later))
+		end)
+		later = scheduler.delay(0.1, function()
+			table.insert(ran, "cancelled")
+		end)
+		scheduler.advance(0.2)
+		scheduler.drain(8)
+		expect(ran):toEqual { "first" }
+		later = scheduler.delay(0.1, function() end)
+		scheduler.delay(0.05, function()
+			scheduler.cancel(assert(later))
+		end)
+		scheduler.elapse(0.2)
+		scheduler.expire()
+		expect(scheduler.failures):toEqual {}
 	end)
 
 	it("retire a scope with its waiting threads and owned resources", function()

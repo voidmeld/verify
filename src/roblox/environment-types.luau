@@ -152,6 +152,7 @@ export type SignalHandle = {
 export type Environment = {
 	root: Instance,
 	heartbeat: Signal<number>,
+	tweens: Signal<number>,
 	tagChanged: Signal<Instance, string, boolean>,
 	scheduler: Scheduler.Scheduler,
 	task: {
@@ -187,6 +188,7 @@ export type Environment = {
 	isPropertyModified: (object: Instance, property: string) -> boolean,
 	descendantOrderOf: (ancestor: Instance, object: Instance) -> number?,
 	propertyOf: (object: Object, key: string) -> unknown,
+	callbackContext: (object: Object, key: string) -> unknown,
 	method: (object: Object, name: string) -> InstanceMethod,
 	event: (object: Object, name: string) -> Signal,
 	assertInstance: (unknown) -> Instance,
@@ -221,6 +223,7 @@ export type Environment = {
 	hiddenOf: (object: Instance, name: string) -> Restore?,
 	factsOf: (object: Instance) -> Facts,
 	adopt: (facts: Facts) -> Instance,
+	replaceAttributes: (object: Instance, attributes: { [string]: unknown }) -> (),
 	onMemberWrite: (members: { string }, callback: (Instance, string) -> ()) -> Connection,
 	signalOf: (object: Instance, event: string) -> SignalHandle,
 	connectionsOf: <A...>(signal: Signal<A...>) -> number,
@@ -237,7 +240,14 @@ export type Resolved = {
 	methods: { [string]: unknown },
 }
 
-export type Override = { bound: InstanceMethod?, handler: Vm.Value?, previous: Override?, active: boolean }
+export type Override = {
+	bound: InstanceMethod?,
+	handler: Vm.Value?,
+	previous: Override?,
+	active: boolean,
+	context: unknown,
+	release: (() -> ())?,
+}
 
 export type State = {
 	object: Instance,
@@ -262,4 +272,4 @@ export type State = {
 	removing: boolean,
 }
 
-return {}
+return { CALLBACK_GONE = "Script that implemented this callback has been destroyed while calling async callback" }

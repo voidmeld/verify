@@ -20,6 +20,8 @@ export type Client = Types.Client
 export type Options<B = unknown> = Types.Options<B>
 type Entry = { status: string, waiters: { thread }, value: Vm.Value, failure: unknown }
 
+local RESUMPTION_ROUNDS = 100
+
 local function createCache<B, C>(host: Host<B, C>): Cache<B, C>
 	local texts: { [string]: string } = {}
 	local bytecodes: { [string]: B } = {}
@@ -141,6 +143,12 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		return environment
 	end
 
+	local function load(path: string, globals: { [string]: unknown }): Chunk
+		return scheduler.outside(function(): Chunk
+			return cache.load(path, globals)
+		end)
+	end
+
 	local requirePath: (string) -> Vm.Value
 
 	local function awaitEntry(entry: Entry): Vm.Value
@@ -182,14 +190,18 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		end
 		local entry: Entry = { status = "loading", waiters = {}, value = nil, failure = nil }
 		fileModules[path] = entry
-		local ok, value = pcall(function(): Vm.Value
-			return cache.load(path, environment)()
-		end)
-		settle(entry, if ok then "done" else "failed", value)
-		if not ok then
-			error(value, 0)
+		local function run()
+			local ok, value = pcall(function(): Vm.Value
+				return load(path, environment)()
+			end)
+			settle(entry, if ok then "done" else "failed", value)
 		end
-		return value
+		if scheduler.nested() then
+			scheduler.spawn(run)
+		else
+			run()
+		end
+		return awaitEntry(entry)
 	end
 
 	function resolveInstanceRequire(scriptInstance: Instance, target: string): Vm.Value
@@ -261,7 +273,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		moduleCache[object] = entry
 		local function run()
 			local ok, value = pcall(function(): Vm.Value
-				return cache.load(path, environmentFor(object))()
+				return load(path, environmentFor(object))()
 			end)
 			local failure = "Requested module experienced an error while loading"
 			if not ok then
@@ -277,6 +289,8 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 			scheduler.scope(scope)
 			table.insert(moduleScopes, scope)
 			scheduler.spawnTagged(scope, run)
+		elseif scheduler.nested() then
+			scheduler.spawn(run)
 		else
 			run()
 		end
@@ -433,7 +447,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 
 	function runtime.loadFixture(path: string, anchor: Instance): Vm.Value
 		assert(mounted.sources[anchor] ~= nil, "fixture anchor is not mounted in this runtime")
-		return cache.load(path, environmentFor(anchor))()
+		return load(path, environmentFor(anchor))()
 	end
 
 	local scopes: { [Instance]: {} } = {}
@@ -447,7 +461,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		local thread = coroutine.create(function()
 			local failure = ""
 			local ok = xpcall(function()
-				local chunk = cache.load(path, environmentFor(scriptInstance))
+				local chunk = load(path, environmentFor(scriptInstance))
 				chunk()
 			end, function(message: unknown)
 				failure = tostring(message)
@@ -494,6 +508,8 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 			end
 		end
 	end
+	local tweens: Environment.Signal<number> = environment.newSignal()
+	environment.tweens = tweens
 	local renders = seat == nil or seat.role == "client"
 	function runtime.frame(seconds: number)
 		environment.poke(engine.service "Stats", "FrameTime", seconds)
@@ -506,19 +522,28 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 			runRenderSteps(seconds)
 			environment.fire(run, "RenderStepped", seconds)
 			environment.fire(run, "PreRender", seconds)
+			tweens:Fire(seconds)
+			scheduler.drain(RESUMPTION_ROUNDS)
 		end
 		environment.fire(run, "PreAnimation", seconds)
+		scheduler.drain(RESUMPTION_ROUNDS)
 		environment.fire(run, "Stepped", scheduler.clock(), seconds)
 		environment.fire(run, "PreSimulation", seconds)
+		scheduler.drain(RESUMPTION_ROUNDS)
 		environment.fire(run, "PostSimulation", seconds)
+		scheduler.drain(RESUMPTION_ROUNDS)
+		scheduler.expire()
 		environment.fire(run, "Heartbeat", seconds)
+		if not renders then
+			tweens:Fire(seconds)
+		end
+		scheduler.drain(RESUMPTION_ROUNDS)
 	end
 	function runtime.step(seconds: number)
 		assert(seconds >= 0 and seconds < math.huge, "frame duration must be finite and nonnegative")
-		scheduler.advance(seconds)
-		scheduler.drain(64)
+		scheduler.elapse(seconds)
+		scheduler.drain(RESUMPTION_ROUNDS)
 		runtime.frame(seconds)
-		scheduler.drain(64)
 	end
 	local client = options.client
 	if client then

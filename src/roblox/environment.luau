@@ -36,6 +36,8 @@ local PAINT_PROPERTIES: { [string]: boolean } = {
 	GroupTransparency = true,
 }
 
+local ANGLES = { "Orientation", "Rotation" }
+
 export type Connection = Types.Connection
 export type Signal<A... = ...unknown> = Types.Signal<A...>
 export type Method<A... = ...unknown, R... = ...unknown> = Types.Method<A..., R...>
@@ -335,8 +337,8 @@ local function create(options: Options?): Environment
 				stampUp(object)
 			end
 		end
-		if #mutationHooks > 0 then
-			mutated(object, if property == "Parent" then "parent" else "property", property)
+		if #mutationHooks > 0 and property ~= "Parent" then
+			mutated(object, "property", property)
 		end
 		if inputActions then
 			inputActions.changed(object, property, next(state.children) ~= nil)
@@ -348,6 +350,17 @@ local function create(options: Options?): Environment
 				if computedFor(state.className, dependent) then
 					announce(state, dependent)
 				end
+			end
+		end
+	end
+
+	local function turn(state: State, frame: FrameTypes.CFrameValue, coupled: { string })
+		local x, y, z = frame:ToOrientation()
+		local angles = VectorTypes.Vector3.new(math.deg(x) + 0, math.deg(y) + 0, math.deg(z) + 0)
+		for _, name in ANGLES do
+			if state.class.properties[name] ~= nil and VectorTypes.find3(state.values[name]) ~= angles then
+				state.values[name] = angles
+				table.insert(coupled, name)
 			end
 		end
 	end
@@ -368,18 +381,35 @@ local function create(options: Options?): Environment
 		end
 		local selecting = key == "SelectedObject" and state.className == "GuiService"
 		local previous = if selecting then state.values[key] else nil
-		local coupled: string? = nil
+		local coupled: { string } = {}
 		if isA(state.className, "BasePart") or isA(state.className, "Attachment") then
 			if key == "CFrame" and Names.of(value) == "CFrame" and state.class.properties.Position ~= nil then
-				local position = FrameTypes.expect(value, 1).Position
-				if VectorTypes.find3(state.values.Position) ~= position then
-					state.values.Position = position
-					coupled = "Position"
+				local frame = FrameTypes.expect(value, 1)
+				if VectorTypes.find3(state.values.Position) ~= frame.Position then
+					state.values.Position = frame.Position
+					table.insert(coupled, "Position")
 				end
+				turn(state, frame, coupled)
 			elseif key == "Position" and Names.of(value) == "Vector3" and Names.of(state.values.CFrame) == "CFrame" then
 				local frame = FrameTypes.expect(state.values.CFrame, 1)
 				state.values.CFrame = frame + (VectorTypes.expect3(value, 1) - frame.Position)
-				coupled = "CFrame"
+				table.insert(coupled, "CFrame")
+			elseif
+				table.find(ANGLES, key)
+				and Names.of(value) == "Vector3"
+				and Names.of(state.values.CFrame) == "CFrame"
+			then
+				local angles = VectorTypes.expect3(value, 1)
+				local frame = FrameTypes.CFrame.fromOrientation(
+					math.rad(angles.X),
+					math.rad(angles.Y),
+					math.rad(angles.Z)
+				) + FrameTypes.expect(state.values.CFrame, 1).Position
+				state.values.CFrame = frame
+				table.insert(coupled, "CFrame")
+				state.values[key] = value
+				turn(state, frame, coupled)
+				value = state.values[key]
 			end
 		end
 		if key == "IgnoreGuiInset" and type(value) == "boolean" and isA(state.className, "ScreenGui") then
@@ -390,7 +420,7 @@ local function create(options: Options?): Environment
 				else nil
 			if replacement and replacement ~= insets then
 				state.values.ScreenInsets = replacement
-				coupled = "ScreenInsets"
+				table.insert(coupled, "ScreenInsets")
 			end
 		end
 		state.values[key] = value
@@ -412,8 +442,10 @@ local function create(options: Options?): Environment
 				fireSignal(selected, "SelectionGained")
 			end
 		end
-		if coupled then
-			changed(object, state, coupled)
+		for _, name in coupled do
+			if name ~= key then
+				changed(object, state, name)
+			end
 		end
 	end
 
@@ -497,6 +529,9 @@ local function create(options: Options?): Environment
 		end
 		stampUp(previous)
 		stampDown(object)
+		if #mutationHooks > 0 then
+			mutated(object, "parent", "Parent")
+		end
 		if previous ~= nil then
 			fireSignal(stateOf(previous), "ChildRemoved", object)
 		end
@@ -784,6 +819,10 @@ local function create(options: Options?): Environment
 		return nil
 	end
 
+	local function callbackGone(): never
+		error(Types.CALLBACK_GONE, 0)
+	end
+
 	local function writeMember(object: Instance, key: string, value: unknown)
 		local state = stateOf(object)
 		if not state.class.instance and (key == "Name" or key == "Archivable") then
@@ -791,10 +830,20 @@ local function create(options: Options?): Environment
 		end
 		local access = state.class.access[key]
 		if access == "callback" then
-			if value == nil then
-				state.doubles[key] = nil
-			else
-				state.doubles[key] = { handler = Vm.value(value), previous = nil, active = true }
+			local former = state.doubles[key]
+			if former and former.release then
+				former.release()
+			end
+			state.doubles[key] = nil
+			if value ~= nil then
+				local context = scheduler.context()
+				local entry: Types.Override =
+					{ handler = Vm.value(value), previous = nil, active = true, context = context }
+				entry.release = scheduler.own(context, function()
+					entry.context = nil
+					entry.handler = Vm.value(callbackGone)
+				end)
+				state.doubles[key] = entry
 			end
 			return
 		elseif access == "read" or access == "none" then
@@ -984,6 +1033,7 @@ local function create(options: Options?): Environment
 
 	environment.root = root
 	environment.heartbeat = heartbeat
+	environment.tweens = heartbeat
 	environment.tagChanged = newSignal()
 	environment.scheduler = scheduler
 	environment.task = {
@@ -1129,6 +1179,9 @@ local function create(options: Options?): Environment
 		scheduler.advance(seconds)
 		scheduler.drain(100000)
 		heartbeat:Fire(seconds)
+		if environment.tweens ~= heartbeat then
+			environment.tweens:Fire(seconds)
+		end
 	end
 	environment.now = scheduler.clock
 	environment.childrenOf = function(object: Instance): { Instance }
@@ -1168,6 +1221,10 @@ local function create(options: Options?): Environment
 	environment.propertyOf = function(object: Object, key: string): unknown
 		local state = stateOf(object)
 		return if state.class.access[key] == "callback" then doubleHandler(state.doubles[key]) else state.values[key]
+	end
+	environment.callbackContext = function(object: Object, key: string): unknown
+		local entry = stateOf(object).doubles[key]
+		return if entry then entry.context else nil
 	end
 	environment.defaultPropertyOf = function(object: Instance, key: string): unknown
 		local state = stateOf(object)
@@ -1452,6 +1509,10 @@ local function create(options: Options?): Environment
 			hidden = concealed,
 			worldPivotSet = state.worldPivotSet,
 		}
+	end
+	environment.replaceAttributes = function(object: Instance, attributes: { [string]: unknown })
+		stateOf(object).attributes = table.clone(attributes)
+		stampDown(object)
 	end
 	environment.adopt = function(facts: Types.Facts): Instance
 		local object = newObject(facts.className, nil, false, true)

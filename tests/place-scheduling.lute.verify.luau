@@ -1,5 +1,7 @@
 --!strict
 
+local fs = require "@std/fs"
+
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
@@ -7,6 +9,7 @@ local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 local eventOrder = require "./fixtures/event-order"
 local frameOrder = require "./fixtures/frame-order"
+local taskOrder = require "./fixtures/task-order"
 
 local function runtime(own: (() -> ()) -> (), source: string): (Roblox.PlaceRuntime, Roblox.PlaceRuntimeEngine)
 	local bridge = Lute.fixture.bridge()
@@ -55,6 +58,71 @@ local function texts(engine: Roblox.PlaceRuntimeEngine): { string }
 end
 
 local SUBJECT = "ReplicatedFirst.Subject"
+
+describe("a host that reads or loads a module while its coroutine is suspended", function()
+	it("holds the other scripts back until the load returns, as Studio does", function(own)
+		local bridge = Lute.fixture.bridge()
+		own(function()
+			bridge.close()
+		end)
+		local engine = bridge.placeEngine()
+		local base = Lute.fixture.host
+		local files: { [string]: string } = {
+			["a.luau"] = 'print("start") print(require(script.Parent.Root))',
+			["b.luau"] = 'print("start") coroutine.wrap(function() print(require(script.Parent.Late)) end)() print("end")',
+			["root.luau"] = 'print("root") return require("@code/part") + 1',
+			["late.luau"] = 'task.wait() print("late") return "waited"',
+			["code/part"] = "return 1",
+			["broken.luau"] = "print(",
+			["c.luau"] = "print(pcall(require, script.Parent.Broken))",
+		}
+		local host: Lute.FixturePlaceHost = {
+			readFile = function(path: string): string
+				fs.exists(path)
+				return assert(files[path], path)
+			end,
+			compile = base.compile,
+			load = function(bytecode, name, environment)
+				fs.exists(name)
+				return base.load(bytecode, name, environment)
+			end,
+			encodeJson = base.encodeJson,
+			decodeJson = base.decodeJson,
+		}
+		local sources: { [Roblox.Instance]: string } = {}
+		local scripts: { [string]: Roblox.Instance } = {}
+		local paths: { [string]: string } =
+			{ A = "a.luau", B = "b.luau", C = "c.luau", Root = "root.luau", Late = "late.luau", Broken = "broken.luau" }
+		for name, path in paths do
+			local object = engine.newInstance(if #name == 1 then "Script" else "ModuleScript", true)
+			object.Name = name
+			object.Parent = engine.service "ServerScriptService"
+			sources[object], scripts[name] = path, object
+		end
+		local made = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = sources }, {
+			aliases = { code = "code" },
+			cache = Roblox.createPlaceCache(host),
+			host = host,
+		})
+		for _, name in { "A", "B", "C" } do
+			made.runScript(scripts[name], "server")
+		end
+		made.step(1 / 60)
+		made.step(1 / 60)
+		local syntax = "broken.luau:1: Expected identifier when parsing expression, got <eof>"
+		expect(texts(engine)):toEqual {
+			"print ServerScriptService.A: start",
+			"print ServerScriptService.A: root",
+			"print ServerScriptService.A: 2",
+			"print ServerScriptService.B: start",
+			"print ServerScriptService.B: end",
+			"error broken.luau: " .. syntax,
+			"print ServerScriptService.C: false Requested module experienced an error while loading: " .. syntax,
+			"print ServerScriptService.B: late",
+			"print ServerScriptService.B: waited",
+		}
+	end)
+end)
 
 describe("scripts of a single-client place", function()
 	it("records errors of event handlers and delayed callbacks with their script", function(own)
@@ -155,6 +223,14 @@ describe("scripts of a single-client place", function()
 		local made, engine = runtime(own, eventOrder)
 		made.step(1 / 60)
 		expect(texts(engine)):toEqual {}
+	end)
+
+	it("resumes deferred, delayed and waiting tasks at the measured points of a frame", function(own)
+		local made, engine = runtime(own, "print((function()\n" .. taskOrder .. "\nend)())")
+		for _ = 1, 60 do
+			made.step(1 / 60)
+		end
+		expect(texts(engine)):toEqual { ("print %s: Immediate tasks ran in the measured order"):format(SUBJECT) }
 	end)
 
 	it("cancels a scheduled task", function(own)

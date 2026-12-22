@@ -4,12 +4,13 @@ export type Callback<A... = ...unknown, R... = ...unknown> = (A...) -> R...
 export type Task<A... = ...unknown, R... = ...unknown> = Callback<A..., R...> | thread
 
 type Arguments = { [number]: unknown, n: number }
-type Timer = { at: number, thread: thread, owner: thread? }
+type Timer = { at: number, thread: thread, arguments: Arguments }
 type Ready = { thread: thread, arguments: Arguments, depth: number }
 local pack: (...unknown) -> Arguments = table.pack
 
 local MAX_DEFER_DEPTH = 80
 local MAX_WAITING = 100_000
+local ARRIVAL_ROUNDS = 100
 
 export type Scheduler = {
 	clock: () -> number,
@@ -33,10 +34,15 @@ export type Scheduler = {
 	scope: (tag: {}) -> (),
 	own: (tag: unknown, dispose: () -> ()) -> () -> (),
 	retire: (tag: {}) -> (),
+	elapse: (seconds: number) -> (),
+	expire: () -> (),
+	arrive: (callback: () -> ()) -> (),
+	outside: <T>(call: () -> T) -> T,
+	nested: () -> boolean,
 }
 export type Group = {
 	clock: () -> number,
-	advance: (seconds: number) -> (),
+	elapse: (seconds: number) -> (),
 	drain: (budget: number) -> (),
 	pending: () -> number,
 	member: () -> Scheduler,
@@ -46,11 +52,15 @@ type Owner = { failures: { string }, notify: (string) -> (), closed: boolean }
 
 local WEAK_KEYS = table.freeze { __mode = "ks" }
 
+local OUTSIDE = table.freeze {}
+
 local function unowned() end
 
-local function createGroup(): Group
+local function createGroup(options: { strict: boolean }?): Group
+	local strict = options ~= nil and options.strict
 	local now = 0
 	local ready: { Ready } = {}
+	local arrivals: { thread } = {}
 	local running = 0
 	local timers: { Timer } = {}
 	local tags: { [thread]: unknown } = {}
@@ -63,6 +73,7 @@ local function createGroup(): Group
 	setmetatable(scopes, WEAK_KEYS)
 	setmetatable(retired, WEAK_KEYS)
 	local active: unknown = nil
+	local current: thread? = nil
 	local stopped: string? = nil
 	local function alive()
 		if stopped then
@@ -113,15 +124,39 @@ local function createGroup(): Group
 		return tostring(message)
 	end
 
+	local function requirePlace()
+		if strict and current == nil then
+			error("outside_place: this call waits for the place, so make it inside run", 0)
+		end
+	end
+
+	local function outside(call: () -> unknown): unknown
+		if current == nil or coroutine.running() ~= current or not coroutine.isyieldable() then
+			return call()
+		end
+		local ok, value = coroutine.yield(OUTSIDE, call)
+		if not ok then
+			error(value, 0)
+		end
+		return value
+	end
+
 	local function run(thread: thread, ...: unknown): (boolean, unknown)
 		if discarded(thread) then
 			return true, nil
 		end
 		release(thread)
-		local previous = active
-		active = tags[thread]
-		local ok, message = coroutine.resume(thread, ...)
-		active = previous
+		local previous, outer = active, current
+		active, current = tags[thread], thread
+		local ok, message, call = coroutine.resume(thread, ...)
+		while ok and message == OUTSIDE do
+			active, current = previous, outer
+			assert(type(call) == "function", "only a call can run outside the place")
+			local done, value = pcall(outside, call)
+			active, current = tags[thread], thread
+			ok, message, call = coroutine.resume(thread, done, value)
+		end
+		active, current = previous, outer
 		if coroutine.status(thread) == "dead" then
 			tags[thread] = nil
 		end
@@ -145,11 +180,12 @@ local function createGroup(): Group
 	local function halt(message: string)
 		stopped = stopped or message
 		table.clear(ready)
+		table.clear(arrivals)
 		table.clear(timers)
 	end
 
 	local function admit()
-		if #ready + #timers >= MAX_WAITING then
+		if #ready + #arrivals + #timers >= MAX_WAITING then
 			halt(("runaway_threads: more than %d threads wait in this place, so it stopped"):format(MAX_WAITING))
 		end
 		alive()
@@ -183,34 +219,52 @@ local function createGroup(): Group
 		return now
 	end
 
-	local function advance(seconds: number)
+	local function elapse(seconds: number)
 		alive()
 		now += seconds
-		local due: { { at: number, thread: thread, order: number } } = {}
+		local arrived = arrivals
+		arrivals = {}
+		for _, thread in arrived do
+			push(thread, 0)
+		end
+	end
+
+	local function takeDue(owner: Owner?): { Timer }
+		local due: { Timer } = {}
+		local orders: { [Timer]: number } = {}
 		local keep: { Timer } = {}
 		for order, timer in timers do
-			if timer.at <= now then
-				due[#due + 1] = { at = timer.at, thread = timer.thread, order = order }
+			if timer.at <= now and (owner == nil or owners[timer.thread] == owner) then
+				due[#due + 1] = timer
+				orders[timer] = order
 			else
 				keep[#keep + 1] = timer
 			end
 		end
 		timers = keep
-		table.sort(
-			due,
-			function(
-				left: { at: number, thread: thread, order: number },
-				right: { at: number, thread: thread, order: number }
-			): boolean
-				if left.at ~= right.at then
-					return left.at < right.at
-				end
-				return left.order < right.order
+		table.sort(due, function(left: Timer, right: Timer): boolean
+			if left.at ~= right.at then
+				return left.at < right.at
 			end
-		)
-		for _, entry in due do
-			push(entry.thread, 0)
+			return orders[left] < orders[right]
+		end)
+		return due
+	end
+
+	local function advance(seconds: number)
+		elapse(seconds)
+		for _, timer in takeDue(nil) do
+			push(timer.thread, 0, table.unpack(timer.arguments, 1, timer.arguments.n))
 		end
+	end
+
+	local function expire(owner: Owner)
+		for _, timer in takeDue(owner) do
+			if coroutine.status(timer.thread) ~= "dead" then
+				start(timer.thread, table.unpack(timer.arguments, 1, timer.arguments.n))
+			end
+		end
+		alive()
 	end
 
 	local function drain(budget: number)
@@ -223,7 +277,7 @@ local function createGroup(): Group
 	end
 
 	local function pending(): number
-		return #ready + #timers
+		return #ready + #arrivals + #timers
 	end
 
 	local members: { [Scheduler]: Owner } = {}
@@ -241,8 +295,29 @@ local function createGroup(): Group
 				owners[thread] = owner
 			end
 		end
-		local scheduler =
-			{ clock = clock, advance = advance, drain = drain, pending = pending, halt = halt, failures = failures }
+		local scheduler = {
+			clock = clock,
+			elapse = elapse,
+			advance = advance,
+			drain = drain,
+			pending = pending,
+			halt = halt,
+			failures = failures,
+		}
+
+		function scheduler.expire()
+			expire(owner)
+		end
+
+		function scheduler.arrive(callback: () -> ())
+			local thread = coroutine.create(function()
+				callback()
+				drain(ARRIVAL_ROUNDS)
+			end)
+			admit()
+			adopt(thread)
+			table.insert(arrivals, thread)
+		end
 
 		function scheduler.halted(): string?
 			return stopped
@@ -286,11 +361,7 @@ local function createGroup(): Group
 			local arguments = pack(...)
 			admit()
 			adopt(thread)
-			local waiter = coroutine.create(function()
-				start(thread, table.unpack(arguments, 1, arguments.n))
-			end)
-			owners[waiter] = owner
-			timers[#timers + 1] = { at = now + math.max(seconds, 0), thread = waiter, owner = thread }
+			timers[#timers + 1] = { at = now + math.max(seconds, 0), thread = thread, arguments = arguments }
 			return thread
 		end
 
@@ -307,15 +378,17 @@ local function createGroup(): Group
 		end
 
 		function scheduler.wait(seconds: number?): number
+			requirePlace()
 			local thread = coroutine.running()
 			admit()
 			adopt(thread)
-			timers[#timers + 1] = { at = now + math.max(seconds or 0, 0), thread = thread }
+			timers[#timers + 1] = { at = now + math.max(seconds or 0, 0), thread = thread, arguments = pack() }
 			coroutine.yield()
 			return seconds or 0
 		end
 
 		function scheduler.block(register: (thread) -> ...unknown): ...unknown
+			requirePlace()
 			local thread = coroutine.running()
 			adopt(thread)
 			local cleanup = register(thread)
@@ -337,7 +410,7 @@ local function createGroup(): Group
 			ready = keptReady
 			local keptTimers: { Timer } = {}
 			for _, timer in timers do
-				if timer.thread ~= thread and timer.owner ~= thread then
+				if timer.thread ~= thread then
 					table.insert(keptTimers, timer)
 				end
 			end
@@ -345,6 +418,19 @@ local function createGroup(): Group
 			if coroutine.status(thread) == "suspended" then
 				coroutine.close(thread)
 			end
+		end
+
+		function scheduler.outside<T>(call: () -> T): T
+			local answer: { T } = {}
+			outside(function(): nil
+				answer[1] = call()
+				return nil
+			end)
+			return answer[1]
+		end
+
+		function scheduler.nested(): boolean
+			return current ~= nil and coroutine.running() ~= current
 		end
 
 		function scheduler.scope(tag: {})
@@ -380,12 +466,20 @@ local function createGroup(): Group
 
 	return {
 		clock = clock,
-		advance = advance,
+		elapse = elapse,
 		drain = drain,
 		pending = pending,
 		member = createMember,
 		close = function(member: Scheduler)
-			assert(members[member], "scheduler belongs to another group").closed = true
+			local owner = assert(members[member], "scheduler belongs to another group")
+			owner.closed = true
+			local keep: { Timer } = {}
+			for _, timer in timers do
+				if not discarded(timer.thread) then
+					table.insert(keep, timer)
+				end
+			end
+			timers = keep
 		end,
 	}
 end

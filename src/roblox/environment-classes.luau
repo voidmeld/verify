@@ -98,7 +98,7 @@ local classes: { [string]: Types.ClassSpec } = {
 		super = "Instance",
 		creatable = false,
 		properties = guiObjectProperties,
-		events = { "InputBegan", "InputEnded", "MouseEnter", "MouseLeave" },
+		events = { "InputBegan", "InputChanged", "InputEnded", "MouseEnter", "MouseLeave", "MouseMoved" },
 	},
 	Frame = { super = "GuiObject" },
 	CanvasGroup = { super = "GuiObject", properties = canvasGroupProperties },

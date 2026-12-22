@@ -34,7 +34,7 @@ local function pointerFixture(raiseErrors: boolean?)
 	local properties = table.clone(assert(guiObject.properties))
 	properties.Interactable = true
 	guiObject.properties = properties
-	guiObject.events = { "InputBegan", "InputChanged", "InputEnded", "MouseEnter", "MouseLeave" }
+	guiObject.events = { "InputBegan", "InputChanged", "InputEnded", "MouseEnter", "MouseLeave", "MouseMoved" }
 	local instance = table.clone(Environment.BASIC_CLASSES.Instance)
 	instance.super = "Object"
 	local options: Environment.Options = {

@@ -115,6 +115,9 @@ local function create(env: Environment.Environment, options: Options): Controlle
 			end
 			update(object, at, states.Change, true)
 			drag(at, "DragContinue")
+			for _, target in targets do
+				env.fire(target, "MouseMoved", at.X, at.Y)
+			end
 			transition(at, targets, object, false)
 			if longActive then
 				longPress(at, states.Change)

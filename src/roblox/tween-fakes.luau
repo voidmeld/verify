@@ -127,7 +127,7 @@ local function attach(environment: Environment.Environment)
 			if entry.elapsed + SETTLED < entry.timing.delay then State.Delayed else State.Playing
 		)
 		if heartbeat == nil then
-			heartbeat = environment.heartbeat:Connect(advance)
+			heartbeat = environment.tweens:Connect(advance)
 		end
 	end)
 	environment.fake("TweenBase.Pause", function(tween: Instance)

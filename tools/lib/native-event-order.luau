@@ -8,6 +8,7 @@ local Lute = require "../../src/lute"
 local NativeCode = require "./native-code"
 local events = require "../../tests/fixtures/event-order"
 local frames = require "../../tests/fixtures/frame-order"
+local tasks = require "../../tests/fixtures/task-order"
 
 local ROOT = "VerifyEventOrder"
 local HEAD = [==[
@@ -61,19 +62,28 @@ return function()
 			worker = "tools/studio-worker.luau",
 			context = run.context,
 			deadlineSeconds = 120,
-			code = NativeCode(ROOT, HEAD .. case("frame order", frames) .. case("event order", events) .. TAIL),
+			code = NativeCode(
+				ROOT,
+				HEAD .. case("frame order", frames) .. case("event order", events) .. case("task order", tasks) .. TAIL
+			),
 		}
 		assert(result.status == "returned", result.detail)
 		local report = Core.decode(result.report)
+		print(("%s, %s signals"):format(run.context, run.behavior))
 		print(Core.format(report))
 		assert(
-			report.total == 2 and report.passed == 2,
-			("%s frames or %s events ran in another order"):format(run.context, run.behavior)
+			report.total == 3 and report.passed == 3,
+			("%s frames, or %s events or tasks, ran in another order"):format(run.context, run.behavior)
 		)
 		for _, row in report.results do
 			print(("native %s, %s: %s"):format(row.name, run.context, assert(row.artifacts[1].content)))
 		end
-		local signals = assert(report.results[2].artifacts[1].content)
-		assert(string.find(signals, run.behavior, 1, true) == 1, "Studio ran " .. signals .. " for " .. run.behavior)
+		for index = 2, 3 do
+			local signals = assert(report.results[index].artifacts[1].content)
+			assert(
+				string.find(signals, run.behavior, 1, true) == 1,
+				"Studio ran " .. signals .. " for " .. run.behavior
+			)
+		end
 	end
 end

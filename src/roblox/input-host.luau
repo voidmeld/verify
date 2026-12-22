@@ -367,22 +367,29 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		local object = movement or input(inputTypes.MouseMovement)
 		movement = object
 		update(object, at, states.Change)
-		for _, previous in hovered do
+		position, hoverPosition = at, at
+		local before = hovered
+		hovered = objects
+		for _, target in objects do
+			env.fire(target, "MouseMoved", at.X, at.Y)
+		end
+		for _, target in objects do
+			if table.find(before, target) then
+				env.fire(target, "InputChanged", object)
+			end
+		end
+		for _, previous in before do
 			if env.isAlive(previous) and not table.find(objects, previous) then
 				env.fire(previous, "MouseLeave", at.X, at.Y)
 				env.fire(previous, "InputEnded", object)
 			end
 		end
 		for _, target in objects do
-			if not table.find(hovered, target) then
+			if not table.find(before, target) then
 				env.fire(target, "MouseEnter", at.X, at.Y)
 				env.fire(target, "InputBegan", object)
-			else
-				env.fire(target, "InputChanged", object)
 			end
 		end
-		position, hoverPosition = at, at
-		hovered = objects
 		inputChanged(inputTypes.MouseMovement)
 		env.fire(service, "InputChanged", object, processed(objects, false))
 		fireAll(bindings.device("MousePosition", "ViewportPosition", POSITION_ONLY), library.Vector2.new(at.X, at.Y))
@@ -1041,7 +1048,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	end
 	local function sendKeyLater(value: Key)
 		ensureOpen()
-		env.scheduler.delay(0, function()
+		env.scheduler.arrive(function()
 			if not closed then
 				deliverKey(value)
 			end
@@ -1069,6 +1076,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 		end
 		for _, sent in presses do
 			press(sent.name, sent.at, sent.down)
+			env.scheduler.drain(100)
 		end
 		if at then
 			move(at, hits(at, "movement"))
@@ -1077,7 +1085,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	local function awaitMouse()
 		if not waiting then
 			waiting = true
-			env.scheduler.delay(0, deliverMouse)
+			env.scheduler.arrive(deliverMouse)
 		end
 	end
 	local function sendMoveLater(at: Position)
@@ -1098,7 +1106,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 	end
 	local function sendTextLater(value: string)
 		ensureOpen()
-		env.scheduler.delay(0, function()
+		env.scheduler.arrive(function()
 			if not closed then
 				editor.deliver(value)
 			end
@@ -1547,7 +1555,7 @@ local function simulated(env: Environment.Environment, options: SimulatedOptions
 				y = at.Y,
 				phase = if phase == "Begin" then "begin" elseif phase == "Change" then "move" else "end",
 			}
-			env.scheduler.delay(0, function()
+			env.scheduler.arrive(function()
 				if not closed then
 					touchFinger(moment)
 				end
