@@ -109,6 +109,7 @@ local view: Scenario.Viewport = {
 describe("checkpoint viewport", function()
 	it("uses the created device id and checks the resulting camera rather than the requested resolution", function()
 		local calls: { string } = {}
+		local active = "default"
 		local simulator = {
 			GetDeviceListAsync = function()
 				return {}
@@ -118,6 +119,7 @@ describe("checkpoint viewport", function()
 				return "new-id"
 			end,
 			SetDeviceAsync = function(_, device: string)
+				active = device
 				table.insert(calls, device)
 			end,
 			SetOrientationAsync = function(_, orientation: string)
@@ -126,13 +128,17 @@ describe("checkpoint viewport", function()
 			SetScalingModeAsync = function(_, mode: string)
 				table.insert(calls, mode)
 			end,
+			GetScalingModeAsync = function()
+				return { Name = "FitToWindow" }
+			end,
 			SetResolutionAsync = function(_, width: number, height: number)
 				table.insert(calls, width .. "x" .. height)
 			end,
 			GetDeviceAsync = function()
-				return "new-id"
+				return active
 			end,
 			StopSimulationAsync = function()
+				active = "default"
 				table.insert(calls, "stop")
 			end,
 		}
@@ -147,7 +153,7 @@ describe("checkpoint viewport", function()
 			},
 			Enum = {
 				ScreenOrientation = { Portrait = "portrait" },
-				DeviceSimulatorScalingMode = { ActualResolution = "actual" },
+				DeviceSimulatorScalingMode = { ActualResolution = "actual", FitToWindow = "fit" },
 			},
 			os = {
 				clock = function()
@@ -167,9 +173,24 @@ describe("checkpoint viewport", function()
 			local reply: unknown = Lute.chunk.load(code, { environment = environment })()
 			return reply
 		end
+		local mode = Scenario.viewport.scalingMode(tostring(execute(Scenario.viewport.scaling(view))))
+		expect(mode):toBe "FitToWindow"
 		expect(execute(Scenario.viewport.source(view))):toBe "viewport|portrait|400x800"
-		expect(execute(Scenario.viewport.reset(view))):toBe "viewport-reset"
-		expect(calls):toEqual { "compact", "new-id", "portrait", "actual", "820x400", "stop" }
+		expect(execute(Scenario.viewport.reset(view, mode))):toBe "viewport-reset"
+		expect(calls):toEqual {
+			"hd_1080",
+			"compact",
+			"new-id",
+			"portrait",
+			"actual",
+			"820x400",
+			"fit",
+			"stop",
+		}
+		table.clear(calls)
+		expect(execute(Scenario.viewport.reset(view, mode))):toBe "viewport-reset"
+		expect(calls):toEqual { "hd_1080", "fit", "stop" }
+		expect(Scenario.viewport.scalingMode "viewport-reset"):toBe(nil)
 		size.X = 401
 		local ok, reason = pcall(execute, Scenario.viewport.source(view))
 		expect(ok):toBe(false)
@@ -179,19 +200,36 @@ describe("checkpoint viewport", function()
 	it("never arms or plays on a stale viewport acknowledgment", function()
 		local settings = options()
 		settings.viewport = view
-		local reset = Scenario.viewport.reset(view)
-		local self = fake({ '{"done":true}' }, { [reset] = answered "viewport-reset" })
+		local scaling, reset = Scenario.viewport.scaling(view), Scenario.viewport.reset(view, "FitToWindow")
+		local self = fake({ '{"done":true}' }, {
+			[scaling] = answered "viewport-scaling:FitToWindow",
+			[reset] = answered "viewport-reset",
+		})
 		local outcome = Checkpoints.drive(self.session, settings)
 		expect(outcome.status):toBe "faulted"
-		expect(self.kinds()):toEqual { Scenario.viewport.source(view), "console", reset }
+		expect(self.kinds()):toEqual { scaling, Scenario.viewport.source(view), "console", reset }
 		expect(outcome.reset):toBe(true)
+	end)
+
+	it("leaves the simulator settings alone when Studio does not report its scaling mode", function()
+		local settings = options()
+		settings.viewport = view
+		local scaling, reset = Scenario.viewport.scaling(view), Scenario.viewport.reset(view)
+		local self = fake({ '{"done":true}' }, { [scaling] = answered "nil", [reset] = answered "viewport-reset" })
+		local outcome = Checkpoints.drive(self.session, settings)
+		expect(outcome.status):toBe "faulted"
+		expect(outcome.detail):toBe "viewport scaling mode is unknown: nil"
+		expect(self.kinds()):toEqual { scaling, "console", reset }
+		expect(string.find(reset, "SetScalingModeAsync", 1, true)):toBe(nil)
 	end)
 
 	it("stops Play and restores the simulator even when console and scenario reset fail", function()
 		local settings = options()
 		settings.viewport = view
-		local source, reset = Scenario.viewport.source(view), Scenario.viewport.reset(view)
+		local source, reset = Scenario.viewport.source(view), Scenario.viewport.reset(view, "FitToWindow")
+		local scaling = Scenario.viewport.scaling(view)
 		local self = fake({ '{"done":true}' }, {
+			[scaling] = answered "viewport-scaling:FitToWindow",
 			[source] = answered "viewport|portrait|400x800",
 			[reset] = answered "viewport-reset",
 			reset = failed "no reset",
@@ -200,7 +238,7 @@ describe("checkpoint viewport", function()
 			error "no console"
 		end
 		local outcome = Checkpoints.drive(self.session, settings)
-		expect(self.kinds()):toEqual { source, "arm", "play", "poll", "stop", "reset", reset }
+		expect(self.kinds()):toEqual { scaling, source, "arm", "play", "poll", "stop", "reset", reset }
 		expect(outcome.reset):toBe(false)
 		expect(outcome.status):toBe "faulted"
 		expect(outcome.stopped):toBe(true)
@@ -273,7 +311,15 @@ describe("studio checkpoint drive", function()
 	it("times out when the scenario never finishes and still stops Play", function()
 		local self = fake({ "{}" }, { poll = failed "scenario_hold_refused" })
 		local settings = options()
-		settings.deadlineSeconds = 0.05
+		local clock = 0
+		settings.deadlineSeconds = 60
+		settings.pollSeconds = 20
+		settings.now = function(): number
+			return clock
+		end
+		settings.wait = function(seconds: number)
+			clock += seconds
+		end
 		local outcome = Checkpoints.drive(self.session, settings)
 		expect(outcome.status):toBe "timed_out"
 		expect(outcome.detail):toBe "the scenario did not finish before its deadline; last poll: scenario_hold_refused (answered)"

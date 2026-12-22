@@ -7,6 +7,7 @@ local Types = require "./place-types"
 local Environment = require "./environment"
 local DeviceCatalog = require "./device-catalog"
 local Datatypes = require "./datatypes"
+local VectorTypes = require "./datatypes/vector"
 local HttpJson = require "./http-json"
 type Instance = Environment.Instance
 
@@ -206,9 +207,11 @@ local function install<B>(
 				return false
 			end,
 		}
-		local current: DeviceCatalog.Device? = if options.client
+		local window: DeviceCatalog.Device? = if options.client
 			then DeviceCatalog.desktop(options.client.viewport.x, options.client.viewport.y, options.client.displaySize)
 			else nil
+		local current: DeviceCatalog.Device? = nil
+		local scalingMode: unknown = engine.datatypes.Enum.DeviceSimulatorScalingMode.ScaleToPhysicalSize
 		local function device(api: string): DeviceCatalog.Device
 			local active = current
 			if active == nil then
@@ -219,37 +222,72 @@ local function install<B>(
 		local function area(values: DeviceCatalog.Area): unknown
 			return engine.datatypes.Rect.new(values[1], values[2], values[3], values[4])
 		end
-		local function apply(entry: DeviceCatalog.Device)
-			current = entry
+		type Fact = { object: Instance, key: string, value: unknown }
+		local function factsOf(entry: DeviceCatalog.Device): { Fact }
 			local Enum = engine.datatypes.Enum
-			local input = engine.service "UserInputService"
-			environment.poke(engine.service "GuiService", "ViewportDisplaySize", Enum.DisplaySize[entry.displaySize])
-			environment.poke(input, "PreferredInput", Enum.PreferredInput[entry.preferredInput])
-			environment.poke(input, "TouchEnabled", entry.touch)
-			environment.poke(input, "KeyboardEnabled", entry.keyboard)
-			environment.poke(input, "MouseEnabled", entry.mouse)
-			environment.poke(input, "GamepadEnabled", entry.gamepad)
-			environment.poke(engine.service "GuiService", "TopbarInset", area(entry.topbar))
+			local gui, input = engine.service "GuiService", engine.service "UserInputService"
+			local facts: { Fact } = {
+				{ object = gui, key = "ViewportDisplaySize", value = Enum.DisplaySize[entry.displaySize] },
+				{ object = input, key = "PreferredInput", value = Enum.PreferredInput[entry.preferredInput] },
+				{ object = input, key = "TouchEnabled", value = entry.touch },
+				{ object = input, key = "KeyboardEnabled", value = entry.keyboard },
+				{ object = input, key = "MouseEnabled", value = entry.mouse },
+				{ object = input, key = "GamepadEnabled", value = entry.gamepad },
+				{ object = gui, key = "TopbarInset", value = area(entry.topbar) },
+			}
 			local camera = engine.service("Workspace"):FindFirstChildOfClass "Camera"
 			if camera then
-				environment.poke(
-					camera,
-					"ViewportSize",
-					engine.datatypes.Vector2.new(entry.viewport[1], entry.viewport[2])
-				)
+				table.insert(facts, {
+					object = camera,
+					key = "ViewportSize",
+					value = engine.datatypes.Vector2.new(entry.viewport[1], entry.viewport[2]),
+				})
+			end
+			return facts
+		end
+		local function publish(facts: { Fact })
+			for _, fact in facts do
+				environment.poke(fact.object, fact.key, fact.value)
 			end
 		end
-		if current then
-			apply(current)
+		local withoutDevice: { Fact }? = nil
+		local function simulate(entry: DeviceCatalog.Device)
+			if window == nil and withoutDevice == nil then
+				local camera = engine.service("Workspace"):FindFirstChildOfClass "Camera"
+				local size = if camera then environment.propertyOf(camera, "ViewportSize") else nil
+				local width, height = entry.viewport[1], entry.viewport[2]
+				if size ~= nil then
+					local vector = VectorTypes.expect2(size, 1)
+					width, height = vector.X, vector.Y
+				end
+				local prior = factsOf(DeviceCatalog.desktop(width, height))
+				for _, fact in prior do
+					local value = environment.propertyOf(fact.object, fact.key)
+					if value ~= nil then
+						fact.value = value
+					end
+				end
+				withoutDevice = prior
+			end
+			current = entry
+			publish(factsOf(entry))
 		end
+		local function stop()
+			current = window
+			if window then
+				publish(factsOf(window))
+			elseif withoutDevice then
+				publish(withoutDevice)
+				withoutDevice = nil
+			end
+		end
+		stop()
 		deviceResult = function(): DeviceCatalog.Device
 			return device "the simulated device"
 		end
-		areaResult = function(screen: Instance): { x: number, y: number, width: number, height: number }
-			local active = device "ScreenGui layout"
-			local mode = environment.propertyOf(screen, "ScreenInsets")
+		local function safeArea(active: DeviceCatalog.Device, mode: unknown): DeviceCatalog.Area
 			local insets = engine.datatypes.Enum.ScreenInsets
-			local values = if mode == insets.None
+			return if mode == insets.None
 				then active.none
 				elseif mode == insets.DeviceSafeInsets then active.device
 				elseif mode == insets.TopbarSafeInsets then {
@@ -259,6 +297,9 @@ local function install<B>(
 					active.topbar[4] - active.guiInset[2],
 				}
 				else active.coreUI
+		end
+		areaResult = function(screen: Instance): { x: number, y: number, width: number, height: number }
+			local values = safeArea(device "ScreenGui layout", environment.propertyOf(screen, "ScreenInsets"))
 			return { x = values[1], y = values[2], width = values[3] - values[1], height = values[4] - values[2] }
 		end
 		local inputOverrides = overrides.UserInputService
@@ -289,50 +330,50 @@ local function install<B>(
 					engine.datatypes.Vector2.new(inset[3], inset[4])
 			end,
 			GetInsetArea = function(_service: Instance, screenInsets: Datatypes.EnumMember): unknown
-				local active = device "GuiService.GetInsetArea"
-				local insets = engine.datatypes.Enum.ScreenInsets
-				return area(
-					if screenInsets == insets.CoreUISafeInsets
-						then active.coreUI
-						elseif screenInsets == insets.DeviceSafeInsets then active.device
-						else active.none
-				)
+				return area(safeArea(device "GuiService.GetInsetArea", screenInsets))
 			end,
 		}
 		overrides.StudioDeviceSimulatorService = {
 			SetDeviceAsync = function(_service: Instance, id: string)
-				apply(DeviceCatalog.device(id))
+				if id == "default" then
+					stop()
+				else
+					simulate(DeviceCatalog.device(id))
+				end
 			end,
 			SetOrientationAsync = function(_service: Instance, orientation: unknown)
 				local name = string.match(tostring(orientation), "([^%.]+)$")
 				if name == nil or engine.datatypes.Enum.ScreenOrientation:FromName(name) == nil then
 					error("Unable to cast string to ScreenOrientation", 0)
 				end
-				apply(DeviceCatalog.oriented(device "StudioDeviceSimulatorService.SetOrientationAsync", name))
+				simulate(DeviceCatalog.oriented(device "StudioDeviceSimulatorService.SetOrientationAsync", name))
 			end,
 			GetDeviceAsync = function(): string
-				local active = device "StudioDeviceSimulatorService.GetDeviceAsync"
-				if active.id == "desktop" then
-					error(
-						"unsupported_method: StudioDeviceSimulatorService.GetDeviceAsync has no captured value without a simulated device",
-						0
-					)
-				end
-				return active.id
+				return if current == nil or current == window then "default" else current.id
 			end,
 			GetOrientationAsync = function(): unknown
 				local orientation = device("StudioDeviceSimulatorService.GetOrientationAsync").orientation
 				return engine.datatypes.Enum.ScreenOrientation:FromName(orientation or "LandscapeLeft")
 			end,
 			SetResolutionAsync = function(_service: Instance, width: number, height: number)
-				apply(DeviceCatalog.resized(device "StudioDeviceSimulatorService.SetResolutionAsync", width, height))
+				simulate(DeviceCatalog.resized(device "StudioDeviceSimulatorService.SetResolutionAsync", width, height))
 			end,
-			StopSimulationAsync = function()
-				local client = options.client
-				if client then
-					apply(DeviceCatalog.desktop(client.viewport.x, client.viewport.y, client.displaySize))
+			SetScalingModeAsync = function(_service: Instance, mode: unknown)
+				device "StudioDeviceSimulatorService.SetScalingModeAsync"
+				local name = string.match(tostring(mode), "([^%.]+)$")
+				local item = if name == nil
+					then nil
+					else engine.datatypes.Enum.DeviceSimulatorScalingMode:FromName(name)
+				if item == nil then
+					error("Unable to cast string to DeviceSimulatorScalingMode", 0)
 				end
+				scalingMode = item
 			end,
+			GetScalingModeAsync = function(): unknown
+				device "StudioDeviceSimulatorService.GetScalingModeAsync"
+				return scalingMode
+			end,
+			StopSimulationAsync = stop,
 		}
 		overrides.Player = {
 			LoadCharacterAsync = function(player: Instance)

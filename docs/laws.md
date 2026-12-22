@@ -25,7 +25,7 @@ When a result in your repository breaks a law, treat the claim as not establishe
 ## What each host establishes
 
 A host limits what its reports can claim. The [host table](running.md#hosts) owns what each host can observe. Choose the weakest host that can observe the behavior, and name the host in the claim.
-A report from one host is not evidence for another. [Observation parity](api.md#coreobservationparity) compares two reports. It does not turn a simulated observation into a native one.
+A report from one host is not evidence for another. [Observation parity](api/core.md#coreobservationparity) compares two reports. It does not turn a simulated observation into a native one.
 
 ## Boundaries
 

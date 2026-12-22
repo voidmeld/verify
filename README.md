@@ -20,18 +20,18 @@ First, run one case with the [quickstart](docs/quickstart.md).
 
 | Area | What it provides | Reference |
 | --- | --- | --- |
-| Cases and sessions | A harness that registers cases, runs them in isolation and produces a report; `describe` and `it` on top | [Cases and sessions](docs/api.md#cases-and-sessions) |
-| Assertions and spies | `expect` with matchers for values, tables, errors and datatypes; spies that record calls | [Assertions and spies](docs/api.md#assertions-and-spies) |
-| Reports | One report shape, validation, combining reports, moving them between hosts | [Reports and transport](docs/api.md#reports-and-transport) |
-| Execution plans | Splitting cases across workers and hosts, with deadlines and capabilities | [Execution plans](docs/api.md#execution-plans) |
-| Simulated engine | Instances, properties, signals, datatypes, reflection, UI layout and style, input and spatial queries, with no Roblox process | [Simulated environment](docs/api.md#simulated-environment) |
-| Roblox hosts | Running cases in Studio and Open Cloud, and launching published Player tests that answer through `Roblox.playerEntry` | [Host adapters](docs/api.md#host-adapters) |
-| Gates and evidence | Declarative gates with verdicts, and evidence that records its source, host and review | [Declarative gates](docs/api.md#declarative-gates), [Evidence provenance](docs/api.md#evidence-provenance) |
-| Scenarios | Portable input, walking, aiming and frame measurement for a play session, and recorded Studio runs with checkpoint frames and clips | [Scenarios](docs/api.md#scenarios) |
-| Simulated players | Several simulated clients acting through one server authority | [`SimulatedPlayers.run`](docs/api.md#simulatedplayersrun) |
-| Benchmarks | Benchmark cases, samples and paired comparisons for time and retained memory | [Benchmarks](docs/api.md#benchmarks) |
-| Memory | Retained-heap measurement that is stable across garbage collector timing | [`Lute.memory`](docs/api.md#lutememory) |
-| Repository checks | Reusable checks for a Luau repository: types, lint, public surface, leaked secrets, provenance | [Repository checks](docs/api.md#repository-checks) |
+| Cases and sessions | A harness that registers cases, runs them in isolation and produces a report; `describe` and `it` on top | [Cases and sessions](docs/api/core.md#cases-and-sessions) |
+| Assertions and spies | `expect` with matchers for values, tables, errors and datatypes; spies that record calls | [Assertions and spies](docs/api/core.md#assertions-and-spies) |
+| Reports | One report shape, validation, combining reports, moving them between hosts | [Reports and transport](docs/api/core.md#reports-and-transport) |
+| Execution plans | Splitting cases across workers and hosts, with deadlines and capabilities | [Execution plans](docs/api/core.md#execution-plans) |
+| Simulated engine | Instances, properties, signals, datatypes, reflection, UI layout and style, input and spatial queries, with no Roblox process | [Simulated environment](docs/api/roblox-environment.md#simulated-environment) |
+| Roblox hosts | Running cases in Studio and Open Cloud, and launching published Player tests that answer through `Roblox.playerEntry` | [Host adapters](docs/api/lute.md#host-adapters) |
+| Gates and evidence | Declarative gates with verdicts, and evidence that records its source, host and review | [Declarative gates](docs/api/gate.md#declarative-gates), [Evidence provenance](docs/api/evidence.md#evidence-provenance) |
+| Scenarios | Portable input, walking, aiming and frame measurement for a play session, and recorded Studio runs with checkpoint frames and clips | [Scenarios](docs/api/scenario.md#scenarios) |
+| Simulated players | Several simulated clients acting through one server authority | [`SimulatedPlayers.run`](docs/api/simulated-players.md#simulatedplayersrun) |
+| Benchmarks | Benchmark cases, samples and paired comparisons for time and retained memory | [Benchmarks](docs/api/benchmark.md#benchmarks) |
+| Memory | Retained-heap measurement that is stable across garbage collector timing | [`Lute.memory`](docs/api/lute.md#lutememory) |
+| Repository checks | Reusable checks for a Luau repository: types, lint, public surface, leaked secrets, provenance | [Repository checks](docs/api/checks.md#repository-checks) |
 
 ## Example
 

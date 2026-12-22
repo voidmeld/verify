@@ -352,7 +352,8 @@ describe("sweeps over several axes", function()
 		local base = settings(self, root)
 		for _, view in { desktop, phone } do
 			self.replies[Viewport.source(view)] = Viewport.marker(view)
-			self.replies[Viewport.reset(view)] = "viewport-reset"
+			self.replies[Viewport.scaling(view)] = "viewport-scaling:FitToWindow"
+			self.replies[Viewport.reset(view, "FitToWindow")] = "viewport-reset"
 		end
 		return {
 			attach = base.attach,

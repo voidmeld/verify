@@ -1,6 +1,6 @@
 # Studio scenarios
 
-Use a scenario when several inputs, measured phases and checkpoint images belong to one run. Require two public roots. `Scenario` holds the portable parts that run inside the place. `Lute.scenario` attaches to Studio from a Lute process. The [API reference](api.md#scenarios) lists every function. The host supplies the Studio id, authorization callback, published place id and exact local build filename. A local build must report place id zero. Both targets use the same checkpoint protocol.
+Use a scenario when several inputs, measured phases and checkpoint images belong to one run. Require two public roots. `Scenario` holds the portable parts that run inside the place. `Lute.scenario` attaches to Studio from a Lute process. The [API reference](api/scenario.md#scenarios) lists every function. The host supplies the Studio id, authorization callback, published place id and exact local build filename. A local build must report place id zero. Both targets use the same checkpoint protocol.
 
 ## Drive a run
 
@@ -10,7 +10,7 @@ Call `Lute.scenario.run(attach, place, prepare)`. After matching the place, Veri
 
 The scenario code in the place does four things: it arms a run, pauses at each checkpoint, drives the player and publishes a result.
 
-Use `Scenario.readback.write(sink, names, runId, nil)` to arm the run folder in ReplicatedStorage. Publish an encoded result with the same function and run id. It clears completion before changing identity or payload and sets completion last. `Scenario.readback.instances(Instance.new, ReplicatedStorage)` gives a sink that creates and reuses the folder and its values. The host owns disposal and serialization. `Lute.scenario.sources(names, runId, fields)` generates matching polling, release and paged result commands. Supply the folder and value names plus the [attribute names](api.md#scenariocheckpoints) of the handshake. In a sink of your own, `createFolder` must return the existing folder when one is there, because the same function publishes the result later.
+Use `Scenario.readback.write(sink, names, runId, nil)` to arm the run folder in ReplicatedStorage. Publish an encoded result with the same function and run id. It clears completion before changing identity or payload and sets completion last. `Scenario.readback.instances(Instance.new, ReplicatedStorage)` gives a sink that creates and reuses the folder and its values. The host owns disposal and serialization. `Lute.scenario.sources(names, runId, fields)` generates matching polling, release and paged result commands. Supply the folder and value names plus the [attribute names](api/scenario.md#scenariocheckpoints) of the handshake. In a sink of your own, `createFolder` must return the existing folder when one is there, because the same function publishes the result later.
 
 `Scenario.checkpoints.new` is the place half of the checkpoint handshake. Call `emitter.hold(name)` where a frame matters. It runs `onHold`, where you can freeze the scene, marks the folder as held and waits until the driver has saved its capture and acknowledged that name. It then releases the hold and returns `acknowledged`. Without a driver it returns `timed_out` after its timeout, so a scenario never hangs. Use `Scenario.checkpoints.FIELDS` on both sides unless your place already has attribute names.
 
@@ -39,7 +39,7 @@ The [exhibit example](../examples/scenario.luau) walks two points, faces a displ
 
 It shortens an `unreachable` path in the same way. On a streaming client the ground near a far target is not loaded yet, and walking part of the way loads it. The walk ends as `unreachable` after the third such answer for the target itself, and `shortened` says how often it tried less.
 
-Set `standoff` to stop on a ring around the target, for example at talking distance. If no path leads to the near side, it tries seven other sides. Give `budget` to derive the allowed time from the length of the first path, for example with `Scenario.walkTraversal.travelSeconds`. The [API entry](api.md#scenariopathwalk) lists every reason that ends a walk.
+Set `standoff` to stop on a ring around the target, for example at talking distance. If no path leads to the near side, it tries seven other sides. Give `budget` to derive the allowed time from the length of the first path, for example with `Scenario.walkTraversal.travelSeconds`. The [API entry](api/scenario.md#scenariopathwalk) lists every reason that ends a walk.
 
 ### Use a control or a prompt
 
@@ -119,11 +119,11 @@ assert(receipt.ok, receipt.path)
 
 The optional lock belongs to the caller. Acquire it exclusively before changing a shared twin and keep it until you restore that twin. Verify checks the trimmed file contents against the supplied owner before attachment, after preparation and after close. It never overwrites or releases the lock. `Lute.scenario.checkLock(lock)` performs the same check for a separate checkout step. The check cannot prevent another process from replacing the file.
 
-The host supplies `{ commit, tree, clean, digest }` for the loaded build. Verify reserves `root/runId` exclusively. Use a plain filename starting with a letter, digit, underscore or hyphen, and a new run id for each attempt. The [checkpoint driver](execution.md#checkpoint-viewport) handles viewport readback, capture and cleanup. The viewport names a Studio simulator device id. `width` and `height` are the camera size that Studio must report. `Lute.scenario.viewport.profile(name)` gives the viewport of a [named device profile](api.md#robloxdeviceprofiles). The simulated engine applies the same profile with `Roblox.deviceProfiles.apply`, so a headless test and a Studio run select the same device and orientation by one name. `Lute.scenario.viewport.source(view)`, `.check(view)` and `.reset(view)` produce equivalent setup, camera assertion and simulator stop commands for host tools.
+The host supplies `{ commit, tree, clean, digest }` for the loaded build. Verify reserves `root/runId` exclusively. Use a plain filename starting with a letter, digit, underscore or hyphen, and a new run id for each attempt. The [checkpoint driver](execution.md#checkpoint-viewport) handles viewport readback, capture and cleanup. The viewport names a Studio simulator device id. `width` and `height` are the camera size that Studio must report. `Lute.scenario.viewport.profile(name)` gives the viewport of a [named device profile](api/roblox-fakes.md#robloxdeviceprofiles). The simulated engine applies the same profile with `Roblox.deviceProfiles.apply`, so a headless test and a Studio run select the same device and orientation by one name. `Lute.scenario.viewport.source(view)`, `.check(view)` and `.reset(view)` produce equivalent setup, camera assertion and simulator stop commands for host tools.
 
 After close, `judge` receives the outcome and directory, including on a failed drive. It can enrich `outcome.result` before writing and return optional JSON `fields` and a `markdown` string. The names of the standard receipt fields, such as `case`, `checks` and `stage`, are reserved. A field that uses a reserved name, a field that cannot be written as JSON and a malformed part of the judgment each fail the run with a reason. The rest of the receipt stays whole. Inspect `path` for `run.json`, which records run, scenario, build, Studio, viewport, case, elapsed seconds, drive status, checkpoints, recordings, observations, checks, measurements, warnings, missing images, unobserved pauses, stop, reset, cleanup, seal issues and the evidence path. A failed judge or check, a checkpoint without a frame, a hold that ended before its release, an observer that was not read, missing requested result, failed cleanup, lost lock or seal issue prevents acceptance. `detail` lists every reason, and `unusable` those that are not a failed check. Use `requiredImages` for additional image names and `requireClips = true` to require at least one request and all clips complete. Otherwise clip warnings remain diagnostic.
 
-Verify writes `result.json`, `console.txt`, each observation as `observations/<name>.txt`, the `markdown` or a table of the measurements as `metrics.md` and a standard `evidence.json` report. [Evidence sealing](api.md#evidence-provenance) stores nonempty result, console and observation files, frames and saved recordings under `evidence/`. A recording belongs to its starting checkpoint. `actor` defaults to the polling context and device provenance uses the viewport name, explicit `device` label or `unspecified`. The report describes the host judgment. Sealing does not establish visual quality or independently attest the host's build or device labels. Validate required evidence against your own policy before release.
+Verify writes `result.json`, `console.txt`, each observation as `observations/<name>.txt`, the `markdown` or a table of the measurements as `metrics.md` and a standard `evidence.json` report. [Evidence sealing](api/evidence.md#evidence-provenance) stores nonempty result, console and observation files, frames and saved recordings under `evidence/`. A recording belongs to its starting checkpoint. `actor` defaults to the polling context and device provenance uses the viewport name, explicit `device` label or `unspecified`. The report describes the host judgment. Sealing does not establish visual quality or independently attest the host's build or device labels. Validate required evidence against your own policy before release.
 
 ### A run that did not finish
 
@@ -147,6 +147,7 @@ local swept = Lute.scenario.sweep {
     viewports = {
         Lute.scenario.viewport.profile "desktop",
         Lute.scenario.viewport.profile "phone_portrait",
+        Lute.scenario.viewport.profile "tablet_landscape",
         Lute.scenario.viewport.profile "console",
     },
     axes = { { name = "hour", values = { 13, 22 } } },
@@ -174,7 +175,7 @@ Each case is a separate attachment with its own run directory, frames, clips and
 
 ## Replay recorded input
 
-`Scenario.inputLog` defines a versioned, line-delimited JSON log of key, controller and touch events. `Scenario.inputLog.recorder(device, now)` wraps the device that a scenario presses and records what it sent. `Scenario.inputLog.replay(events, device, clock)` sends a decoded log to a device at the recorded times and releases anything that the log left held. The [API entry](api.md#scenarioinputlog) defines the format.
+`Scenario.inputLog` defines a versioned, line-delimited JSON log of key, controller and touch events. `Scenario.inputLog.recorder(device, now)` wraps the device that a scenario presses and records what it sent. `Scenario.inputLog.replay(events, device, clock)` sends a decoded log to a device at the recorded times and releases anything that the log left held. The [API entry](api/scenario.md#scenarioinputlog) defines the format.
 
 Use a replay to repeat an exact input sequence against another build, viewport or host. In a headless place, take the time from the engine scheduler and step the runtime in `sleep`.
 
@@ -182,4 +183,4 @@ Use a replay to repeat an exact input sequence against another build, viewport o
 
 The [Studio scenario example](../examples/studio-scenario.luau) has both halves. The [gallery](../examples/studio-scenario/gallery.luau) is the scenario as data: its route, checkpoints, clips, hours, observers and checks. The [tour](../examples/studio-scenario/tour.luau) is the place side: it arms the run, walks the route, holds two checkpoints and publishes what it measured. The [recorder](../examples/studio-scenario/record.luau) is the host side: it sweeps two device profiles over two hours, reads a monitor, a server fact and the clock through observers, and returns the measurements and rows for the declared checks.
 
-`lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames, clips and device changes are placeholders. Give `record` a real attachment and place to capture a run in Studio.
+`lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames and clips are placeholders. Give `record` a real attachment and place to capture a run in Studio.

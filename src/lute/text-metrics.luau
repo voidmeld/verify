@@ -25,9 +25,12 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 	local pairs: { { number } } = {}
 	for _, entry in assert(json.asArray(root.pairs)) do
 		local pair = numbers(entry)
-		assert(#pair == 2)
+		assert(#pair == 2, "a kerned pair in the text metrics needs two tokens")
 		for _, index in pair do
-			assert(index % 1 == 0 and index >= 1 and index <= #tokens)
+			assert(
+				index % 1 == 0 and index >= 1 and index <= #tokens,
+				"a kerned pair in the text metrics names an unknown token"
+			)
 		end
 		table.insert(pairs, pair)
 	end
@@ -35,88 +38,19 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 	for _, entry in assert(json.asArray(root.sizes)) do
 		local row = assert(json.asObject(entry))
 		local advances, adjustments = numbers(row.advances), numbers(row.adjustments)
-		local declaredStarts, declaredEnds = row.starts, row.ends
-		local starts = if declaredStarts == nil then nil else numbers(declaredStarts)
-		local ends = if declaredEnds == nil then nil else numbers(declaredEnds)
-		assert(#advances == #tokens and #adjustments == #pairs)
-		if starts ~= nil then
-			local values: { number } = starts
-			assert(#values == #tokens)
-		end
-		if ends ~= nil then
-			local values: { number } = ends
-			assert(#values == #tokens)
-		end
-		table.insert(sizes, {
-			advances = advances,
-			adjustments = adjustments,
-			starts = starts,
-			ends = ends,
-			height = if row.height == nil then nil else Values.number(row.height),
-		})
+		assert(
+			#advances == #tokens and #adjustments == #pairs,
+			"a size in the text metrics needs one advance for each token and one adjustment for each pair"
+		)
+		table.insert(sizes, { advances = advances, adjustments = adjustments, height = Values.number(row.height) })
 	end
-	assert(#sizes == 100)
-	local measurements: { [string]: { number } }? = nil
-	local measurementHeights: { number }? = nil
-	if root.measurements ~= nil then
-		measurements = {}
-		measurementHeights = numbers(root.measurementHeights)
-		assert(#measurementHeights == 100)
-		for _, height in measurementHeights do
-			assert(height > 0)
-		end
-		for text, raw in assert(json.asObject(root.measurements)) do
-			if type(text) ~= "string" then
-				continue
-			end
-			assert(text ~= "")
-			local widths = numbers(raw)
-			assert(#widths == 100)
-			for _, width in widths do
-				assert(width >= 0)
-			end
-			measurements[text] = widths
-		end
-	end
+	assert(#sizes == 100, `the text metrics need 100 sizes and hold {#sizes}`)
 	local key = Values.string(root.family) .. "/" .. Values.string(root.weight) .. "/" .. Values.string(root.style)
-	return {
-		tokens = tokens,
-		pairs = pairs,
-		sizes = sizes,
-		pixelScale = if root.pixelScale == nil then nil else Values.number(root.pixelScale),
-		measurements = measurements,
-		measurementHeights = measurementHeights,
-		rounding = if root.rounding == nil then nil else Values.string(root.rounding),
-	},
-		key
+	return { tokens = tokens, pairs = pairs, sizes = sizes, unit = Values.number(root.unit) }, key
 end
 
 local DIRECTORY = Path.format(Path.join(Path.dirname(Path.resolve(debug.info(1, "s"))), "fixtures/text"))
 local models: { [string]: Metrics.Model } = {}
-local richModels: { [string]: Metrics.Model } = {}
-local faces: { [string]: Metrics.Face } = {}
-
-local function richFace(face: Metrics.Face): Metrics.Face
-	local scalar = buffer.create(4)
-	local function rounded(value: number): number
-		buffer.writef32(scalar, 0, value)
-		return buffer.readf32(scalar, 0)
-	end
-	local originalScale = face.pixelScale or 1
-	local scale = 1 / rounded(1 / originalScale)
-	local result = table.clone(face)
-	result.pixelScale = scale
-	result.sizes = {}
-	for _, row in face.sizes do
-		local converted = table.clone(row)
-		if row.height then
-			converted.height = rounded(math.round(row.height / originalScale) * scale)
-		end
-		table.insert(result.sizes, converted)
-	end
-	return result
-end
-
 local sources: { [string]: () -> json.Object }? = nil
 
 local function preload()
@@ -124,18 +58,6 @@ local function preload()
 		return
 	end
 	sources = Archive.open(fs.readFileToString(`{DIRECTORY}/metrics.json`))
-end
-
-local function resolved(key: string): string
-	local family, weight, style = key:match "^rbxasset://fonts/families/(%w+)%.json/(%w+)/(%w+)$"
-	if weight == "Heavy" and style == "Normal" then
-		if family == "BuilderSans" then
-			return "rbxasset://fonts/families/BuilderSans.json/Bold/Normal"
-		elseif family == "Fondamento" or family == "Michroma" then
-			return "rbxasset://fonts/families/" .. family .. ".json/Regular/Normal"
-		end
-	end
-	return key
 end
 
 local function load(key: string): Metrics.Model?
@@ -150,7 +72,6 @@ local function load(key: string): Metrics.Model?
 	end
 	local face, declared = decode(source())
 	assert(declared == key, "text metrics face does not match its key: " .. key)
-	faces[key] = face
 	local model = Metrics.create(face)
 	models[key] = model
 	return model
@@ -258,36 +179,46 @@ local function modelFor(parameters: Values.TextParameters): (Metrics.Model, numb
 		text, weight = plain(text, weight)
 	end
 	local family = if missing then "rbxasset://fonts/families/SourceSansPro.json" else font.Family
-	local key = resolved(family .. "/" .. weight .. "/" .. Values.enumName(font.Style, "FontStyle"))
+	local key = family .. "/" .. weight .. "/" .. Values.enumName(font.Style, "FontStyle")
 	local model = load(key)
-	if model ~= nil and parameters.RichText then
-		model = richModels[key] or Metrics.create(richFace(faces[key]))
-		richModels[key] = model
-	end
 	if model == nil then
 		error("unsupported_text_metrics: font " .. key, 0)
 	end
-	return model, math.clamp(math.floor(parameters.Size), 1, 100), text
+	return model, parameters.Size, text
 end
 
-local function create(): (Values.TextParameters, number?) -> unknown
+local function create(): (Values.TextParameters, number?) -> (unknown, ...Metrics.Shape)
 	preload()
-	return function(parameters: Values.TextParameters, unwrappedWidth: number?): unknown
+	return function(parameters: Values.TextParameters, unwrappedWidth: number?): (unknown, ...Metrics.Shape)
 		local model, size, text = modelFor(parameters)
 		local width, lines
+		local shape: Metrics.Shape? = nil
 		if unwrappedWidth ~= nil and not parameters.RichText then
 			width, lines = model.fit(text, size, unwrappedWidth)
 		else
-			width, lines = model.wrap(text, size, parameters.Width, parameters.RichText)
+			width, lines, shape = model.wrap(text, size, parameters.Width)
 		end
-		return Datatypes.Vector2.new(width, model.height(size, lines, nil, text))
+		local bounds = Datatypes.Vector2.new(width, model.height(size, lines))
+		if shape == nil then
+			return bounds
+		end
+		return bounds, shape
 	end
 end
 
-local function truncator(): (Values.TextParameters, string, number, boolean) -> number?
+local function truncator(): (Values.TextParameters, string, number, boolean) -> (number, number)
 	preload()
-	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): number?
+	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): (number, number)
 		local model, size, text = modelFor(parameters)
+		if parameters.RichText then
+			if wrapped then
+				error(
+					"unsupported_text_metrics: TextTruncate with RichText and TextWrapped on text that does not fit",
+					0
+				)
+			end
+			return model.clip(text, size, parameters.Width, math.max(lines, 1))
+		end
 		return model.truncate(text, size, parameters.Width, lines, mode, wrapped)
 	end
 end
@@ -295,8 +226,8 @@ end
 local function heights(): (Values.TextParameters, number, number) -> number
 	preload()
 	return function(parameters: Values.TextParameters, lines: number, spacing: number): number
-		local model, size, text = modelFor(parameters)
-		return model.height(size, lines, spacing, text)
+		local model, size = modelFor(parameters)
+		return model.height(size, lines, spacing)
 	end
 end
 

@@ -111,7 +111,8 @@ describe("scenario viewport sweeps", function()
 	local function sweepOptions(self: Fake, root: string, viewports: { Scenario.Viewport }): Scenario.SweepOptions
 		local base = settings(self, root)
 		for _, view in viewports do
-			self.replies[Viewport.reset(view)] = "viewport-reset"
+			self.replies[Viewport.scaling(view)] = "viewport-scaling:FitToWindow"
+			self.replies[Viewport.reset(view, "FitToWindow")] = "viewport-reset"
 		end
 		return {
 			attach = base.attach,
@@ -155,7 +156,7 @@ describe("scenario viewport sweeps", function()
 		end
 		local kinds = labels(self)
 		expect(table.find(kinds, Viewport.source(desktop)) ~= nil):toBe(true)
-		expect(table.find(kinds, Viewport.reset(phone)) ~= nil):toBe(true)
+		expect(table.find(kinds, Viewport.reset(phone, "FitToWindow")) ~= nil):toBe(true)
 	end)
 
 	it("leaves a drive table that prepare reuses for every viewport untouched", function(_, context)

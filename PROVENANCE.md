@@ -19,13 +19,13 @@ These files are generated. They are not authored.
 | --- | --- | --- |
 | `tests/fixtures/reflection-snapshot.json` | The reflection database of Lune 0.10.5 for the classes `Part`, `TextLabel`, `Frame`, `Model` and `Folder`. It is frozen. Verify no longer runs Lune. | None. Export the same classes from Studio to replace it. |
 | `tests/fixtures/studio-reflection.json` | Roblox Studio through its official MCP: reflection, defaults of new instances, enums, brick colors and fonts. | `lute run tools/export-studio-reflection.luau tests/fixtures/studio-reflection.json --studio-name <place> --classes Folder,Model,Part,Frame,TextLabel,TextButton,ScrollingFrame,UICorner,UIListLayout,ScreenGui,GuiService --enums NormalId,Axis` |
-| `src/lute/fixtures/text/*.json` | Native `TextService.GetTextBoundsAsync` measurements for the recorded font face and engine version. These facts contain no font source or outlines. | `lute run tools/capture-text-metrics.luau <out.json> <font-family> [weight] [style]` |
+| `src/lute/fixtures/text/metrics.json`, `src/roblox/device-facts.luau`, `tests/fixtures/text-readings.json`, `tests/fixtures/text-label-readings.json`, `tests/fixtures/device-readings.json` | Native Studio readings of text, labels and simulator devices, with the engine version. They contain no font source or outlines. | [Record native facts](docs/running.md#record-native-facts) |
 | `tests/fixtures/datatype-probes.json` | The results of the probes in `tests/fixtures/datatype-probes.luau`, run in Roblox Studio. | `lute run tools/export-studio-probes.luau tests/fixtures/datatype-probes.json --studio-name <place>` |
 
 The Lune fixture does not change. The tests use it as a second, smaller database.
 The Studio files record the engine version that wrote them. Regenerate them after a Roblox update and review the difference.
 
-The capture and export commands above record fixture provenance. They were retired when the unused capture tooling was removed; the captured bytes remain unchanged. New captures require a caller-owned exporter.
+The two `tools/export-studio-*` commands above record how their fixtures were made. Those tools were retired and the captured bytes remain unchanged. A new export needs a caller-owned exporter.
 
 ## Leakage checks
 

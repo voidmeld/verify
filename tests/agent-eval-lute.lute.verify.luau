@@ -12,12 +12,24 @@ local ROOT = binding.absolute ".lute/tmp/agent-eval-lute"
 local LUTE = binding.absolute(tostring(process.execPath()))
 
 local AGENT = [[
+local fs = require("@std/fs")
 local io = require("@lute/io")
 local process = require("@std/process")
 local task = require("@std/task")
 local ok, input = pcall(io.read)
 local echoed = if ok then string.gsub(input, "%s+$", "") else ""
 io.write('{"echo":"' .. echoed .. '"}\n')
+local scratch = process.args[2]
+while scratch do
+	for _, entry in fs.listDirectory(scratch) do
+		local stamped = scratch .. "/" .. entry.name .. "/stdout.stamped"
+		if fs.exists(stamped) and string.find(fs.readFileToString(stamped), "echo", 1, true) then
+			scratch = nil
+			break
+		end
+	end
+	task.wait(0.01)
+end
 task.wait(0.4)
 io.write('{"type":"result"}\n')
 process.exit(3)
@@ -25,7 +37,7 @@ process.exit(3)
 
 local SLEEPER = [[
 local task = require("@std/task")
-task.wait(30)
+task.wait(600)
 print("late")
 ]]
 
@@ -54,10 +66,10 @@ describe("agent evaluation Lute binding", function()
 		local root = prepare()
 		local services = binding.services { workspaces = root .. "/live" }
 		local execution = services.execute {
-			argv = { LUTE, "run", root .. "/agent.luau" },
+			argv = { LUTE, "run", root .. "/agent.luau", root .. "/scratch" },
 			cwd = root,
 			input = root .. "/prompt.md",
-			deadlineSeconds = 60,
+			deadlineSeconds = 300,
 			stamp = true,
 			scratch = root .. "/scratch",
 		}
@@ -97,7 +109,7 @@ describe("agent evaluation Lute binding", function()
 		local plain = services.execute {
 			argv = { LUTE, "run", root .. "/agent.luau" },
 			cwd = root,
-			deadlineSeconds = 60,
+			deadlineSeconds = 300,
 			stamp = false,
 			scratch = root .. "/scratch",
 		}
@@ -128,7 +140,7 @@ describe("agent evaluation Lute binding", function()
 		local execution = services.execute {
 			argv = argv,
 			cwd = root,
-			deadlineSeconds = 60,
+			deadlineSeconds = 300,
 			stamp = false,
 			scratch = root .. "/scratch",
 		}

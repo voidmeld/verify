@@ -15,6 +15,7 @@ Verify is a testing library for Luau. It owns host-neutral cases, execution and 
 | [Drive scenarios](docs/scenarios.md) · [source](src/scenario/init.luau), [check](tests/scenario-checkpoints.lute.verify.luau) | `rg -n "hold|sweep" src/scenario/checkpoints.luau src/lute/studio-scenario.luau` |
 | [Declare scenario checks](docs/scenarios.md#declare-the-checks) · [source](src/scenario/checks.luau), [check](tests/scenario-checks.verify.luau) | `rg -n "define|judge" src/scenario/checks.luau` |
 | [Walk to and press a control](docs/scenarios.md#use-a-control-or-a-prompt) · [source](src/scenario/control.luau), [check](tests/scenario-control.verify.luau) | `rg -n "^local function (run|press)" src/scenario` |
+| [Record engine facts](docs/running.md#record-native-facts) · [source](tools/lib/native-facts.luau), [check](tests/native-facts.lute.verify.luau) | `rg -n "captureFace|captureDevices" tools/lib/native-facts.luau` |
 | [Check repository rules](docs/checks.md) · [source](src/checks/init.luau), [check](tests/checks.lute.verify.luau) | `rg -n "require" src/checks/init.luau` |
 | Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/verify/SKILL.md), [task index](README.md) | `ls examples` |
 | Change contributor instructions · [policy](tools/agentic.policy), [check](src/checks/agentic.luau) | `lute run tools/check-agentic.luau tools/agentic.policy` |

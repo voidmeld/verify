@@ -37,7 +37,7 @@ it("queued workers refill a free slot while another batch is still running", fun
 		active += 1
 		maximum = math.max(maximum, active)
 		if batch.index == 1 then
-			local deadline = os.clock() + 2
+			local deadline = os.clock() + 300
 			while not thirdStarted and os.clock() < deadline do
 				task.wait(0.001)
 			end

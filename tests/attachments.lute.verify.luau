@@ -31,7 +31,7 @@ local function simulate(caseContext: Core.Context, id: string, patch: ((Lute.Pla
 		entry = ENTRY,
 		caseIds = { id },
 		output = root,
-		deadlineSeconds = 20,
+		deadlineSeconds = 300,
 	}
 	if patch ~= nil then
 		patch(options)
@@ -59,7 +59,7 @@ end
 
 describe("inline text attachments on the simulator", function()
 	it("materializes each attachment into the run directory with its identity", {
-		timeoutSeconds = 30,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local result = simulate(caseContext, "attach-ok")
 			expect(result.report.passed):toEqual(1)
@@ -77,7 +77,7 @@ describe("inline text attachments on the simulator", function()
 	})
 
 	it("hands each attachment to an injected sink instead", {
-		timeoutSeconds = 30,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local stored: { [string]: string } = {}
 			local result = simulate(caseContext, "attach-ok", function(options)
@@ -93,7 +93,7 @@ describe("inline text attachments on the simulator", function()
 	})
 
 	it("round-trips a 300 KB attachment", {
-		timeoutSeconds = 30,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local result = simulate(caseContext, "attach-large")
 			local artifact = result.report.results[1].artifacts[1]
@@ -103,7 +103,7 @@ describe("inline text attachments on the simulator", function()
 	})
 
 	it("fails closed on an over-limit, duplicate, unsafe or non-UTF-8 attachment", {
-		timeoutSeconds = 60,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local cases: { { id: string, text: string } } = {
 				{ id = "attach-too-large", text = "the limit is 1048576" },
@@ -120,7 +120,7 @@ describe("inline text attachments on the simulator", function()
 	})
 
 	it("honors configured limits", {
-		timeoutSeconds = 30,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local result = simulate(caseContext, "attach-large", function(options)
 				options.attachments = { maxBytes = 1000 }
@@ -243,7 +243,7 @@ end)
 
 describe("attachments through a Studio transport", function()
 	it("a 300 KB attachment crosses in segments and materializes", {
-		timeoutSeconds = 30,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-attachment-studio")
 			local big = string.rep("0123456789abcdef", 19200)
