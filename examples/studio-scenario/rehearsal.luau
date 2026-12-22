@@ -7,6 +7,7 @@ local Roblox = require "../../src/roblox"
 local Scenario = require "../../src/scenario"
 local Tour = require "./tour"
 
+export type Fault = "jump" | "mute"
 export type Rehearsal = {
 	transport: Lute.StudioTransport,
 	now: () -> number,
@@ -17,12 +18,13 @@ export type Rehearsal = {
 
 local FRAME = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
 local WALK_STUDS_PER_SECOND = 16
+local JUMP_STUDS = 4
 
 local function text(value: string): unknown
 	return { content = { { type = "text", text = value } } }
 end
 
-local function create(directory: string): Rehearsal
+local function create(directory: string, fault: Fault?): Rehearsal
 	local bridge = Lute.fixture.bridge()
 	local host = Lute.fixture.host
 	local boot = Roblox.bootPlace({
@@ -44,6 +46,10 @@ local function create(directory: string): Rehearsal
 	local scheduler = engine.environment.scheduler
 	local storage, workspace = engine.service "ReplicatedStorage", engine.service "Workspace"
 	local position = 0
+	local function place(studs: number)
+		position = studs
+		workspace:SetAttribute("VisitorPosition", studs)
+	end
 	local tour: thread? = nil
 	local recordings = 0
 	local poses: { Scenario.MotionSample } = {}
@@ -75,7 +81,8 @@ local function create(directory: string): Rehearsal
 			now = scheduler.clock,
 			wait = function(seconds: number)
 				scheduler.wait(seconds)
-				position += heading * WALK_STUDS_PER_SECOND * seconds
+				local jump = if fault == "jump" and position > 20 and position < 24 then JUMP_STUDS else 0
+				place(position + heading * WALK_STUDS_PER_SECOND * seconds + jump)
 				table.insert(poses, { time = scheduler.clock(), position = { X = position, Y = 0, Z = 0 } })
 			end,
 			sample = function()
@@ -113,7 +120,7 @@ local function create(directory: string): Rehearsal
 		end
 		local runId = workspace:GetAttribute(Tour.RUN_ATTRIBUTE)
 		assert(type(runId) == "string", "the run was not armed")
-		position = 0
+		place(0)
 		tour = scheduler.spawnTagged({ context = "client", source = "tour" }, function()
 			Tour.run {
 				runId = runId,
@@ -136,8 +143,8 @@ local function create(directory: string): Rehearsal
 					poses = {}
 					return leg
 				end,
-				frame = function(): Scenario.PixelFrame
-					return frame
+				frame = function(): Scenario.PixelFrame?
+					return if fault == "mute" then nil else frame
 				end,
 				encode = Lute.encode,
 			}
@@ -235,4 +242,4 @@ local function create(directory: string): Rehearsal
 	}
 end
 
-return create
+return { create = create }

@@ -90,6 +90,10 @@ export type ScenarioJudgment = Scenario.Judgment
 export type ScenarioLock = Scenario.Lock
 export type ScenarioViewport = Scenario.Viewport
 export type ScenarioClip = Scenario.Clip
+export type ScenarioObserver = Scenario.Observer
+export type ScenarioObservation = Scenario.Observation
+export type ScenarioAxis = Scenario.Axis
+export type ScenarioCase = Scenario.Case
 
 return {
 	platform = Platform,

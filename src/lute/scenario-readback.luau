@@ -5,6 +5,8 @@ local Readback = require "../scenario/readback"
 export type Names = Readback.Names
 export type Fields = Checkpoints.Fields
 
+local LATE = "late|"
+
 local function lines(rows: { string }): string
 	return table.concat(rows, "\n")
 end
@@ -51,7 +53,12 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 				checkpoint
 			)
 		)
+		table.insert(
+			rows,
+			("local late = not heldHere and f:GetAttribute(%q) ~= %q"):format(fields.ACK_ATTRIBUTE, checkpoint)
+		)
 		table.insert(rows, ("f:SetAttribute(%q, %q)"):format(fields.ACK_ATTRIBUTE, checkpoint))
+		table.insert(rows, ("if late then return %q end"):format(LATE .. checkpoint))
 		table.insert(rows, ("return %q"):format("released|" .. checkpoint))
 		return lines(rows)
 	end
@@ -69,4 +76,4 @@ local function sources(names: Names, runId: string, fields: Fields, refusalSourc
 
 	return { poll = lines(poll), release = release, result = result }
 end
-return { sources = sources }
+return { LATE = LATE, sources = sources }

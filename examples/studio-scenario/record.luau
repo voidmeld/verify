@@ -1,6 +1,7 @@
 --!strict
 
 local Core = require "../../src/core"
+local Gallery = require "./gallery"
 local Lute = require "../../src/lute"
 local Scenario = require "../../src/scenario"
 local Tour = require "./tour"
@@ -11,69 +12,105 @@ export type Options = {
 	root: string,
 	runPrefix: string,
 	build: Core.EvidenceBuild,
-	profiles: { string },
 	lock: Lute.ScenarioLock?,
 	now: (() -> number)?,
 	wait: ((seconds: number) -> ())?,
 }
 
-local BARS: { [string]: Scenario.MetricBar } = {
-	legSeconds = { max = 10 },
-	arrivalStuds = { max = 1.5 },
-}
+local ARM = [[
+game:GetService("Lighting").ClockTime = %d
+workspace:SetAttribute(%q, %q)]]
+
+local FROM_OBSERVERS: { [string]: string } = { largestStep = "steps", welcomed = "welcome" }
+
+local function observed(outcome: Lute.StudioCheckpointOutcome, name: string): number?
+	for _, observation in outcome.observations do
+		if observation.name == name and observation.text ~= nil then
+			return tonumber(observation.text)
+		end
+	end
+	return nil
+end
+
+local function judge(outcome: Lute.StudioCheckpointOutcome, hour: string | number): Lute.ScenarioJudgment
+	local published = Core.shape.record(Lute.parse(outcome.result or "{}"), "tour result")
+	local measurements = Scenario.metrics.decode(published.metrics or {})
+	for metric, observer in FROM_OBSERVERS do
+		local value = observed(outcome, observer)
+		if value ~= nil then
+			measurements[metric] = Scenario.metrics.reduce { value }
+		end
+	end
+	local rows: { Scenario.ReportedCheck } = {}
+	if published.unacknowledged ~= nil then
+		local missed = Core.shape.strings(published.unacknowledged, "unacknowledged holds")
+		table.insert(rows, {
+			name = "every_hold_was_captured",
+			ok = #missed == 0,
+			detail = if #missed == 0 then nil else "no driver acknowledged " .. table.concat(missed, ", "),
+		})
+	end
+	local clock = observed(outcome, "clock")
+	if clock ~= nil then
+		table.insert(rows, {
+			name = "lamps_follow_the_hour",
+			ok = clock == hour,
+			detail = ("the clock read %s at the display"):format(tostring(clock)),
+		})
+	end
+	return {
+		ok = true,
+		fields = { stoppedAt = published.stoppedAt, stopReason = published.reason },
+		measurements = measurements,
+		rows = rows,
+	}
+end
 
 local function record(options: Options): Lute.ScenarioSweep
 	local viewports: { Lute.ScenarioViewport } = {}
-	for _, name in options.profiles do
+	for _, name in Gallery.profiles do
 		table.insert(viewports, Lute.scenario.viewport.profile(name))
 	end
-	local function runId(view: Lute.ScenarioViewport): string
-		return options.runPrefix .. "-" .. view.name
+	local function runId(case: Lute.ScenarioCase): string
+		return options.runPrefix .. "-" .. case.name
 	end
 	return Lute.scenario.sweep {
 		attach = options.attach,
 		place = options.place,
 		lock = options.lock,
 		root = options.root,
-		scenarioId = "tour",
+		scenarioId = Gallery.id,
 		requireClips = true,
 		viewports = viewports,
-		runId = runId,
-		prepare = function(_session, directory, view)
-			local id = runId(view)
+		axes = { { name = "hour", values = Gallery.hours } },
+		checks = function()
+			return Gallery.checks
+		end,
+		runId = function(_, case)
+			return runId(case)
+		end,
+		prepare = function(_session, directory, _view, case)
+			local id = runId(case)
 			local commands = Lute.scenario.sources(Tour.NAMES, id, Scenario.checkpoints.FIELDS)
 			return {
 				directory = directory .. "/frames",
-				expected = Tour.CHECKPOINTS,
-				clips = { { from = "entrance", to = "display", name = "tour", leadSeconds = 0.5, tailSeconds = 0.5 } },
-				arm = ("workspace:SetAttribute(%q, %q)"):format(Tour.RUN_ATTRIBUTE, id),
+				expected = Gallery.checkpoints,
+				clips = Gallery.clips,
+				observers = Gallery.observers,
+				arm = ARM:format(case.values.hour, Tour.RUN_ATTRIBUTE, id),
 				reset = ("workspace:SetAttribute(%q, nil)"):format(Tour.RUN_ATTRIBUTE),
 				poll = commands.poll,
 				release = commands.release,
 				result = commands.result,
-				deadlineSeconds = 120,
+				deadlineSeconds = Gallery.seconds,
 				pollSeconds = 0.25,
 				now = options.now,
 				wait = options.wait,
 			},
 				options.build
 		end,
-		judge = function(outcome, _directory, view)
-			local decoded, result = pcall(Lute.parse, outcome.result or "")
-			if not decoded or type(result) ~= "table" then
-				return { ok = false, fields = { judgeDetail = "the tour published no result" } }
-			end
-			local fields = Core.shape.record(result, "tour result")
-			local judged = Scenario.metrics.report(fields.metrics, BARS)
-			return {
-				ok = fields.ok == true and judged.ok,
-				fields = {
-					tourReason = fields.reason,
-					unacknowledged = fields.unacknowledged,
-					metricFailures = judged.failures,
-				},
-				metrics = Scenario.metrics.format { { check = "tour " .. view.name, lines = judged.lines } },
-			}
+		judge = function(outcome, _directory, _view, case)
+			return judge(outcome, case.values.hour)
 		end,
 	}
 end

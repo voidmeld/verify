@@ -2,6 +2,7 @@
 
 local CameraAim = require "@self/camera-aim"
 local Checkpoints = require "@self/checkpoints"
+local Checks = require "@self/checks"
 local Contact = require "@self/contact"
 local FrameSamples = require "@self/frame-samples"
 local FrameTiming = require "@self/frame-timing"
@@ -49,7 +50,14 @@ export type FrameChannel = FrameSamples.Channel
 export type FrameSummary = FrameTiming.Summary
 export type FrameReport = FrameTiming.Report
 export type MetricSummary = Metrics.Summary
+export type MetricReading = Metrics.Reading
 export type MetricBar = Metrics.Bar
+export type CheckDeclaration = Checks.Declaration
+export type DeclaredChecks = Checks.Declared
+export type CheckLimits = Checks.Limits
+export type ReportedCheck = Checks.Reported
+export type CheckRow = Checks.Row
+export type CheckVerdict = Checks.Verdict
 export type WalkSample<P, D> = WalkTraversal.Sample<P, D>
 export type WalkContext<P, D> = WalkTraversal.Context<P, D>
 export type WalkTracker = WalkArrival.Tracker
@@ -74,5 +82,6 @@ return table.freeze {
 	motion = Motion,
 	readback = Readback,
 	checkpoints = Checkpoints,
+	checks = Checks,
 	route = Route,
 }

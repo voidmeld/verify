@@ -171,6 +171,43 @@ describe("scenario checkpoint emitter", function()
 		expect(emitter.released()):toEqual { { name = "next", outcome = "acknowledged" } }
 	end)
 
+	it("stops the active clock while a checkpoint is held, whatever ends the hold", function()
+		local state = store()
+		local fields = Checkpoints.FIELDS
+		local during: { number } = {}
+		local emitter: Scenario.CheckpointEmitter
+		local time = clock(function()
+			if emitter.holding() == "entry" then
+				table.insert(during, emitter.activeNow())
+				if #during == 3 then
+					state.values[fields.ACK_ATTRIBUTE] = "entry"
+				end
+			elseif emitter.holding() == "broken" then
+				error("interrupted", 0)
+			end
+		end)
+		emitter = Checkpoints.new {
+			attributes = state.attributes,
+			clock = time,
+			pollSeconds = 0.5,
+			onRelease = function()
+				time.sleep(2)
+			end,
+		}
+		time.sleep(4)
+		expect(emitter.activeNow()):toBeNear(4, 1e-9)
+		expect(emitter.hold "entry"):toBe "acknowledged"
+		expect(during):toEqual { 4, 4, 4 }
+		expect(time.now()):toBeNear(7.5, 1e-9)
+		expect(emitter.activeNow()):toBeNear(4, 1e-9)
+		time.sleep(1)
+		expect(emitter.hold("exit", 1)):toBe "timed_out"
+		expect(emitter.activeNow()):toBeNear(5, 1e-9)
+		expect((pcall(emitter.hold, "broken", nil))):toBe(false)
+		time.sleep(1)
+		expect(emitter.activeNow()):toBeNear(6, 1e-9)
+	end)
+
 	it("completes the handshake with the generated poll and release commands in a booted place", function(own)
 		local view = boot(own)
 		local engine = view.engine
@@ -215,9 +252,13 @@ describe("scenario checkpoint emitter", function()
 		expect(Lute.parse(execute(commands.poll))):toEqual { checkpoint = "exit", held = false, done = false }
 		expect(execute(commands.release "exit")):toBe "released|exit"
 		expect((pcall(execute, commands.release "entry"))):toBe(false)
+		local undriven = Checkpoints.new { attributes = Checkpoints.attributesOf(folder), clock = clock(nil) }
+		expect(undriven.hold("missed", 1)):toBe "timed_out"
+		expect(execute(commands.release "missed")):toBe "late|missed"
+		expect(execute(commands.release "missed")):toBe "released|missed"
 		expect((pcall(execute, Lute.scenario.sources(NAMES, "run-2", Checkpoints.FIELDS).release "exit"))):toBe(false)
 		Scenario.readback.write(sink, NAMES, "run-1", '{"score":1}')
-		expect(Lute.parse(execute(commands.poll))):toEqual { checkpoint = "exit", held = false, done = true }
+		expect(Lute.parse(execute(commands.poll))):toEqual { checkpoint = "missed", held = false, done = true }
 		expect(execute(commands.result(1, 100))):toBe '{"score":1}'
 	end)
 end)

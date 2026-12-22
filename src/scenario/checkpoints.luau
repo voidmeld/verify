@@ -35,6 +35,7 @@ export type Emitter = {
 	holding: () -> string?,
 	released: () -> { Release },
 	unacknowledged: () -> { string },
+	activeNow: () -> number,
 	close: () -> (),
 }
 
@@ -77,19 +78,10 @@ local function new(options: Options): Emitter
 	local releases: { Release } = {}
 	local current: string? = nil
 	local closed = false
+	local heldAt: number? = nil
+	local heldSeconds = 0
 
-	local function hold(name: string, timeoutSeconds: number?): Outcome
-		assert(name ~= "", "a checkpoint needs a name")
-		assert(current == nil, "checkpoint " .. tostring(current) .. " is still held")
-		assert(not seen[name], "checkpoint " .. name .. " was already held in this run")
-		if closed then
-			seen[name] = true
-			local skipped: Release = { name = name, outcome = "closed" }
-			table.insert(releases, skipped)
-			return "closed"
-		end
-		local timeout = bounded(timeoutSeconds or defaultTimeout, "checkpoint timeout")
-		seen[name] = true
+	local function pause(name: string, timeout: number): Outcome
 		current = name
 		local outcome: Outcome = "timed_out"
 		local ok, failure: unknown = pcall(function()
@@ -138,6 +130,32 @@ local function new(options: Options): Emitter
 		return outcome
 	end
 
+	local function hold(name: string, timeoutSeconds: number?): Outcome
+		assert(name ~= "", "a checkpoint needs a name")
+		assert(current == nil, "checkpoint " .. tostring(current) .. " is still held")
+		assert(not seen[name], "checkpoint " .. name .. " was already held in this run")
+		if closed then
+			seen[name] = true
+			local skipped: Release = { name = name, outcome = "closed" }
+			table.insert(releases, skipped)
+			return "closed"
+		end
+		local timeout = bounded(timeoutSeconds or defaultTimeout, "checkpoint timeout")
+		seen[name] = true
+		local outer = heldAt
+		local began = outer or clock.now()
+		heldAt = began
+		local ok, result = pcall(pause, name, timeout)
+		if outer == nil then
+			heldSeconds += clock.now() - began
+			heldAt = nil
+		end
+		if not ok then
+			error(result, 0)
+		end
+		return result
+	end
+
 	return {
 		hold = hold,
 		holding = function(): string?
@@ -158,6 +176,9 @@ local function new(options: Options): Emitter
 				end
 			end
 			return names
+		end,
+		activeNow = function(): number
+			return (heldAt or clock.now()) - heldSeconds
 		end,
 		close = function()
 			closed = true

@@ -2,6 +2,8 @@
 
 local task = require "@std/task"
 local Attach = require "./studio-attach"
+local Observers = require "./studio-observers"
+local Readback = require "./scenario-readback"
 local Reply = require "./studio-reply"
 local Wire = require "./wire"
 local Viewport = require "./studio-viewport"
@@ -16,6 +18,9 @@ export type Session = {
 
 export type Clip = { from: string, to: string?, name: string?, leadSeconds: number?, tailSeconds: number? }
 
+export type Observer = Observers.Observer
+export type Observation = Observers.Observation
+
 export type Options = {
 	directory: string,
 	poll: string,
@@ -29,12 +34,13 @@ export type Options = {
 	pollSeconds: number?,
 	pageBytes: number?,
 	clips: { Clip }?,
+	observers: { Observer }?,
 	viewport: Viewport.Viewport?,
 	now: (() -> number)?,
 	wait: ((seconds: number) -> ())?,
 }
 
-export type Checkpoint = { name: string, at: number, image: Reply.Image?, detail: string? }
+export type Checkpoint = { name: string, at: number, image: Reply.Image?, detail: string?, late: boolean? }
 
 export type ClipRecord = {
 	name: string,
@@ -62,6 +68,7 @@ export type Outcome = {
 	stopped: boolean,
 	reset: boolean,
 	clips: { ClipRecord },
+	observations: { Observation },
 	warnings: { string },
 }
 
@@ -69,9 +76,7 @@ type Active = { record: ClipRecord, stopAt: number? }
 
 type State = { checkpoint: string?, held: boolean, done: boolean, refused: string? }
 
-local function describe(label: string, response: Attach.Response): string
-	return ("%s: %s (%s)"):format(label, response.detail or "failed", response.delivery)
-end
+local describe = Observers.describe
 
 local function decodeState(text: string?): State?
 	local parsed, value = pcall(Wire.parse, text or "")
@@ -137,28 +142,6 @@ local function planClips(requests: { Clip }?): ({ ClipRecord }?, string?)
 	return records, nil
 end
 
-local function readResult(
-	session: Session,
-	context: string,
-	page: (number, number) -> string,
-	size: number
-): (string?, string?)
-	local chunks: { string } = {}
-	local offset = 1
-	while true do
-		local response = session.execute(context, page(offset, size))
-		if not response.ok then
-			return nil, describe("result", response)
-		end
-		local text = response.text or ""
-		table.insert(chunks, text)
-		if #text < size then
-			return table.concat(chunks), nil
-		end
-		offset += size
-	end
-end
-
 local function drive(session: Session, options: Options): Outcome
 	local context = options.context or "Client"
 	local now = options.now or os.clock
@@ -174,8 +157,12 @@ local function drive(session: Session, options: Options): Outcome
 		stopped = false,
 		reset = false,
 		clips = {},
+		observations = {},
 		warnings = {},
 	}
+	local pageBytes = options.pageBytes or 60000
+	local observing: Observers.Set? = nil
+	local played, lost = false, false
 	local seen: { [string]: boolean } = {}
 	local playing = false
 	local configured: Viewport.Viewport? = nil
@@ -282,10 +269,25 @@ local function drive(session: Session, options: Options): Outcome
 			outcome.detail = invalid
 			return
 		end
-		outcome.clips = planned
+		local observations, problem = Observers.plan(options.observers, context, sanitize)
+		if observations == nil then
+			outcome.detail = problem
+			return
+		end
+		outcome.clips, outcome.observations = planned, observations
 		for _, record in planned do
 			starts[record.from] = record
 		end
+		local observers = Observers.create(options.observers or {}, observations, {
+			context = context,
+			execute = session.execute,
+			now = now,
+			pageBytes = pageBytes,
+			warn = function(line: string)
+				table.insert(outcome.warnings, line)
+			end,
+		})
+		observing = observers
 		if options.viewport then
 			local view = options.viewport
 			local code = Viewport.source(view)
@@ -313,12 +315,14 @@ local function drive(session: Session, options: Options): Outcome
 			playing = started.delivery == "possibly_sent"
 			return
 		end
+		played = true
 		local state: State? = nil
 		local lastProblem: string? = nil
 		while now() < deadline do
 			stopIfDue()
 			local polled = session.execute(context, options.poll)
 			if polled.sessionLost == true then
+				lost = true
 				outcome.detail = describe("poll", polled)
 				return
 			end
@@ -332,7 +336,25 @@ local function drive(session: Session, options: Options): Outcome
 				outcome.detail = "the scenario refused: " .. current.refused
 				return
 			end
-			if current ~= nil and current.held and current.checkpoint ~= nil and not seen[current.checkpoint] then
+			local pendingInstall: Attach.Response? = nil
+			if current ~= nil then
+				pendingInstall = observers.install()
+				if pendingInstall ~= nil then
+					lastProblem = describe("observer readiness", pendingInstall)
+					if pendingInstall.sessionLost == true then
+						lost = true
+						outcome.detail = lastProblem
+						return
+					end
+				end
+			end
+			if
+				current ~= nil
+				and pendingInstall == nil
+				and current.held
+				and current.checkpoint ~= nil
+				and not seen[current.checkpoint]
+			then
 				local name = current.checkpoint
 				seen[name] = true
 				local row: Checkpoint = { name = name, at = now() }
@@ -346,11 +368,20 @@ local function drive(session: Session, options: Options): Outcome
 					row.detail = describe("capture", image)
 				end
 				table.insert(outcome.checkpoints, row)
+				observers.read(name)
 				startClip(name)
 				local release = session.execute(context, options.release(name))
 				if not release.ok then
+					lost = release.sessionLost == true
 					outcome.detail = describe("release " .. name, release)
 					return
+				end
+				if release.text == Readback.LATE .. name then
+					row.late = true
+					table.insert(
+						outcome.warnings,
+						("checkpoint %s: the hold ended before the driver released it"):format(name)
+					)
 				end
 				released(name)
 			elseif current ~= nil and current.done then
@@ -376,9 +407,9 @@ local function drive(session: Session, options: Options): Outcome
 			return
 		end
 		if options.result ~= nil then
-			local text, problem = readResult(session, context, options.result, options.pageBytes or 60000)
+			local text, unread = Observers.pages(session.execute, context, options.result, pageBytes, "result")
 			if text == nil then
-				outcome.detail = problem
+				outcome.detail = unread
 				return
 			end
 			outcome.result = text
@@ -406,6 +437,16 @@ local function drive(session: Session, options: Options): Outcome
 		if record.status == "skipped" and record.detail == nil then
 			warn(record, ("start checkpoint %s did not pause"):format(record.from))
 		end
+	end
+	local observers = observing
+	if observers ~= nil then
+		if played and not lost then
+			local finished, raised: unknown = pcall(observers.read, nil)
+			if not finished then
+				table.insert(outcome.warnings, "an observer raised: " .. tostring(raised))
+			end
+		end
+		observers.settle(if not played then "Play did not start" elseif lost then "the session was lost" else nil)
 	end
 	local function cleanup(label: string, work: () -> Attach.Response, expected: string?): boolean
 		local ok, response = pcall(work)
@@ -450,4 +491,4 @@ local function drive(session: Session, options: Options): Outcome
 	return outcome
 end
 
-return { drive = drive }
+return { drive = drive, sanitize = sanitize }
