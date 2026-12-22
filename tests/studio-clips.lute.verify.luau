@@ -443,6 +443,7 @@ describe("checkpoint clips", function()
 				return answered ""
 			end,
 		}
+		local strike: Checkpoints.Clip = { from = "strike" }
 		local outcome = Checkpoints.drive(driven, {
 			directory = "frames",
 			poll = "poll",
@@ -450,7 +451,7 @@ describe("checkpoint clips", function()
 				return "release:" .. name
 			end,
 			pollSeconds = 0,
-			clips = table.freeze { table.freeze { from = "strike" } },
+			clips = table.freeze { table.freeze(strike) },
 		})
 		expect(outcome.status):toBe "done"
 		expect(outcome.clips[1].status):toBe "failed"

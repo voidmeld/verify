@@ -264,7 +264,8 @@ describe("declared checks in a receipt", function()
 		local base = config.prepare
 		config.prepare = function(session, directory)
 			local drive, build = base(session, directory)
-			drive.observers = table.freeze { table.freeze { name = "frames", read = "read frames" } }
+			local frames: Checkpoints.Observer = { name = "frames", read = "read frames" }
+			drive.observers = table.freeze { table.freeze(frames) }
 			return drive, build
 		end
 		local receipt = Scenario.record(config)

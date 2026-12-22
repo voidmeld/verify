@@ -3047,7 +3047,7 @@ Measurement providers are required for measurement claims. Keep the controller a
 
 ### Engine seam
 
-`Roblox.environmentEngine(environment, library?)` exposes the environment as a structural scene engine. The engine has creation, heartbeat, clock, datatype constructors, destruction and property observation. Objects and signals keep their identity. The default uses Verify datatypes. Give the typed factory library when you use native datatypes. This adapter adds no renderer and no native engine claim.
+`Roblox.environmentEngine(environment, library?)` exposes the environment as a structural scene engine. The engine has creation, heartbeat, clock, datatype constructors, destruction and property observation. Objects and signals keep their identity. The type also names the optional `readProperty`, `writeProperty` and `phase` of a scene engine, which this adapter leaves out. The default uses Verify datatypes. Give the typed factory library when you use native datatypes. This adapter adds no renderer and no native engine claim.
 
 ---
 

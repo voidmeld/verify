@@ -5,7 +5,27 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Environment = require "../src/roblox/environment"
 local Adapter = require "../src/roblox/environment-engine"
 local Datatypes = require "../src/roblox/datatypes"
+
+type SceneConnection = { Disconnect: (self: SceneConnection) -> () }
+type SceneSignal<A... = ...unknown> = {
+	Connect: (self: SceneSignal<A...>, handler: (A...) -> ()) -> SceneConnection,
+}
+type SceneEngine = {
+	read readProperty: ((object: unknown, key: string) -> unknown)?,
+	read writeProperty: ((object: unknown, key: string, value: unknown) -> ())?,
+	read heartbeat: SceneSignal<number>,
+	read phase: ((name: string, priority: number?) -> SceneSignal<number>)?,
+	read clock: () -> number,
+}
+
 describe("environment engine adapter", function()
+	it("fits a scene engine type with optional property access and frame phases", function()
+		local environment = Environment.create()
+		local engine: SceneEngine = Adapter.create(environment)
+		expect({ engine.readProperty, engine.writeProperty, engine.phase }):toEqual {}
+		environment.step(0.5)
+		expect(engine.clock()):toBe(0.5)
+	end)
 	it("runs a Once listener a single time and lets it be disconnected first", function()
 		local env = Environment.create()
 		local signal = env.newSignal()

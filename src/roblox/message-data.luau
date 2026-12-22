@@ -2,7 +2,7 @@
 
 local D = require "./datatypes"
 
-local function copy(value: unknown, values: boolean, active: { [unknown]: boolean }?): unknown
+local function copy(value: unknown, values: boolean, active: { [unknown]: boolean? }?): unknown
 	local kind = D.typeof(value)
 	if kind ~= type(value) then
 		assert(values and D.isAttributeType(kind) and kind ~= "Instance", "unsupported payload value")

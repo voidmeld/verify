@@ -181,7 +181,8 @@ describe("path walking", function()
 		expect({ failed.reason, failed.detail, failed.requests }):toEqual { "unreachable", "a wall", 8 }
 		blocked.requests = {}
 		expect(walk(blocked, { tolerance = 1, maxSeconds = 60, maxUnreachable = 1 }).requests):toBe(1)
-		expect((pcall(walk, blocked, { tolerance = 1, maxSeconds = 60, maxUnreachable = 0 }))):toBe(false)
+		local never: Scenario.PathWalkOptions = { tolerance = 1, maxSeconds = 60, maxUnreachable = 0 }
+		expect((pcall(walk, blocked, never))):toBe(false)
 	end)
 
 	it("asks for a shorter part when the point on the way lies in a wall", function()

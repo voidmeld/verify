@@ -415,7 +415,8 @@ describe("pointers for controls", function()
 			expect(trace[#trace]):toEqual { phase = "end", x = case.to[1], y = case.to[2] }
 		end
 		expect(Control.touch({ touch = function() end }, clock).scroll):toBe(nil)
-		local ok, reason: unknown = pcall(Control.mouse, {}, clock)
+		local none: Scenario.ControlMouseDevice = {}
+		local ok, reason: unknown = pcall(Control.mouse, none, clock)
 		expect(ok):toBe(false)
 		expect(tostring(reason)):toContain "the input device has no mouse"
 	end)

@@ -22,7 +22,10 @@ export type Instance = {
 }
 export type Engine = {
 	new: (string) -> Instance,
+	readProperty: ((unknown, string) -> unknown)?,
+	writeProperty: ((unknown, string, unknown) -> ())?,
 	heartbeat: Signal<number>,
+	phase: ((string, number?) -> Signal<number>)?,
 	clock: () -> number,
 	typeName: (unknown) -> string,
 	destroy: (unknown) -> (),

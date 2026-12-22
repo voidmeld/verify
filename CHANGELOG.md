@@ -50,7 +50,10 @@ release may change a public contract.
   a reason. Before, they raised after the run and left no `run.json`.
 - The scenario types fit strict code in a Roblox place. `Scenario.checkpoints.attributesOf` takes a real `Folder`, a
   `Clock` takes `task.wait` as `sleep`, and names, fields, limits, declarations, observers and clips may be frozen
-  tables. The gate type-checks a place script against the engine's signatures.
+  tables. The gate type-checks a place script against the engine's signatures. From luau-lsp 1.71.0, a table that leaves
+  out optional fields needs its type on the variable, for example `local CLOCK: Scenario.Clock = { ... }`.
+- The type that `Roblox.environmentEngine` returns names the optional `readProperty`, `writeProperty` and `phase`, so the
+  engine fits a scene library that declares them.
 - The native gate drives a small scenario in a launched Studio: a client and a server observer, a read during a hold, a
   release that comes too late and the active clock. The same commands run against the simulated place in every gate.
 - `Lute.studio.attach` accepts `now` with a custom `transport`. Every session deadline then uses that clock.

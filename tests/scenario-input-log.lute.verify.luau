@@ -128,7 +128,8 @@ describe("scenario input logs", function()
 		local fastTime, fastSleeps = clock()
 		expect(Log.replay(EVENTS, device, fastTime, { speed = 2 }).seconds):toBe(1)
 		expect(fastSleeps[1]):toBe(0.25)
-		expect((pcall(Log.replay, EVENTS, device, fastTime, { speed = 0 }))):toBe(false)
+		local stopped: Scenario.InputReplayOptions = { speed = 0 }
+		expect((pcall(Log.replay, EVENTS, device, fastTime, stopped))):toBe(false)
 	end)
 
 	it("releases held inputs in reverse order when the device raises and keeps the first error", function()
