@@ -47,6 +47,7 @@ return table.freeze {
 	"tests/execution.verify.luau",
 	"tests/experience-host.verify.luau",
 	"tests/experience.verify.luau",
+	"tests/faults.lute.verify.luau",
 	"tests/files.lute.verify.luau",
 	"tests/fixture-bridge.verify.luau",
 	"tests/foundation.verify.luau",
