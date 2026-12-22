@@ -1,5 +1,7 @@
 --!strict
 
+require "./lib/native-part" "native-facts"
+
 local fs = require "@std/fs"
 local json = require "@std/json"
 local Archive = require "../src/lute/text-metrics-archive"

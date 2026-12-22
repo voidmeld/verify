@@ -1,5 +1,7 @@
 --!strict
 
+require "./lib/native-part" "native-scenario"
+
 local Files = require "../src/lute/files"
 local Lute = require "../src/lute"
 local Conformance = require "./lib/scenario-conformance"

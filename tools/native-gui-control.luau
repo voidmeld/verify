@@ -1,5 +1,7 @@
 --!strict
 
+require "./lib/native-part" "native-gui-control"
+
 local Core = require "../src/core"
 local Files = require "../src/lute/files"
 local Lute = require "../src/lute"
