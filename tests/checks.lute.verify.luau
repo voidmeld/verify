@@ -380,6 +380,8 @@ it("checks lint rules reject shared globals misplaced comparisons and invalid es
 	expect(#Checks.lintRules.typeCheckInsideCall.lint(parse "return type(value) == 'table'", nil, {})):toBe(0)
 	expect(#Checks.lintRules.badStringEscape.lint(parse 'return "\\q"', nil, {})):toBe(1)
 	expect(#Checks.lintRules.badStringEscape.lint(parse 'return "\\n"', nil, {})):toBe(0)
+	expect(#Checks.lintRules.badStringEscape.lint(parse "return `a \\{ {1} b`", nil, {})):toBe(0)
+	expect(#Checks.lintRules.badStringEscape.lint(parse 'return "a \\{ b"', nil, {})):toBe(1)
 end)
 
 return nil
