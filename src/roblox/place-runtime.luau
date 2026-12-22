@@ -396,7 +396,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	globals.string = string
 	globals.table = table
 	globals.math = math
-	globals.coroutine = coroutine
+	globals.coroutine = scheduler.coroutines
 	globals.bit32 = bit32
 	globals.utf8 = Utf8Library.create()
 	globals.buffer = buffer

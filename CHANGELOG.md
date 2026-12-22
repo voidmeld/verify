@@ -67,7 +67,7 @@ Input:
   triggers and several touches, with one interface for the simulated engine and Studio.
 - [`Scenario.player`](docs/api/scenario.md#scenarioplayer) gains `click`, `drag`, `scroll`, `stick`, `trigger`, `swipe`
   and `pinch`. [`Scenario.inputLog`](docs/api/scenario.md#scenarioinputlog) version 2 records them.
-- [Simulated mouse and finger events](docs/api/roblox-fakes.md#input-drivers) follow the order and timing of the engine.
+- [Simulated mouse and finger events](docs/api/roblox-fakes.md#input-drivers) follow Studio, also on covered buttons.
 - [Input queries](docs/api/roblox-fakes.md#robloxinputhost) such as `IsKeyDown` take every code, kind and name.
   `IsGamepadButtonDown` sees held buttons, and `Scale` applies to a thumbstick.
 - The [Studio driver](docs/api/roblox-fakes.md#input-drivers) loads without the simulated engine and without `getfenv`.
@@ -127,7 +127,7 @@ Frames and tasks of a simulated place:
 - The signals of a frame run in the order of the engine, so a value that a bound render step writes is ready in
   `RenderStepped`, `Stepped` and `Heartbeat` of that frame. A test that moves positions by hand must do it in the frame
   that scrolls, not one frame later.
-- `task.wait()` returns about 0.017 at 60 frames per second, not 0. Allow for one frame when you compare its result.
+- In a loop, `task.wait()` returns about 0.017 at 60 frames per second, not 0. Allow for one frame when you compare it.
 - `task.wait` and `task.delay` resume just before `Heartbeat`. A test that expects them before the render signals must
   call `runtime.step(1 / 60)` once more.
 - `engine.diagnostics` and `report.lines` now hold the errors of handlers and delayed callbacks. Fix the script, or
@@ -161,6 +161,8 @@ Simulated input:
   read its result.
 - A press at a new position arrives before the pointer moves, so no `MouseMoved` or `MouseEnter` comes before it. Call
   `SendMousePosition` first when the code under test needs the hover.
+- An Active Frame no longer blocks the mouse from a button behind it in the same ScreenGui. Cover it with a
+  button, or with a ScreenGui that has a higher `DisplayOrder`.
 - `Scenario.inputLog.VERSION` is 2. A comparison with the header of a log must accept version 1 too.
 
 Checkpoints, holds and receipts:
@@ -195,6 +197,8 @@ Text and labels:
   scale.
 - A label that now raises `unsupported_text_metrics` or `unsupported_ui_layout` had a size that did not come from
   Studio. Assert `TextFits` for the longest text that must show in full, and check the cut-off text in Studio.
+- `layout.step()` no longer raises for a refused label or an unmodelled grid. Read the value to expect the error.
+- `AbsoluteSize` can be negative. `CanvasPosition` keeps its authored value while the size of the canvas is unknown.
 - A cut-off label can be a few pixels wider, because it keeps the space at the end of a line. Take the new width, or
   give a `ui.truncateBounds` provider to keep a fixed one.
 - A Heavy face, and a recorded symbol next to a letter, now have a size. Expect the size instead of

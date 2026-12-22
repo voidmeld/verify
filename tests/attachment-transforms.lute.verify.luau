@@ -97,4 +97,32 @@ Test.it("prompt range uses the attachment world position instead of the origin",
 	Test.expect(shown):toBe(1)
 end)
 
+Test.it("a written position reads back exactly, whatever the position and rotation before", function(own)
+	local engine = fixture(own)
+	local frame, vector = engine.datatypes.CFrame, engine.datatypes.Vector3
+	local random = engine.datatypes.Random.new(7)
+	local function point(): Vectors.Vector3Value
+		return vector.new(random:NextNumber(-500, 500), random:NextNumber(-500, 500), random:NextNumber(-500, 500))
+	end
+	for _, class in { "Part", "Attachment" } do
+		local object = engine.newInstance(class)
+		object.CFrame = frame.new(point()) * frame.Angles(0.4, 1.1, -2)
+		local different = 0
+		for _ = 1, 500 do
+			local given = point()
+			object.Position = given
+			if object.Position ~= given or Frames.expect(object.CFrame, 1).Position ~= given then
+				different += 1
+			end
+			if class == "Attachment" then
+				object.WorldPosition = given
+				if object.WorldPosition ~= given then
+					different += 1
+				end
+			end
+		end
+		Test.expect(different):toBe(0)
+	end
+end)
+
 return nil

@@ -38,6 +38,7 @@ export type Scheduler = {
 	expire: () -> (),
 	arrive: (callback: () -> ()) -> (),
 	outside: <T>(call: () -> T) -> T,
+	coroutines: { [string]: unknown },
 	nested: () -> boolean,
 }
 export type Group = {
@@ -72,6 +73,10 @@ local function createGroup(options: { strict: boolean }?): Group
 	setmetatable(owners, WEAK_KEYS)
 	setmetatable(scopes, WEAK_KEYS)
 	setmetatable(retired, WEAK_KEYS)
+	local carried: { [thread]: boolean } = {}
+	local requests: { [thread]: () -> unknown } = {}
+	setmetatable(carried, WEAK_KEYS)
+	setmetatable(requests, WEAK_KEYS)
 	local active: unknown = nil
 	local current: thread? = nil
 	local stopped: string? = nil
@@ -131,15 +136,50 @@ local function createGroup(options: { strict: boolean }?): Group
 	end
 
 	local function outside(call: () -> unknown): unknown
-		if current == nil or coroutine.running() ~= current or not coroutine.isyieldable() then
+		local thread = coroutine.running()
+		if not carried[thread] and (current == nil or thread ~= current) or not coroutine.isyieldable() then
 			return call()
 		end
-		local ok, value = coroutine.yield(OUTSIDE, call)
+		requests[thread] = call
+		local ok, value = coroutine.yield(OUTSIDE)
 		if not ok then
 			error(value, 0)
 		end
 		return value
 	end
+
+	local function carry(thread: thread, ...: unknown): ...unknown
+		local before = carried[thread]
+		carried[thread] = true
+		local results = pack(coroutine.resume(thread, ...))
+		while results[1] == true and results[2] == OUTSIDE do
+			results = pack(coroutine.resume(thread, pcall(outside, assert(requests[thread]))))
+		end
+		carried[thread] = before
+		return table.unpack(results, 1, results.n)
+	end
+
+	local function wrap<A..., R...>(callback: Callback<A..., R...>): (...unknown) -> ...unknown
+		local thread = coroutine.create(callback)
+		return function(...: unknown): ...unknown
+			local results = pack(carry(thread, ...))
+			if results[1] ~= true then
+				error(results[2], 2)
+			end
+			return table.unpack(results, 2, results.n)
+		end
+	end
+	local coroutines: { [string]: unknown } = {
+		close = coroutine.close,
+		create = coroutine.create,
+		isyieldable = coroutine.isyieldable,
+		resume = carry,
+		running = coroutine.running,
+		status = coroutine.status,
+		wrap = wrap,
+		yield = coroutine.yield,
+	}
+	table.freeze(coroutines)
 
 	local function run(thread: thread, ...: unknown): (boolean, unknown)
 		if discarded(thread) then
@@ -148,13 +188,12 @@ local function createGroup(options: { strict: boolean }?): Group
 		release(thread)
 		local previous, outer = active, current
 		active, current = tags[thread], thread
-		local ok, message, call = coroutine.resume(thread, ...)
+		local ok, message = coroutine.resume(thread, ...)
 		while ok and message == OUTSIDE do
 			active, current = previous, outer
-			assert(type(call) == "function", "only a call can run outside the place")
-			local done, value = pcall(outside, call)
+			local done, value = pcall(outside, assert(requests[thread]))
 			active, current = tags[thread], thread
-			ok, message, call = coroutine.resume(thread, done, value)
+			ok, message = coroutine.resume(thread, done, value)
 		end
 		active, current = previous, outer
 		if coroutine.status(thread) == "dead" then
@@ -303,6 +342,7 @@ local function createGroup(options: { strict: boolean }?): Group
 			pending = pending,
 			halt = halt,
 			failures = failures,
+			coroutines = coroutines,
 		}
 
 		function scheduler.expire()
@@ -385,7 +425,7 @@ local function createGroup(options: { strict: boolean }?): Group
 			local started = now
 			timers[#timers + 1] = { at = started + math.max(seconds or 0, 0), thread = thread, arguments = pack() }
 			coroutine.yield()
-			return now - started
+			return math.max(now - started, seconds or 0)
 		end
 
 		function scheduler.block(register: (thread) -> ...unknown): ...unknown

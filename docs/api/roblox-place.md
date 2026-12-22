@@ -84,15 +84,15 @@ The optional `client = { name, userId, viewport = { x, y } }` creates a Player, 
 
 `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for the 41 built-in devices that are not headsets, such as `iphone_14`. A phone or tablet starts in the orientation that Studio gives it, which is Portrait for `iphone_14`. In Portrait, `SetResolutionAsync` takes the long side first, so `(844, 390)` gives a screen 390 wide. `SetScalingModeAsync` stores the mode that `GetScalingModeAsync` answers and changes no size. `GetDeviceAsync()` returns the current id, or `default` when no device is simulated. `StopSimulationAsync()` and `SetDeviceAsync("default")` end the simulation. The client viewport returns, or in a runtime without `client` the values that the device replaced. [`Roblox.deviceProfiles`](roblox-fakes.md#robloxdeviceprofiles) names the common ones. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
 
-The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. `task.wait` and `wait` return the simulated time until the frame that resumed them, so a loop that adds it up ends. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it. A callback such as `OnClientInvoke` runs in the context of the script that set it, and raises the message of the engine when that script is gone.
+The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. `task.wait` and `wait` return the simulated time until they resumed, and at least the time asked for, so a loop that adds it up ends. A wait that ends in the frame in which it began gives 0. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it. A callback such as `OnClientInvoke` runs in the context of the script that set it, and raises the message of the engine when that script is gone.
 
 A place that runs away inside one frame stops with an error. More than 10,000 lines raise `runaway_output`, with the last line and its script. More than 100,000 waiting threads raise `runaway_threads`.
 
-`host.load` may suspend, for example to read a file. The place then waits, and the loaded script runs before any other.
+`host.load` may suspend, for example to read a file. The place then waits, also in a coroutine of its own, and the loaded script runs before any other.
 
 `Player:LoadCharacterAsync()` takes the old character out of the tree and destroys it one second later, as Studio does.
 
-ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure. Modules that require each other raise `Requested module was required recursively`.
+ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure. Modules that require each other raise `Requested module was required recursively`; if one of them waits first, for example in `task.wait`, both requires hang without a message, as in Studio.
 
 ### `Roblox.buildPlaceTree`
 

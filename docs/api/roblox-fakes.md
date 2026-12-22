@@ -55,7 +55,7 @@ Wrapped lists form lines in either fill direction. Each line distributes its fle
 
 Relative children under automatic parents support bounded measurement. Lists require the authored minimum to contain the children under both ancestor and final bounds. Free layouts measure natural child bounds first, then relative dimensions, then final padded bounds. Unpadded relative positions and anchors are supported when the final children fit. The same 444 configurations and a resize, minimum-size, visibility, insertion, removal and padding mutation sequence run under Studio and the double.
 
-Unresolved relative growth and padded relative positions remain unsupported. Relative children under constrained automatic parents also remain unsupported. The same applies to relative intrinsic child sizes with their own automatic axis or aspect constraint. Unwrapped lists reject non-leading or overflowing distributed spacing. Table layouts, page layouts and LayerCollectors other than ScreenGui and BillboardGui also fail. Aspect constraints on automatic-size GUI objects fail. These cases raise `unsupported_ui_layout` before geometry publication. A `StyleLink` requires an effective-property `read(instance, property)` provider; the bridge provides its UI style reader by default. Supplied reader errors propagate. `vector(x, y)` selects the output datatype constructor. These mechanisms are simulated and do not establish native rendering or input coverage.
+Unresolved relative growth and padded relative positions remain unsupported. Relative children under constrained automatic parents also remain unsupported. The same applies to relative intrinsic child sizes with their own automatic axis or aspect constraint. Unwrapped lists reject non-leading or overflowing distributed spacing. Table layouts, page layouts and LayerCollectors other than ScreenGui and BillboardGui also fail. Aspect constraints on automatic-size GUI objects fail. These cases raise `unsupported_ui_layout`. A refused class or constraint stops the step before geometry publication. A size that cannot be computed, for example in a grid, raises only when it is read. A `StyleLink` requires an effective-property `read(instance, property)` provider; the bridge provides its UI style reader by default. Supplied reader errors propagate. `vector(x, y)` selects the output datatype constructor. These mechanisms are simulated and do not establish native rendering or input coverage.
 
 #### Text layout
 
@@ -63,14 +63,14 @@ Unresolved relative growth and padded relative positions remain unsupported. Rel
 
 Plain text wraps between words and before a Japanese character, and breaks a word that is wider than the line. A line that wraps drops the spaces at its end. The last line of a paragraph keeps them while they fit, and also when they do not fit if a newline follows. `AtEnd` keeps whole words when they fill at least half of the width with the ellipsis, and otherwise cuts inside the word. `SplitWord` cuts after any character, and shows the spaces instead of an ellipsis when the cut falls before one. TextScaled takes the largest size at which no word breaks and all lines fit. Plain text takes size 1 where the largest would be 2, unless a constraint allows nothing else. With AutomaticSize, the room on that axis is what the parent has left at the position and anchor of the label.
 
-The native gate compares [each recorded label](../../tests/fixtures/text-label-cases.luau) with Studio. Where the shown size is not known, a read raises, so a check of such a label cannot pass. On a label of a fixed size, only `TextBounds` and `TextFits` raise. When a position or size follows from the unknown text, that property raises too, up to the smallest container that contains the effect. The rest of the screen keeps its layout. A hit test raises only where an unknown box can decide the answer.
+The native gate compares [each recorded label](../../tests/fixtures/text-label-cases.luau) with Studio. Where the shown size is not known, a read raises, so a check of such a label cannot pass. The message names the label. On a label of a fixed size, only `TextBounds` and `TextFits` raise. When a position or size follows from the unknown text, that property raises too, up to the smallest container that contains the effect. The rest of the screen keeps its layout. A hit test raises only where an unknown box can decide the answer.
 
 | Text | Error |
 | --- | --- |
 | A face or character that is not recorded, a text above 10,922 characters, invalid UTF-8 or a size that is not a number | `unsupported_text_metrics` |
 | Rich text with TextWrapped and TextTruncate that does not fit, or that wraps and has doubled spaces | `unsupported_text_metrics` |
 | Cut-off rich text above an empty line that is out of view | `unsupported_text_metrics` |
-| `AtEnd` where the last whole word ends near the middle of the line, or where the ellipsis takes half of it and no whole word fits | `unsupported_text_metrics` |
+| `AtEnd` where the last whole word ends near the middle of the line, or on a line that starts with several spaces where no whole word fits | `unsupported_text_metrics` |
 | Cut-off wrapped text that already broke a line without a space, or has a character wider than the label before a space | `unsupported_text_metrics` |
 | A cut-off line that starts with a ligature wider than its room, or with a space where neither it nor the ellipsis fits | `unsupported_text_metrics` |
 | `ß` among capital letters in Nunito SemiBold or Bold | `unsupported_text_metrics` |
@@ -78,12 +78,12 @@ The native gate compares [each recorded label](../../tests/fixtures/text-label-c
 | TextScaled with RichText and AutomaticSize, or with RichText that still fits at size 100 | `unsupported_ui_layout` |
 | TextScaled with AutomaticSize in a parent that is automatic on the same axis or has less room than the label, or in a size that the layout changed | `unsupported_ui_layout` |
 | TextScaled at a height between two text sizes of its font | `unsupported_ui_layout` |
-| `SplitWord` in a TextBox whose text does not fit, or with LineHeight on a word wider than the label | `unsupported_ui_layout` |
+| `SplitWord` in a TextBox whose text does not fit, or with a LineHeight other than 1 on a word wider than the label | `unsupported_ui_layout` |
 | RichText with TextWrapped in a width that is not a whole number of pixels, where the next whole width gives another size | `unsupported_ui_layout` |
 
 A label that uses RichText, TextWrapped and TextTruncate together is refused whenever its text does not fit. Test it in two parts. In the simulated host, use the longest text that the design must show in full and assert `TextFits`. For the cut-off text, assert `TextFits == false` in Studio or inspect a [checkpoint frame](../execution.md). When only the position of other objects matters, a `ui.truncateBounds` adapter can return a width of your choice.
 
-Rich text supports underline, strikethrough, stroke, mark, comments, entities, line breaks, uppercase, font color and font transparency. Bold tags select the captured Bold face when all text has the same effective weight. Mixed font weights and other tags that change font metrics remain unsupported. The recorded characters do not cover all Unicode text.
+Rich text supports underline, strikethrough, stroke, mark, comments, entities, line breaks, uppercase, font color and font transparency. Bold and weight tags select the captured face of that weight, also for a part of the text. Italic, small capitals and tags that change the face or the size remain unsupported. The recorded characters do not cover all Unicode text.
 
 With UI behavior enabled, `TextLabel`, `TextButton` and `TextBox` compute `ContentText` from their current `Text` and `RichText` values. Plain text stays unchanged. Rich text removes tags and comments, decodes the five named XML entities and converts line-break tags to newlines. Content preserves letter case inside uppercase tags. Reads update immediately, including before parenting and after cloning. The shared native case checks these reads; it does not establish property-change signal or automatic localization behavior.
 
@@ -462,11 +462,17 @@ In the simulated engine:
 
 - A `VirtualInput` button or mouse move reaches the place after the Heartbeat handlers of the frame. Buttons keep their order. The moves of one frame become one move, which arrives last.
 - A press at a new position changes `GetMouseLocation` and fires no `MouseEnter` before the pointer moves.
-- A move fires `MouseMoved` first, for the mouse and for a finger. Mouse events then follow in this order: `InputChanged` where the pointer stays, `MouseLeave` and `InputEnded` where it left, `MouseEnter` and `InputBegan` where it entered. A finger leaves old objects before the others get their event.
+- A move of the mouse or a finger fires `MouseMoved` first. Then follow `InputChanged` where it stays, `MouseLeave` and `InputEnded` where it left, and `MouseEnter` and `InputBegan` where it entered.
 - Each touch has its own InputObject and its own GUI press, so two fingers can hold two buttons. The first finger drives the touch input actions.
 - A trigger begins when it leaves zero and ends when it returns to zero. A stick reports `InputChanged` until it returns to zero, then `InputEnded`.
-- A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared.
+- A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared. This rule comes from the engine documentation, not from a measurement.
 - `Scale` and `Vector2Scale` multiply a full stick or trigger value.
+
+Stacked GuiObjects receive input as Studio 0.751 showed:
+
+- A mouse press reaches every object under the pointer in one ScreenGui, from the front to the first button. An Active object in front of a button does not block the button.
+- A touch enters every object, but `InputBegan`, `InputChanged` and `InputEnded` stop at the first Active object. The first button gets `MouseButton1Down` and `MouseButton1Up` also below an Active cover. It gets `Activated` and `MouseButton1Click` only if the touch reached it at the start and at the end.
+- An Active object keeps hover, presses and text focus from every ScreenGui behind its own, for mouse and touch.
 
 These raise `unsupported_simulated_input`, because their engine behaviour was not measured:
 
@@ -514,6 +520,8 @@ Measured in Studio 0.749:
 
 Known divergences from the measurements:
 
+- With two ScreenGuis under one pointer, each kind of event goes through both before the next kind. Measured: the ScreenGui in front gets all its events of that input first. After a mouse press on the front ScreenGui and a release over the one behind, the objects there also get `InputEnded`.
+- During a mouse drag with a UIDragDetector, `DragContinue` follows the hover events, and objects behind the dragged one get `InputBegan`. Measured: `DragContinue` comes first, hovered objects get no `InputChanged`, and the press stops at the dragged object.
 - Rates (`MouseWheel`, `TouchDelta`, `TouchPinch`) arrive on the next `environment.heartbeat` after the input, divided by that heartbeat's time, then 0 on the following heartbeat. Measured: they arrive in the frame of the input, then 0 the next frame.
 - A direction key held before a GuiObject is selected does not move the selection. Measured: the held direction key also moves native selection; how soon and how often was not measured.
 - The first wheel notch over a GuiObject arrives as `InputChanged`. Measured: the first notch arrives as `InputBegan` and later notches as `InputChanged`.

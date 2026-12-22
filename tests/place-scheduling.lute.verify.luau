@@ -1,6 +1,6 @@
 --!strict
 
-local fs = require "@std/fs"
+local task = require "@std/task"
 
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
@@ -78,12 +78,12 @@ describe("a host that reads or loads a module while its coroutine is suspended",
 		}
 		local host: Lute.FixturePlaceHost = {
 			readFile = function(path: string): string
-				fs.exists(path)
+				task.wait(0.05)
 				return assert(files[path], path)
 			end,
 			compile = base.compile,
 			load = function(bytecode, name, environment)
-				fs.exists(name)
+				task.wait(0.05)
 				return base.load(bytecode, name, environment)
 			end,
 			encodeJson = base.encodeJson,
@@ -104,7 +104,7 @@ describe("a host that reads or loads a module while its coroutine is suspended",
 			cache = Roblox.createPlaceCache(host),
 			host = host,
 		})
-		for _, name in { "A", "B", "C" } do
+		for _, name in { "A", "C", "B" } do
 			made.runScript(scripts[name], "server")
 		end
 		made.step(1 / 60)
@@ -114,10 +114,10 @@ describe("a host that reads or loads a module while its coroutine is suspended",
 			"print ServerScriptService.A: start",
 			"print ServerScriptService.A: root",
 			"print ServerScriptService.A: 2",
-			"print ServerScriptService.B: start",
-			"print ServerScriptService.B: end",
 			"error broken.luau: " .. syntax,
 			"print ServerScriptService.C: false Requested module experienced an error while loading: " .. syntax,
+			"print ServerScriptService.B: start",
+			"print ServerScriptService.B: end",
 			"print ServerScriptService.B: late",
 			"print ServerScriptService.B: waited",
 		}
@@ -244,14 +244,20 @@ describe("scripts of a single-client place", function()
 				end
 				print(turns >= 60 and turns <= 61, math.abs(total - 1) < 0.02)
 				print(math.round(task.wait(0.04) * 60), math.round(wait(0.49) * 60))
+				local short = 0
+				for _ = 1, 40 do
+					if task.wait(0.2) < 0.2 then short += 1 end
+				end
+				print(short)
 			]]
 		)
-		for _ = 1, 120 do
+		for _ = 1, 640 do
 			made.step(1 / 60)
 		end
 		expect(texts(engine)):toEqual {
 			"print " .. SUBJECT .. ": true true",
 			"print " .. SUBJECT .. ": 3 30",
+			"print " .. SUBJECT .. ": 0",
 		}
 	end)
 

@@ -64,6 +64,7 @@ local fixtures = {
 	{ name = "native list flex", source = require "../tests/fixtures/ui-list-flex" },
 	{ name = "native scrolling flex", source = require "../tests/fixtures/ui-scrolling-flex" },
 	{ name = "native touch contacts", source = require "../tests/fixtures/input-touch-button" },
+	{ name = "native cover routing", source = require "../tests/fixtures/input-scroll-shield" },
 	{ name = "native touch event order", source = require "../tests/fixtures/input-touch-order" },
 	{ name = "native part orientation", source = require "../tests/fixtures/part-turns" },
 	{ name = "native touch long press", source = require "../tests/fixtures/input-touch-long-press" },

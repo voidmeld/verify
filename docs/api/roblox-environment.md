@@ -59,6 +59,7 @@ The result has these members:
 - `descendantOrderOf(ancestor, object)` returns the registration order within that ancestor, or nil when the object is not its descendant. Moving within the ancestor preserves the order. Leaving and reentering gives a later order. ScreenGui hit testing uses this order to resolve equal DisplayOrder values.
 - `propertyOf` can inspect a declared callback. The script-side instance getter still rejects callback reads. Method doubles and undeclared callback names are not exposed by `propertyOf`.
 - `poke` and `fire`, which apply an engine-side change and an engine-side event.
+- `withhold(object, key, reason)` makes every read of a property raise `reason` until the property is written again.
 - `failNext(operation)` and `clearFailures`.
 - `errors`, the handler errors that the engine would only print.
 - `snapshot(object)`, which returns class, name, set properties, attributes and children as a table for debugging.

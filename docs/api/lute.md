@@ -203,11 +203,11 @@ TextChatService.OnIncomingMessage uses write-only callback storage. A host can i
 
 Font faces without captured facts still raise errors. Give measured `ui.measureBounds`, `ui.truncateBounds` and `ui.measureText` adapters for the required operations. You can also [record the facts](../running.md#record-native-facts). Verify never substitutes an unrelated face.
 
-Uniform RichText weights use the captured face selected by `<b>` or `<font weight="...">`. Weight names are case insensitive; quoted numeric weights use 100 through 900. A weight without a captured face raises `unsupported_text_metrics`. Text that changes effective weights between runs still raises `unsupported_text_metrics`.
+RichText weights use the captured face selected by `<b>` or `<font weight="...">`, also when one text mixes them. Weight names are case insensitive; quoted numeric weights use 100 through 900. A weight without a captured face raises `unsupported_text_metrics`.
 
 `measureBounds`, `truncateBounds` and `measureLineHeight` receive `Gui = true` for GUI observations. Service parameters omit it. For the captured missing family `rbxasset://fonts/families/DoesNotExist.json`, service measurement raises `Temp read failed.` while GUI measurement uses SourceSansPro at the same weight. Other uncaptured families raise `unsupported_text_metrics`.
 
-`measureBounds` can return a second value, `{ whole, ink }`. `whole` is false when a wrapped line breaks inside a word, and `ink` is the width without trailing spaces. TextScaled uses both to choose a size. Without the second value, layout measures each word on its own. `truncateBounds(parameters, mode, lines, wrapped)` returns the shown width and can return the number of shown lines after it. The [text layout rules](roblox-fakes.md#text-layout) name what the default provider answers and what it refuses.
+`measureBounds` can return a second value, `{ whole, ink }`. `whole` is false when a wrapped line breaks inside a word, and `ink` is the width without trailing spaces. TextScaled uses both to choose a size. Without the second value, layout measures each word on its own. `truncateBounds(parameters, mode, lines, wrapped)` returns the shown width. The second value is the number of shown lines, or nil. The [text layout rules](roblox-fakes.md#text-layout) name what the default provider answers and what it refuses.
 
 ### `Lute.frames`
 

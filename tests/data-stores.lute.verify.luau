@@ -116,8 +116,11 @@ describe("the data stores of a simulated place", function()
 		local opened: unknown = engine.environment.method(service, "GetDataStore")(service, "A")
 		local store = engine.environment.assertInstance(opened)
 		local set = engine.environment.method(store, "SetAsync")
+		local holed: { [number]: unknown } = { 1, 2, 3, 4, 5, 6, 7, 8 }
+		holed[5] = nil
+		local sparse: { [number]: string } = { [1] = "a", [2] = "b", [4] = "d" }
 		local values: { unknown } =
-			{ { "first", name = "second" }, { [1] = 1, [3] = 3 }, { [7] = 7 }, math.nan, math.huge }
+			{ { "first", name = "second" }, { [1] = 1, [3] = 3 }, { [7] = 7 }, holed, sparse, math.nan, math.huge }
 		for _, value in values do
 			pcall(set, store, "key", value)
 			local ok, reason = pcall(function(): nil
