@@ -76,10 +76,11 @@ local function distribute(items: { Flex }, available: number): boolean
 	return changed
 end
 
-local function wrappedAutomaticText(object: Instance, read: (Instance, string) -> unknown): boolean
+local function heightFollowsWidth(object: Instance, read: (Instance, string) -> unknown): boolean
 	if
-		not (object:IsA "TextLabel" or object:IsA "TextButton" or object:IsA "TextBox")
-		or read(object, "TextWrapped") ~= true
+		(object:IsA "TextLabel" or object:IsA "TextButton" or object:IsA "TextBox")
+		and read(object, "TextWrapped") ~= true
+		and object:FindFirstChildWhichIsA "GuiObject" == nil
 	then
 		return false
 	end
@@ -255,17 +256,7 @@ local function measure(
 		if horizontal and reflow then
 			local reflowed = false
 			for index, item in items do
-				local child = item.object:FindFirstChildWhichIsA "UIFlexItem"
-				local itemAlignment = if child then enum(child, "ItemLineAlignment", "Automatic") else "Automatic"
-				if itemAlignment == "Automatic" then
-					itemAlignment = enum(list, "ItemLineAlignment", "Automatic")
-				end
-				if
-					flex[index].value ~= flex[index].basis
-					and itemAlignment ~= "Stretch"
-					and not (itemAlignment == "Automatic" and crossFlex == "Fill")
-					and wrappedAutomaticText(item.object, read)
-				then
+				if flex[index].value ~= flex[index].basis and heightFollowsWidth(item.object, read) then
 					local measured = reflow(item.object, content, flex[index].value)
 					item.rectangle = table.clone(item.rectangle)
 					item.rectangle.height = measured.height

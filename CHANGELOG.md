@@ -47,6 +47,8 @@ Text:
 
 - Simulated [text layout](docs/api/roblox-fakes.md#text-layout) follows engine 0.751 for 28 faces, with kerning,
   wrapping, truncation, TextScaled and automatic sizes. Most measured sizes change.
+- A frame that gets its width from flex in a row [grows with the wrapped text in it](docs/api/roblox-fakes.md#text-layout)
+  at that width. Before, it could stay as high as one line.
 - Text whose size in Studio is not known [raises an error](docs/api/roblox-fakes.md#text-layout) where a check reads it.
   The rest of the screen keeps its layout. Heavy weights and all combinations of recorded characters have a size.
 - `ui.measureBounds` can also tell TextScaled [whether a word broke](docs/api/lute.md#lutefixture). `ui.truncateBounds`
