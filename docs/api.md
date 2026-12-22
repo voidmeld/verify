@@ -1640,7 +1640,7 @@ Source: [src/lute/bounded.luau](../src/lute/bounded.luau).
 
 Returns: A bounded process result, or available process-control capabilities.
 
-Failures: Invalid bounds and unavailable tree control refuse execution. A timeout reports termination rather than success.
+Failures: Invalid bounds and unavailable tree control refuse execution. A timeout reports termination rather than success, and so does a signal that ends the command or its watchdog.
 
 ```luau
 local processResult = Lute.bounded.run({ "lute", "--version" }, 5)

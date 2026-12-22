@@ -69,7 +69,7 @@ function Start-Process {
 }
 ]]
 			local ran = process.run(Powershell.command(stub .. script))
-			expect(ran.exitcode):toBe(0)
+			expect(ran.ok):toBe(true)
 			expect(ran.stdout):toBe "418\r\n"
 		end
 	end)

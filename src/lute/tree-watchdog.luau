@@ -5,6 +5,7 @@ local io = require "@std/io"
 local process = require "@std/process"
 local system = require "@std/system"
 local task = require "@std/task"
+local ExitStatus = require "./exit-status"
 
 local KILLED = 137
 
@@ -43,7 +44,7 @@ local function report(path: string, argv: { string })
 		fs.writeStringToFile(path .. ".refused", tostring(result))
 		process.exit(127)
 	end
-	process.exit((result).exitcode)
+	process.exit(ExitStatus.code(result))
 end
 
 local function watch(seconds: number, argv: { string })
@@ -82,7 +83,7 @@ local function watch(seconds: number, argv: { string })
 		else
 			local result = done
 			assert(result ~= nil)
-			emit(result.exitcode, false, result.stdout, result.stderr)
+			emit(ExitStatus.code(result), false, result.stdout, result.stderr)
 		end
 		process.exit(0)
 	end
@@ -92,9 +93,8 @@ local function watch(seconds: number, argv: { string })
 		local killed, result = pcall(process.run, { "taskkill", "/T", "/F", "/PID", pid }, nil)
 		if not killed then
 			detail = "taskkill could not be started: " .. tostring(result)
-		elseif (result).exitcode ~= 0 then
-			local ran = result
-			detail = ("taskkill exited %d: %s%s"):format(ran.exitcode, ran.stdout, ran.stderr)
+		elseif not result.ok then
+			detail = ("taskkill exited %d: %s%s"):format(ExitStatus.code(result), result.stdout, result.stderr)
 		end
 	end
 	removeIfPresent(pidPath)

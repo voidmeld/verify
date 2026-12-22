@@ -4,6 +4,7 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local process = require "@std/process"
+local system = require "@std/system"
 local AgentEval = require "../src/agent-eval"
 
 local binding = AgentEval.lute
@@ -70,6 +71,24 @@ describe("agent evaluation Lute binding", function()
 		local second = assert(execution.lines[2].at)
 		expect(second - first >= 0.3):toBe(true)
 		expect(execution.seconds >= second):toBe(true)
+	end)
+
+	it("fails a run whose recorder was killed although the command succeeded", function()
+		if system.win32 then
+			return
+		end
+		local root = prepare()
+		local services = binding.services { workspaces = root .. "/live" }
+		local kill = 'group=$(ps -o ppid= -p "$PPID"); pkill -KILL -P "$((group))" lute; exit 0'
+		local execution = services.execute {
+			argv = { "/bin/sh", "-c", kill },
+			cwd = root,
+			deadlineSeconds = 60,
+			stamp = true,
+			scratch = root .. "/scratch",
+		}
+		expect(execution.timedOut):toBe(false)
+		expect(execution.exitcode):toBe(137)
 	end)
 
 	it("captures plain output and stops a command at its deadline", function()

@@ -5,6 +5,7 @@ local path = require "@std/path"
 local process = require "@std/process"
 local system = require "@std/system"
 local task = require "@std/task"
+local ExitStatus = require "./exit-status"
 
 export type Fs = {
 	read: (path: string) -> string,
@@ -19,6 +20,8 @@ export type ProcessResult = {
 	exitcode: number,
 	stdout: string,
 	stderr: string,
+	read signal: string?,
+	read timedOut: boolean?,
 }
 
 export type RunOptions = {
@@ -105,7 +108,8 @@ local runtime: Runtime = {
 					settings.env = merged
 				end
 			end
-			return process.run(argv, settings)
+			local ended = process.run(argv, settings)
+			return { ok = ended.ok, exitcode = ExitStatus.code(ended), stdout = ended.stdout, stderr = ended.stderr }
 		end,
 	},
 	time = {

@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+- A command that a signal killed no longer counts as passed. In every release from 0.1.0 to 0.20.0, `Lute.bounded` and
+  the gate read exit code 0 when their watchdog shell was killed on macOS or Linux, so a gate could pass although the
+  command never finished. The `tree` watchdog did the same for the command itself. Such a command now fails with exit
+  code 128 plus the signal, for example 137. The host refuses the report of a killed worker, even a complete one, and an
+  agent run fails when its recorder was killed. Rerun a gate whose machine killed processes, for example for lack of
+  memory.
 - A checkpoint drive takes `observers`. Each one installs Luau on the client or the server before the first checkpoint is
   released and is read at a named hold or before Play stops. The outcome holds one entry per observer in `observations`,
   with its text or the reason that it was not read. A recorded scenario saves and seals each text and fails when an

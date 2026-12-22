@@ -11,6 +11,7 @@ local system = require "@std/system"
 
 local Runtime = require "../src/lute/runtime"
 local Bounded = require "../src/lute/bounded"
+local ExitStatus = require "../src/lute/exit-status"
 local Files = require "../src/lute/files"
 local Host = require "../src/lute/host"
 
@@ -120,7 +121,7 @@ if [ "$1" = 9 ]; then echo $$ > "$0.timer"; fi
 exec /bin/sleep "$@"
 ]]
 				)
-				assert(process.run({ "chmod", "+x", shim }).exitcode == 0)
+				assert(process.run({ "chmod", "+x", shim }).ok)
 				local function instrument(command: { string }): Runtime.ProcessResult
 					return process.run {
 						"/bin/sh",
@@ -142,9 +143,7 @@ exec /bin/sleep "$@"
 				expect(result.exitcode):toBe(status)
 				expect(result.timedOut):toBe(false)
 				local pid = assert(tonumber(fs.readFileToString(marker)))
-				expect(process.run({ "/bin/sh", "-c", 'kill -0 "$1"', "probe", tostring(pid) }).exitcode == 0):toBe(
-					false
-				)
+				expect(process.run({ "/bin/sh", "-c", 'kill -0 "$1"', "probe", tostring(pid) }).ok):toBe(false)
 			end
 		end)
 
@@ -262,6 +261,47 @@ exec /bin/sleep "$@"
 		expect(failed.timedOut):toEqual(false)
 		expect(failed.exitcode):toEqual(3)
 		expect(failed.stderr):toEqual "err\n"
+	end)
+end)
+
+describe("processes that a signal ended", function()
+	it("reads an exit status the way a shell does", function()
+		local function code(ended: ExitStatus.Ended): number
+			return ExitStatus.code(ended)
+		end
+		expect(code { ok = true, exitcode = 0 }):toBe(0)
+		expect(code { ok = false, exitcode = 3 }):toBe(3)
+		expect(code { ok = false, exitcode = 0, signal = "9" }):toBe(137)
+		expect(code { ok = false, exitcode = 0, signal = "15" }):toBe(143)
+		expect(code { ok = false, exitcode = 0, signal = "unnamed" }):toBe(128)
+		expect(code { ok = false, exitcode = 0, signal = "9", timedOut = true }):toBe(124)
+		expect(code { ok = false, exitcode = 0 }):toBe(1)
+		expect({ ExitStatus.killed(137), ExitStatus.killed(127), ExitStatus.killed(0) }):toEqual { true, false, false }
+	end)
+
+	it("fails a killed child on the host runtime, under the shell watchdog and under the tree watchdog", function()
+		if windows then
+			return
+		end
+		local suicide = { "/bin/sh", "-c", "kill -KILL $$" }
+		local ended = Runtime.process.run(suicide)
+		expect({ ok = ended.ok, exitcode = ended.exitcode }):toEqual { ok = false, exitcode = 137 }
+		for _, result in { Bounded.run(suicide, 20), Bounded.runWith(suicide, 20, runner, nil, realTree()) } do
+			expect({ result.ok, result.exitcode, result.timedOut }):toEqual { false, 137, false }
+		end
+	end)
+
+	it("fails a run whose watchdog or reporter was killed", function()
+		if windows then
+			return
+		end
+		local parent = { "/bin/sh", "-c", "echo before; kill -KILL $PPID" }
+		for _, result in { Bounded.run(parent, 5), Bounded.runWith(parent, 20, runner, nil, realTree()) } do
+			expect({ result.ok, result.exitcode, result.timedOut }):toEqual { false, 137, false }
+		end
+		local settings: Bounded.Settings = { mechanism = "tree", watchdog = { "/bin/sh", "-c", "kill -KILL $$" } }
+		local watchdog = Bounded.runWith({ "tool" }, 5, runner, nil, settings)
+		expect({ watchdog.ok, watchdog.exitcode }):toEqual { false, 137 }
 	end)
 end)
 

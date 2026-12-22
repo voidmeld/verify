@@ -1,5 +1,6 @@
 --!strict
 
+local ExitStatus = require "./exit-status"
 local Runtime = require "./runtime"
 
 export type Result = {
@@ -111,6 +112,7 @@ local function tree(
 		return refused("the tree watchdog could not be started: " .. tostring(result), true)
 	end
 	local ran = result
+	local status = ExitStatus.code(ran)
 	local code, flag, outBytes, errBytes = string.match(ran.stdout, TREE_HEADER)
 	local header = string.find(ran.stdout, "\n", 1, true)
 	local outLength = tonumber(outBytes)
@@ -124,7 +126,7 @@ local function tree(
 	then
 		return {
 			ok = false,
-			exitcode = if ran.exitcode ~= 0 then ran.exitcode else -1,
+			exitcode = if status ~= 0 then status else -1,
 			stdout = "",
 			stderr = "the tree watchdog returned no complete result: " .. ran.stderr .. ran.stdout,
 			timedOut = false,
@@ -179,6 +181,7 @@ local function runWith(
 		return refused(tostring(result), false)
 	end
 	local ran = result
+	local status = ExitStatus.code(ran)
 	local stderr = string.gsub(ran.stderr, "%[%d+%][%+%-]?%s+[^\n]*\n?", "")
 	local timedOut = string.find(stderr, MARKER, 1, true) ~= nil
 	local unsupported = string.find(stderr, UNSUPPORTED, 1, true) ~= nil
@@ -186,8 +189,8 @@ local function runWith(
 		return refused("no mechanism could create a process group for the command (job control, setsid or perl)", true)
 	end
 	return {
-		ok = ran.exitcode == 0 and not timedOut,
-		exitcode = ran.exitcode,
+		ok = status == 0 and not timedOut,
+		exitcode = status,
 		stdout = ran.stdout,
 		stderr = if timedOut then string.gsub(stderr, MARKER .. "\n?", "") else stderr,
 		timedOut = timedOut,

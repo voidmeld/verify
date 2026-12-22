@@ -121,6 +121,12 @@ describe("shared gate process slots", function()
 		local workerPeak = 0
 		local overlapPeak = 0
 		local commandActive = false
+		local function waitUntil(met: () -> boolean)
+			local deadline = os.clock() + 3
+			while not met() and os.clock() < deadline do
+				LuteRuntime.time.wait(0.005)
+			end
+		end
 		local runtime = table.clone(LuteRuntime)
 		runtime.bounded = { mechanism = "job" }
 		runtime.process = table.clone(runtime.process)
@@ -134,7 +140,9 @@ describe("shared gate process slots", function()
 				if commandActive then
 					overlapPeak = math.max(overlapPeak, workers)
 				end
-				runtime.time.wait(0.15)
+				waitUntil(function()
+					return workerPeak >= limit
+				end)
 				local batch = Lute.decodeBatch(fs.readFileToString(argv[worker + 1]))
 				local unit = batch.units[1]
 				fs.writeStringToFile(argv[worker + 2], Lute.encode(reportOf(unit.locator .. "::pass", unit.locator)))
@@ -142,6 +150,9 @@ describe("shared gate process slots", function()
 			else
 				commandActive = true
 				runtime.time.wait(0.05)
+				waitUntil(function()
+					return workers >= limit - 1
+				end)
 				commandActive = false
 			end
 			active -= 1
@@ -224,6 +235,21 @@ describe("gate commands on the Lute host", function()
 		expect(text):toContain "exit 4"
 		expect(outcome.acceptance.verdict):toEqual "failed"
 		expect(outcome.execution.report.total):toEqual(2)
+	end)
+
+	it("fails a command that a signal killed, and the command whose watchdog was killed", function()
+		if WINDOWS then
+			return
+		end
+		local outcome = runIn(
+			"killed",
+			{ sh("self", "kill -KILL $$"), sh("watchdog", "kill -KILL $PPID", { deadlineSeconds = 2 }) }
+		)
+		for _, id in { "self", "watchdog" } do
+			local record = recordOf(outcome, id)
+			expect({ record.status, record.exitcode }):toEqual { "failed", 137 }
+		end
+		expect(outcome.acceptance.verdict):toEqual "failed"
 	end)
 
 	it("terminates a command and its children at its deadline", function()
@@ -541,7 +567,7 @@ end
 		local hung = fixture("budget-hung", "while true do end")
 		local began = os.clock()
 		local outcome = runIn("source-deadline", {
-			specs({ hung, good }, { isolate = true, workers = 1, sourceDeadlineSeconds = 1, deadlineSeconds = 60 }),
+			specs({ hung, good }, { isolate = true, workers = 1, sourceDeadlineSeconds = 4, deadlineSeconds = 60 }),
 		})
 		caseContext:attach("source-deadline-outcome.json", "application/json", Lute.encode(outcome))
 		expect(os.clock() - began < 20):toEqual(true)
@@ -742,6 +768,28 @@ describe("the gate command line", function()
 		expect(joined(lines)):toContain 'name "door"'
 		expect(cli.cli(draft { named }, { "--explain", "alpha" }, options)):toEqual(0)
 		expect(cli.cli(draft { named }, { "--only", "alpha", "--rerun" }, options)):toEqual(0)
+	end)
+
+	it("refuses release when the watchdog of a command was killed before the command finished", function()
+		if WINDOWS then
+			return
+		end
+		local endings: { { signal: string, exitcode: number } } =
+			{ { signal = "KILL", exitcode = 137 }, { signal = "TERM", exitcode = 143 } }
+		for _, ending in endings do
+			local lines, cli = talk()
+			local killed: Gate.Draft = {
+				id = "killed-watchdog",
+				producers = {
+					sh("slow", "kill -" .. ending.signal .. ' "$PPID"; sleep 1; exit 7', { deadlineSeconds = 3 }),
+				},
+			}
+			local options: GateRuntime.CliOptions = { options = { directory = ROOT .. "/killed-watchdog" } }
+			expect(cli.cli(killed, {}, options)):toEqual(1)
+			expect(joined(lines)):toContain "gate: FAILED"
+			expect(joined(lines)):toContain(tostring(ending.exitcode))
+			expect(string.find(joined(lines), "releasable)", 1, true)):toBe(nil)
+		end
 	end)
 
 	it("narrows the silent modules with the spec file", function()

@@ -151,6 +151,18 @@ describe("worker host", function()
 		expect(outcomeOf(workerScript(2)).status):toBe "returned"
 	end)
 
+	it("faults a killed worker although it wrote a passing report", function()
+		local written = workerScript(0)
+		for _, ended in { { exitcode = 137, signal = nil }, { exitcode = 0, signal = "9" } } do
+			local outcome = outcomeOf(function(argv: { string }, files: { [string]: string }): Runtime.ProcessResult
+				written(argv, files)
+				return { ok = false, exitcode = ended.exitcode, stdout = "", stderr = "", signal = ended.signal }
+			end)
+			expect(outcome.status):toBe "faulted"
+			expect(outcome.detail or ""):toBe "the worker was killed (exit 137), so its report does not count"
+		end
+	end)
+
 	it("faults a clean exit without a report", function()
 		local outcome = outcomeOf(function()
 			return { ok = true, exitcode = 0, stdout = "chatter", stderr = "" }
