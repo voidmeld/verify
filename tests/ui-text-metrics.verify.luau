@@ -363,10 +363,9 @@ it("uniform font weights preserve native Heavy selection and nested weight scope
 	}
 	for _, text in
 		{
-			'<font weight="heavy">Lap</font> record',
-			'<font weight="invalid">Lap record</font>',
-			"<font weight=heavy>Lap record</font>",
 			'<font weight="heavy" size="20">Lap record</font>',
+			'<font face="Arial">Lap record</font>',
+			"<i>Lap record</i>",
 		}
 	do
 		parameters.Text = text
@@ -458,12 +457,10 @@ it("text measurements refuse unmodeled shaping and split narrow words", function
 		Width = 100,
 	})
 	local service = bridge.placeEngine().service "TextService"
-	for _, scenario in { "mixed rich text", "unicode", "rich text", "font", "narrow" } do
+	for _, scenario in { "unicode", "rich text", "font", "narrow" } do
 		parameters.Text, parameters.Width, parameters.RichText = "Hello", 100, false
 		parameters.Font = library.Font.new "rbxasset://fonts/families/BuilderSans.json"
-		if scenario == "mixed rich text" then
-			parameters.Text, parameters.RichText = "<b>Hello</b> world", true
-		elseif scenario == "unicode" then
+		if scenario == "unicode" then
 			parameters.Text = "你好"
 		elseif scenario == "rich text" then
 			parameters.Text, parameters.RichText = '<font size="20">Hello</font>', true
@@ -508,10 +505,16 @@ it("names each cut-off text whose shown width is not known", function()
 			truncate(cut, "AtEnd", lines, wrapped)
 		end):toThrow("unsupported_text_metrics: TextTruncate " .. message)
 	end
-	local mode = parameters("BuilderSans", 16, "Automatic transmission mode", 18)
-	refuses(mode, 1, false, "AtEnd where the ellipsis takes half of the line and no whole word fits")
-	mode.Width = 144
-	refuses(mode, 1, false, "AtEnd where the last whole word ends near the middle of the line")
+	refuses(
+		parameters("BuilderSans", 16, "Automatic transmission mode", 144),
+		1,
+		true,
+		"AtEnd where the last whole word ends near the middle of the line"
+	)
+	local spaced = parameters("BuilderSans", 18, " Go", 12)
+	refuses(spaced, 1, false, "on a line that starts with a space and has no room for it and the ellipsis")
+	spaced.Text, spaced.Width = "  Go", 20
+	refuses(spaced, 1, false, "AtEnd on a line that starts with several spaces where no whole word fits")
 	refuses(
 		parameters("Nunito", 21, "one two\nthree affluent", 23),
 		3,
@@ -706,7 +709,7 @@ it("finds a scaled text size with a bounded number of provider calls", function(
 	expect(calls <= 24):toBe(true)
 end)
 
-it("automatic text shrinks after edits and rejects unmodeled text before publishing geometry", function(own)
+it("automatic text shrinks after edits and withholds a label whose text is not modeled", function(own)
 	local roots: { Roblox.Instance } = {}
 	local bridge = Lute.fixture.bridge(nil, {
 		layout = {
@@ -754,12 +757,15 @@ it("automatic text shrinks after edits and rejects unmodeled text before publish
 	label.TextWrapped = true
 	label.AutomaticSize = library.Enum.AutomaticSize.Y
 	label.Text = "Hello"
-	local beforeFrame, beforeLabel = frame.AbsoluteSize, label.TextBounds
 	frame.Size = library.UDim2.fromOffset(200, 200)
 	label.Text = "你好"
-	expect(layout.step):toThrow "unsupported_text_metrics"
-	expect(env.propertyOf(frame, "AbsoluteSize")):toEqual(beforeFrame)
-	expect(env.propertyOf(label, "TextBounds")):toEqual(beforeLabel)
+	layout.step()
+	expect(frame.AbsoluteSize):toEqual(library.Vector2.new(200, 200))
+	for _, property in { "TextBounds", "TextFits", "AbsoluteSize" } do
+		expect(function()
+			env.propertyOf(label, property)
+		end):toThrow "unsupported_text_metrics"
+	end
 end)
 
 it("Legacy Arial kerns across spaces and keeps its own line height", function(own)

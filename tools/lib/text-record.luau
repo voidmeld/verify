@@ -55,7 +55,10 @@ local function face(capture: Capture.Capture, identity: Faces.Face, engineVersio
 			`{identity.name}: the text model does not reproduce its own capture; {Conformance.describe(comparison)}`
 		)
 	end
-	local tokens: json.Array, pairs: json.Array, sizes: json.Array = {}, {}, {}
+	local tokens: json.Array, pairs: json.Array, sizes: json.Array, swapped: json.Array = {}, {}, {}, {}
+	for _, token in identity.swaps do
+		table.insert(swapped, token)
+	end
 	for _, token in recorded.tokens do
 		table.insert(tokens, token)
 	end
@@ -79,6 +82,7 @@ local function face(capture: Capture.Capture, identity: Faces.Face, engineVersio
 		weight = identity.weight,
 		style = identity.style,
 		unit = recorded.unit,
+		swapped = swapped,
 		tokens = tokens,
 		pairs = pairs,
 		sizes = sizes,

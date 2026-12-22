@@ -1,7 +1,7 @@
 --!strict
 
 export type Row = { advances: { number }, adjustments: { number }, height: number }
-export type Face = { tokens: { string }, pairs: { { number } }, sizes: { Row }, unit: number }
+export type Face = { tokens: { string }, pairs: { { number } }, sizes: { Row }, unit: number, swapped: { string }? }
 export type Shape = { whole: boolean, ink: number }
 export type Model = {
 	read height: (size: number, lines: number?, spacing: number?) -> number,
@@ -14,13 +14,18 @@ export type Model = {
 		lines: number,
 		mode: string,
 		wrapped: boolean
-	) -> (number, number),
+	) -> (number, number?),
 	read clip: (text: string, size: number, limit: number, lines: number) -> (number, number),
 }
 
 type Script = "Latin" | "Ideographic"
-type Token = { script: Script?, leads: boolean, space: boolean, ideograph: boolean }
+type Token = { script: Script?, leads: boolean, space: boolean, ideograph: boolean, capital: boolean }
 type Run = { count: number, indices: { number }, pairs: { [number]: number } }
+type Shaper = {
+	read swapped: { [number]: boolean },
+	read matching: (text: string, cursor: number, script: Script?) -> number?,
+	read pairs: { [number]: { [number]: number } },
+}
 type Line = { first: number, stop: number, width: number, broken: boolean }
 
 local LATIN = {
@@ -35,9 +40,9 @@ local LATIN = {
 }
 local IDEOGRAPHIC = { { 0x3041, 0x30FF }, { 0x3400, 0x9FFF } }
 local ELLIPSIS = "…"
+local SEAM = "\xFF"
 local REMEMBERED = 4096
 local LONGEST = 10922
-local DOUBT = 0.02
 
 local function within(ranges: { { number } }, codepoint: number): boolean
 	for _, range in ranges do
@@ -52,6 +57,10 @@ local function scriptOf(codepoint: number): Script?
 	return if within(LATIN, codepoint) then "Latin" elseif within(IDEOGRAPHIC, codepoint) then "Ideographic" else nil
 end
 
+local function isCapital(codepoint: number): boolean
+	return codepoint <= 0x5A or codepoint >= 0xC0 and codepoint <= 0xDE or codepoint >= 0x100 and codepoint % 2 == 0
+end
+
 local function describe(token: string): Token
 	local script: Script? = nil
 	local leads = true
@@ -62,7 +71,13 @@ local function describe(token: string): Token
 			break
 		end
 	end
-	return { script = script, leads = leads, space = token == " ", ideograph = script == "Ideographic" }
+	return {
+		script = script,
+		leads = leads,
+		space = token == " ",
+		ideograph = script == "Ideographic",
+		capital = script == "Latin" and isCapital(utf8.codepoint(token)),
+	}
 end
 
 local function float(value: number): number
@@ -71,11 +86,13 @@ local function float(value: number): number
 	return buffer.readf32(slot, 0)
 end
 
-local function create(face: Face): Model
-	local described: { Token } = {}
+local function seam(face: number): string
+	return SEAM .. string.char(face)
+end
+
+local function shaper(face: Face, described: { Token }, tokenBase: number, pairBase: number): Shaper
 	local starting: { [string]: { number } } = {}
 	for index, token in face.tokens do
-		described[index] = describe(token)
 		local first = string.sub(token, 1, 1)
 		local entries = starting[first] or {}
 		table.insert(entries, index)
@@ -88,24 +105,49 @@ local function create(face: Face): Model
 	end
 	local pairs: { [number]: { [number]: number } } = {}
 	for index, pair in face.pairs do
-		local row = pairs[pair[1]] or {}
-		row[pair[2]] = index
-		pairs[pair[1]] = row
+		local row = pairs[tokenBase + pair[1]] or {}
+		row[tokenBase + pair[2]] = pairBase + index
+		pairs[tokenBase + pair[1]] = row
 	end
-	local mark = assert(table.find(face.tokens, ELLIPSIS), "a text face needs a width for " .. ELLIPSIS)
+	local swapped: { [number]: boolean } = {}
+	for _, token in face.swapped or {} do
+		swapped[tokenBase + assert(table.find(face.tokens, token), "a face swaps a character that it does not hold")] =
+			true
+	end
+	return {
+		pairs = pairs,
+		swapped = swapped,
+		matching = function(text: string, cursor: number, script: Script?): number?
+			for _, index in starting[string.sub(text, cursor, cursor)] or {} do
+				local token, facts = face.tokens[index], described[tokenBase + index]
+				if not facts.leads and facts.script ~= script then
+					continue
+				end
+				if string.sub(text, cursor, cursor + #token - 1) == token then
+					return tokenBase + index
+				end
+			end
+			return nil
+		end,
+	}
+end
 
-	local function matching(text: string, cursor: number, script: Script?): number?
-		for _, index in starting[string.sub(text, cursor, cursor)] or {} do
-			local token, facts = face.tokens[index], described[index]
-			if not facts.leads and facts.script ~= script then
-				continue
-			end
-			if string.sub(text, cursor, cursor + #token - 1) == token then
-				return index
-			end
+local function create(...: Face): Model
+	local faces = { ... }
+	local tokens: { string }, described: { Token }, shapers: { Shaper } = {}, {}, {}
+	local pairCount = 0
+	for index, face in faces do
+		local base = #tokens
+		for _, token in face.tokens do
+			table.insert(tokens, token)
+			table.insert(described, describe(token))
 		end
-		return nil
+		shapers[index] = shaper(face, described, base, pairCount)
+		pairCount += #face.pairs
 	end
+	local unit = faces[1].unit
+	local mark = assert(table.find(tokens, ELLIPSIS), "a text face needs a width for " .. ELLIPSIS)
+
 	local function refuse(text: string, cursor: number): never
 		local decoded, code = pcall(utf8.codepoint, text, cursor, cursor)
 		error(
@@ -128,23 +170,41 @@ local function create(face: Face): Model
 		local indices: { number }, adjusted: { [number]: number } = {}, {}
 		local cursor, count = 1, 0
 		local previous: number?, script: Script? = nil, nil
+		local capitals = 0
+		local shaped = shapers[1]
 		while cursor <= #text do
+			if string.sub(text, cursor, cursor) == SEAM then
+				previous, script, capitals = nil, nil, 0
+				shaped = shapers[string.byte(text, cursor + 1)]
+				cursor += 2
+				continue
+			end
 			count += 1
 			if string.sub(text, cursor, cursor) == "\n" then
 				indices[count] = 0
-				previous, script = nil, nil
+				previous, script, capitals = nil, nil, 0
 				cursor += 1
 				continue
 			end
-			local index = matching(text, cursor, script) or refuse(text, cursor)
+			local index = shaped.matching(text, cursor, script) or refuse(text, cursor)
 			local own = described[index].script
 			if previous ~= nil and (own == nil or own == script) then
-				local row = pairs[previous]
+				local row = shaped.pairs[previous]
 				adjusted[count] = if row == nil then nil else row[index]
 			end
 			indices[count] = index
 			previous, script = index, own or script
-			cursor += #face.tokens[index]
+			cursor += #tokens[index]
+			if shaped.swapped[index] and capitals > 0 then
+				local after = shaped.matching(text, cursor, script)
+				if capitals > 1 or after ~= nil and described[after].capital then
+					error(
+						`unsupported_text_metrics: {tokens[index]} among capital letters, which the font draws wider`,
+						0
+					)
+				end
+			end
+			capitals = if described[index].capital then capitals + 1 else 0
 		end
 		if count > LONGEST then
 			error(`unsupported_text_metrics: a text of {count} characters; the engine stops after {LONGEST}`, 0)
@@ -158,14 +218,31 @@ local function create(face: Face): Model
 		remembered += 1
 		return run
 	end
+	local rows: { [number]: Row } = {}
 	local function rowOf(size: number): Row
 		if size ~= size then
 			error("unsupported_text_metrics: a text size that is not a number", 0)
 		end
-		return assert(face.sizes[math.clamp(math.floor(size), 1, 100)], "the text face has no row for this size")
+		local at = math.clamp(math.floor(size), 1, 100)
+		local known = rows[at]
+		if known ~= nil then
+			return known
+		end
+		local row = assert(faces[1].sizes[at], "the text face has no row for this size")
+		if #faces > 1 then
+			local advances, adjustments = table.clone(row.advances), table.clone(row.adjustments)
+			for index = 2, #faces do
+				local other = faces[index].sizes[at]
+				table.move(other.advances, 1, #other.advances, #advances + 1, advances)
+				table.move(other.adjustments, 1, #other.adjustments, #adjustments + 1, adjustments)
+			end
+			row = { advances = advances, adjustments = adjustments, height = row.height }
+		end
+		rows[at] = row
+		return row
 	end
 	local function pixels(units: number): number
-		return math.floor(units * face.unit + 0.5)
+		return math.floor(units * unit + 0.5)
 	end
 	local function edgesOf(run: Run, row: Row): { number }
 		local edges: { number } = table.create(run.count + 1, 0)
@@ -201,7 +278,7 @@ local function create(face: Face): Model
 		local start = first
 		local chance: number? = nil
 		for at = first, stop - 1 do
-			if limit <= 0 or spaceAt(run, at) then
+			if limit == 0 or limit > 0 and spaceAt(run, at) then
 				continue
 			end
 			if at > first and breaksBefore(run, at) then
@@ -299,7 +376,7 @@ local function create(face: Face): Model
 			local pair = if at > first then run.pairs[at] else nil
 			total += row.advances[run.indices[at]] + (if pair ~= nil then row.adjustments[pair] else 0)
 		end
-		return total * face.unit
+		return total * unit
 	end
 	local function uncertain(reason: string): never
 		error("unsupported_text_metrics: TextTruncate " .. reason, 0)
@@ -311,9 +388,10 @@ local function create(face: Face): Model
 		first: number,
 		stop: number,
 		limit: number,
-		mode: string
+		mode: string,
+		wrapped: boolean
 	): (number, number)
-		local dots, half = pixels(row.advances[mark]), limit / 2
+		local dots = pixels(row.advances[mark])
 		local best = first
 		local word: number? = nil
 		for at = first + 1, stop do
@@ -323,24 +401,46 @@ local function create(face: Face): Model
 			end
 		end
 		if best == first then
-			if first == 1 or run.indices[first - 1] == 0 then
+			if spaceAt(run, first) then
+				uncertain "on a line that starts with a space and has no room for it and the ellipsis"
+			elseif first == 1 or run.indices[first - 1] == 0 then
 				return if dots <= limit then dots else 0, first
-			elseif utf8.len(face.tokens[run.indices[first]]) ~= 1 then
+			elseif utf8.len(tokens[run.indices[first]]) ~= 1 then
 				uncertain "on a line that starts with a ligature wider than its room"
 			end
 			return edges[first + 1] - edges[first], first
 		end
 		if mode == "AtEnd" then
-			local ellipsis = row.advances[mark] * face.unit
-			if word ~= nil then
-				local reach = extent(run, row, first, word) + ellipsis
-				if math.abs(reach - half) < limit * DOUBT then
+			local ellipsis = row.advances[mark] * unit
+			if word == nil then
+				local lead = if spaceAt(run, first) then first + 1 else first
+				if spaceAt(run, lead) then
+					uncertain "AtEnd on a line that starts with several spaces where no whole word fits"
+				elseif best < stop and math.floor(extent(run, row, lead, best + 1) + 0.5) <= dots then
+					return dots, first
+				end
+			else
+				local width = extent(run, row, first, word)
+				local near = false
+				local whole = 2 * width >= extent(run, row, first, best)
+				if best < stop and edges[best + 1] - edges[first] > limit and not spaceAt(run, best - 1) then
+					near = whole ~= (word - first >= best - word)
+				elseif wrapped then
+					local reach = (width + ellipsis) / limit
+					near, whole = math.abs(reach - 0.5) < 0.03, reach >= 0.5
+				else
+					local natural = best
+					while natural < stop and edges[natural + 1] - edges[first] <= limit do
+						natural += 1
+					end
+					local reach = (width + ellipsis) / (extent(run, row, first, natural) + 0.3 * ellipsis)
+					near, whole = math.abs(reach - 0.514) < 0.004, reach >= 0.514
+				end
+				if near then
 					uncertain "AtEnd where the last whole word ends near the middle of the line"
-				elseif reach >= half then
+				elseif whole then
 					return edges[word] - edges[first] + dots, word
 				end
-			elseif ellipsis >= half then
-				uncertain "AtEnd where the ellipsis takes half of the line and no whole word fits"
 			end
 		elseif best < stop and spaceAt(run, best) then
 			while best < stop and spaceAt(run, best) do
@@ -366,7 +466,7 @@ local function create(face: Face): Model
 		count: number,
 		mode: string,
 		wrapped: boolean
-	): (number, number)
+	): (number, number?)
 		local run, row = runOf(text), rowOf(size)
 		local edges = edgesOf(run, row)
 		local lines = linesOf(run, edges, if wrapped then limit else 0)
@@ -386,12 +486,12 @@ local function create(face: Face): Model
 			torn = line.broken and (torn or tears(run, line))
 		end
 		if last == nil then
-			return widest(lines, #lines), if wrapped then math.clamp(count, 1, #lines) else #lines
+			return widest(lines, #lines), nil
 		end
 		local line = lines[last]
 		local shown, reached = line.width, line.stop
 		if not wrapped or line.width <= limit then
-			shown, reached = cut(run, row, edges, line.first, paragraphEnd(run, line.stop), limit, mode)
+			shown, reached = cut(run, row, edges, line.first, paragraphEnd(run, line.stop), limit, mode, wrapped)
 		end
 		if wrapped then
 			local ink = trimmed(run, edges, line.first, line.stop)
@@ -399,8 +499,7 @@ local function create(face: Face): Model
 				shown = if mode == "AtEnd" then line.width else edges[line.stop] - edges[line.first]
 			end
 		end
-		return math.max(widest(lines, last - 1), shown),
-			if wrapped and last > count + 1 then math.max(count, 1) else last
+		return math.max(widest(lines, last - 1), shown), if wrapped and last > count + 1 then nil else last
 	end
 	local function clip(text: string, size: number, limit: number, count: number): (number, number)
 		local run, row = runOf(text), rowOf(size)
@@ -441,4 +540,4 @@ local function create(face: Face): Model
 	return table.freeze { height = height, wrap = wrap, fit = fit, truncate = truncate, clip = clip }
 end
 
-return table.freeze { create = create }
+return table.freeze { create = create, seam = seam, SEAM = SEAM }

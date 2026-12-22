@@ -47,8 +47,8 @@ Text:
 
 - Simulated [text layout](docs/api/roblox-fakes.md#text-layout) follows engine 0.751 for 28 faces, with kerning,
   wrapping, truncation, TextScaled and automatic sizes. Most measured sizes change.
-- Text whose size in Studio is not known [raises an error](docs/api/roblox-fakes.md#text-layout), so a check of it
-  cannot pass by accident. Heavy weights and every combination of recorded characters now have a size.
+- Text whose size in Studio is not known [raises an error](docs/api/roblox-fakes.md#text-layout) where a check reads it.
+  The rest of the screen keeps its layout. Heavy weights and all combinations of recorded characters have a size.
 - `ui.measureBounds` can also tell TextScaled [whether a word broke](docs/api/lute.md#lutefixture). `ui.truncateBounds`
   also answers for rich text with TextWrapped.
 
@@ -144,7 +144,7 @@ Studio devices and viewports:
 
 - A drive with a profile viewport first reads the scaling mode of Studio. A fake transport must answer
   `Lute.scenario.viewport.scaling(view)` with `viewport-scaling:FitToWindow`, and `reset(view, "FitToWindow")` with
-  `viewport-reset`.
+  `viewport-reset`. Without the first answer, the run stops with `viewport scaling mode is unknown`.
 - A profile has the true size of its device: 1920 for 1919, 390 by 763 for 389 by 762 and 750 by 390 for 749 by 389.
   Change a pinned size, and record a phone frame again before you compare it with a new one.
 - A frame from a profile viewport is as large as the device, not as the Studio window. Measure limits in pixels again,

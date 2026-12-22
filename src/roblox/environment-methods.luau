@@ -285,6 +285,12 @@ local function create(dependencies: Dependencies)
 								target.values[property] = if reference then copies[reference] or value else value
 							end
 						end
+						if source.withheld ~= nil then
+							target.withheld = table.clone(source.withheld)
+							for property in source.withheld do
+								target.values[property] = nil
+							end
+						end
 						target.extras = table.clone(source.extras)
 						target.attributes = table.clone(source.attributes)
 						target.tags = table.clone(source.tags)

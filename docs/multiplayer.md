@@ -141,7 +141,7 @@ These raise from the call. They raise again from the next `step`, `sleep`, `sett
 - A client write to the CFrame or velocity of an unanchored part whose network owner is automatic.
 - A client that destroys or reparents parts, joints or tools in its own character or Backpack, or sets the health of its own character.
 - Content backed by an object, such as an editable image.
-- An interface that the simulated layout cannot model, unless `layoutEachFrame` is false.
+- An interface mechanism that the simulated layout cannot model, unless `layoutEachFrame` is false. Text of unknown size raises only [where a test reads it](api/roblox-fakes.md#text-layout).
 
 State raises `unsupported_replication`, a remote `unsupported_remote` and a value that it cannot carry `unsupported_remote_argument`. An interface keeps the [error of the layout](api/roblox-fakes.md#text-layout).
 

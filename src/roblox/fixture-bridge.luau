@@ -145,16 +145,7 @@ local function create(options: Options): Bridge
 	end
 	local readLayout: ((Environment.Instance, string) -> unknown)? = nil
 	if settings.layout then
-		local layoutProperties: { [string]: { string } } = {
-			GuiBase2d = { "AbsolutePosition", "AbsoluteSize", "AbsoluteRotation" },
-			UIGridStyleLayout = { "AbsoluteContentSize" },
-			UIGridLayout = { "AbsoluteCellSize", "AbsoluteCellCount" },
-			ScrollingFrame = { "AbsoluteCanvasSize", "AbsoluteWindowSize" },
-			TextLabel = { "TextBounds", "TextFits" },
-			TextButton = { "TextBounds", "TextFits" },
-			TextBox = { "TextBounds", "TextFits" },
-		}
-		for className, properties in layoutProperties do
+		for className, properties in UiLayout.MEASURED do
 			for _, property in properties do
 				local key = className .. "." .. property
 				if computed[key] == nil then

@@ -61,9 +61,9 @@ Unresolved relative growth and padded relative positions remain unsupported. Rel
 
 `Lute.fixture.bridge` installs captured text measurements by default. `GetTextBoundsAsync`, `GetTextSize` and GUI layout answer from the font advances, kerning and line heights that Studio reported at sizes 1 to 100. [The face list](../../tools/lib/text-faces.luau) names the 28 faces recorded from engine 0.751, all in Normal style. SourceSansPro, BuilderSans, Fondamento and Michroma have a Heavy weight. A face covers every combination of its recorded characters. A size counts as its whole part, and `GetTextBoundsAsync` takes a size outside 1 to 100 as the nearest end. `GetTextSize` limits height to whole lines within `frameSize.Y`, with at least one line, and its width includes all lines.
 
-Plain text wraps between words and before a Japanese character, and breaks a word that is wider than the line. A line drops its trailing spaces, except the last line of a paragraph that a newline ends. `AtEnd` keeps whole words when they fill at least half of the width with the ellipsis, and otherwise cuts inside the word. `SplitWord` cuts after any character, and shows the spaces instead of an ellipsis when the cut falls before one. TextScaled takes the largest size at which no word breaks and all lines fit. It takes size 1 where the largest would be 2, unless a constraint allows nothing else. With AutomaticSize, the room on that axis is what the parent has left at the position and anchor of the label.
+Plain text wraps between words and before a Japanese character, and breaks a word that is wider than the line. A line that wraps drops the spaces at its end. The last line of a paragraph keeps them while they fit, and also when they do not fit if a newline follows. `AtEnd` keeps whole words when they fill at least half of the width with the ellipsis, and otherwise cuts inside the word. `SplitWord` cuts after any character, and shows the spaces instead of an ellipsis when the cut falls before one. TextScaled takes the largest size at which no word breaks and all lines fit. Plain text takes size 1 where the largest would be 2, unless a constraint allows nothing else. With AutomaticSize, the room on that axis is what the parent has left at the position and anchor of the label.
 
-The native gate compares [each recorded label](../../tests/fixtures/text-label-cases.luau) with Studio. Where the shown size is not known, layout raises and publishes nothing, so a check of such a label cannot pass:
+The native gate compares [each recorded label](../../tests/fixtures/text-label-cases.luau) with Studio. Where the shown size is not known, a read raises, so a check of such a label cannot pass. On a label of a fixed size, only `TextBounds` and `TextFits` raise. When a position or size follows from the unknown text, that property raises too, up to the smallest container that contains the effect. The rest of the screen keeps its layout. A hit test raises only where an unknown box can decide the answer.
 
 | Text | Error |
 | --- | --- |
@@ -72,10 +72,12 @@ The native gate compares [each recorded label](../../tests/fixtures/text-label-c
 | Cut-off rich text above an empty line that is out of view | `unsupported_text_metrics` |
 | `AtEnd` where the last whole word ends near the middle of the line, or where the ellipsis takes half of it and no whole word fits | `unsupported_text_metrics` |
 | Cut-off wrapped text that already broke a line without a space, or has a character wider than the label before a space | `unsupported_text_metrics` |
-| A cut-off line that starts with a ligature wider than its room | `unsupported_text_metrics` |
+| A cut-off line that starts with a ligature wider than its room, or with a space where neither it nor the ellipsis fits | `unsupported_text_metrics` |
+| `ß` among capital letters in Nunito SemiBold or Bold | `unsupported_text_metrics` |
 | TextScaled with TextTruncate where the smallest size does not fit | `unsupported_ui_layout` |
 | TextScaled with RichText and AutomaticSize, or with RichText that still fits at size 100 | `unsupported_ui_layout` |
-| TextScaled with AutomaticSize in a parent that is automatic on the same axis or has less room than the label | `unsupported_ui_layout` |
+| TextScaled with AutomaticSize in a parent that is automatic on the same axis or has less room than the label, or in a size that the layout changed | `unsupported_ui_layout` |
+| TextScaled at a height between two text sizes of its font | `unsupported_ui_layout` |
 
 A label that uses RichText, TextWrapped and TextTruncate together is refused whenever its text does not fit. Test it in two parts. In the simulated host, use the longest text that the design must show in full and assert `TextFits`. For the cut-off text, assert `TextFits == false` in Studio or inspect a [checkpoint frame](../execution.md). When only the position of other objects matters, a `ui.truncateBounds` adapter can return a width of your choice.
 

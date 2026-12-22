@@ -46,7 +46,7 @@ export type Options = {
 		mode: string,
 		lines: number,
 		wrapped: boolean
-	) -> (number?, ...number))?,
+	) -> (number?, ...number?))?,
 	methods: { [string]: Environment.Method }?,
 	validate: (((className: string, property: string) -> boolean) | false)?,
 	selection: ("raise" | "ignore" | "native")?,
