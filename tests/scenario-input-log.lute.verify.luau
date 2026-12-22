@@ -49,6 +49,18 @@ local EVENTS: { Scenario.InputEvent } = {
 	{ t = 2, kind = "gamepad", button = "ButtonA", down = true },
 }
 
+local ANALOG: { Scenario.InputEvent } = {
+	{ t = 0, kind = "mouse", button = "left", x = 1, y = 2, down = true },
+	{ t = 0.1, kind = "move", x = 5, y = 6 },
+	{ t = 0.2, kind = "wheel", x = 5, y = 6, delta = -1 },
+	{ t = 0.3, kind = "stick", stick = "Thumbstick1", x = 0.5, y = 0 },
+	{ t = 0.4, kind = "trigger", trigger = "ButtonR2", value = 0.25 },
+	{ t = 0.5, kind = "finger", id = 3, x = 7, y = 8, phase = "begin" },
+	{ t = 0.6, kind = "finger", id = 3, x = 9, y = 8, phase = "move" },
+	{ t = 0.7, kind = "finger", id = 4, x = 1, y = 1, phase = "begin" },
+	{ t = 0.8, kind = "finger", id = 4, x = 1, y = 1, phase = "end" },
+}
+
 local function lines(rows: { string }): string
 	return table.concat(rows, "\n") .. "\n"
 end
@@ -74,7 +86,7 @@ describe("scenario input logs", function()
 		local bare, bareReason: unknown = pcall(Log.decode, rows[1] .. "\r" .. rows[2] .. "\rbroken", Lute.parse)
 		expect(bare):toBe(false)
 		expect(tostring(bareReason)):toContain "line 3 is not JSON"
-		expect({ Log.FORMAT, Log.VERSION }):toEqual { "verify-input-log", 1 }
+		expect({ Log.FORMAT, Log.VERSION }):toEqual { "verify-input-log", 2 }
 	end)
 
 	it("refuses a missing header, another version and malformed events with the line number", function()
@@ -86,20 +98,108 @@ describe("scenario input logs", function()
 		end
 		expect(refusal ""):toContain "must start with"
 		expect(refusal '{"t":0,"kind":"mark","name":"a"}\n'):toContain "must start with"
-		expect(refusal '{"format":"verify-input-log","version":2}\n'):toContain "version 2 is not supported"
+		expect(refusal '{"format":"verify-input-log","version":3}\n'):toContain "version 3 is not supported"
+		expect(refusal '{"format":"verify-input-log","version":"1"}\n'):toContain "is not supported"
 		expect(refusal(lines { header, "not json" })):toContain "line 2 is not JSON"
 		expect(
 			refusal(
 				lines { header, '{"t":1,"kind":"key","code":"E","down":true}', '{"t":0.5,"kind":"mark","name":"a"}' }
 			)
 		):toContain "line 3 goes back in time"
-		expect(refusal(lines { header, '{"t":0,"kind":"mouse","down":true}' })):toContain "unknown kind mouse"
+		expect(refusal(lines { header, '{"t":0,"kind":"mouse","down":true}' })):toContain "kind mouse, which needs version 2"
+		expect(refusal(lines { header, '{"t":0,"kind":"pedal","down":true}' })):toContain "unknown kind pedal"
 		expect(refusal(lines { header, '{"t":0,"kind":"key","down":true}' })):toContain "non-empty code"
 		expect(refusal(lines { header, '{"t":0,"kind":"touch","x":1,"down":true}' })):toContain "finite y"
 		expect(refusal(lines { header, '{"t":0,"kind":"gamepad","button":"ButtonA"}' })):toContain "boolean down"
 		local reversed: { Scenario.InputEvent } =
 			{ { t = 2, kind = "mark", name = "a" }, { t = 1, kind = "mark", name = "b" } }
 		expect((pcall(Log.encode, reversed, Lute.encode))):toBe(false)
+	end)
+
+	it("reads version 1 logs unchanged and writes version 2 only when an event needs it", function()
+		local first = '{"format":"verify-input-log","version":1}\n{"t":0,"kind":"touch","x":1,"y":2,"down":true}\n'
+		local events = Log.decode(first, Lute.parse)
+		expect(events):toEqual { { t = 0, kind = "touch", x = 1, y = 2, down = true } }
+		expect(Lute.parse(string.split(Log.encode(events, Lute.encode), "\n")[1])):toEqual {
+			format = "verify-input-log",
+			version = 1,
+		}
+		local text = Log.encode(ANALOG, Lute.encode)
+		expect(Lute.parse(string.split(text, "\n")[1])):toEqual { format = "verify-input-log", version = 2 }
+		expect(Log.decode(text, Lute.parse)):toEqual(ANALOG)
+	end)
+
+	it("refuses malformed version 2 events with the line number", function()
+		local header = '{"format":"verify-input-log","version":2}'
+		local function refusal(row: string): string
+			local ok, reason: unknown = pcall(Log.decode, lines { header, row }, Lute.parse)
+			expect(ok):toBe(false)
+			return tostring(reason)
+		end
+		expect(refusal '{"t":0,"kind":"mouse","button":"side","x":1,"y":1,"down":true}'):toContain "line 2 needs a button"
+		expect(refusal '{"t":0,"kind":"move","x":1}'):toContain "finite y"
+		expect(refusal '{"t":0,"kind":"wheel","x":1,"y":1,"delta":0}'):toContain "nonzero delta"
+		expect(refusal '{"t":0,"kind":"stick","stick":"Thumbstick1","x":2,"y":0}'):toContain "needs x from -1 to 1"
+		expect(refusal '{"t":0,"kind":"trigger","trigger":"ButtonR2","value":-1}'):toContain "needs value from 0 to 1"
+		expect(refusal '{"t":0,"kind":"finger","id":0.5,"x":1,"y":1,"phase":"begin"}'):toContain "nonnegative whole id"
+		expect(refusal '{"t":0,"kind":"finger","id":1,"x":1,"y":1,"phase":"hover"}'):toContain "needs a phase"
+	end)
+
+	it("replays mouse, analog and finger events, and rests whatever the log left active", function()
+		local device, calls = console()
+		local full: Scenario.Device = {
+			key = device.key,
+			gamepad = device.gamepad,
+			touch = device.touch,
+			mouse = function(button, x, y, down)
+				table.insert(calls, ("mouse %s %d,%d %s"):format(button, x, y, tostring(down)))
+			end,
+			move = function(x, y)
+				table.insert(calls, ("move %d,%d"):format(x, y))
+			end,
+			wheel = function(x, y, delta)
+				table.insert(calls, ("wheel %d,%d %d"):format(x, y, delta))
+			end,
+			stick = function(name, x, y)
+				table.insert(calls, ("stick %s %g,%g"):format(name, x, y))
+			end,
+			trigger = function(name, value)
+				table.insert(calls, ("trigger %s %g"):format(name, value))
+			end,
+			finger = function(id, x, y, phase)
+				table.insert(calls, ("finger %d %d,%d %s"):format(id, x, y, phase))
+			end,
+		}
+		local time = clock()
+		local replay = Log.replay(ANALOG, full, time)
+		expect(calls):toEqual {
+			"mouse left 1,2 true",
+			"move 5,6",
+			"wheel 5,6 -1",
+			"stick Thumbstick1 0.5,0",
+			"trigger ButtonR2 0.25",
+			"finger 3 7,8 begin",
+			"finger 3 9,8 move",
+			"finger 4 1,1 begin",
+			"finger 4 1,1 end",
+			"finger 3 9,8 end",
+			"trigger ButtonR2 0",
+			"stick Thumbstick1 0,0",
+			"mouse left 5,6 false",
+		}
+		expect(replay.released):toEqual { "finger:3", "trigger:ButtonR2", "stick:Thumbstick1", "mouse:left" }
+
+		table.clear(calls)
+		local recorder = Log.recorder(full, clock().now)
+		Log.replay(ANALOG, recorder.device, clock())
+		expect(#recorder.events()):toBe(#ANALOG + 4)
+		local limited = Log.recorder(device, clock().now).device
+		expect(limited.mouse):toBe(nil)
+		table.clear(calls)
+		local ok, reason: unknown = pcall(Log.replay, ANALOG, limited, clock(), nil)
+		expect(ok):toBe(false)
+		expect(tostring(reason)):toBe "input log event 1 needs a device with mouse"
+		expect(calls):toEqual {}
 	end)
 
 	it("replays each event at its time and releases what the log left held", function()

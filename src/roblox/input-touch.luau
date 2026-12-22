@@ -18,9 +18,17 @@ export type Options = {
 	focus: (Instance?, Instance) -> (),
 	toScreen: (Point) -> Point,
 	activationWindowSeconds: number,
+	activations: Activations?,
+}
+export type Activations = { [Instance]: { released: number, count: number } }
+export type Controller = {
+	move: (Point) -> (),
+	press: (Point, boolean) -> (),
+	scrolls: () -> { Instance },
+	close: () -> (),
 }
 
-local function create(env: Environment.Environment, options: Options)
+local function create(env: Environment.Environment, options: Options): Controller
 	local library, service = options.library, options.service
 	local states = library.Enum.UserInputState
 	local contact: Instance? = nil
@@ -32,7 +40,7 @@ local function create(env: Environment.Environment, options: Options)
 	local scrollHits: { Instance } = {}
 	local longTargets: { Instance } = {}
 	local longPending, longActive = false, false
-	local activations: { [Instance]: { released: number, count: number } } = {}
+	local activations: Activations = options.activations or {}
 	do
 		local weak = activations
 		setmetatable(weak, { __mode = "ks" })
@@ -171,6 +179,18 @@ local function create(env: Environment.Environment, options: Options)
 				table.clear(scrollHits)
 				table.clear(longTargets)
 			end
+		end,
+		scrolls = function(): { Instance }
+			local found: { Instance } = {}
+			for _, object in scrollHits do
+				local frame = if object:IsA "ScrollingFrame"
+					then object
+					else object:FindFirstAncestorWhichIsA "ScrollingFrame"
+				if frame and not table.find(found, frame) then
+					table.insert(found, frame)
+				end
+			end
+			return found
 		end,
 		close = function()
 			longPending, longActive = false, false
