@@ -27,25 +27,44 @@ export type Scheduler = {
 	cancel: (thread: thread) -> (),
 	failures: { string },
 	pending: () -> number,
+	scope: (tag: {}) -> (),
+	own: (tag: unknown, dispose: () -> ()) -> () -> (),
+	retire: (tag: {}) -> (),
 }
+export type Group = {
+	clock: () -> number,
+	advance: (seconds: number) -> (),
+	drain: (budget: number) -> (),
+	pending: () -> number,
+	member: () -> Scheduler,
+	close: (member: Scheduler) -> (),
+}
+type Owner = { failures: { string }, notify: (string) -> (), closed: boolean }
 
 local WEAK_KEYS = table.freeze { __mode = "ks" }
 
-local function create(): Scheduler
+local function unowned() end
+
+local function createGroup(): Group
 	local now = 0
 	local ready: { Ready } = {}
 	local running = 0
 	local timers: { Timer } = {}
-	local failures: { string } = {}
 	local tags: { [thread]: unknown } = {}
 	local cleanups: { [thread]: () -> () } = {}
+	local owners: { [thread]: Owner } = {}
+	local scopes: { [unknown]: { [{}]: () -> () } } = {}
+	local retired: { [unknown]: boolean } = {}
 	setmetatable(tags, WEAK_KEYS)
+	setmetatable(owners, WEAK_KEYS)
+	setmetatable(scopes, WEAK_KEYS)
+	setmetatable(retired, WEAK_KEYS)
 	local active: unknown = nil
-	local scheduler = {}
-	local onFailure: (string) -> () = function() end
-	local function record(message: string)
-		failures[#failures + 1] = message
-		onFailure(message)
+	local primary: Owner? = nil
+	local function record(owned: Owner?, message: string)
+		local owner = assert(owned or primary, message)
+		owner.failures[#owner.failures + 1] = message
+		owner.notify(message)
 	end
 
 	local function release(thread: thread)
@@ -57,9 +76,22 @@ local function create(): Scheduler
 				return nil
 			end)
 			if not ok then
-				record(tostring(failure))
+				record(owners[thread], tostring(failure))
 			end
 		end
+	end
+
+	local function discarded(thread: thread): boolean
+		local tag, owner = tags[thread], owners[thread]
+		if not (tag ~= nil and retired[tag]) and not (owner ~= nil and owner.closed) then
+			return false
+		end
+		release(thread)
+		tags[thread] = nil
+		if coroutine.status(thread) == "suspended" then
+			coroutine.close(thread)
+		end
+		return true
 	end
 
 	local function describe(thread: thread, message: unknown): string
@@ -73,6 +105,9 @@ local function create(): Scheduler
 	end
 
 	local function run(thread: thread, ...: unknown): (boolean, unknown)
+		if discarded(thread) then
+			return true, nil
+		end
 		release(thread)
 		local previous = active
 		active = tags[thread]
@@ -85,9 +120,13 @@ local function create(): Scheduler
 	end
 
 	local function start(thread: thread, ...: unknown)
+		local tag = tags[thread]
 		local ok, message = run(thread, ...)
 		if not ok then
-			record(describe(thread, message))
+			local previous = active
+			active = tag
+			record(owners[thread], describe(thread, message))
+			active = previous
 		end
 	end
 
@@ -109,86 +148,11 @@ local function create(): Scheduler
 		end
 	end
 
-	function scheduler.clock(): number
+	local function clock(): number
 		return now
 	end
 
-	function scheduler.resume(thread: thread, ...: unknown)
-		release(thread)
-		push(thread, 0, ...)
-	end
-
-	function scheduler.spawn<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
-		local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
-		if tags[thread] == nil then
-			tags[thread] = active
-		end
-		start(thread, ...)
-		return thread
-	end
-
-	function scheduler.spawnTagged<A..., R...>(tag: unknown, callback: Callback<A..., R...>, ...: A...): thread
-		local thread = coroutine.create(callback)
-		tags[thread] = tag
-		start(thread, ...)
-		return thread
-	end
-
-	function scheduler.defer<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
-		local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
-		local depth = running + 1
-		if depth > MAX_DEFER_DEPTH then
-			error(("Maximum re-entrancy depth (%d) exceeded calling task.defer"):format(MAX_DEFER_DEPTH), 2)
-		end
-		if tags[thread] == nil then
-			tags[thread] = active
-		end
-		push(thread, depth, ...)
-		return thread
-	end
-
-	function scheduler.delay<A..., R...>(seconds: number, callback: Task<A..., R...>, ...: A...): thread
-		local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
-		local arguments = pack(...)
-		if tags[thread] == nil then
-			tags[thread] = active
-		end
-		local waiter = coroutine.create(function()
-			run(thread, table.unpack(arguments, 1, arguments.n))
-		end)
-		timers[#timers + 1] = { at = now + math.max(seconds, 0), thread = waiter, owner = thread }
-		return thread
-	end
-
-	function scheduler.onFailure(handler: (string) -> ())
-		onFailure = handler
-	end
-
-	function scheduler.tag(thread: thread, value: unknown)
-		tags[thread] = value
-	end
-
-	function scheduler.context(): unknown
-		return active
-	end
-
-	function scheduler.wait(seconds: number?): number
-		local thread = coroutine.running()
-		timers[#timers + 1] = { at = now + math.max(seconds or 0, 0), thread = thread }
-		coroutine.yield()
-		return seconds or 0
-	end
-
-	function scheduler.block(register: (thread) -> ...unknown): ...unknown
-		local thread = coroutine.running()
-		local cleanup = register(thread)
-		if type(cleanup) == "function" then
-			cleanups[thread] = cleanup
-		end
-		return coroutine.yield()
-	end
-
-	function scheduler.advance(seconds: number)
+	local function advance(seconds: number)
 		now += seconds
 		local due: { { at: number, thread: thread, order: number } } = {}
 		local keep: { Timer } = {}
@@ -217,7 +181,7 @@ local function create(): Scheduler
 		end
 	end
 
-	function scheduler.drain(budget: number)
+	local function drain(budget: number)
 		local rounds = 0
 		while #ready > 0 and rounds < budget do
 			step()
@@ -225,34 +189,166 @@ local function create(): Scheduler
 		end
 	end
 
-	function scheduler.cancel(thread: thread)
-		release(thread)
-		tags[thread] = nil
-		local keptReady: { Ready } = {}
-		for _, entry in ready do
-			if entry.thread ~= thread then
-				table.insert(keptReady, entry)
-			end
-		end
-		ready = keptReady
-		local keptTimers: { Timer } = {}
-		for _, timer in timers do
-			if timer.thread ~= thread and timer.owner ~= thread then
-				table.insert(keptTimers, timer)
-			end
-		end
-		timers = keptTimers
-		if coroutine.status(thread) == "suspended" then
-			coroutine.close(thread)
-		end
-	end
-
-	function scheduler.pending(): number
+	local function pending(): number
 		return #ready + #timers
 	end
 
-	scheduler.failures = failures
-	return scheduler
+	local members: { [Scheduler]: Owner } = {}
+	setmetatable(members, WEAK_KEYS)
+
+	local function createMember(): Scheduler
+		local failures: { string } = {}
+		local owner: Owner = { failures = failures, notify = unowned, closed = false }
+		primary = primary or owner
+		local function adopt(thread: thread)
+			if tags[thread] == nil then
+				tags[thread] = active
+			end
+			if owners[thread] == nil then
+				owners[thread] = owner
+			end
+		end
+		local scheduler = { clock = clock, advance = advance, drain = drain, pending = pending, failures = failures }
+
+		function scheduler.resume(thread: thread, ...: unknown)
+			release(thread)
+			push(thread, 0, ...)
+		end
+
+		function scheduler.spawn<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
+			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			adopt(thread)
+			start(thread, ...)
+			return thread
+		end
+
+		function scheduler.spawnTagged<A..., R...>(tag: unknown, callback: Callback<A..., R...>, ...: A...): thread
+			local thread = coroutine.create(callback)
+			tags[thread], owners[thread] = tag, owner
+			start(thread, ...)
+			return thread
+		end
+
+		function scheduler.defer<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
+			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			local depth = running + 1
+			if depth > MAX_DEFER_DEPTH then
+				error(("Maximum re-entrancy depth (%d) exceeded calling task.defer"):format(MAX_DEFER_DEPTH), 2)
+			end
+			adopt(thread)
+			push(thread, depth, ...)
+			return thread
+		end
+
+		function scheduler.delay<A..., R...>(seconds: number, callback: Task<A..., R...>, ...: A...): thread
+			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			local arguments = pack(...)
+			adopt(thread)
+			local waiter = coroutine.create(function()
+				start(thread, table.unpack(arguments, 1, arguments.n))
+			end)
+			owners[waiter] = owner
+			timers[#timers + 1] = { at = now + math.max(seconds, 0), thread = waiter, owner = thread }
+			return thread
+		end
+
+		function scheduler.onFailure(handler: (string) -> ())
+			owner.notify = handler
+		end
+
+		function scheduler.tag(thread: thread, value: unknown)
+			tags[thread] = value
+		end
+
+		function scheduler.context(): unknown
+			return active
+		end
+
+		function scheduler.wait(seconds: number?): number
+			local thread = coroutine.running()
+			adopt(thread)
+			timers[#timers + 1] = { at = now + math.max(seconds or 0, 0), thread = thread }
+			coroutine.yield()
+			return seconds or 0
+		end
+
+		function scheduler.block(register: (thread) -> ...unknown): ...unknown
+			local thread = coroutine.running()
+			adopt(thread)
+			local cleanup = register(thread)
+			if type(cleanup) == "function" then
+				cleanups[thread] = cleanup
+			end
+			return coroutine.yield()
+		end
+
+		function scheduler.cancel(thread: thread)
+			release(thread)
+			tags[thread] = nil
+			local keptReady: { Ready } = {}
+			for _, entry in ready do
+				if entry.thread ~= thread then
+					table.insert(keptReady, entry)
+				end
+			end
+			ready = keptReady
+			local keptTimers: { Timer } = {}
+			for _, timer in timers do
+				if timer.thread ~= thread and timer.owner ~= thread then
+					table.insert(keptTimers, timer)
+				end
+			end
+			timers = keptTimers
+			if coroutine.status(thread) == "suspended" then
+				coroutine.close(thread)
+			end
+		end
+
+		function scheduler.scope(tag: {})
+			assert(not retired[tag], "a retired scope cannot run again")
+			scopes[tag] = scopes[tag] or {}
+		end
+
+		function scheduler.own(tag: unknown, dispose: () -> ()): () -> ()
+			local owned = if tag ~= nil then scopes[tag] else nil
+			if owned == nil then
+				return unowned
+			end
+			local entry = {}
+			owned[entry] = dispose
+			return function()
+				owned[entry] = nil
+			end
+		end
+
+		function scheduler.retire(tag: {})
+			local owned = assert(scopes[tag], "only a scope can be retired")
+			scopes[tag] = nil
+			retired[tag] = true
+			for _, dispose in table.clone(owned) do
+				dispose()
+			end
+			table.clear(owned)
+		end
+
+		members[scheduler] = owner
+		return scheduler
+	end
+
+	return {
+		clock = clock,
+		advance = advance,
+		drain = drain,
+		pending = pending,
+		member = createMember,
+		close = function(member: Scheduler)
+			assert(members[member], "scheduler belongs to another group").closed = true
+		end,
+	}
 end
 
-return { create = create }
+local function create(): Scheduler
+	return createGroup().member()
+end
+
+return { create = create, group = createGroup }

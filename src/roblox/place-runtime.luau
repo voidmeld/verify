@@ -6,6 +6,7 @@ local installServices = require "./place-services"
 local Scheduler = require "./scheduler"
 local Environment = require "./environment"
 local Utf8Library = require "./utf8-library"
+local SeatGlobals = require "./seat-globals"
 
 export type Chunk = Types.Chunk
 export type Instance = Types.Instance
@@ -62,7 +63,7 @@ local function resolveAlias(aliases: { [string]: string }, target: string): stri
 	return root .. "/" .. (rest or "")
 end
 
-local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>): Runtime
+local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, seat: Types.Seat?): Types.SeatRuntime
 	local aliases = options.aliases
 	local cache = options.cache
 	local initialPlayer: Instance? = nil
@@ -73,6 +74,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 	local scheduler = environment.scheduler
 	local modules: { [string]: { [Instance]: Entry } } = { server = {}, client = {} }
 	local fileModules: { [string]: Entry } = {}
+	local moduleScopes: { {} } = {}
 	local globals: { [string]: unknown } = {}
 
 	local function tagField(name: string, fallback: string): string
@@ -88,7 +90,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 		return fallback
 	end
 	local function context(): string
-		return tagField("context", "server")
+		return if seat then seat.role else tagField("context", "server")
 	end
 
 	local function source(): string
@@ -97,6 +99,10 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 
 	engine.setSourceResolver(source)
 	scheduler.onFailure(function(message: string)
+		engine.record("error", message, source())
+	end)
+
+	local handlerErrors = environment.onHandlerError(function(message: string)
 		engine.record("error", message, source())
 	end)
 
@@ -244,25 +250,43 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 		end
 		local entry: Entry = { status = "loading", waiters = {}, value = nil, failure = nil }
 		moduleCache[object] = entry
-		local ok, value = pcall(function(): Vm.Value
-			return cache.load(path, environmentFor(object))()
-		end)
-		local failure = "Requested module experienced an error while loading"
-		if not ok then
-			failure ..= ": " .. tostring(value)
+		local function run()
+			local ok, value = pcall(function(): Vm.Value
+				return cache.load(path, environmentFor(object))()
+			end)
+			local failure = "Requested module experienced an error while loading"
+			if not ok then
+				failure ..= ": " .. tostring(value)
+			end
+			settle(entry, if ok then "done" else "failed", if ok then value else failure)
+			if not ok then
+				engine.record("error", tostring(value), path)
+			end
 		end
-		settle(entry, if ok then "done" else "failed", if ok then value else failure)
-		if not ok then
-			engine.record("error", tostring(value), path)
-			error(failure, 0)
+		if seat then
+			local scope = { context = seat.role, source = object:GetFullName() }
+			scheduler.scope(scope)
+			table.insert(moduleScopes, scope)
+			scheduler.spawnTagged(scope, run)
+		else
+			run()
 		end
-		return value
+		return awaitEntry(entry)
 	end
 
 	runtime.localPlayer = nil
-	runtime.closeHandlers = {}
+	runtime.closeHandlers = {
+		function()
+			handlerErrors:Disconnect()
+			for _, scope in moduleScopes do
+				scheduler.retire(scope)
+			end
+			table.clear(moduleScopes)
+		end,
+	}
 	local renderSteps: { [string]: (number) -> () } = {}
 	runtime.renderSteps = renderSteps
+	runtime.renderBindings = {}
 	runtime.tagAdded = {}
 	runtime.tagRemoved = {}
 	runtime.guidCount = 0
@@ -284,7 +308,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 		end,
 	}
 
-	runtime.device, runtime.screenArea = installServices(engine, runtime, options, context)
+	runtime.device, runtime.screenArea = installServices(engine, runtime, options, context, seat)
 
 	globals.game = engine.game
 	globals.workspace = engine.service "Workspace"
@@ -325,7 +349,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 		spawn = scheduler.spawn,
 		defer = scheduler.defer,
 		delay = scheduler.delay,
-		cancel = function() end,
+		cancel = scheduler.cancel,
 		synchronize = function() end,
 		desynchronize = function() end,
 	}
@@ -387,6 +411,9 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 	globals.shared = {}
 	globals._G = {}
 	globals._VERSION = _VERSION
+	if seat then
+		SeatGlobals.install(globals, engine, seat)
+	end
 
 	runtime.globals = globals
 	runtime.requireInstance = requireInstance
@@ -396,6 +423,8 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 		return cache.load(path, environmentFor(anchor))()
 	end
 
+	local scopes: { [Instance]: {} } = {}
+	setmetatable(scopes, { __mode = "ks" })
 	function runtime.runScript(scriptInstance: Instance, scriptContext: string): thread?
 		local path = mounted.sources[scriptInstance]
 		if path == nil then
@@ -414,9 +443,60 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 				engine.record("error", failure, name)
 			end
 		end)
-		scheduler.tag(thread, { context = scriptContext, source = name })
+		local scope = { context = scriptContext, source = name }
+		if seat then
+			scheduler.scope(scope)
+			scopes[scriptInstance] = scope
+		end
+		scheduler.tag(thread, scope)
 		scheduler.spawn(thread)
 		return thread
+	end
+	function runtime.stopScript(scriptInstance: Instance)
+		local scope = scopes[scriptInstance]
+		if scope then
+			scopes[scriptInstance] = nil
+			scheduler.retire(scope)
+		end
+	end
+	local function priorityOf(name: string): number
+		local binding = runtime.renderBindings[name]
+		return if binding then binding.priority else 0
+	end
+	local function runRenderSteps(seconds: number)
+		local names: { string } = {}
+		for name in runtime.renderSteps do
+			table.insert(names, name)
+		end
+		table.sort(names, function(left: string, right: string): boolean
+			local a, b = priorityOf(left), priorityOf(right)
+			return if a == b then left < right else a < b
+		end)
+		for _, name in names do
+			local callback, binding = runtime.renderSteps[name], runtime.renderBindings[name]
+			if callback and binding then
+				scheduler.spawnTagged(binding.context, callback, seconds)
+			elseif callback then
+				scheduler.spawn(callback, seconds)
+			end
+		end
+	end
+	function runtime.frame(seconds: number)
+		environment.poke(engine.service "Stats", "FrameTime", seconds)
+		local run = engine.service "RunService"
+		environment.heartbeat:Fire(seconds)
+		if context() == "client" then
+			if options.beforeRender then
+				options.beforeRender()
+			end
+			runRenderSteps(seconds)
+			environment.fire(run, "PreRender", seconds)
+			environment.fire(run, "RenderStepped", seconds)
+		end
+		environment.fire(run, "PreSimulation", seconds)
+		environment.fire(run, "Stepped", scheduler.clock(), seconds)
+		environment.fire(run, "PostSimulation", seconds)
+		environment.fire(run, "Heartbeat", seconds)
 	end
 	function runtime.step(seconds: number)
 		assert(seconds >= 0 and seconds < math.huge, "frame duration must be finite and nonnegative")
@@ -434,9 +514,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 		environment.fire(run, "PostSimulation", seconds)
 		environment.fire(run, "RenderStepped", seconds)
 		environment.fire(run, "Heartbeat", seconds)
-		for _, callback in runtime.renderSteps do
-			scheduler.spawn(callback, seconds)
-		end
+		runRenderSteps(seconds)
 		scheduler.drain(64)
 	end
 	local client = options.client
@@ -449,15 +527,17 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>):
 			client.viewport.y > 0 and client.viewport.y < math.huge,
 			"client viewport height must be positive and finite"
 		)
-		local players = engine.service "Players"
-		local player = engine.newInstance("Player", true)
-		environment.poke(player, "Name", client.name)
-		environment.poke(player, "UserId", client.userId)
-		player.Parent = players
-		local playerGui = engine.newInstance("PlayerGui", true)
-		playerGui.Parent = player
-		runtime.localPlayer = player
-		environment.poke(players, "LocalPlayer", player)
+		if seat == nil then
+			local players = engine.service "Players"
+			local player = engine.newInstance("Player", true)
+			environment.poke(player, "Name", client.name)
+			environment.poke(player, "UserId", client.userId)
+			player.Parent = players
+			local playerGui = engine.newInstance("PlayerGui", true)
+			playerGui.Parent = player
+			runtime.localPlayer = player
+			environment.poke(players, "LocalPlayer", player)
+		end
 		local workspace = engine.service "Workspace"
 		local camera = engine.newInstance("Camera", true)
 		environment.poke(camera, "ViewportSize", engine.datatypes.Vector2.new(client.viewport.x, client.viewport.y))

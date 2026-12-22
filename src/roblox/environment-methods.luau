@@ -33,7 +33,7 @@ export type Dependencies = {
 	newObject: (string, { [unknown]: unknown }?, boolean, boolean?) -> Instance,
 	setTag: (Instance, string, boolean) -> (),
 	touch: () -> (),
-	attributeChanged: (Instance) -> (),
+	attributeChanged: (Instance, string) -> (),
 }
 local function create(dependencies: Dependencies)
 	local settings = dependencies.settings
@@ -367,7 +367,7 @@ local function create(dependencies: Dependencies)
 				end
 				touch()
 				state.attributes[name] = value
-				attributeChanged(object)
+				attributeChanged(object, name)
 				fireSignal(state, "attr:" .. name)
 				fireSignal(state, "AttributeChanged", name)
 			end

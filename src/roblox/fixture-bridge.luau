@@ -14,6 +14,7 @@ local LocalizationFakes = require "./localization-fakes"
 local LogFakes = require "./log-fakes"
 local TextContent = require "./text-content"
 local AttachmentFakes = require "./attachment-fakes"
+local Scheduler = require "./scheduler"
 
 local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 	GuiService = {
@@ -40,6 +41,7 @@ type CFrame = Adapter.CFrame
 export type Library = { typeName: (unknown) -> string, datatypes: Datatypes.Library }
 
 export type Options = {
+	scheduler: Scheduler.Scheduler?,
 	content: ContentFakes.Options?,
 	database: Reflection.Database,
 	typeName: (unknown) -> string,
@@ -233,6 +235,7 @@ local function create(options: Options): Bridge
 	end
 	local dependents: { [string]: { string } } = { Text = { "ContentText" } }
 	local environment = Reflection.create {
+		scheduler = settings.scheduler,
 		database = settings.database,
 		typeName = settings.typeName,
 		enumType = settings.enumType,

@@ -13,7 +13,12 @@ local waitSlot: { <A...>(Signal<A...>) -> A... } = setmetatable({}, {
 	end,
 })
 
-local function create(scheduler: Scheduler.Scheduler, errors: { string }, raising: boolean)
+local function create(
+	scheduler: Scheduler.Scheduler,
+	errors: { string },
+	raising: boolean,
+	collected: (message: string) -> ()
+)
 	local function first(...: unknown): unknown
 		local values: { unknown } = { ... }
 		return values[1]
@@ -69,6 +74,7 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 		local function attach(handler: (A...) -> ()): Connection
 			local connection: Connection
 			local record: Record
+			local forget: () -> ()
 			connection = {
 				Connected = true,
 				Disconnect = function(_self: Connection)
@@ -78,6 +84,7 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 					record.connected = false
 					connection.Connected = false
 					connections -= 1
+					forget()
 					local index = table.find(live, record)
 					if index ~= nil then
 						table.remove(live, index)
@@ -90,12 +97,18 @@ local function create(scheduler: Scheduler.Scheduler, errors: { string }, raisin
 					local ok, thrown: unknown = pcall(handler, ...)
 					if not ok then
 						table.insert(errors, tostring(thrown))
+						if not raising then
+							collected(tostring(thrown))
+						end
 					end
 				end,
 				connected = true,
 				connection = connection,
 				context = scheduler.context(),
 			}
+			forget = scheduler.own(record.context, function()
+				connection:Disconnect()
+			end)
 			table.insert(live, record)
 			connections += 1
 			return connection

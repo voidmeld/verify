@@ -57,6 +57,10 @@ export type Event = Types.Event
 export type ObserveFilter = Types.ObserveFilter
 export type CloneHook = Types.CloneHook
 export type CreateHook = Types.CreateHook
+export type Mutation = Types.Mutation
+export type MutationHook = Types.MutationHook
+export type Facts = Types.Facts
+export type Restore = Types.Restore
 export type SignalHandle = Types.SignalHandle
 export type Environment = Types.Environment
 type Resolved = Types.Resolved
@@ -101,7 +105,7 @@ local function create(options: Options?): Environment
 		error('undeclaredReads must be "raise" or "nil"', 2)
 	end
 	local raising = handlerErrors == "raise"
-	local scheduler = Scheduler.create()
+	local scheduler = settings.scheduler or Scheduler.create()
 	local alive = 0
 	local ancestryOrder = 0
 
@@ -138,6 +142,17 @@ local function create(options: Options?): Environment
 	local OPERATIONS: { Operation } = { "create", "setProperty", "setAttribute", "setParent", "destroy" }
 	local cloneHooks: { { callback: CloneHook, connected: boolean } } = {}
 	local createHooks: { { callback: CreateHook, connected: boolean } } = {}
+	local mutationHooks: { { callback: Types.MutationHook, connected: boolean } } = {}
+
+	local function mutated(object: Instance, mutation: Types.Mutation, member: string)
+		local current = if #mutationHooks > 1 then table.clone(mutationHooks) else mutationHooks
+		for index = 1, #current do
+			local entry = current[index]
+			if entry.connected then
+				entry.callback(object, mutation, member)
+			end
+		end
+	end
 
 	local function injecting(operation: Operation): boolean
 		return (observing[operation] or 0) > 0 or (failures[operation] or 0) > 0
@@ -186,7 +201,14 @@ local function create(options: Options?): Environment
 		end
 	end
 
-	local signals = createSignals(scheduler, errors, raising)
+	local errorHooks: { { callback: (string) -> (), connected: boolean } } = {}
+	local signals = createSignals(scheduler, errors, raising, function(message: string)
+		for _, entry in table.clone(errorHooks) do
+			if entry.connected then
+				entry.callback(message)
+			end
+		end
+	end)
 	local newSignal = signals.newSignal
 	local operation = signals.operation
 	local meters = signals.meters
@@ -300,6 +322,9 @@ local function create(options: Options?): Environment
 			else
 				stampUp(object)
 			end
+		end
+		if #mutationHooks > 0 then
+			mutated(object, if property == "Parent" then "parent" else "property", property)
 		end
 		if inputActions then
 			inputActions.changed(object, property, next(state.children) ~= nil)
@@ -510,6 +535,9 @@ local function create(options: Options?): Environment
 			inputActions.destroying(object)
 		end
 		fireSignal(state, "Destroying")
+		if #mutationHooks > 0 then
+			mutated(object, "destroy", "")
+		end
 		move(object, state, nil)
 		for _, child in table.clone(state.children) do
 			destroy(child, stateOf(child))
@@ -592,8 +620,11 @@ local function create(options: Options?): Environment
 			return newObject(...)
 		end,
 		touch = touch,
-		attributeChanged = function(object: Instance)
+		attributeChanged = function(object: Instance, name: string)
 			stampDown(object)
+			if #mutationHooks > 0 then
+				mutated(object, "attribute", name)
+			end
 		end,
 		setTag = function(object: Instance, tag: string, present: boolean)
 			setTag(object, tag, present)
@@ -1143,6 +1174,9 @@ local function create(options: Options?): Environment
 			state.tags[tag] = nil
 		end
 		stampDown(object)
+		if #mutationHooks > 0 then
+			mutated(object, "tag", tag)
+		end
 		environment.tagChanged:Fire(object, tag, present)
 	end
 	environment.setTag = setTag
@@ -1348,6 +1382,66 @@ local function create(options: Options?): Environment
 	end
 	environment.onCreate = function(hook: CreateHook): Connection
 		return subscribe(createHooks, hook)
+	end
+	environment.onHandlerError = function(hook: (message: string) -> ()): Connection
+		return subscribe(errorHooks, hook)
+	end
+	environment.onMutation = function(hook: Types.MutationHook): Connection
+		return subscribe(mutationHooks, hook)
+	end
+	local hidden: { [string]: Types.Hidden } = {}
+	environment.hide = function(name: string, entry: Types.Hidden)
+		hidden[name] = entry
+	end
+	environment.hiddenChanged = function(object: Instance, name: string)
+		if #mutationHooks > 0 then
+			mutated(object, "hidden", name)
+		end
+	end
+	environment.hiddenOf = function(object: Instance, name: string): Types.Restore?
+		return assert(hidden[name], "unknown hidden state: " .. name)(object)
+	end
+	environment.factsOf = function(object: Instance): Types.Facts
+		local state = stateOf(object)
+		local properties: { [string]: unknown } = {}
+		for key, value in state.values do
+			if value ~= defaultValueOf(state.className, state.class, key) then
+				properties[key] = value
+			end
+		end
+		local concealed: { [string]: Types.Restore } = {}
+		for name, read in hidden do
+			local restore = read(object)
+			if restore then
+				concealed[name] = restore
+			end
+		end
+		return {
+			className = state.className,
+			properties = properties,
+			attributes = table.clone(state.attributes),
+			tags = environment.tagsOf(object),
+			hidden = concealed,
+			worldPivotSet = state.worldPivotSet,
+		}
+	end
+	environment.adopt = function(facts: Types.Facts): Instance
+		local object = newObject(facts.className, nil, false, true)
+		local state = stateOf(object)
+		for key, value in facts.properties do
+			state.values[key] = value
+			if state.class.properties[key] == nil then
+				state.extras[key] = true
+			end
+		end
+		for name, value in facts.attributes do
+			state.attributes[name] = value
+		end
+		for _, tag in facts.tags do
+			state.tags[tag] = true
+		end
+		state.worldPivotSet = facts.worldPivotSet
+		return object
 	end
 	environment.onMemberWrite = function(members: { string }, callback: (Instance, string) -> ()): Connection
 		local connections: { Connection } = {}

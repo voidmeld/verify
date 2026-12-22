@@ -107,6 +107,7 @@ export type Options<P = { [string]: unknown }, M = { [string]: unknown }, F = { 
 	builtins: boolean?,
 	fakes: F?,
 	limits: Limits?,
+	scheduler: Scheduler.Scheduler?,
 }
 
 export type Computed = ((object: Instance) -> unknown) | { get: (object: Instance) -> unknown, writable: boolean? }
@@ -129,6 +130,18 @@ export type ObserveFilter = {
 
 export type CloneHook = (source: Instance, copy: Instance, remap: (Instance) -> Instance) -> ()
 export type CreateHook = (object: Object) -> ()
+export type Mutation = "property" | "attribute" | "tag" | "parent" | "destroy" | "hidden"
+export type Restore = (target: Environment, counterpart: Instance, map: (Instance) -> Instance?) -> ()
+export type Hidden = (object: Instance) -> Restore?
+export type MutationHook = (object: Instance, mutation: Mutation, member: string) -> ()
+export type Facts = {
+	className: string,
+	properties: { [string]: unknown },
+	attributes: { [string]: unknown },
+	tags: { string },
+	hidden: { [string]: Restore },
+	worldPivotSet: boolean?,
+}
 
 export type SignalHandle = {
 	fire: (...unknown) -> (),
@@ -200,6 +213,13 @@ export type Environment = {
 	stampLayout: (Instance) -> (),
 	onClone: (hook: CloneHook) -> Connection,
 	onCreate: (hook: CreateHook) -> Connection,
+	onMutation: (hook: MutationHook) -> Connection,
+	onHandlerError: (hook: (message: string) -> ()) -> Connection,
+	hide: (name: string, read: Hidden) -> (),
+	hiddenChanged: (object: Instance, name: string) -> (),
+	hiddenOf: (object: Instance, name: string) -> Restore?,
+	factsOf: (object: Instance) -> Facts,
+	adopt: (facts: Facts) -> Instance,
 	onMemberWrite: (members: { string }, callback: (Instance, string) -> ()) -> Connection,
 	signalOf: (object: Instance, event: string) -> SignalHandle,
 	connectionsOf: <A...>(signal: Signal<A...>) -> number,

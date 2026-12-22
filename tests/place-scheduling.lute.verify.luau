@@ -1,0 +1,130 @@
+--!strict
+
+local Test = require "./harness"
+local describe, it, expect = Test.describe, Test.it, Test.expect
+
+local Lute = require "../src/lute"
+local Roblox = require "../src/roblox"
+
+local function runtime(own: (() -> ()) -> (), source: string): (Roblox.PlaceRuntime, Roblox.PlaceRuntimeEngine)
+	local bridge = Lute.fixture.bridge()
+	own(function()
+		bridge.close()
+	end)
+	local engine = bridge.placeEngine()
+	local base = Lute.fixture.host
+	local host: Lute.FixturePlaceHost = {
+		readFile = function(): string
+			return source
+		end,
+		compile = base.compile,
+		load = base.load,
+		encodeJson = base.encodeJson,
+		decodeJson = base.decodeJson,
+	}
+	local script = engine.newInstance("LocalScript", true)
+	script.Name = "Subject"
+	script.Parent = engine.service "ReplicatedFirst"
+	local made = Roblox.createPlaceRuntime(
+		engine,
+		{ root = engine.game, scripts = { script }, sources = { [script] = "subject.client.luau" } },
+		{
+			aliases = {},
+			cache = Roblox.createPlaceCache(host),
+			host = host,
+			client = { name = "Solo", userId = 1, viewport = { x = 800, y = 600 } },
+		}
+	)
+	own(function()
+		for index = #made.closeHandlers, 1, -1 do
+			made.closeHandlers[index]()
+		end
+	end)
+	made.runScript(script, "client")
+	return made, engine
+end
+
+local function texts(engine: Roblox.PlaceRuntimeEngine): { string }
+	local found: { string } = {}
+	for _, entry in engine.diagnostics do
+		table.insert(found, ("%s %s: %s"):format(entry.kind, entry.source, string.split(entry.text, "\n")[1]))
+	end
+	return found
+end
+
+local SUBJECT = "DataModel.ReplicatedFirst.Subject"
+
+describe("scripts of a single-client place", function()
+	it("records errors of event handlers and delayed callbacks with their script", function(own)
+		local made, engine = runtime(
+			own,
+			[[
+				local bindable = Instance.new("BindableEvent")
+				bindable.Event:Connect(function() error("handler", 0) end)
+				bindable:Fire()
+				task.delay(0.01, function() error("delayed", 0) end)
+				task.wait(0.05)
+				error("waited", 0)
+			]]
+		)
+		for _ = 1, 6 do
+			made.step(1 / 60)
+		end
+		expect(texts(engine)):toEqual {
+			("error %s: handler"):format(SUBJECT),
+			("error %s: delayed"):format(SUBJECT),
+			("error %s: waited"):format(SUBJECT),
+		}
+	end)
+
+	it("cancels a scheduled task", function(own)
+		local made, engine = runtime(
+			own,
+			[[
+				local cancelled = task.delay(0.01, function() print("late") end)
+				local kept = task.delay(0.01, function() print("kept") end)
+				task.cancel(cancelled)
+			]]
+		)
+		made.step(0.1)
+		expect(texts(engine)):toEqual { ("print %s: kept"):format(SUBJECT) }
+	end)
+
+	it("keeps the script context of a coroutine that waits", function(own)
+		local made, engine = runtime(
+			own,
+			[[
+				coroutine.wrap(function()
+					task.wait(0.01)
+					print(game:GetService("RunService"):IsClient())
+				end)()
+			]]
+		)
+		made.step(0.1)
+		expect(texts(engine)):toEqual { ("print %s: true"):format(SUBJECT) }
+	end)
+
+	it("runs render steps by priority and then by name", function(own)
+		local made, engine = runtime(
+			own,
+			[[
+				local run = game:GetService("RunService")
+				local first = true
+				for name, priority in { c = 300, a = 200, b = 200, z = 100 } do
+					run:BindToRenderStep(name, priority, function() if first then print(name, run:IsClient()) end end)
+				end
+				run:BindToRenderStep("end", 400, function() first = false end)
+			]]
+		)
+		made.step(1 / 60)
+		made.step(1 / 60)
+		expect(texts(engine)):toEqual {
+			("print %s: z true"):format(SUBJECT),
+			("print %s: a true"):format(SUBJECT),
+			("print %s: b true"):format(SUBJECT),
+			("print %s: c true"):format(SUBJECT),
+		}
+	end)
+end)
+
+return nil

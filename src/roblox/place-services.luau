@@ -14,7 +14,8 @@ local function install<B>(
 	engine: Types.Engine,
 	runtime: Types.ServiceRuntime,
 	options: Types.Options<B>,
-	context: () -> string
+	context: () -> string,
+	seat: Types.Seat?
 )
 	local environment = engine.environment
 	local scheduler = environment.scheduler
@@ -182,11 +183,13 @@ local function install<B>(
 			IsEdit = function(): boolean
 				return false
 			end,
-			BindToRenderStep = function(_service: Instance, name: string, _priority: number, callback: (number) -> ())
+			BindToRenderStep = function(_service: Instance, name: string, priority: number, callback: (number) -> ())
 				runtime.renderSteps[name] = callback
+				runtime.renderBindings[name] = { priority = priority, context = scheduler.context() }
 			end,
 			UnbindFromRenderStep = function(_service: Instance, name: string)
 				runtime.renderSteps[name] = nil
+				runtime.renderBindings[name] = nil
 			end,
 		}
 		overrides.Workspace = {
@@ -408,7 +411,11 @@ local function install<B>(
 		overrides.HttpService = {
 			GenerateGUID = function(_service: Instance, wrapInCurlyBraces: boolean?): string
 				runtime.guidCount += 1
-				local body = ("%08x-0000-4000-8000-%012x"):format(runtime.guidCount, runtime.guidCount)
+				local body = ("%08x-%04x-4000-8000-%012x"):format(
+					runtime.guidCount,
+					if seat then seat.ordinal else 0,
+					runtime.guidCount
+				)
 				if wrapInCurlyBraces == false then
 					return body
 				end
@@ -650,6 +657,18 @@ local function install<B>(
 				return runtime.dataStore
 			end,
 		}
+		if seat then
+			for class, methods in seat.methods do
+				local existing = overrides[class]
+				if existing == nil then
+					overrides[class] = methods
+				else
+					for name, method in methods do
+						existing[name] = method
+					end
+				end
+			end
+		end
 		if options.methodDoubles then
 			for class in overrides do
 				if not table.find(options.methodDoubles, class) then
