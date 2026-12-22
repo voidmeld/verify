@@ -57,6 +57,16 @@ local lsp: { string } = {
 	"--base-luaurc=.luaurc",
 	"--ignore=**/.lute/**",
 	"--ignore=**/build/**",
+	"--ignore=**/place-types/**",
+}
+local placeTypes: { string } = {
+	"luau-lsp",
+	"analyze",
+	"--flag:LuauSolverV2=true",
+	"--platform=roblox",
+	"--definitions=tests/place-types/engine.definitions",
+	"--base-luaurc=.luaurc",
+	"tests/place-types/scenario.luau",
 }
 local lint: { string } = { "lute", "run", "tools/lint.luau" }
 local format: { string } = { "stylua", "--check" }
@@ -74,6 +84,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "static"),
 	check("lint", lint, "static"),
 	check("types", lsp, "static"),
+	check("place-types", placeTypes, "static"),
 	check("test-bootstrap", { "lute", "run", "tools/check-test-bootstrap.luau" }, "behavior"),
 	{
 		id = "specs",

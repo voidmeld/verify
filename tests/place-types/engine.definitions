@@ -1,0 +1,34 @@
+declare extern type RBXScriptSignal with
+end
+declare extern type Object with
+	ClassName: string
+	function IsA(self, className: string): boolean
+end
+declare extern type Instance extends Object with
+	Name: string
+	Parent: Instance?
+	function Destroy(self): nil
+	function FindFirstChild(self, name: string, recursive: boolean?): Instance?
+	function GetAttribute(self, attribute: string): unknown?
+	function SetAttribute(self, attribute: string, value: any): nil
+end
+declare extern type Folder extends Instance with
+end
+declare extern type StringValue extends Instance with
+	Value: string
+end
+declare extern type BoolValue extends Instance with
+	Value: boolean
+end
+declare extern type ReplicatedStorage extends Instance with
+end
+declare extern type DataModel extends Instance with
+	function GetService(self, service: "ReplicatedStorage"): ReplicatedStorage
+end
+declare Instance: {
+	new: ((className: "Folder") -> Folder) & ((className: "StringValue") -> StringValue) & ((className: "BoolValue") -> BoolValue),
+}
+declare game: DataModel
+declare task: {
+	wait: (duration: number?) -> number,
+}
