@@ -83,7 +83,8 @@ release may change a public contract.
   by 820), recorded from the Studio device `ipad_10th_generation`.
 - A profile viewport sets the scaling mode `ActualResolution`, so a frame no longer depends on the size of the Studio
   window. `Lute.studio.checkpoints` reads the scaling mode that Studio had and puts it back during cleanup, also after a
-  failed run. `Lute.scenario.viewport` adds `scaling` and `scalingMode`, and `reset` accepts the mode to put back.
+  failed run. The capture tool limits a tall frame: `tablet_portrait` gives 750 by 1080. `Lute.scenario.viewport` adds
+  `scaling` and `scalingMode`, and `reset` accepts the mode to put back.
 - The simulated `StudioDeviceSimulatorService` supports `SetScalingModeAsync` and `GetScalingModeAsync`, and holds every
   built-in Studio device except headsets, 41 in all. Before, it held four. A phone or tablet starts in the orientation that
   Studio gives it, which is Portrait for `iphone_14`. Before, `iphone_14` started in LandscapeLeft.
@@ -205,100 +206,107 @@ release may change a public contract.
 
 Migration:
 
-- A hold that ended before its release now fails the receipt. Raise `timeoutSeconds` of `Scenario.checkpoints.new`, or
-  the timeout of that `hold`, above the time that your machine needs for a capture and the reads at that checkpoint.
-- `onHold` of `Scenario.checkpoints.new` now runs before the hold is published. It ran after that before. Move code out
-  of `onHold` that reads the checkpoint attributes or waits for the driver.
-- A metric limit now fails a series without samples. Set `count = 0` for a series that may be empty. For a limit on
-  `over`, pass the threshold to `reduce` or `reduceAll`, and update the place and the host together.
-- `Judgment.metrics` is now `markdown`. The earlier name still works for text. `MetricBar` is now `MetricLimit`, and the
-  earlier type name still works. Failure texts say `over the limit` instead of `over the bar`.
-- The receipt field names `stage`, `checks`, `unreported`, `unusable`, `case`, `observations` and `measurements` are now
-  reserved. A judge field with one of these names needs another name.
-- A hold that began and ended between two polls now fails the receipt, also when `expected` does not name it. Raise its
-  timeout, or do not hold where no frame is needed. A poll of your own reports these holds in `holds`.
-- `Scenario.metrics.line` and `report` add the minimum as a last field, `FIELDS` names it and the table of `format` has
-  a `min` column. Code that splits these lines by position still finds the earlier fields in place.
-- Strict code that builds a `MetricSummary`, a `CheckpointEmitter`, a `StudioCheckpointOutcome` or a `ScenarioReceipt` by
-  hand must add `min`, `activeNow`, `observations` or `status`.
-- A run whose lock was refused now uses up its run id. Wait until `Lute.scenario.checkLock` passes before you call
-  `record`, or choose a new run id for each attempt.
-- `Lute.scenario.sources(...).release` can answer `late|<checkpoint>`. A caller that drives without
-  `Lute.studio.checkpoints` and compares the reply must treat it as a hold that ended too early.
-- Strict code that changes a field of a value typed as `Clock`, `ReadbackNames`, `ReadbackSink`, `ScenarioPlace`,
-  `ScenarioLock` or a clip must build a new table. Code that calls the `sleep` of a `Clock` can no longer rely on it to
-  return nothing.
-- Clip names must differ by more than case, because each one names a file.
-- A check that pins the size of a profile must take the new size: 1920 for 1919, 390 by 763 for 389 by 762 and 750 by
-  390 for 749 by 389. A frame that was recorded on a phone profile has the old size, so record it again before you
-  compare it with a new one.
-- A frame from a profile viewport is as large as the device: `desktop` gives 1920 by 1080. Before, the Studio window set
-  the size, for example 1356 by 763. Measure every threshold in pixels again that reads a saved frame: positions, crop
-  boxes, minimum widths, heights and areas, and counts of differing pixels. Shares of the frame and colours keep their
-  meaning. The capture tool limits a tall frame: `tablet_portrait` gives 750 by 1080. To keep the old frames, copy the
-  profile viewport and set `scalingMode` to `FitToWindow`, with `width` and `height` as Studio then reports them.
-- A custom `transport` or a script of expected Studio commands sees one more command before the viewport is set, which
-  reads the scaling mode. The simulated engine answers it.
-- A simulated check that pins `TextBounds`, `GetTextBoundsAsync`, `GetTextSize`, an automatic size or a scaled text size
-  must take the new value. Read it from the failure or from Studio on a display at 100% scale.
-- A cut-off label can be a few pixels wider, because it keeps the space at the end of a line as Studio does. A label
-  that now raises `unsupported_text_metrics` or `unsupported_ui_layout` had a size that did not come from Studio. Assert
-  `TextFits` for the longest text that must show in full, and check the cut-off text in Studio. To keep a fixed width,
-  give a `ui.truncateBounds` provider.
-- A simulated check that sets `iphone_14` without an orientation gets 390 by 763. Set `LandscapeLeft` for 750 by 390.
-- A call of `SetResolutionAsync` in Portrait that gave the width first must give the long side first.
-- A test that expects `unsupported_text_metrics` for a Heavy face or for a recorded symbol next to a letter must expect
-  a size.
-- A simulated check that expects `GetDeviceAsync()` to raise without a device must expect `default`.
-- Links to `docs/api.md` anchors move to the page of the root and keep their anchor. For example,
-  `docs/api.md#cases-and-sessions` is now `docs/api/core.md#cases-and-sessions`. The anchors `shared-setup` and
-  `type-imports` stay.
+Most suites need few changes. In a trial on five libraries, about 20 tests had to change in all. What most adopters meet
+comes first. Each later group concerns only the users of the part that it names.
 
-  | Sections | Page |
-  | --- | --- |
-  | Cases and sessions, Assertions and spies, Reports and transport, Execution plans, Host observations | `docs/api/core.md` |
-  | `Bdd` entries | `docs/api/bdd.md` |
-  | `SimulatedPlayers` entries | `docs/api/simulated-players.md` |
-  | Simulated environment | `docs/api/roblox-environment.md` |
-  | Reflection and explicit UI fakes | `docs/api/roblox-fakes.md` |
-  | Mounted place sources, Native content facts | `docs/api/roblox-place.md` |
-  | Host adapters, every `Lute` entry | `docs/api/lute.md` |
-  | Scenarios | `docs/api/scenario.md` |
-  | Declarative gates | `docs/api/gate.md` |
-  | Evidence provenance | `docs/api/evidence.md` |
-  | Benchmarks | `docs/api/benchmark.md` |
-  | Codecs | `docs/api/codec.md` |
-  | Consumer diagnostics | `docs/api/consumer.md` |
-  | Agent evaluation | `docs/api/agent-eval.md` |
-  | Repository checks | `docs/api/checks.md` |
-- A headless boot that checks `report.lines` or `engine.diagnostics` can now report errors that handlers and delayed
-  callbacks raised before without a trace. Fix the script, or expect the line.
-- A place test that relied on a cancelled task still running must stop cancelling it.
-- `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
-- A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first.
-- Text that a test compares with `GetFullName`, or with the script name in a diagnostic, loses its `DataModel.` prefix.
-- `Signal:Wait()` resumes inside the fire. `PreRender:Wait()` followed by `Heartbeat:Wait()` now ends in the same frame.
+Any suite:
+
+- luau-lsp 1.71.0 asks for the type of a table in a variable when the table leaves out optional fields. Write
+  `local clock: Scenario.Clock = { ... }` or `local device: Scenario.Device = { ... }`.
+- The newest handler of a signal runs first, also for `newSignal()` in a plain `testEnvironment` and in the joined
+  messages of `handlerErrors = "raise"`. Put steps that need an order into one handler, and connect a fake that must run
+  first with `environment.connectFirst(signal, handler)`.
+- `Signal:Wait()` resumes inside the fire, so `PreRender:Wait()` followed by `Heartbeat:Wait()` ends in the same frame.
   Wait for the same signal twice to reach the next frame.
-- `task.wait` and `task.delay` resume just before `Heartbeat`. A test that expected them before the render signals of
-  the frame must step once more, or connect to the signal that it needs.
-- Newest first also applies to `newSignal()` in a plain `testEnvironment`. A fake that connected first in order to run
-  first must use `connectFirst`.
-- Two frame handlers can now act in one frame. A test that pokes positions by hand must move them when the frame
-  scrolls, not one frame later.
-- A simulated press at a new position arrives before the pointer moves, as in Studio. No `MouseMoved` or `MouseEnter`
-  comes before it. Move the pointer first when the code under test needs the hover.
-- A test that defines its own `GuiObject` class must declare the events `MouseMoved` and `InputChanged`.
-- A test that read an old character right after a respawn must expect it to stay without a parent for one second.
-- A test that relied on the old frame order must follow the new one. A value that a bound render step writes is now
-  ready in `RenderStepped`, `Stepped` and `Heartbeat` of the same frame. A hand-written engine that declares the events
-  of `RunService` must also declare `PreAnimation`.
-- A test that relied on handlers running oldest first must not: the engine runs the newest first. A handler that must
-  run before another belongs in the same function. Joined messages of `handlerErrors = "raise"` follow the same order.
-- A `Changed` handler of an `IntValue`, `StringValue` or other value object gets the new value, not `"Value"`.
-- A test that writes more than 10,000 lines in one frame must step the place between them.
-- Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
-- The device of `Scenario.player` has new optional members. From luau-lsp 1.71.0, strict code that keeps an own
-  `{ key, touch, gamepad }` table in a variable gives it the type: `local device: Scenario.Device = { ... }`.
+- A `Changed` handler of an `IntValue`, `StringValue` or other value object gets the new value. Use it as
+  `function(value)`, and drop a comparison with `"Value"`.
+
+Frames and tasks of a simulated place:
+
+- The signals of a frame run in the order of the engine, so a value that a bound render step writes is ready in
+  `RenderStepped`, `Stepped` and `Heartbeat` of that frame. A test that moves positions by hand must do it in the frame
+  that scrolls, not one frame later.
+- `task.wait` and `task.delay` resume just before `Heartbeat`. A test that expects them before the render signals must
+  call `runtime.step(1 / 60)` once more.
+- `engine.diagnostics` and `report.lines` now hold the errors of handlers and delayed callbacks. Fix the script, or
+  expect the line.
+- `task.cancel` now cancels the thread. Remove the call when a test needs the thread to go on.
+- `GetFullName` and the script name in a diagnostic lose the prefix `DataModel.`. Expect `Workspace.Part`.
+- A hand-written engine that declares the events of `RunService` must add `PreAnimation`. A hand-written `GuiObject`
+  class must add `MouseMoved` and `InputChanged`.
+- More than 10,000 lines in one frame raise `runaway_output`. Step the place between the lines.
+
+Studio devices and viewports:
+
+- A drive with a profile viewport first reads the scaling mode of Studio. A fake transport must answer
+  `Lute.scenario.viewport.scaling(view)` with `viewport-scaling:FitToWindow`, and `reset(view, "FitToWindow")` with
+  `viewport-reset`.
+- A profile has the true size of its device: 1920 for 1919, 390 by 763 for 389 by 762 and 750 by 390 for 749 by 389.
+  Change a pinned size, and record a phone frame again before you compare it with a new one.
+- A frame from a profile viewport is as large as the device, not as the Studio window. Measure limits in pixels again,
+  such as positions, crop boxes and areas; shares of the frame and colours keep their meaning.
+- To keep the old frames, copy the profile viewport and set `scalingMode = "FitToWindow"`. Set `width` and `height` as
+  Studio then reports them.
+- `iphone_14` without an orientation gives 390 by 763. Set `LandscapeLeft` for 750 by 390.
+- `SetResolutionAsync` in Portrait takes the long side first. Write `(844, 390)` instead of `(390, 844)`.
+- `GetDeviceAsync()` answers `default` without a device. Compare with that instead of expecting an error.
+
+Simulated input:
+
+- `VirtualInput` mouse input arrives after the `Heartbeat` handlers of the frame. Call `runtime.step(1 / 60)` before you
+  read its result.
+- A press at a new position arrives before the pointer moves, so no `MouseMoved` or `MouseEnter` comes before it. Call
+  `SendMousePosition` first when the code under test needs the hover.
+- `Scenario.inputLog.VERSION` is 2. A comparison with the header of a log must accept version 1 too.
+
+Checkpoints, holds and receipts:
+
+- A hold fails the receipt when it ends before its release or between two polls. Raise `timeoutSeconds` of
+  `Scenario.checkpoints.new` or call `hold(name, seconds)`, and hold only where you need a frame.
+- `onHold` runs before the hold is published. Move code out of it that reads the checkpoint attributes or waits for the
+  driver.
+- A metric limit fails a series without samples. Write `count = 0` for a series that may be empty.
+- A limit on `over` needs the threshold that `reduce` or `reduceAll` received. Pass it there, and update the place and
+  the host together.
+- A judge returns `markdown` instead of `metrics`, and `MetricBar` is `MetricLimit`; the earlier names still work. A
+  test of the failure text must expect `over the limit` instead of `over the bar`.
+- The receipt reserves the field names `stage`, `checks`, `unreported`, `unusable`, `case`, `observations` and
+  `measurements`. Rename a judge field that has one of them.
+- A refused lock uses up the run id. Wait until `Lute.scenario.checkLock(lock)` passes before you call `record`, or
+  choose a new run id for each attempt.
+- A driver of your own must take `late|<checkpoint>` from `release` as a hold that ended too early. A poll of your own
+  must report its holds in `holds`.
+- `Scenario.metrics.line` and `report` end with the minimum, and the table of `format` has a `min` column. Only a
+  comparison of the whole text must change.
+- Strict code that builds a `MetricSummary`, `CheckpointEmitter`, `StudioCheckpointOutcome` or `ScenarioReceipt` by hand
+  must add `min`, `activeNow`, `observations` or `status`.
+- The fields of `Clock`, `ReadbackNames`, `ReadbackSink`, `ScenarioPlace`, `ScenarioLock` and clips are read-only in
+  strict code. Build a new table, and do not rely on `sleep` of a `Clock` to return nothing.
+- Clip names must differ by more than case. Each one names a file.
+
+Text and labels:
+
+- Simulated text has the sizes of engine 0.751. A check that pins `TextBounds`, `GetTextBoundsAsync`, `GetTextSize`, an
+  automatic size or a scaled text size must take the new value from its failure, or from Studio on a display at 100%
+  scale.
+- A label that now raises `unsupported_text_metrics` or `unsupported_ui_layout` had a size that did not come from
+  Studio. Assert `TextFits` for the longest text that must show in full, and check the cut-off text in Studio.
+- A cut-off label can be a few pixels wider, because it keeps the space at the end of a line. Take the new width, or
+  give a `ui.truncateBounds` provider to keep a fixed one.
+- A Heavy face, and a recorded symbol next to a letter, now have a size. Expect the size instead of
+  `unsupported_text_metrics`.
+
+Players and several clients:
+
+- After a respawn, the old character stays for one second without a parent. Step one second before you expect it
+  destroyed.
+- `Roblox.bootMultiplayerPlace` is an addition. `createPlaceRuntime`, `bootPlace` and the input backends keep their
+  signatures, so a place with one client needs no change for it.
+
+Links to the documentation:
+
+- A section of `docs/api.md` is now on the page of its root, with the same anchor: `docs/api.md#cases-and-sessions` is
+  `docs/api/core.md#cases-and-sessions`. The [table of roots](docs/api.md#shared-setup) names each page.
 
 ## 0.20.0
 
