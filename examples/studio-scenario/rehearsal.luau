@@ -7,7 +7,6 @@ local Roblox = require "../../src/roblox"
 local Scenario = require "../../src/scenario"
 local Tour = require "./tour"
 
-export type Fault = "jump" | "mute"
 export type Rehearsal = {
 	transport: Lute.StudioTransport,
 	now: () -> number,
@@ -17,14 +16,18 @@ export type Rehearsal = {
 }
 
 local FRAME = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
-local WALK_STUDS_PER_SECOND = 16
-local JUMP_STUDS = 4
 
 local function text(value: string): unknown
 	return { content = { { type = "text", text = value } } }
 end
 
-local function create(directory: string, fault: Fault?): Rehearsal
+local function create(directory: string, visitorPath: string): Rehearsal
+	local visitor = Lute.chunk.load(fs.readFileToString(visitorPath), { name = visitorPath })()
+	local function ask(member: string, ...: number): number
+		local answer: unknown = Roblox.value.invoke(Roblox.value.read(visitor, member), ...)
+		assert(type(answer) == "number", member .. " returned no number")
+		return answer
+	end
 	local bridge = Lute.fixture.bridge()
 	local host = Lute.fixture.host
 	local boot = Roblox.bootPlace({
@@ -55,7 +58,7 @@ local function create(directory: string, fault: Fault?): Rehearsal
 	local poses: { Scenario.MotionSample } = {}
 	local pixels: { number } = {}
 	for index = 1, 48 do
-		pixels[index] = (index * 5) % 256
+		pixels[index] = ask("brightness", index)
 	end
 	local frame: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = pixels }
 
@@ -81,8 +84,7 @@ local function create(directory: string, fault: Fault?): Rehearsal
 			now = scheduler.clock,
 			wait = function(seconds: number)
 				scheduler.wait(seconds)
-				local jump = if fault == "jump" and position > 20 and position < 24 then JUMP_STUDS else 0
-				place(position + heading * WALK_STUDS_PER_SECOND * seconds + jump)
+				place(ask("step", position, heading, seconds))
 				table.insert(poses, { time = scheduler.clock(), position = { X = position, Y = 0, Z = 0 } })
 			end,
 			sample = function()
@@ -144,7 +146,7 @@ local function create(directory: string, fault: Fault?): Rehearsal
 					return leg
 				end,
 				frame = function(): Scenario.PixelFrame?
-					return if fault == "mute" then nil else frame
+					return frame
 				end,
 				encode = Lute.encode,
 			}
