@@ -120,6 +120,48 @@ it("truncation accepts exact and fractional width boundaries", function(_, caseC
 	expect(complete):toBe(true)
 end)
 
+it("refuses scaled and cut-off text whose size is not known", function(_, caseContext)
+	local cases: { [string]: string } = {
+		["TextScaled with AutomaticSize inside a parent that is automatic on the same axis"] = [=[
+			parent.AutomaticSize, label.AutomaticSize = Enum.AutomaticSize.X, Enum.AutomaticSize.X
+		]=],
+		["TextScaled with RichText and AutomaticSize"] = [=[
+			label.RichText, label.AutomaticSize = true, Enum.AutomaticSize.Y
+		]=],
+		["TextScaled with AutomaticSize in a parent with less room than its own size"] = [=[
+			label.AutomaticSize, label.Size = Enum.AutomaticSize.X, UDim2.fromOffset(400, 40)
+		]=],
+		["TextScaled with RichText that still fits at size 100"] = [=[
+			label.RichText, label.Text, label.Size = true, "I", UDim2.fromOffset(280, 280)
+		]=],
+		["TextScaled with TextTruncate on text that does not fit at its smallest size"] = [=[
+			label.TextTruncate, label.Size = Enum.TextTruncate.AtEnd, UDim2.fromOffset(6, 6)
+			local limit = Instance.new("UITextSizeConstraint")
+			limit.MinTextSize, limit.Parent = 12, label
+		]=],
+		["TextTruncate with RichText and TextWrapped on text that does not fit"] = [=[
+			label.TextScaled, label.TextWrapped, label.RichText = false, true, true
+			label.TextTruncate, label.TextSize, label.Size = Enum.TextTruncate.AtEnd, 16, UDim2.fromOffset(60, 20)
+		]=],
+	}
+	for message, change in cases do
+		local complete, messages = mountProbe(caseContext, [=[
+				local screen = Instance.new("ScreenGui")
+				local parent, label = Instance.new("Frame"), Instance.new("TextLabel")
+				parent.Size, parent.Parent = UDim2.fromOffset(300, 300), screen
+				label.FontFace, label.Text = Font.new("rbxasset://fonts/families/BuilderSans.json"), "Choose a driver"
+				label.TextScaled, label.Size = true, UDim2.fromOffset(120, 40)
+			]=] .. change .. [=[
+				label.Parent = parent
+				screen.Parent = game.Players.LocalPlayer.PlayerGui
+				task.wait(0.05)
+				return true
+			]=])
+		expect({ message, complete }):toEqual { message, false }
+		expect(table.concat(messages, "\n")):toContain(message)
+	end
+end)
+
 it("measures only bundled font faces and rejects others", function(_, caseContext)
 	local complete, messages = mountProbe(
 		caseContext,

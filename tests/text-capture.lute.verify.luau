@@ -3,6 +3,7 @@
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
+local json = require "@std/json"
 local Archive = require "../src/lute/text-metrics-archive"
 local Metrics = require "../src/roblox/text-metrics"
 local NativeMetrics = require "../src/lute/text-metrics"
@@ -180,6 +181,55 @@ describe("text capture", function()
 		end):toThrow "the text model does not reproduce its own capture"
 	end)
 
+	it("refuses input and engines that it cannot measure", function()
+		local host = hostOf(build())
+		local without = table.clone(CHARACTERS)
+		table.remove(without, assert(table.find(without, Capture.SEPARATOR)))
+		expect(function()
+			Capture.capture(host, without, TEXTS)
+		end):toThrow("the capture tokens need the separator " .. Capture.SEPARATOR)
+		expect(function()
+			Capture.tokenizer(CHARACTERS) "A AZ"
+		end):toThrow "a capture text needs a token for every character: A AZ"
+		expect(function()
+			Capture.displayScale {
+				bounds = function(): (number, number)
+					return 0, 1
+				end,
+				pause = function() end,
+			}
+		end):toThrow "the separator has no width at size 1"
+	end)
+
+	it("refuses a capture with a missing or malformed part", function()
+		local source = json.serialize(json.object {
+			displayScale = 1,
+			tokens = { "a" },
+			heights = { 1 },
+			advances = { { 1 } },
+			pairs = {},
+			kerns = {},
+			lone = {},
+			texts = { "a" },
+			readings = {},
+		})
+		expect(Record.decode(json.deserialize(source), "one").tokens):toEqual { "a" }
+		local changes: { [string]: { key: string, value: json.Value } } = {
+			["one holds no displayScale"] = { key = "displayScale", value = "1" },
+			["one holds no advances"] = { key = "advances", value = 4 },
+			["one holds a malformed row"] = { key = "heights", value = 4 },
+			["one holds a value that is not a number"] = { key = "heights", value = { "tall" } },
+			["one holds a tokens entry that is not text"] = { key = "tokens", value = { 4 } },
+		}
+		for message, change in changes do
+			local root = assert(json.asObject(json.deserialize(source)))
+			root[change.key] = change.value
+			expect(function()
+				Record.decode(root, "one")
+			end):toThrow(message)
+		end
+	end)
+
 	it("refuses a face whose borrowed characters came from another weight or from no fallback font", function()
 		local function captured(widths: { [string]: number }): Capture.Capture
 			local tokens: { string }, advances: { { number } } = {}, {}
@@ -252,13 +302,12 @@ describe("text capture", function()
 		expect(function()
 			check("Nunito-Medium-Normal", { A = 50, ["◉"] = 51, ["✓"] = 31, ["⌫"] = 51 })
 		end):toThrow '"◉" was not measured with the fallback font at weight Regular but with another font'
-		for name, token in
-			{
-				["BuilderSans-Heavy-Normal"] = "ṽ",
-				["Guru-Regular-Normal"] = "東",
-				["Fondamento-Regular-Normal"] = "→",
-			}
-		do
+		local unguarded: { [string]: string } = {
+			["BuilderSans-Heavy-Normal"] = "ṽ",
+			["Guru-Regular-Normal"] = "東",
+			["Fondamento-Regular-Normal"] = "→",
+		}
+		for name, token in unguarded do
 			expect(function()
 				check(name, { A = 50, [token] = 51 })
 			end):toThrow(`{name}: "{token}" was not measured with the fallback font`)

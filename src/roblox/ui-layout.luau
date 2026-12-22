@@ -420,10 +420,8 @@ local function attach(environment: Environment.Environment, options: Options): C
 			visible = low
 		end
 		local shownX = measured.X
-		local overflowing = visible < lines or measured.X > content.width
-		if rich and wrapped and (overflowing or lines > 1 and parameters.Text:find "  ") then
-			unsupported(object, "TextTruncate with RichText and TextWrapped on text that does not fit")
-		elseif truncated and overflowing then
+		local respaced = rich and wrapped and lines > 1 and parameters.Text:find "  " ~= nil
+		if truncated and (respaced or visible < lines or measured.X > content.width) then
 			local truncate = options.truncateBounds
 			local shown, count = nil, nil
 			if truncate then

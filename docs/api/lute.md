@@ -203,21 +203,11 @@ TextChatService.OnIncomingMessage uses write-only callback storage. A host can i
 
 Font faces without captured facts still raise errors. Give measured `ui.measureBounds`, `ui.truncateBounds` and `ui.measureText` adapters for the required operations. You can also [record the facts](../running.md#record-native-facts). Verify never substitutes an unrelated face.
 
-Exact measured strings can supplement a face's token grammar. Their native bounds use their captured pixel grid. Their characters do not become composable tokens: an uncaptured combination containing a character outside the original grammar still raises `unsupported_text_metrics`.
+Uniform RichText weights use the captured face selected by `<b>` or `<font weight="...">`. Weight names are case insensitive; quoted numeric weights use 100 through 900. A weight without a captured face raises `unsupported_text_metrics`. Text that changes effective weights between runs still raises `unsupported_text_metrics`.
 
-Uniform RichText weights use the captured face selected by `<b>` or `<font weight="...">`. Weight names are case insensitive; quoted numeric weights use 100 through 900. Native captures establish that Heavy selects Bold for BuilderSans and Regular for Fondamento and Michroma. Other weights need their own captured facts. Text that changes effective weights between runs still raises `unsupported_text_metrics`.
+`measureBounds`, `truncateBounds` and `measureLineHeight` receive `Gui = true` for GUI observations. Service parameters omit it. For the captured missing family `rbxasset://fonts/families/DoesNotExist.json`, service measurement raises `Temp read failed.` while GUI measurement uses SourceSansPro at the same weight. Other uncaptured families raise `unsupported_text_metrics`.
 
-`measureBounds`, `truncateBounds` and `measureLineHeight` receive `Gui = true` for GUI observations. Service parameters omit it. For the captured missing family `rbxasset://fonts/families/DoesNotExist.json`, service measurement raises `Temp read failed.` while GUI measurement uses SourceSansPro at the same weight. Engine 0.751 established that its Heavy GUI weight selects SourceSansPro Heavy, which has no captured metrics and raises `unsupported_text_metrics`. A RichText Heavy weight on such a label raises the same error. Other uncaptured families still raise `unsupported_text_metrics`.
-
-Truncation compares the rendered prefix and ellipsis with the available width, including fractional widths. An exact fit is accepted. The combined raster width is converted to a float32 result once. The shared Studio case checks widths on both sides of these boundaries.
-
-When `SplitWord` ends at a space boundary, its bounds include the trailing space instead of an ellipsis. Wrapped truncation also retains the natural width of the last visible line. The shared boundary fixture checks both rules with wrapped and unwrapped labels at several widths and heights.
-
-`AtEnd` keeps a word boundary when the prefix and ellipsis fill at least half the available width. Otherwise it cuts within the word. A cut within a word keeps the glyph spacing from the following character in the original text. The shared truncation fixture checks the threshold and the spacing with repeated letters.
-
-Wrapping splits an oversized word across measured characters while retaining kerning and the rounding of cumulative run positions. A fragment keeps an unavoidable rounded glyph advance even when it exceeds the constraint or that glyph's isolated width. Without trailing whitespace, its width is bounded by the larger of the constraint and the largest required rounded advance. Retained trailing spaces can extend this bound. Wrapping prefers whitespace between words and preserves independent paragraph bounds. TextScaled selects a font size at which whole words fit before it checks the wrapped height.
-
-TextScaled supports AutomaticSize. An automatic X axis measures without a width constraint; an automatic Y axis permits the measured height to grow. Automatic XY selects the largest permitted size. Authored dimensions remain minimum bounds, and UITextSizeConstraint still limits the selected size.
+`measureBounds` can return a second value, `{ whole, ink }`. `whole` is false when a wrapped line breaks inside a word, and `ink` is the width without trailing spaces. TextScaled uses both to choose a size. Without the second value, layout measures each word on its own. `truncateBounds(parameters, mode, lines, wrapped)` returns the shown width and can return the number of shown lines after it. The [text layout rules](roblox-fakes.md#text-layout) name what the default provider answers and what it refuses.
 
 ### `Lute.gate`
 

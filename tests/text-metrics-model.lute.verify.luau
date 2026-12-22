@@ -84,6 +84,47 @@ describe("simulated text widths", function()
 		end
 	end)
 
+	it("counts accented letters as Latin and the signs between them as no script", function()
+		local latin = { "ª", "º", "À", "Ö", "Ø", "ö", "ø", "ʸ", "Ḁ", "ỿ" }
+		local neutral = { "«", "×", "÷", "ʹ", "᷿", "ἀ" }
+		local glyphs = whole { ["東"] = 6, ["…"] = 5 }
+		local kerning: { { left: string, right: string, units: number } } = {}
+		for _, list in { latin, neutral } do
+			for _, token in list do
+				table.insert(glyphs, { token = token, units = 4 * PIXEL })
+				table.insert(kerning, { left = "東", right = token, units = -PIXEL })
+			end
+		end
+		local model = build(glyphs, kerning)
+		for _, token in latin do
+			expect({ token, bounds(model, "東" .. token, 0)[1] }):toEqual { token, 10 }
+		end
+		for _, token in neutral do
+			expect({ token, bounds(model, "東" .. token, 0)[1] }):toEqual { token, 9 }
+		end
+	end)
+
+	it("does not kern across a newline", function()
+		local model = build({
+			{ token = "A", units = 1.4 * PIXEL },
+			{ token = "V", units = 1.4 * PIXEL },
+			{ token = "…", units = 0 },
+		}, { { left = "A", right = "V", units = -PIXEL / 2 } })
+		expect(bounds(model, "AV", 0)):toEqual { 2, 1 }
+		expect(bounds(model, "A\nV", 0)):toEqual { 2, 2 }
+	end)
+
+	it("counts a size as its whole part between 1 and 100", function()
+		local sizes: { Metrics.Row } = {}
+		for size = 1, 100 do
+			sizes[size] = { advances = { size * PIXEL, 0 }, adjustments = {}, height = size }
+		end
+		local model = Metrics.create { tokens = { "a", "…" }, pairs = {}, sizes = sizes, unit = 1 / PIXEL }
+		for _, row in { { 14, 14 }, { 14.99, 14 }, { 0.4, 1 }, { -3, 1 }, { 100.5, 100 }, { 250, 100 } } do
+			expect({ row[1], (model.wrap("a", row[1], 0)), model.height(row[1]) }):toEqual { row[1], row[2], row[2] }
+		end
+	end)
+
 	it("adds up the line heights of a block in the order of the engine", function()
 		local row: Metrics.Row = { advances = { 0 }, adjustments = {}, height = 21 }
 		local model =
@@ -91,6 +132,7 @@ describe("simulated text widths", function()
 		expect(model.height(14)):toBe(21)
 		expect(model.height(14, 3)):toBe(63)
 		expect(model.height(14, 12, 1.2)):toBe(298.1999816894531)
+		expect(build(PLAIN).height(14, 2, 1.3)):toBe(27.599998474121094)
 	end)
 
 	it("refuses a character that no recorded token covers", function()
@@ -133,6 +175,8 @@ describe("simulated text wrapping", function()
 		expect(bounds(model, "aa ", 10)):toEqual { 10, 1 }
 		expect(bounds(model, "aa ", 9)):toEqual { 8, 1 }
 		expect(bounds(model, "  aa", 11)):toEqual { 8, 2 }
+		expect(bounds(model, "   ", 5)):toEqual { 6, 1 }
+		expect(bounds(model, "a ", 3)):toEqual { 6, 2 }
 	end)
 
 	it("trims a space together with the letters behind it that round to no width", function()
@@ -184,6 +228,7 @@ describe("simulated text of an unwrapped label", function()
 			{
 				{ text = "aa bb", limit = 18, width = 18 },
 				{ text = "aa bb", limit = 17, width = 16 },
+				{ text = "aa bb", limit = 16, width = 16 },
 				{ text = "aa bb", limit = 15, width = 18 },
 				{ text = "a  b  a", limit = 19, width = 16 },
 				{ text = "a  b  a", limit = 15, width = 20 },
@@ -217,7 +262,7 @@ describe("simulated text truncation", function()
 	it("cuts the last visible line and keeps the wrapped lines above it", function()
 		local model = build(PLAIN)
 		expect(model.truncate("aaaa bb ab ab", 14, 19, 3, "AtEnd", true)):toBe(18)
-		expect(model.truncate("aaaa bb ab ab", 14, 19, 1, "AtEnd", true)):toBe(17)
+		expect(model.truncate("aaaa bb ab ab", 14, 19, 1, "AtEnd", true)):toBe(16)
 		expect(model.truncate("aa bb aaaa", 14, 20, 1, "SplitWord", true)):toBe(20)
 		expect(model.truncate("aa bb aaaa", 14, 20, 1, "AtEnd", true)):toBe(18)
 	end)

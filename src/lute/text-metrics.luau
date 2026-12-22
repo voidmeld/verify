@@ -25,9 +25,12 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 	local pairs: { { number } } = {}
 	for _, entry in assert(json.asArray(root.pairs)) do
 		local pair = numbers(entry)
-		assert(#pair == 2)
+		assert(#pair == 2, "a kerned pair in the text metrics needs two tokens")
 		for _, index in pair do
-			assert(index % 1 == 0 and index >= 1 and index <= #tokens)
+			assert(
+				index % 1 == 0 and index >= 1 and index <= #tokens,
+				"a kerned pair in the text metrics names an unknown token"
+			)
 		end
 		table.insert(pairs, pair)
 	end
@@ -35,10 +38,13 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 	for _, entry in assert(json.asArray(root.sizes)) do
 		local row = assert(json.asObject(entry))
 		local advances, adjustments = numbers(row.advances), numbers(row.adjustments)
-		assert(#advances == #tokens and #adjustments == #pairs)
+		assert(
+			#advances == #tokens and #adjustments == #pairs,
+			"a size in the text metrics needs one advance for each token and one adjustment for each pair"
+		)
 		table.insert(sizes, { advances = advances, adjustments = adjustments, height = Values.number(row.height) })
 	end
-	assert(#sizes == 100)
+	assert(#sizes == 100, `the text metrics need 100 sizes and hold {#sizes}`)
 	local key = Values.string(root.family) .. "/" .. Values.string(root.weight) .. "/" .. Values.string(root.style)
 	return { tokens = tokens, pairs = pairs, sizes = sizes, unit = Values.number(root.unit) }, key
 end
@@ -205,7 +211,12 @@ local function truncator(): (Values.TextParameters, string, number, boolean) -> 
 	return function(parameters: Values.TextParameters, mode: string, lines: number, wrapped: boolean): (number, number)
 		local model, size, text = modelFor(parameters)
 		if parameters.RichText then
-			assert(not wrapped, "unsupported_text_metrics: TextTruncate with RichText and TextWrapped")
+			if wrapped then
+				error(
+					"unsupported_text_metrics: TextTruncate with RichText and TextWrapped on text that does not fit",
+					0
+				)
+			end
 			return model.clip(text, size, parameters.Width, math.max(lines, 1))
 		end
 		return model.truncate(text, size, parameters.Width, lines, mode, wrapped)

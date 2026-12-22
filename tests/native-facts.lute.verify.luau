@@ -23,6 +23,8 @@ local ROOT = ".lute/tmp/verify-native-facts"
 local Viewport = Lute.scenario.viewport
 local MONO = Faces.named "RobotoMono-Regular-Normal"
 local CHARACTERS = { " ", "A", "H", "V", "l", ".", "…", "▣", "◉" }
+local GEOMETRY =
+	{ "viewport", "guiInset", "topbar", "areas", "screens", "displaySize", "preferredInput", "scalingMode" }
 local LABELS: { Labels.Case } = {
 	{ family = "BuilderSans", size = 16, text = "AAAA AVAV", width = 40, height = 40, wrapped = true },
 	{ family = "BuilderSans", size = 16, text = "AAAA AVAV", width = 40, height = 20, truncate = "AtEnd" },
@@ -236,7 +238,7 @@ describe("native fact capture", function()
 		local again: { string } = {}
 		table.clear(rehearsal.calls)
 		expect(Facts.capture(rehearsal.session, options(again))):toEqual {}
-		expect(rehearsal.calls):toEqual { "play true", "ready Client", "execute Client" }
+		expect(rehearsal.calls):toEqual { "play true", "ready Client", "report native-scale" }
 		expect(again[#again]):toBe "devices: kept from an earlier run"
 	end)
 
@@ -255,6 +257,23 @@ describe("native fact capture", function()
 			profiles[id] = Record.profile(id, assert(json.asObject(client[id])))
 			expect(profiles[id]):toEqual(DeviceFacts.profiles[id])
 		end
+		local recorded =
+			assert(json.asObject(json.deserialize(fs.readFileToString "tests/fixtures/device-readings.json")))
+		local devices, compared = assert(json.asObject(recorded.client)), 0
+		for _, id in ids do
+			local wanted = assert(json.asObject(assert(json.asObject(devices[id])).shapes))
+			local simulated = assert(json.asObject(assert(json.asObject(client[id])).shapes))
+			for _, orientation in Record.names(wanted) do
+				local native, shown =
+					assert(json.asObject(wanted[orientation])), assert(json.asObject(simulated[orientation]))
+				for _, key in GEOMETRY do
+					expect(native[key] ~= nil):toBe(true)
+					expect(Check.compared(`{id} {orientation} {key}`, native[key], shown[key])):toEqual {}
+					compared += 1
+				end
+			end
+		end
+		expect(compared >= #ids * #GEOMETRY):toBe(true)
 		local source = Record.source(profiles, "9.9.9.9", fs.readFileToString "src/roblox/device-facts.luau")
 		local written = Lute.chunk.load(source)()
 		assert(type(written) == "table")

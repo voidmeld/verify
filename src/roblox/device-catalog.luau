@@ -43,7 +43,7 @@ local function build(id: string, profile: Profile, shape: Shape, width: number, 
 		orientation = profile.orientation,
 		guiInset = { 0, inset, 0, 0 },
 		topbar = { left, 0, width, inset },
-		none = { -notch[1], -inset - notch[2], width + notch[3], height - inset + notch[4] },
+		none = { 0 - notch[1], -inset - notch[2], width + notch[3], height - inset + notch[4] },
 		coreUI = { 0, 0, width, height - inset },
 		device = { 0, -inset, width, height - inset },
 	}

@@ -539,7 +539,7 @@ it("names each cut-off text whose shown width is not known", function()
 		end):toThrow("unsupported_text_metrics: " .. message)
 	end
 	unmeasured(14, string.rep("a", 10923), "a text of 10923 characters; the engine stops after 10922")
-	unmeasured(0 / 0, "Ready", "a text size that is not a number")
+	unmeasured(math.nan, "Ready", "a text size that is not a number")
 	unmeasured(14, "Ready \255", "byte 0xFF at byte 7 is not valid UTF-8")
 end)
 
@@ -569,6 +569,43 @@ it("text measurement providers remain explicit overrides and can be disabled", f
 		call(service, "GetTextBoundsAsync", {})
 	end):toThrow()
 end)
+it("takes the width of cut-off rich text from a truncateBounds provider", function(own)
+	local roots: { Roblox.Instance } = {}
+	local shown: { unknown } = {}
+	local bridge = Lute.fixture.bridge(nil, {
+		ui = {
+			truncateBounds = function(parameters, mode, lines, wrapped)
+				table.insert(shown, { parameters.Text, mode, lines, wrapped })
+				return 42
+			end,
+		},
+		layout = {
+			roots = function()
+				return roots
+			end,
+			viewport = function()
+				return { X = 100, Y = 100 }
+			end,
+		},
+	})
+	own(bridge.close)
+	local env, font = bridge.environment, "rbxasset://fonts/families/BuilderSans.json"
+	local label = env.createInstance("TextLabel", {
+		FontFace = Roblox.datatypes.Font.new(font),
+		TextSize = 16,
+		Text = "Choose a driver",
+		RichText = true,
+		TextWrapped = true,
+		TextTruncate = Roblox.datatypes.Enum.TextTruncate.AtEnd,
+		Size = Roblox.datatypes.UDim2.fromOffset(60, 20),
+	})
+	table.insert(roots, label)
+	assert(bridge.layout).step()
+	expect(shown):toEqual { { "Choose a driver", "AtEnd", 1, true } }
+	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(42, 16))
+	expect(label.TextFits):toBe(false)
+end)
+
 it("measures fixed text once before publishing the completed layout", function(own)
 	local roots: { Roblox.Instance } = {}
 	local calls = 0

@@ -87,6 +87,51 @@ it("decodes raw capture JSON and archived rows into the same face and key", func
 	expect(afterKey):toBe(beforeKey)
 end)
 
+it("refuses a face with a missing size, a short row or a pair of unknown tokens", function()
+	local function face(change: (root: json.Object, row: json.Object) -> ()): json.Object
+		local sizes: json.Array = {}
+		for size = 1, 100 do
+			table.insert(sizes, json.object { height = size, advances = { size, size }, adjustments = { 0 } })
+		end
+		local root = json.object {
+			family = "rbxasset://fonts/families/Example.json",
+			weight = "Regular",
+			style = "Normal",
+			unit = 1 / 64,
+			tokens = { "a", "…" },
+			pairs = { { 1, 2 } },
+			sizes = sizes,
+		}
+		change(root, assert(json.asObject(sizes[60])))
+		return root
+	end
+	local decoded, key = NativeMetrics.decode(face(function() end))
+	expect(key):toBe "rbxasset://fonts/families/Example.json/Regular/Normal"
+	expect(#decoded.sizes):toBe(100)
+	local changes: { [string]: (root: json.Object, row: json.Object) -> () } = {
+		["need 100 sizes and hold 99"] = function(root)
+			table.remove(assert(json.asArray(root.sizes)))
+		end,
+		["one advance for each token"] = function(_, row)
+			row.advances = { 1 }
+		end,
+		["one adjustment for each pair"] = function(_, row)
+			row.adjustments = {}
+		end,
+		["needs two tokens"] = function(root)
+			root.pairs = { { 1 } }
+		end,
+		["names an unknown token"] = function(root)
+			root.pairs = { { 1, 3 } }
+		end,
+	}
+	for message, change in changes do
+		expect(function()
+			NativeMetrics.decode(face(change))
+		end):toThrow(message)
+	end
+end)
+
 it("rejects missing fractional and out-of-range vector references and truncated columns", function()
 	local packed = Archive.pack { first = capture() }
 	for _, reference in { 0, 0.5, 10000 } do

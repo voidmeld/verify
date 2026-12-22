@@ -15,7 +15,12 @@ release may change a public contract.
 - A profile viewport sets the scaling mode `ActualResolution`, so a frame no longer depends on the size of the Studio
   window. `Lute.studio.checkpoints` reads the scaling mode that Studio had and puts it back during cleanup, also after a
   failed run. `Lute.scenario.viewport` adds `scaling` and `scalingMode`, and `reset` accepts the mode to put back.
-- The simulated `StudioDeviceSimulatorService` supports `SetScalingModeAsync` and `GetScalingModeAsync`.
+- The simulated `StudioDeviceSimulatorService` supports `SetScalingModeAsync` and `GetScalingModeAsync`, and holds every
+  built-in Studio device except headsets, 41 in all. Before, it held four. A phone or tablet starts in the orientation that
+  Studio gives it, which is Portrait for `iphone_14`. Before, `iphone_14` started in LandscapeLeft.
+- In Portrait, `SetResolutionAsync` takes the long side first, as Studio does: `(844, 390)` gives a screen 390 wide. The
+  simulated device follows this, and `Lute.scenario.viewport` sends its default request in this order. Before, a
+  portrait viewport without a request size did not match in Studio.
 - The simulated `StudioDeviceSimulatorService` ends a simulation as Studio does. `StopSimulationAsync()` and
   `SetDeviceAsync("default")` clear the device in every runtime. A runtime created without `client`, such as a booted
   place, gets back the viewport and input values that the device replaced. Before, that runtime kept the device.
@@ -23,6 +28,15 @@ release may change a public contract.
 - Simulated text has the measurements of engine 0.751 for all 28 recorded faces. The old recordings came from engines
   0.744 to 0.746 on a display at 150% scale, and differ from the current engine at most sizes. Positions now accumulate
   in 1/64 pixel over the whole text, and kerning, ligatures, script changes, wrapping and truncation follow the engine.
+- The simulated engine measures unwrapped text with several lines, also below the label. TextScaled follows the engine
+  with a size constraint, padding and each automatic size, from the room that the parent leaves at the position and
+  anchor of the label.
+- Text whose size in Studio is not known raises an error that names the properties, so a check of it cannot pass by
+  accident. This covers rich text with TextWrapped and TextTruncate that does not fit, some cut-off plain text and some
+  TextScaled labels. See [text layout](docs/api/roblox-fakes.md#text-layout).
+- `ui.measureBounds` can return a second value, `{ whole, ink }`, which tells TextScaled whether a word broke and how
+  wide the text is without trailing spaces. A provider that returns one value works as before. A
+  `ui.truncateBounds` provider now also answers for rich text with TextWrapped.
 - The simulated engine measures SourceSansPro, BuilderSans, Fondamento and Michroma at Heavy weight. A missing GUI font
   family at Heavy weight measures as SourceSansPro Heavy. Before, both raised `unsupported_text_metrics`.
 - A text face covers every combination of its recorded characters. Before, a symbol that was recorded alone raised
@@ -57,6 +71,12 @@ Migration:
   reads the scaling mode. The simulated engine answers it.
 - A simulated check that pins `TextBounds`, `GetTextBoundsAsync`, `GetTextSize`, an automatic size or a scaled text size
   must take the new value. Read it from the failure or from Studio on a display at 100% scale.
+- A cut-off label can be a few pixels wider, because it keeps the space at the end of a line as Studio does. A label
+  that now raises `unsupported_text_metrics` or `unsupported_ui_layout` had a size that did not come from Studio. Assert
+  `TextFits` for the longest text that must show in full, and check the cut-off text in Studio. To keep a fixed width,
+  give a `ui.truncateBounds` provider.
+- A simulated check that sets `iphone_14` without an orientation gets 390 by 763. Set `LandscapeLeft` for 750 by 390.
+- A call of `SetResolutionAsync` in Portrait that gave the width first must give the long side first.
 - A test that expects `unsupported_text_metrics` for a Heavy face or for a recorded symbol next to a letter must expect
   a size.
 - A simulated check that expects `GetDeviceAsync()` to raise without a device must expect `default`.

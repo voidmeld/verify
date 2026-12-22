@@ -163,23 +163,31 @@ local function engineVersion(report: Core.Report?): string
 	return version
 end
 
-local DISPLAY_SCALE = [==[
-local params = Instance.new("GetTextBoundsParams")
-params.Font, params.Size, params.Width = Font.new("rbxasset://fonts/families/BuilderSans.json"), 1, 0
-local step = math.huge
-for copies = 1, 64 do
- params.Text = string.rep("i", copies)
- local width = game:GetService("TextService"):GetTextBoundsAsync(params).X
- if width > 0 then step = math.min(step, width) end
-end
-params:Destroy()
-return "display-scale:" .. 1 / step
+local SCALE = [==[
+ local params = Instance.new("GetTextBoundsParams")
+ check:defer(function() params:Destroy() end)
+ params.Font = Font.new(%q)
+ local Capture = require(root.tools.lib["text-capture"])
+ local host = {pause = function() end}
+ function host.bounds(text, size, limit)
+  params.Text, params.Size, params.Width = text, size, limit
+  local value = game:GetService("TextService"):GetTextBoundsAsync(params)
+  return value.X, value.Y
+ end
+ local scale = steady({{font = params.Font, text = Capture.SEPARATOR}}, function()
+  return Capture.displayScale(host)
+ end)
+ check:attach("facts.json", "application/json", http:JSONEncode(scale))
 ]==]
 
 local function displayScale(session: Session): (number?, string?)
-	local reply = session.execute("Client", DISPLAY_SCALE)
-	local scale = tonumber(string.match(reply.text or "", "^display%-scale:([%d%.]+)$"))
-	return scale, reply.detail or reply.text
+	local runId = "native-scale"
+	local reply = session.report("Client", reported("display scale", runId, SCALE:format(Faces.FALLBACK)), runId)
+	local facts, problem = artifact(reply.report, reply.problem)
+	if facts == nil then
+		return nil, problem
+	end
+	return tonumber(facts), nil
 end
 
 local function wrapped(version: string, facts: string): json.Object
