@@ -11,42 +11,69 @@ release may change a public contract.
   code 128 plus the signal, for example 137. The host refuses the report of a killed worker, even a complete one, and an
   agent run fails when its recorder was killed. Rerun a gate whose machine killed processes, for example for lack of
   memory.
-- A checkpoint drive takes `observers`. Each one installs Luau on the client or the server before the first checkpoint is
-  released and is read at a named hold or before Play stops. The outcome holds one entry per observer in `observations`,
-  with its text or the reason that it was not read. A recorded scenario saves and seals each text and fails when an
-  observer failed. Before, a caller wrapped the session and the poll commands to do this.
-- `Scenario.metrics` limits a value from below. A summary has `min`, and a bar takes `min` and `count`, the number of
-  samples that the series needs. A bar now fails an empty series, a sample that is not a number and every limit that a
-  series breaks, not only the first. `decode` reads published summaries, with an optional name prefix.
+- A checkpoint drive takes `observers`. Each one installs Luau on the client or the server during the first hold and is
+  read at a named hold or before Play stops. The outcome holds one entry per observer in `observations`, with its text or
+  the reason that it was not read. A recorded scenario saves and seals each text and fails when an observer was not read,
+  came too late or returned nothing. Before, a caller wrapped the session and the poll commands to do this.
+- `Scenario.metrics` limits a value from below. A summary has `min`, and a limit takes `min` and `count`, the number of
+  samples that the series needs. A limit now fails an empty series, a sample that is not a number and every part that a
+  series breaks, not only the first. `decode` reads published summaries.
+- A limit on `over` fails a series that was reduced without a threshold. Before, `over = 0` passed for any samples. A
+  summary holds its `threshold`.
 - `Scenario.checks` declares what a run must prove: check names with metric limits, and names that host code reports.
   `judge` compares numbers and rows and needs no host. A declared check that nothing reported fails, and so does a row
   that repeats or that no check declares. `Lute.scenario.record` and `sweep` take the declaration as `checks` and judge
-  the `measurements` and `rows` that the caller's `judge` returns.
-- `Lute.scenario.record` writes `run.json` with the reason and the step when the lock, attachment, place, build or
-  preparation fails. Before, such a run left an empty directory. A sweep entry for it now has a receipt.
+  the `measurements` and `rows` that the caller's `judge` returns. The judgment then needs no `ok`.
+- `Lute.scenario.record` writes `run.json` as soon as it reserves the directory, with the stage `started`. It replaces
+  that with the reason and the step when the lock, attachment, place, build or preparation fails, and keeps the drive
+  data when a later step fails. Before, such a run left an empty directory. A sweep entry for it now has a receipt, which
+  names the step in `stage`.
+- Every checkpoint that a drive saw needs a frame. Before, a missed hold or a failed capture passed when `expected` did
+  not name the checkpoint.
 - `detail` in a receipt and in a sweep entry lists every reason that a run failed. Before, a run that its judge rejected
   gave the detail `done`. A receipt returns its check rows in `checks`.
 - `Lute.scenario.sweep` takes `axes`, such as an hour or a character, and records every combination with the viewports.
   Each callback gets the case as its last argument, and the receipt holds the values in `case`.
+- `Scenario.checkpoints` calls `onHold` before it publishes the hold. Before, a driver could capture the scene while
+  `onHold` still prepared it. A hold that raises writes its error to the run folder, and the driver ends the run with it.
 - `emitter.activeNow()` is the checkpoint clock without the time spent in holds.
 - A checkpoint whose hold ended before the driver released it is marked `late` and fails the receipt. Before, the driver
   accepted a frame that could show a scene that had moved on.
-- A judge field that repeats a receipt field or cannot be written as JSON fails the receipt. Before, it raised after the
-  run and left no `run.json`.
+- A judge field that uses a reserved name or cannot be written as JSON, and a malformed judgment, fail the receipt with
+  a reason. Before, they raised after the run and left no `run.json`.
+- The scenario types fit strict code in a Roblox place. `Scenario.checkpoints.attributesOf` takes a real `Folder`, a
+  `Clock` takes `task.wait` as `sleep`, and names, fields, limits, declarations, observers and clips may be frozen
+  tables. The gate type-checks a place script against the engine's signatures.
 - The native gate drives a small scenario in a launched Studio: a client and a server observer, a read during a hold, a
   release that comes too late and the active clock. The same commands run against the simulated place in every gate.
-- `Core.shape.strings` copies a dense array of strings, for reading published lists.
+- `Lute.studio.attach` accepts `now` with a custom `transport`. Every session deadline then uses that clock.
+- The deadline of a Studio MCP call now bounds its pipe write. Before, a write that took more than three seconds on a
+  loaded machine failed as `unsent`, although part of it could have reached the child. A write that was cut off is now
+  `possibly_sent`, and the next call starts a new child. A write to a child that exits ends at once with
+  `sessionLost = true`.
 
 Migration:
 
-- A metric bar now fails a series without samples. Set `count = 0` on a bar for a series that may be empty.
+- A hold that ended before its release now fails the receipt. Raise `timeoutSeconds` of `Scenario.checkpoints.new`, or
+  the timeout of that `hold`, above the time that your machine needs for a capture and the reads at that checkpoint.
+- A metric limit now fails a series without samples. Set `count = 0` for a series that may be empty. For a limit on
+  `over`, pass the threshold to `reduce` or `reduceAll`, and update the place and the host together.
+- `Judgment.metrics` is now `markdown`. The earlier name still works for text. `MetricBar` is now `MetricLimit`, and the
+  earlier type name still works. Failure texts say `over the limit` instead of `over the bar`.
+- The receipt field names `stage`, `checks`, `unreported`, `case`, `observations` and `measurements` are now reserved. A
+  judge field with one of these names needs another name.
 - `Scenario.metrics.line` and `report` add the minimum as a last field, `FIELDS` names it and the table of `format` has
   a `min` column. Code that splits these lines by position still finds the earlier fields in place.
 - Strict code that builds a `MetricSummary`, a `CheckpointEmitter` or a `StudioCheckpointOutcome` by hand must add `min`,
   `activeNow` or `observations`.
-- A run whose lock was refused now uses up its run id. Choose a new run id for each attempt.
+- A run whose lock was refused now uses up its run id. Wait until `Lute.scenario.checkLock` passes before you call
+  `record`, or choose a new run id for each attempt.
 - `Lute.scenario.sources(...).release` can answer `late|<checkpoint>`. A caller that drives without
   `Lute.studio.checkpoints` and compares the reply must treat it as a hold that ended too early.
+- Strict code that changes a field of a value typed as `Clock`, `ReadbackNames`, `ReadbackSink`, `ScenarioPlace`,
+  `ScenarioLock` or a clip must build a new table. Code that calls the `sleep` of a `Clock` can no longer rely on it to
+  return nothing.
+- Clip names must differ by more than case, because each one names a file.
 
 ## 0.20.0
 

@@ -274,7 +274,7 @@ Each response has `ok`, `delivery`, `refused`, `expired`, `detail`, `result` and
 - `possibly_sent`: the call can have taken effect. No answer arrived, the connection was lost or a deadline passed.
 - `answered`.
 
-Verify never retries a call that may have been sent. A caller must not repeat a possibly sent mutation blindly. Before each write, the default transport checks that the MCP child is alive. The write ends when it is complete, when the child exits or at the call deadline. A write that was cut off might have been sent, and the next call starts a new child. If the child exited before the write, the call was not sent. The transport reopens the session once and retries it. If that fails, or the child exits during a call, the response has `sessionLost = true` and a detail that starts with `session_lost`. It is not an expired deadline.
+Verify never retries a call that may have been sent. A caller must not repeat a possibly sent mutation blindly. Before each write, the default transport checks that the MCP child is alive. The write ends when it is complete, when the child exits or at the call deadline. A write that was cut off might have been sent, and the next call starts a new child. If the child exited before the write, the call was not sent. The transport reopens the session once and retries it. If that fails, or the child exits during a call or its write, the response has `sessionLost = true` and a detail that starts with `session_lost`. It is not an expired deadline.
 
 `callSeconds` (default 60) bounds each call. `runSeconds` (default 300) bounds the whole session. At a call deadline, Verify abandons the call and discards the MCP connection. The response is `possibly_sent`. The next call opens a new connection, so a Studio that stops responding for longer than `callSeconds` does not end a run that is still in progress. A custom transport without `reset` is closed instead. The session refuses later calls in an expired run as unsent.
 
@@ -306,11 +306,11 @@ An unfocused Studio runtime can throttle to about 15 fps. Its roughly 67 ms wall
 
 1. `arm` runs in `Edit`, then Play starts. A failed arm never starts Play.
 2. `poll` runs in `context` (default `Client`) every `pollSeconds` (default 0.5) until `deadlineSeconds` (default 600). It returns JSON `{ checkpoint?, held?, done?, refused?}`. A non-empty `refused` ends the run at once with status `refused` and that reason, so a scenario that can never start does not wait for the deadline. A failed or unreadable poll counts as not ready, because the client can appear after Play starts; a timeout names the last such problem. A lost session faults the run.
-3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused. A release that answers `late|<checkpoint>` sets `late = true` on that checkpoint: its hold had ended, so the frame may show a scene that moved on.
+3. When the poll reports `held = true` for a checkpoint not yet seen, Verify saves a capture as `<directory>/<index>-<checkpoint>.png` and then runs `release(checkpoint)`. A failed capture is recorded on that checkpoint. A failed release faults the run, because the scenario stays paused. A release that answers `late|<checkpoint>` sets `late = true` on that checkpoint: its hold had ended, so the frame may show a scene that moved on. A checkpoint that the poll names, but that Verify never captured, gets an entry without an image. It is `late` when its hold had ended.
 4. When the poll reports `done = true`, `result(offset, size)` reads the result text in pages of `pageBytes` (default 60000) until a page is shorter than `size`.
 5. Verify reads the console once, stops Play and runs `reset` in `Edit`. These steps also run after a fault, a refusal or a timeout.
 
-The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, observations, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?, late? }`. `missing` lists the names in `expected` that never paused. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
+The outcome is `{ status, detail?, checkpoints, missing, result?, console?, stopped, reset, clips, observations, warnings }`. `status` is `done`, `faulted`, `refused` or `timed_out`. Each checkpoint is `{ name, at, image?, detail?, late? }`. `missing` lists the names in `expected` that Verify never saw held. A failed stop or reset turns `done` into `faulted`. `done` means only that the scenario finished. The caller judges `result` and the captures.
 
 ### Checkpoint viewport
 
@@ -335,15 +335,19 @@ Each entry of `clips` in the outcome is `{ name, from, to, leadSeconds, tailSeco
 
 ### Checkpoint observers
 
-Set `observers` to run your own Luau in the running place next to the scenario: a monitor that must watch from the first moment, or a fact that only the server knows. Each observer is `{ name, read, context?, install?, at? }`.
+Set `observers` to run your own Luau in the running place next to the scenario, for example a monitor, or a fact that only the server knows. Each observer is `{ name, read, context?, install?, at? }`. Names must differ by more than case, because each one names a file.
 
-1. After the first readable poll, Verify waits until the data model of every observer answers, then runs each `install` once in `context`. `context` is `Client` or `Server` and defaults to the polling context. The first checkpoint stays held until then.
+Hold a checkpoint before anything happens that a monitor must see. A monitor sees nothing before its install, and Verify installs observers when its first poll answers.
+
+1. After the first readable poll, Verify waits until the data model of every observer answers, then runs each `install` once in `context`. `context` is `Client` or `Server` and defaults to the polling context. The first checkpoint stays held until then. An install fails when the first hold has already ended or the scenario has finished. Raise the timeout of that hold when a data model starts slowly.
 2. When the checkpoint `at` pauses, Verify saves its frame, runs `read` and then releases it.
 3. An observer without `at` is read after the result and before Play stops. This also happens after a refusal, a timeout or a fault, unless the session was lost.
 
-`read` is Luau text whose returned value is the observation. For a value longer than one reply, supply a function of `offset` and `size` that returns the text for one page, as for `result`. An observer keeps its state in the place, for example in an attribute, because `install` and `read` are separate commands. To read one monitor twice, install it in one observer and read it in two.
+`read` is Luau text whose returned value is the observation. A read that returns nothing fails, so return a word or `[]` when there is nothing to report. For a value of `pageBytes` (default 60000) or more, supply a function of `offset` and `size` that returns the text for one page, as for `result`. The plain text form fails at that size, because the reply may be cut off. Paging stops at the drive deadline. After the scenario has finished, it has at least 30 seconds.
 
-Each entry of `observations` is `{ name, context, at?, status, installedAt?, readAt?, text?, detail? }`, in the declared order. `status` is `read`, `failed` when `install` or `read` raised, or `skipped` when it was never read. Verify never repeats an install, because half of it may have run. A failed or skipped observer does not change the run `status`. It adds a line, prefixed with `observer <name>:`, to `warnings`, and it fails a [recorded scenario](scenarios.md#record-a-run). An invalid observer, such as a repeated name, faults the run before Play.
+An observer keeps its state in the place, for example in an attribute, because `install` and `read` are separate commands. To read one monitor twice, install it in one observer and read it in two. An attribute that the server writes replicates to the client and can overwrite the value of a client monitor. Give the two sides different attribute names.
+
+Each entry of `observations` is `{ name, context, at?, status, installedAt?, readAt?, text?, detail? }`, in the declared order. `status` is `read`, `failed` when `install` or `read` did not succeed, or `skipped` when it was never read. One failed observer does not stop the others. Verify never repeats an install, because half of it may have run. A failed or skipped observer does not change the run `status`. It adds a line, prefixed with `observer <name>:`, to `warnings`, and it fails a [recorded scenario](scenarios.md#record-a-run). An invalid observer, such as a repeated name, faults the run before Play.
 
 ## Launched Studio session
 
