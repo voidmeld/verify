@@ -174,7 +174,7 @@ Source: [src/checks/surface.luau](../../src/checks/surface.luau).
 
 `publicSurface(config: Config) -> { string }`
 
-Returns: Missing or stale API entries. An empty array passes. The check does not exit the process.
+Returns: Missing, stale or repeated API entries. An empty array passes. The check does not exit the process.
 
 Failures: Unreadable documentation raises. Missing entries and failed package loads produce findings.
 

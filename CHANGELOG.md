@@ -5,6 +5,57 @@ release may change a public contract.
 
 ## Unreleased
 
+- The `desktop` and `console` device profiles are 1920 by 1080 on both hosts. Before, the simulated engine held 1919 by
+  1080, one pixel under Studio. One profile name now means one device, orientation and size everywhere, so a headless
+  test runs the Studio viewport commands of every profile unchanged.
+- The simulated `StudioDeviceSimulatorService` ends a simulation as Studio does. `StopSimulationAsync()` and
+  `SetDeviceAsync("default")` clear the device in every runtime. A runtime created without `client`, such as a booted
+  place, gets back the viewport and input values that the device replaced. Before, that runtime kept the device.
+  `GetDeviceAsync()` answers `default` when no device is simulated. Before, it raised `unsupported_method`.
+- Simulated wrapped text takes the width of a line from the rounded positions of its ends in the paragraph, as engine
+  0.751 does. This corrects lines after the first by one pixel in RobotoMono.
+- `lute run tools/capture-native-facts.luau <capture-directory>` records text faces, label readings and every built-in
+  simulator device from one Studio launch, and resumes an incomplete capture. `tools/pack-native-facts.luau` writes the
+  capture into the repository. The native gate measures every recorded fact again and fails on any difference. Before,
+  it printed how many text measurements differed and passed. See
+  [record native facts](docs/running.md#record-native-facts).
+- `Lute.studio.attach` accepts `now` with a custom `transport`. Every session deadline then uses that clock.
+- `Checks.publicSurface` accepts a list of reference documents in `docs`, and reports an export that two of them
+  document.
+- `Checks.lintRules.badStringEscape` accepts `\{` in an interpolated string, where it escapes the brace. Before, it
+  reported a valid escape.
+- The API reference has one page per root under [docs/api](docs/api.md#shared-setup). `docs/api.md` keeps the task
+  index, the shared setup and the type imports.
+- The benchmark example counts work steps instead of reading a clock, so it prints the same result on every machine.
+  Add `--wall` to measure elapsed time. Specifications of gates, processes and attached sessions prove their deadlines
+  with a supplied clock or an event, so a busy machine no longer fails them.
+
+Migration:
+
+- A simulated check that pins 1919 pixels for `desktop`, `console`, `hd_1080` or `xbox` must take 1920.
+- A simulated check that expects `GetDeviceAsync()` to raise without a device must expect `default`.
+- Links to `docs/api.md` anchors move to the page of the root and keep their anchor. For example,
+  `docs/api.md#cases-and-sessions` is now `docs/api/core.md#cases-and-sessions`. The anchors `shared-setup` and
+  `type-imports` stay.
+
+  | Sections | Page |
+  | --- | --- |
+  | Cases and sessions, Assertions and spies, Reports and transport, Execution plans, Host observations | `docs/api/core.md` |
+  | `Bdd` entries | `docs/api/bdd.md` |
+  | `SimulatedPlayers` entries | `docs/api/simulated-players.md` |
+  | Simulated environment | `docs/api/roblox-environment.md` |
+  | Reflection and explicit UI fakes | `docs/api/roblox-fakes.md` |
+  | Mounted place sources, Native content facts | `docs/api/roblox-place.md` |
+  | Host adapters, every `Lute` entry | `docs/api/lute.md` |
+  | Scenarios | `docs/api/scenario.md` |
+  | Declarative gates | `docs/api/gate.md` |
+  | Evidence provenance | `docs/api/evidence.md` |
+  | Benchmarks | `docs/api/benchmark.md` |
+  | Codecs | `docs/api/codec.md` |
+  | Consumer diagnostics | `docs/api/consumer.md` |
+  | Agent evaluation | `docs/api/agent-eval.md` |
+  | Repository checks | `docs/api/checks.md` |
+
 ## 0.20.0
 
 - A missing GUI font family at Heavy weight now follows engine 0.751, which draws it with SourceSansPro Heavy. Before,
