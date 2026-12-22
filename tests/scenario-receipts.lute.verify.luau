@@ -224,7 +224,7 @@ describe("declared checks in a receipt", function()
 		local root = temporary(context, "verify-checks-fields")
 		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
 		config.judge = function(): Scenario.Judgment
-			return { ok = true, fields = { status = "mine", ratio = 0 / 0, note = "kept" } }
+			return { ok = true, fields = { status = "mine", ratio = math.nan, note = "kept" } }
 		end
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(false)

@@ -153,7 +153,7 @@ local function driveReasons(run: Run, outcome: Checkpoints.Outcome, missing: { s
 		table.insert(reasons, reason)
 	end
 	if outcome.status ~= "done" then
-		refuse(("the drive ended %s: %s"):format(outcome.status, outcome.detail or "no detail"))
+		refuse(outcome.detail or "the drive ended " .. outcome.status)
 	end
 	if not outcome.stopped then
 		refuse "Play did not stop"
@@ -357,7 +357,7 @@ local function write(run: Run, outcome: Checkpoints.Outcome): Receipt
 	end
 	fs.writeStringToFile(directory .. "/evidence.json", Wire.pretty(evidence))
 	local ok = #reasons == 0
-	local detail = outcome.detail or if ok then nil else table.concat(reasons, "; ")
+	local detail = if ok then nil else table.concat(reasons, "; ")
 	receipt.sealIssues, receipt.ok, receipt.detail = sealed.issues, ok, detail
 	local path = directory .. "/run.json"
 	fs.writeStringToFile(path, Wire.pretty(receipt))
