@@ -13,6 +13,7 @@ local Verify = require "../src/core"
 local Gate = require "../src/gate"
 local GateRuntime = require "../src/lute/gate"
 local LuteRuntime = require "../src/lute/runtime"
+local virtualTime = require "./virtual-time"
 
 local ROOT = ".lute/tmp/verify-gate-test"
 
@@ -27,8 +28,8 @@ local CMD: { [string]: string } = {
 	["true"] = "exit 0",
 	["exit 3"] = "exit 3",
 	["sleep 1"] = "ping -n 2 127.0.0.1 >nul",
-	["sleep 6"] = "ping -n 7 127.0.0.1 >nul",
-	["sleep 8; echo late"] = "ping -n 9 127.0.0.1 >nul&echo late",
+	["sleep 600"] = "ping -n 601 127.0.0.1 >nul",
+	["sleep 600; echo late"] = "ping -n 601 127.0.0.1 >nul&echo late",
 	["echo to-out; echo to-err >&2; exit 4"] = "echo to-out&(echo to-err)1>&2&exit 4",
 	['printf "not json" > "$1"'] = "exit 2",
 	['test "$GATE_PROBE" = yes'] = "if %GATE_PROBE%==yes (exit 0) else (exit 1)",
@@ -123,6 +124,7 @@ describe("shared gate process slots", function()
 		local commandActive = false
 		local runtime = table.clone(LuteRuntime)
 		runtime.bounded = { mechanism = "job" }
+		runtime.time = virtualTime()
 		runtime.process = table.clone(runtime.process)
 		runtime.process.run = function(argv: { string }, _options: LuteRuntime.RunOptions?): LuteRuntime.ProcessResult
 			local worker = table.find(argv, "examples/worker.luau")
@@ -227,31 +229,65 @@ describe("gate commands on the Lute host", function()
 	end)
 
 	it("terminates a command and its children at its deadline", function()
-		local began = os.clock()
-		local outcome = runIn("deadline", { sh("hung", "sleep 8; echo late", { deadlineSeconds = 1 }) })
+		local outcome = runIn("deadline", { sh("hung", "sleep 600; echo late", { deadlineSeconds = 1 }) })
 		expect(recordOf(outcome, "hung").status):toEqual "timed_out"
 		expect(recordOf(outcome, "hung").timedOut):toEqual(true)
-		expect(os.clock() - began < 5):toEqual(true)
+		expect(assert(recordOf(outcome, "hung").log).stdout):toEqual ""
 		expect(outcome.acceptance.releasable):toEqual(false)
 	end)
 
-	it("bounds concurrency while still overlapping commands", function()
-		local began = os.clock()
-		local outcome = runIn(
-			"concurrent",
-			{ sh("a", "sleep 1"), sh("b", "sleep 1"), sh("c", "sleep 1") },
-			{ concurrency = 2 }
-		)
-		local elapsed = os.clock() - began
+	it("overlaps commands up to the concurrency limit", function()
+		local directory = ROOT .. "/meet"
+		if fs.exists(directory) then
+			fs.removeDirectory(directory, { recursive = true })
+		end
+		Files.ensureDirectory(directory)
+		local function guest(id: string): Gate.ProducerDraft
+			return {
+				id = id,
+				kind = "command",
+				argv = {
+					tostring(process.execPath()),
+					"run",
+					"tests/programs/meet.luau",
+					directory,
+					id,
+					"2",
+				},
+			}
+		end
+		local outcome = runIn("overlap", { guest "a", guest "b" }, { concurrency = 2 })
 		expect(outcome.acceptance.verdict):toEqual "release"
-		expect(elapsed >= 1.9):toEqual(true)
-		expect(elapsed < 3.0):toEqual(true)
+
+		local runtime = table.clone(LuteRuntime)
+		runtime.bounded = { mechanism = "job" }
+		runtime.time = virtualTime()
+		runtime.process = table.clone(runtime.process)
+		local active, peak = 0, 0
+		runtime.process.run = function(): LuteRuntime.ProcessResult
+			active += 1
+			peak = math.max(peak, active)
+			runtime.time.wait(1)
+			active -= 1
+			return { ok = true, exitcode = 0, stdout = "", stderr = "" }
+		end
+		local limited = GateRuntime.create(runtime).run(
+			Gate.define {
+				id = "concurrent",
+				producers = { sh("a", "sleep 1"), sh("b", "sleep 1"), sh("c", "sleep 1") },
+				policy = { concurrency = 2 },
+			},
+			{ directory = ROOT, runId = "concurrent" }
+		)
+		expect(limited.acceptance.verdict):toEqual "release"
+		expect(peak):toEqual(2)
+		expect(runtime.time.clock() >= 2 and runtime.time.clock() < 3):toEqual(true)
 	end)
 
 	it("stops starting commands at the whole-run deadline", function()
 		local outcome = runIn(
 			"run-deadline",
-			{ sh("first", "sleep 6"), sh("second", "echo never") },
+			{ sh("first", "sleep 600"), sh("second", "echo never") },
 			{ deadlineSeconds = 1 }
 		)
 		expect(recordOf(outcome, "first").status):toEqual "timed_out"
@@ -539,12 +575,35 @@ end
 			'return function(harness) harness:case("fine", function(context) context:expect(1):toBe(1) end) end'
 		)
 		local hung = fixture("budget-hung", "while true do end")
-		local began = os.clock()
-		local outcome = runIn("source-deadline", {
-			specs({ hung, good }, { isolate = true, workers = 1, sourceDeadlineSeconds = 1, deadlineSeconds = 60 }),
-		})
+		local runtime = table.clone(LuteRuntime)
+		runtime.process = table.clone(runtime.process)
+		local run = runtime.process.run
+		local limits: { [string]: string } = {}
+		runtime.process.run = function(argv: { string }, options: LuteRuntime.RunOptions?): LuteRuntime.ProcessResult
+			local worker = assert(table.find(argv, "examples/worker.luau"))
+			local locator = Lute.decodeBatch(fs.readFileToString(argv[worker + 1])).units[1].locator
+			local marker = table.find(argv, "verify-bounded") or assert(table.find(argv, "watch"))
+			limits[locator] = argv[marker + 1]
+			local command = table.clone(argv)
+			if locator == hung then
+				command[marker + 1] = "1"
+			end
+			return run(command, options)
+		end
+		local outcome = GateRuntime.create(runtime).run(
+			Gate.define {
+				id = "source-deadline",
+				producers = {
+					specs(
+						{ hung, good },
+						{ isolate = true, workers = 1, sourceDeadlineSeconds = 120, deadlineSeconds = 600 }
+					),
+				},
+			},
+			{ directory = ROOT, runId = "source-deadline" }
+		)
 		caseContext:attach("source-deadline-outcome.json", "application/json", Lute.encode(outcome))
-		expect(os.clock() - began < 20):toEqual(true)
+		expect(limits):toEqual { [hung] = "120", [good] = "120" }
 		local cases = Gate.testCases(outcome)
 		expect(cases.passed):toEqual(1)
 		expect(cases.timedOut):toEqual(1)

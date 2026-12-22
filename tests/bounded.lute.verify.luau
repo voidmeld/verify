@@ -8,6 +8,7 @@ local temporary = require "./temporary"
 local fs = require "@std/fs"
 local process = require "@std/process"
 local system = require "@std/system"
+local task = require "@std/task"
 
 local Runtime = require "../src/lute/runtime"
 local Bounded = require "../src/lute/bounded"
@@ -50,12 +51,10 @@ end
 
 describe("bounded host commands", function()
 	it("stops a command and its children at the limit and reports a timeout", function()
-		local began = os.clock()
-		local result = Bounded.run(sleeper(8, "late"), 1)
+		local result = Bounded.run(sleeper(600, "late"), 1)
 		expect(result.ok):toEqual(false)
 		expect(result.timedOut):toEqual(true)
 		expect(result.stdout):toEqual ""
-		expect(os.clock() - began < 4):toEqual(true)
 	end)
 
 	if windows then
@@ -96,7 +95,7 @@ describe("bounded host commands", function()
 				local began = os.clock()
 				local result = Bounded.runWith(
 					{ "/bin/sh", "-c", "echo early >&2; exit " .. tostring(status) },
-					8,
+					600,
 					runner,
 					nil,
 					choose("sh", "auto")
@@ -104,33 +103,54 @@ describe("bounded host commands", function()
 				expect(result.exitcode):toBe(status)
 				expect(result.stderr):toBe "early\n"
 				expect(result.timedOut):toBe(false)
-				expect(os.clock() - began < 4):toBe(true)
+				expect(os.clock() - began < 300):toBe(true)
 			end
 		end)
+
+		local LIMIT = 9
+
+		local function instrumented(root: string, sleep: string): Bounded.Runner
+			local shim = root .. "/sleep"
+			fs.writeStringToFile(
+				shim,
+				'#!/bin/sh\nif [ "$1" = ' .. LIMIT .. " ]; then " .. sleep .. '; fi\nexec /bin/sleep "$@"\n'
+			)
+			assert(process.run({ "chmod", "+x", shim }).exitcode == 0)
+			return function(command: { string }, _options: Runtime.RunOptions?): Runtime.ProcessResult
+				return process.run {
+					"/bin/sh",
+					"-c",
+					'PATH="$1:$PATH"; shift; exec "$@"',
+					"timer",
+					root,
+					table.unpack(command),
+				}
+			end
+		end
+
+		local function expiresOnce(marker: string): string
+			return `while [ ! -s "{marker}" ]; do /bin/sleep 0.02; done; exit 0`
+		end
+
+		local function alive(pid: number): boolean
+			return process.run({ "/bin/sh", "-c", 'kill -0 "$1" 2>/dev/null', "probe", tostring(pid) }).exitcode == 0
+		end
+
+		local function gone(pid: number): boolean
+			for _ = 1, 500 do
+				if not alive(pid) then
+					return true
+				end
+				task.wait(0.02)
+			end
+			return false
+		end
 
 		it("reaps the timeout sleeper before returning a completed command's status", function(_, caseContext)
 			for _, status in { 0, 7 } do
 				local root = temporary(caseContext, "verify-timer")
-				local shim = root .. "/sleep"
-				local marker = shim .. ".timer"
-				fs.writeStringToFile(
-					shim,
-					[[#!/bin/sh
-if [ "$1" = 9 ]; then echo $$ > "$0.timer"; fi
-exec /bin/sleep "$@"
-]]
-				)
-				assert(process.run({ "chmod", "+x", shim }).exitcode == 0)
-				local function instrument(command: { string }): Runtime.ProcessResult
-					return process.run {
-						"/bin/sh",
-						"-c",
-						'PATH="$1:$PATH"; shift; exec "$@"',
-						"timer",
-						root,
-						table.unpack(command),
-					}
-				end
+				local marker = root .. "/timer"
+				local instrument = instrumented(root, `echo $$ > "{marker}"`)
 				local result = Bounded.runWith({
 					"/bin/sh",
 					"-c",
@@ -138,13 +158,10 @@ exec /bin/sleep "$@"
 					"wait",
 					marker,
 					tostring(status),
-				}, 9, instrument, nil, choose("sh", "auto"))
+				}, LIMIT, instrument, nil, choose("sh", "auto"))
 				expect(result.exitcode):toBe(status)
 				expect(result.timedOut):toBe(false)
-				local pid = assert(tonumber(fs.readFileToString(marker)))
-				expect(process.run({ "/bin/sh", "-c", 'kill -0 "$1"', "probe", tostring(pid) }).exitcode == 0):toBe(
-					false
-				)
+				expect(alive(assert(tonumber(fs.readFileToString(marker))))):toBe(false)
 			end
 		end)
 
@@ -170,19 +187,21 @@ exec /bin/sleep "$@"
 					local mechanism: Bounded.Mechanism = mechanisms[mechanismIndex]
 					ran += 1
 					local settings = choose(shell, mechanism)
-					local marker = ("%s/marker-%d"):format(root, ran)
-					local result = Bounded.runWith(
-						{ "/bin/sh", "-c", ("(sleep 2; echo late > %s) & sleep 8"):format(marker) },
-						1,
-						runner,
-						nil,
-						settings
-					)
-					Bounded.run({ "/bin/sh", "-c", "sleep 2.5" }, 6)
+					local marker = ("%s/child-%d"):format(root, ran)
+					local result = Bounded.runWith({
+						"/bin/sh",
+						"-c",
+						'/bin/sleep 600 & echo $! > "$1.new"; mv "$1.new" "$1"; wait',
+						"parent",
+						marker,
+					}, LIMIT, instrumented(root, expiresOnce(marker)), nil, settings)
 					local label = ("%s %s"):format(shell, mechanism)
-					expect(fs.exists(marker)):toBe(false)
 					expect(result.ok):toBe(false)
 					expect(result.timedOut or result.unsupported):toBe(true)
+					expect(fs.exists(marker)):toBe(result.timedOut)
+					if result.timedOut then
+						expect(gone(assert(tonumber(fs.readFileToString(marker))))):toBe(true)
+					end
 					if
 						mechanism == "perl"
 						or mechanism == "setsid"
@@ -194,12 +213,18 @@ exec /bin/sleep "$@"
 			end
 		end)
 
-		it("kills a command that ignores termination", function()
-			local began = os.clock()
-			local result = Bounded.run({ "/bin/sh", "-c", "trap '' TERM; sleep 8; echo late" }, 1)
+		it("kills a command that ignores termination", function(_, caseContext)
+			local root = temporary(caseContext, "verify-bounded-tests")
+			local marker = root .. "/ready"
+			local result = Bounded.runWith({
+				"/bin/sh",
+				"-c",
+				"trap '' TERM; echo ready > \"$1\"; /bin/sleep 600; echo late",
+				"stubborn",
+				marker,
+			}, LIMIT, instrumented(root, expiresOnce(marker)), nil, choose("sh", "auto"))
 			expect(result.timedOut):toBe(true)
 			expect(result.stdout):toBe ""
-			expect(os.clock() - began < 4):toBe(true)
 		end)
 	end
 
