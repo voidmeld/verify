@@ -217,6 +217,58 @@ describe("checkpoint drive observers", function()
 		expect(Scripted.at(self, "play")):toBeNil()
 	end)
 
+	it("asks an install again until it is ready and holds the first checkpoint until then", function(_, context)
+		local root = temporary(context, "verify-observers-ask-again")
+		local self = Scripted.fake(root, { held "entry", held "entry", held "entry", DONE })
+		self.replies = { ["read frames"] = "3", ["read clock"] = "9" }
+		local answers = { "not_ready", "not_ready|no character yet" }
+		self.respond = function(code: string): Lute.StudioExchange?
+			local answer = if code == "watch frames" then table.remove(answers, 1) else nil
+			return if answer ~= nil then { status = "answered", result = Scripted.text(answer) } else nil
+		end
+		local outcome = drive(self, root, {
+			{ name = "frames", install = "watch frames", read = "read frames" },
+			{ name = "clock", install = "watch clock", read = "read clock" },
+		})
+		expect(outcome.status):toBe "done"
+		expect(outcome.warnings):toEqual {}
+		local installs: { [string]: number } = {}
+		for _, event in self.events do
+			installs[event.label] = (installs[event.label] or 0) + 1
+		end
+		expect({ installs["watch frames"], installs["watch clock"] }):toEqual { 3, 1 }
+		expect(assert(Scripted.at(self, "screen_capture")) >= assert(observation(outcome, "frames").installedAt)):toBe(
+			true
+		)
+		expect(observation(outcome, "frames").text):toBe "3"
+	end)
+
+	it("fails an install that is never ready with its last reason", function(_, context)
+		local root = temporary(context, "verify-observers-never-ready")
+		local cases: { { states: { string }, status: string, detail: string?, observed: string } } = {
+			{
+				states = { held "entry" },
+				status = "timed_out",
+				detail = "the scenario did not finish before its deadline; last observer frames: install: it was not ready: no character",
+				observed = "install: the run ended while it was not ready: no character",
+			},
+			{
+				states = { held "entry", passed "entry", DONE },
+				status = "done",
+				observed = "install: the hold at entry had ended while it was not ready: no character",
+			},
+		}
+		for _, case in cases do
+			local self = Scripted.fake(root, case.states)
+			self.replies = { watch = "not_ready|no character" }
+			local outcome = drive(self, root, { { name = "frames", install = "watch", read = "read frames" } })
+			expect({ outcome.status, outcome.detail }):toEqual { case.status, case.detail }
+			local record = observation(outcome, "frames")
+			expect({ record.status, record.detail }):toEqual { "failed", case.observed }
+			expect(Scripted.at(self, "read frames")):toBeNil()
+		end
+	end)
+
 	it("fails an install that comes after the first hold or after the scenario finished", function(_, context)
 		local root = temporary(context, "verify-observers-too-late")
 		local observers: { Checkpoints.Observer } = {

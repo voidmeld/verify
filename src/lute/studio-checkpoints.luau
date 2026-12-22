@@ -360,6 +360,7 @@ local function drive(session: Session, options: Options): Outcome
 		played = true
 		local state: State? = nil
 		local lastProblem: string? = nil
+		local notInstalled: string? = nil
 		while now() < deadline do
 			stopIfDue()
 			local polled = session.execute(context, options.poll)
@@ -389,13 +390,11 @@ local function drive(session: Session, options: Options): Outcome
 			local blocked: Observers.Blocked? = nil
 			if current ~= nil then
 				blocked = observers.install(tooLate(current))
-				if blocked ~= nil then
-					lastProblem = blocked.detail
-					if blocked.lost then
-						lost = true
-						outcome.detail = lastProblem
-						return
-					end
+				notInstalled = if blocked ~= nil then blocked.detail else nil
+				if blocked ~= nil and blocked.lost then
+					lost = true
+					outcome.detail = blocked.detail
+					return
 				end
 			end
 			if
@@ -456,9 +455,10 @@ local function drive(session: Session, options: Options): Outcome
 			end
 		end
 		if state == nil or not state.done then
+			local cause = notInstalled or lastProblem
 			outcome.status = "timed_out"
 			outcome.detail = "the scenario did not finish before its deadline"
-				.. if lastProblem ~= nil then "; last " .. lastProblem else ""
+				.. if cause ~= nil then "; last " .. cause else ""
 			return
 		end
 		if options.result ~= nil then

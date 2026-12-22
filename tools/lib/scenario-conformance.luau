@@ -32,6 +32,10 @@ end
 ]]):format(ROOT, NAMES.folder, NAMES.run, NAMES.results, NAMES.done, RUN, RUN)
 
 local WATCH_FRAMES = [[
+if workspace:GetAttribute("VerifyAsked") == nil then
+	workspace:SetAttribute("VerifyAsked", true)
+	return "not_ready|asked once"
+end
 workspace:SetAttribute("VerifyFrames", 0)
 game:GetService("RunService").Heartbeat:Connect(function()
 	workspace:SetAttribute("VerifyFrames", workspace:GetAttribute("VerifyFrames") + 1)

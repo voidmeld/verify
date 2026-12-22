@@ -339,7 +339,7 @@ Set `observers` to run your own Luau in the running place next to the scenario, 
 
 Hold a checkpoint before anything happens that a monitor must see. A monitor sees nothing before its install, and Verify installs observers when its first poll answers.
 
-1. After the first readable poll, Verify waits until the data model of every observer answers, then runs each `install` once in `context`. `context` is `Client` or `Server` and defaults to the polling context. The first checkpoint stays held until then. An install fails when the first hold has already ended or the scenario has finished. Raise the timeout of that hold when a data model starts slowly.
+1. After the first readable poll, Verify waits until the data model of every observer answers, then runs each `install` once in `context`. `context` is `Client` or `Server` and defaults to the polling context. The first checkpoint stays held until then. An install that needs something that does not exist yet, such as a character, returns `not_ready` or `not_ready|<reason>` before it changes anything. Verify then asks it again at each poll until the drive deadline. An install fails when the first hold has already ended or the scenario has finished. Raise the timeout of that hold when a data model starts slowly.
 2. When the checkpoint `at` pauses, Verify saves its frame, runs `read` and then releases it.
 3. An observer without `at` is read after the result and before Play stops. This also happens after a refusal, a timeout or a fault, unless the session was lost.
 

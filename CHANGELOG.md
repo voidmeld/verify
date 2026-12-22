@@ -51,6 +51,10 @@ release may change a public contract.
   loaded machine failed as `unsent`, although part of it could have reached the child. A write that was cut off is now
   `possibly_sent`, and the next call starts a new child. A write to a child that exits ends at once with
   `sessionLost = true`.
+- An observer's `install` can return `not_ready` or `not_ready|<reason>` when what it needs does not exist yet. Verify
+  asks again at each poll, keeps the first checkpoint held and fails with the last reason when it never becomes ready.
+- `Scenario.readback.instances(Instance.new, ReplicatedStorage)` gives a ready-made sink for `Scenario.readback.write`.
+  Before, each place wrote its own functions for the folder and its values.
 - `Lute.faults.run` plants faults as edits to a worktree, one at a time, and requires that the named check fails and no
   unrelated check does. It starts with a clean run, restores the file whatever happens and lists the faults that
   nothing caught. `Lute.faults.fromSweep` reads the runs of a scenario sweep.

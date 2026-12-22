@@ -29,8 +29,19 @@ export type Set = {
 }
 
 local PROBE = "return 'verify-observer-ready'"
+local NOT_READY = "not_ready"
 local NOT_INSTALLED = "the run ended before the observers were installed"
 local CONTEXTS: { [string]: boolean } = { Client = true, Server = true }
+
+local function unready(text: string?): (boolean, string)
+	local answer = text or ""
+	if answer == NOT_READY then
+		return true, "it was not ready"
+	elseif string.sub(answer, 1, #NOT_READY + 1) == NOT_READY .. "|" then
+		return true, "it was not ready: " .. string.sub(answer, #NOT_READY + 2)
+	end
+	return false, ""
+end
 
 local function describe(label: string, response: Attach.Response): string
 	return ("%s: %s (%s)"):format(label, response.detail or "failed", response.delivery)
@@ -108,7 +119,14 @@ local function create(
 	local execute = reader.execute
 	local ready: { [string]: boolean } = { [options.context] = true }
 	local installed = #observers == 0
+	local settled: { [number]: boolean } = {}
+	local asked: { [number]: string } = {}
 	local waiting = NOT_INSTALLED
+
+	local function whileNotReady(index: number): string
+		local answer: string? = asked[index]
+		return if answer ~= nil then " while " .. answer else ""
+	end
 
 	local function fail(record: Observation, detail: string): string
 		record.status, record.detail = "failed", detail
@@ -132,14 +150,24 @@ local function create(
 				ready[record.context] = true
 			end
 		end
-		installed = true
+		local blocked: Blocked? = nil
 		for index, record in observations do
 			local code = observers[index].install
-			if code ~= nil and late ~= nil then
-				fail(record, "install: " .. late)
-			elseif code ~= nil then
+			if code == nil or settled[index] then
+				continue
+			end
+			if late ~= nil then
+				settled[index] = true
+				fail(record, "install: " .. late .. whileNotReady(index))
+			else
 				local reply = execute(record.context, code)
-				if reply.ok then
+				local again, reason = unready(if reply.ok then reply.text else nil)
+				settled[index] = not again
+				if again then
+					asked[index] = reason
+					local detail = ("observer %s: install: %s"):format(record.name, reason)
+					blocked = blocked or { detail = detail, lost = false }
+				elseif reply.ok then
 					record.installedAt = reader.now()
 				else
 					local line = fail(record, describe("install", reply))
@@ -149,7 +177,8 @@ local function create(
 				end
 			end
 		end
-		return nil
+		installed = blocked == nil
+		return blocked
 	end
 
 	local function fetch(context: string, source: string | Page, limit: number): (string?, string?, Attach.Response?)
@@ -193,8 +222,10 @@ local function create(
 	end
 
 	local function settle(cause: string?)
-		for _, record in observations do
-			if record.status == "skipped" then
+		for index, record in observations do
+			if record.status == "skipped" and asked[index] ~= nil and not settled[index] then
+				fail(record, "install: the run ended" .. whileNotReady(index))
+			elseif record.status == "skipped" then
 				local unread = if record.at ~= nil
 					then ("checkpoint %s did not pause"):format(record.at)
 					else "it was not read"
