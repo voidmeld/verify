@@ -12,17 +12,26 @@ return function()
 	local storage = game:GetService "ReplicatedStorage"
 	local players, workspace = game:GetService "Players", game:GetService "Workspace"
 	local player = players.LocalPlayer
+	local before = player.Character == nil
+	do
+		local gui = Instance.new "ScreenGui"
+		gui.Name = "Before"
+		gui.Parent = player:WaitForChild "PlayerGui"
+	end
 	local lobby = storage:WaitForChild "Lobby"
 	local event, loose = lobby:WaitForChild "Event", lobby:WaitForChild "Loose"
 	local ask, late, queue = lobby:WaitForChild "Ask", lobby:WaitForChild "Late", lobby:WaitForChild "Queue"
 	local received: { string } = {}
 	local scores: { string } = {}
 	local crates: { string } = {}
+	local distinct: { [unknown]: boolean } = {}
 	local queued: { string } = {}
 	local characters: { string } = {}
 	local departures: { string } = {}
 	local deaths = 0
-	local crate, kept, reset = globals.nothing, globals.nothing, globals.nothing
+	local spawns: { unknown } = {}
+	local crate, held = globals.nothing, globals.nothing
+	local kept, reset = globals.nothing, globals.nothing
 
 	event.OnClientEvent:Connect(function(...)
 		table.insert(received, show { ... } .. " at score " .. show(lobby:GetAttribute "Score"))
@@ -33,6 +42,7 @@ return function()
 	workspace.ChildAdded:Connect(function(child)
 		if child.Name == "Crate" then
 			crate = child
+			distinct[child] = true
 			table.insert(crates, "added with lid " .. tostring(child:FindFirstChild "Lid" ~= nil))
 			child.Destroying:Connect(function()
 				table.insert(crates, "destroying")
@@ -51,6 +61,7 @@ return function()
 	end)
 	local function watch(character)
 		table.insert(characters, "own " .. tostring(character.Name == player.Name))
+		table.insert(spawns, Probe.copies(player))
 		character:WaitForChild("Humanoid").Died:Connect(function()
 			deaths += 1
 		end)
@@ -68,6 +79,28 @@ return function()
 		end
 		return nil
 	end
+	local keys: { [string]: unknown } = {
+		["boolean key"] = true,
+		["EnumItem key"] = globals.Enum.KeyCode.A,
+		["Vector3 key"] = globals.Vector3.new(1, 2, 3),
+		["Vector2 key"] = globals.Vector2.new(1, 2),
+		["Color3 key"] = globals.Color3.new(1, 0, 0.5),
+		["CFrame key"] = globals.CFrame.new(1, 2, 3),
+		["UDim key"] = globals.UDim.new(1, 2),
+		["UDim2 key"] = globals.UDim2.new(1, 2, 3, 4),
+		["BrickColor key"] = globals.BrickColor.new "Bright red",
+		["NumberRange key"] = globals.NumberRange.new(1, 2),
+		["Rect key"] = globals.Rect.new(1, 2, 3, 4),
+		["Font key"] = globals.Font.fromName "Arial",
+		["Ray key"] = globals.Ray.new(globals.Vector3.zero, globals.Vector3.one),
+		["Vector3int16 key"] = globals.Vector3int16.new(1, 2, 3),
+		["Vector2int16 key"] = globals.Vector2int16.new(1, 2),
+		["fraction key"] = 1.5,
+		["table key"] = {},
+		["function key"] = print,
+		["thread key"] = coroutine.create(function() end),
+		["buffer key"] = buffer.create(1),
+	}
 	local function arguments(kind: unknown): unknown
 		if kind == "table" then
 			local items = setmetatable({ list = { 1, 2 }, call = print }, { __index = { inherited = true } })
@@ -80,6 +113,8 @@ return function()
 			return { [lobby] = true }
 		elseif kind == "player" then
 			return player
+		elseif type(kind) == "string" and keys[kind] ~= nil then
+			return { [keys[kind]] = "value" }
 		elseif kind == "mixed table" then
 			return { "first", name = "second" }
 		elseif kind == "table with a gap" then
@@ -137,12 +172,32 @@ return function()
 			return { ok, if ok then answer else (string.find(tostring(answer), "the server refused", 1, true) ~= nil) }
 		end,
 		argument = function(kind: unknown): unknown
-			return ask:InvokeServer("describe", arguments(kind))
+			local ok, answer = pcall(ask.InvokeServer, ask, "describe", arguments(kind))
+			return if ok then answer else "raises " .. tostring(answer)
 		end,
 		late = function(): unknown
 			local started = os.clock()
 			local answer = late:InvokeServer()
 			return { answer, os.clock() - started > 0.3 }
+		end,
+		flood = function(value: unknown): unknown
+			for index = 1, if type(value) == "number" then value else 0 do
+				loose:FireServer(index)
+			end
+			return "sent"
+		end,
+		dropped = function(name: unknown): unknown
+			return Probe.dropped(game, name)
+		end,
+		glance = function(): unknown
+			local heard: { string } = {}
+			local connection = lobby.Shy.OnClientEvent:Connect(function(value)
+				table.insert(heard, show(value))
+			end)
+			ask:InvokeServer "glance"
+			task.wait(0.5)
+			connection:Disconnect()
+			return heard
 		end,
 		listen = function(): unknown
 			queue.OnClientEvent:Connect(function(value)
@@ -159,13 +214,87 @@ return function()
 			table.clear(crates)
 			return copy
 		end,
-		["same crate"] = function(): unknown
-			local current = workspace:FindFirstChild "Crate"
-			return { present = current ~= nil, same = current ~= nil and current == crate }
+		["distinct crates"] = function(): unknown
+			local count = 0
+			for _ in distinct do
+				count += 1
+			end
+			return count
 		end,
-		["remember crate"] = function(): unknown
-			crate = workspace:FindFirstChild "Crate"
-			return crate ~= nil
+		["mark parcel"] = function(value: unknown): unknown
+			local parcel = workspace:WaitForChild "Parcel"
+			parcel:SetAttribute("Mark", "local")
+			parcel:SetAttribute("Version", 9)
+			parcel.Value = "local"
+			parcel.Archivable = false
+			parcel:AddTag "Local"
+			Instance.new("Folder", parcel).Name = "Extra"
+			parcel.Inside.Value = "local"
+			held = if value == "hold" then parcel else globals.nothing
+			return "marked"
+		end,
+		parcel = function(): unknown
+			local parcel = workspace:FindFirstChild "Parcel"
+			if parcel == nil then
+				return "none"
+			end
+			local inside = parcel:FindFirstChild "Inside"
+			return {
+				mark = parcel:GetAttribute "Mark",
+				version = parcel:GetAttribute "Version",
+				value = parcel.Value,
+				archivable = parcel.Archivable,
+				tagged = parcel:HasTag "Local",
+				extra = parcel:FindFirstChild "Extra" ~= nil,
+				inside = if inside then inside.Value else "missing",
+				children = Probe.names(parcel),
+			}
+		end,
+		first = function(): unknown
+			local first = game:GetService "ReplicatedFirst"
+			local early = first:FindFirstChild "Early"
+			return {
+				late = first:FindFirstChild "LateFirst" ~= nil,
+				early = early ~= nil,
+				changed = early ~= nil and early:GetAttribute "Changed" == true,
+				children = if early then Probe.names(early) else "none",
+			}
+		end,
+		nested = function(): unknown
+			local box = workspace:FindFirstChild "NestedBox"
+			return if box then Probe.names(box) else "none"
+		end,
+		["held parcel"] = function(): unknown
+			return {
+				same = held == workspace:FindFirstChild "Parcel",
+				parent = tostring(held.Parent),
+				children = Probe.names(held),
+			}
+		end,
+		["make interfaces"] = function(): unknown
+			local interfaces: { [string]: boolean } = { Mine = true, MineKept = false }
+			for name, resets in interfaces do
+				local gui = Instance.new "ScreenGui"
+				gui.Name = name
+				gui.ResetOnSpawn = resets
+				gui.Parent = player.PlayerGui
+			end
+			return "made"
+		end,
+		["local interfaces"] = function(): unknown
+			return {
+				mine = player.PlayerGui:FindFirstChild "Mine" ~= nil,
+				kept = player.PlayerGui:FindFirstChild "MineKept" ~= nil,
+			}
+		end,
+		["interface before spawn"] = function(): unknown
+			return { before = before, present = player.PlayerGui:FindFirstChild "Before" ~= nil }
+		end,
+		["interfaces at spawn"] = function(): unknown
+			return spawns
+		end,
+		copies = function(): unknown
+			return Probe.copies(player)
 		end,
 		["crate parent"] = function(): unknown
 			return if crate == nil then "none" else tostring(crate.Parent ~= nil)

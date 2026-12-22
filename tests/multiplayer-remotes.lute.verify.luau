@@ -127,7 +127,7 @@ describe("remotes of a multiplayer place", function()
 		expect(call(ada, "Ask", "InvokeServer", "local", created)):toBe(true)
 		expect({ call(ada, "Ask", "InvokeServer", "keys", { [remote(ada, "Event")] = true }) }):toEqual {
 			"string",
-			"Event",
+			"<Instance> (Event)",
 			true,
 		}
 		local hidden, event, workspace = call(ada, "Ask", "InvokeServer", "instances")

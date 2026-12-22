@@ -3,6 +3,7 @@
 local Arguments = require "./remote-arguments"
 local Courier = require "./multiplayer-courier"
 local Environment = require "./environment"
+local Every = require "./every"
 local Types = require "./place-types"
 local Vm = require "./value"
 
@@ -30,7 +31,7 @@ export type Options = {
 type Backlog = { remote: Instance, event: string, queue: { () -> () }, dropped: number }
 type Waiting = { remote: Instance, ready: () -> boolean, run: () -> () }
 type Call = { link: Link, settle: (ok: boolean, packed: Arguments.Packed?, reason: string?) -> () }
-type Inbox = { backlogs: { Backlog }, waiting: { Waiting }, discarded: number }
+type Inbox = { backlogs: { Backlog }, waiting: { Waiting }, missed: { [Instance]: number }, discarded: number }
 
 local QUEUE_LIMIT = 256
 
@@ -43,7 +44,8 @@ local function create(options: Options)
 	local function inboxOf(side: Side): Inbox
 		local inbox = inboxes[side]
 		if inbox == nil then
-			inbox = { backlogs = {}, waiting = {}, discarded = 0 }
+			inbox = { backlogs = {}, waiting = {}, missed = {}, discarded = 0 }
+			setmetatable(inbox.missed, { __mode = "ks" })
 			inboxes[side] = inbox
 		end
 		return inbox
@@ -82,6 +84,22 @@ local function create(options: Options)
 		return environment.isAlive(remote) and environment.connectionsOf(environment.event(remote, event)) > 0
 	end
 
+	local function dropped(side: Side, remote: Instance, event: string, reason: string, count: number)
+		if bit32.band(count, count - 1) ~= 0 then
+			return
+		end
+		side.engine.record(
+			"error",
+			("Remote event invocation %s for %s; did you forget to implement %s? (%d events dropped)"):format(
+				reason,
+				remote:GetFullName(),
+				event,
+				count
+			),
+			"network"
+		)
+	end
+
 	local function receive(side: Side, remote: Instance, event: string, reliable: boolean, run: () -> ())
 		local inbox = inboxOf(side)
 		local existing: Backlog? = nil
@@ -92,11 +110,15 @@ local function create(options: Options)
 			end
 		end
 		if existing == nil and listening(side, remote, event) then
+			inbox.missed[remote] = nil
 			run()
 			return
 		end
 		if not reliable then
 			inbox.discarded += 1
+			local count: number = inbox.missed[remote] or 0
+			inbox.missed[remote] = count + 1
+			dropped(side, remote, event, "discarded event", count + 1)
 			return
 		end
 		local backlog: Backlog = existing or { remote = remote, event = event, queue = {}, dropped = 0 }
@@ -105,15 +127,7 @@ local function create(options: Options)
 		end
 		if #backlog.queue >= QUEUE_LIMIT then
 			backlog.dropped += 1
-			side.engine.record(
-				"error",
-				("Remote event invocation queue exhausted for %s; did you forget to implement %s? (%d events dropped)"):format(
-					remote:GetFullName(),
-					event,
-					backlog.dropped
-				),
-				"network"
-			)
+			dropped(side, remote, event, "queue exhausted", backlog.dropped)
 			return
 		end
 		table.insert(backlog.queue, run)
@@ -121,26 +135,40 @@ local function create(options: Options)
 
 	local function flush(side: Side)
 		local inbox = inboxOf(side)
+		local due: { () -> () } = {}
 		local waiting = inbox.waiting
 		inbox.waiting = {}
 		for _, entry in waiting do
 			if entry.ready() then
-				entry.run()
+				table.insert(due, entry.run)
 			else
 				table.insert(inbox.waiting, entry)
 			end
 		end
+		table.insert(due, function()
+			Every.run(table.clone(inbox.backlogs), function(backlog: Backlog)
+				while #backlog.queue > 0 and listening(side, backlog.remote, backlog.event) do
+					local run = table.remove(backlog.queue, 1)
+					assert(run)()
+				end
+			end)
+		end)
+		local ok, failure = pcall(function(): nil
+			Every.run(due, function(run: () -> ())
+				run()
+			end)
+			return nil
+		end)
 		local kept: { Backlog } = {}
-		for _, backlog in table.clone(inbox.backlogs) do
-			while #backlog.queue > 0 and listening(side, backlog.remote, backlog.event) do
-				local run = table.remove(backlog.queue, 1)
-				assert(run)()
-			end
+		for _, backlog in inbox.backlogs do
 			if #backlog.queue > 0 and side.engine.environment.isAlive(backlog.remote) then
 				table.insert(kept, backlog)
 			end
 		end
 		inbox.backlogs = kept
+		if not ok then
+			error(failure, 0)
+		end
 	end
 
 	local function kindOf(remote: Instance): boolean

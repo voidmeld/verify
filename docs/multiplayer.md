@@ -45,7 +45,7 @@ place.close()
 - `clients` join in order before the call returns. Their actors are `client-1` through `client-N`, the names that `Roblox.multiplayer` and `SimulatedPlayers` use.
 - A client takes a `device` name from [`Roblox.deviceProfiles`](api.md#robloxdeviceprofiles), or a `viewport` for a plain desktop window.
 - The boot runs four server frames before the first client joins. Set `serverFrames` to change that.
-- Call `place.close()` even after a failure. It stops every script and releases every connection.
+- Call `place.close()` even after a failure. It runs the `BindToClose` callbacks for up to 30 simulated seconds, stops every script and releases every connection.
 
 ## Drive the place
 
@@ -74,7 +74,15 @@ A client loads in the order of the engine. The stages are `server`, `player`, `c
 1. The server creates the Player and fires `PlayerAdded`.
 2. The client receives ReplicatedFirst and runs its scripts. `game:IsLoaded()` is false.
 3. The client receives everything else, `game.Loaded` fires, and the StarterPlayerScripts copies run.
-4. The server loads the character unless `Players.CharacterAutoLoads` is false. StarterGui, StarterPack and StarterCharacterScripts are copied at each spawn.
+4. The server loads the character unless `Players.CharacterAutoLoads` is false.
+
+The server makes the copies of StarterPack, StarterCharacterScripts and StarterGui at each spawn, and they reach the client like any other instance. The order is that of Studio:
+
+1. A respawn fires `CharacterRemoving` and takes the old character out of the Workspace.
+2. The Backpack is filled again, `Player.Character` changes and `CharacterAdded` fires. The character has no parent yet.
+3. `CharacterAppearanceLoaded` fires.
+4. A respawn removes the interfaces with `ResetOnSpawn`, also one that the server added in `CharacterAdded`. Fresh copies arrive.
+5. The character enters the Workspace.
 
 A humanoid whose health reaches zero on the server fires `Died` on both sides. Its player respawns after `Players.RespawnTime`. `Player:Kick` disconnects the client at the end of the frame.
 Destroying or disabling a script stops its threads and disconnects its connections, so a respawned character leaves no old handlers behind.
@@ -85,12 +93,12 @@ The server sends its changes once per frame. A client applies them at its next f
 
 - Only the last value of a property or attribute in one frame reaches a client.
 - State arrives before the remote events of the same frame. Roblox does not promise that order, so use a [network delay](#network-conditions) to find code that depends on it.
-- An instance that leaves the replicated containers is removed from the clients. If it returns, clients get a new instance.
+- An instance that leaves the replicated containers is removed from the clients. If it returns, clients see the same instance with the values of the server. Children that a client added stay.
 - Server changes to ReplicatedFirst after a client joined do not reach that client.
 - A client change stays on that client until the server changes the same property.
 - A client moves the parts of its own character, and parts that `SetNetworkOwner` gave it. Their CFrame and velocity reach the server and then the other clients.
 
-Remotes follow the [engine rules](https://create.roblox.com/docs/scripting/events/remote). Tables are copied without metatables and functions, and an instance that the receiver does not have arrives as nil. Reliable events wait for a listener. Unreliable events do not.
+Remotes follow the [engine rules](https://create.roblox.com/docs/scripting/events/remote). Tables are copied without metatables and functions, and an instance that the receiver does not have arrives as nil. Reliable events wait for a listener. Unreliable events do not. A dropped event writes the error of the engine, for the first, second, fourth and eighth drop and so on.
 
 ## Isolated and shared
 

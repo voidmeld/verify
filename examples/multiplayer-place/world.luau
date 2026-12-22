@@ -1,12 +1,17 @@
 --!strict
 --!nolint DeprecatedApi
 
+local Probe = require "./probe"
+
 type Object = {
 	[string]: unknown,
 	Name: string,
 	Parent: unknown,
 	SetAttribute: (Object, string, unknown) -> (),
+	FindFirstChildOfClass: (Object, string) -> Object?,
+	PlayerAdded: { Connect: (unknown, (Player) -> ()) -> () },
 }
+type Player = Probe.Spawner & { FindFirstChildOfClass: (Player, string) -> Object? }
 type Globals = {
 	game: { GetService: (unknown, string) -> Object },
 	Instance: { new: (string) -> Object },
@@ -24,6 +29,8 @@ return function()
 		Ask = "RemoteFunction",
 		Late = "RemoteFunction",
 		Queue = "RemoteEvent",
+		Flood = "RemoteEvent",
+		Shy = "UnreliableRemoteEvent",
 	}
 	for name, class in remotes do
 		local remote = globals.Instance.new(class)
@@ -38,5 +45,24 @@ return function()
 		gui.ResetOnSpawn = resets
 		gui.Parent = starter
 	end
+	local tool = globals.Instance.new "Tool"
+	tool.Name = "Wand"
+	tool.Parent = globals.game:GetService "StarterPack"
+	local early = globals.Instance.new "Folder"
+	early.Name = "Early"
+	early.Parent = globals.game:GetService "ReplicatedFirst"
+	local marker = globals.Instance.new "Folder"
+	marker.Name = "Marker"
+	marker.Parent = globals.game:GetService("StarterPlayer"):FindFirstChildOfClass "StarterCharacterScripts"
+	local players = globals.game:GetService "Players"
+	local function greet(player: Player)
+		Probe.journal(player)
+		player.CharacterAdded:Connect(function()
+			local gui = globals.Instance.new "ScreenGui"
+			gui.Name = "Greeting"
+			gui.Parent = player:FindFirstChildOfClass "PlayerGui"
+		end)
+	end
+	players.PlayerAdded:Connect(greet)
 	folder.Parent = storage
 end

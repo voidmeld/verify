@@ -161,7 +161,7 @@ describe("lifecycle of a multiplayer place", function()
 			["pack/tool.client.luau"] = 'print("tool", script.Parent.Name)',
 		})
 		local ada = place.client "client-1"
-		expect(printed(place, "client-1")):toEqual { "panel PlayerGui", "body true", "tool Backpack" }
+		expect(printed(place, "client-1")):toEqual { "tool Backpack", "body true", "panel PlayerGui" }
 		local before = ada.player.Character
 		ada.player:SetAttribute("Bodies", 0)
 		place.step()
@@ -174,7 +174,7 @@ describe("lifecycle of a multiplayer place", function()
 		ada.player:SetAttribute("Bodies", 0)
 		place.step()
 		expect(ada.player:GetAttribute "Bodies"):toBe(1)
-		expect(printed(place, "client-2")):toEqual { "panel PlayerGui", "body true", "tool Backpack" }
+		expect(printed(place, "client-2")):toEqual { "tool Backpack", "body true", "panel PlayerGui" }
 	end)
 
 	it("keeps interfaces with ResetOnSpawn off through a respawn", function(own)

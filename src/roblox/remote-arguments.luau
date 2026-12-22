@@ -46,15 +46,36 @@ local function unsupported(message: string): never
 	error("unsupported_remote_argument: " .. message, 0)
 end
 
+local KEY_NAMES: { [string]: string } = {
+	BrickColor = "int",
+	CFrame = "CoordinateFrame",
+	Color3 = "Color3",
+	EnumItem = "token",
+	Font = "Font",
+	NumberRange = "NumberRange",
+	Ray = "Ray",
+	Rect = "Rect2D",
+	UDim = "UDim",
+	UDim2 = "UDim2",
+	Vector2 = "Vector2",
+	Vector2int16 = "Vector2int16",
+	Vector3 = "Vector3",
+	Vector3int16 = "Vector3int16",
+}
+
 local function keyText(key: unknown): string
 	if Environment.isInstance(key) then
-		return tostring(Environment.assertInstance(key).Name)
+		return ("<Instance> (%s)"):format(tostring(Environment.assertInstance(key).Name))
 	end
 	local kind = Names.kind(key)
-	if kind == "function" or kind == "table" or kind == "thread" or kind == "buffer" then
-		unsupported(("a %s as a table key has no portable text"):format(kind))
+	if kind == "boolean" or kind == "thread" then
+		error("Invalid table key type used", 0)
 	end
-	return tostring(key)
+	local name = KEY_NAMES[kind]
+	if name == nil then
+		unsupported(("a %s as a table key has no modelled text"):format(kind))
+	end
+	return ("<%s> (%s)"):format(name, tostring(key))
 end
 
 local function pack(...: unknown): Packed

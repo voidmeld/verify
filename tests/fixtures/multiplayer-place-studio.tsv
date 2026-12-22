@@ -1,0 +1,90 @@
+clients have different players	true
+another player on a client	{backpack=true, gui=false, scripts=false, storage=0}
+client containers on the server	{copied=true, gui=true, scripts=false}
+server event sender	true
+events before a reply	{}
+score changes of one frame	{2}
+reply to the sender	{{reply} at score 2}
+announcement on client 1	{{all} at score 2}
+announcement on client 2	{{all} at score 2}
+argument table	{inherited=true, string list={1, 2}}
+argument local instance	nil
+argument instance key	{inherited=true, string <Instance> (Lobby)=true}
+argument boolean key	raises Invalid table key type used
+argument EnumItem key	{inherited=true, string <token> (Enum.KeyCode.A)=value}
+argument Vector3 key	{inherited=true, string <Vector3> (1, 2, 3)=value}
+argument Vector2 key	{inherited=true, string <Vector2> (1, 2)=value}
+argument Color3 key	{inherited=true, string <Color3> (1, 0, 0.5)=value}
+argument CFrame key	{inherited=true, string <CoordinateFrame> (1, 2, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1)=value}
+argument UDim key	{inherited=true, string <UDim> (1, 2)=value}
+argument UDim2 key	{inherited=true, string <UDim2> ({1, 2}, {3, 4})=value}
+argument BrickColor key	{inherited=true, string <int> (Bright red)=value}
+argument NumberRange key	{inherited=true, string <NumberRange> (1 2 )=value}
+argument Rect key	{inherited=true, string <Rect2D> (1, 2, 3, 4)=value}
+argument Font key	{inherited=true, string <Font> (Font { Family = rbxasset://fonts/families/Arial.json, Weight = Regular, Style = Normal })=value}
+argument Ray key	{inherited=true, string <Ray> ({0, 0, 0}, {1, 1, 1})=value}
+argument Vector3int16 key	{inherited=true, string <Vector3int16> (1, 2, 3)=value}
+argument Vector2int16 key	{inherited=true, string <Vector2int16> (1, 2)=value}
+argument player	{Instance, true}
+invocation result	{true, answers ping}
+invocation error	{false, true}
+invocation before a callback	{finally, true}
+client invocation result	{true, answers ping}
+client invocation error	{false, true}
+log of three dropped events	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnClientEvent? (2 events dropped)}
+events before a listener	{1, 2, 3}
+log of nine dropped events	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (4 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (8 events dropped)}
+dropped events after a listener	{seen}
+log after a listener left	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (4 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (8 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (4 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Shy; did you forget to implement OnClientEvent? (8 events dropped)}
+log of dropped events on the server	{Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnServerEvent? (1 events dropped), Remote event invocation discarded event for ReplicatedStorage.Lobby.Loose; did you forget to implement OnServerEvent? (2 events dropped)}
+log of a full queue	{Remote event invocation queue exhausted for ReplicatedStorage.Lobby.Flood; did you forget to implement OnClientEvent? (1 events dropped), Remote event invocation queue exhausted for ReplicatedStorage.Lobby.Flood; did you forget to implement OnClientEvent? (2 events dropped), Remote event invocation queue exhausted for ReplicatedStorage.Lobby.Flood; did you forget to implement OnClientEvent? (4 events dropped)}
+local change on the server	2
+local change on the other client	2
+local change on its client	99
+local instance on the other client	false
+server change over a local change	5
+parent before children	{added with lid false}
+crate in ServerStorage	false
+events of a stored crate	{}
+events of a returned crate	{added with lid false}
+instances of a returned crate	1
+crate after Destroy	false
+events of a destroyed crate	{destroying, destroying}
+events of a crate destroyed in storage	{}
+late changes in ReplicatedFirst	{changed=false, children={}, early=true, late=false}
+instances nested in one frame	{NestedLid}
+mark parcel drop	marked
+parcel in ServerStorage drop	none
+returned parcel drop	{archivable=true, children={Doomed, Extra, Inside, Leaver}, extra=true, inside=server, tagged=false, value=server, version=1}
+mark parcel hold	marked
+parcel in ServerStorage hold	none
+held parcel in ServerStorage	{children={Doomed, Extra, Inside, Leaver}, parent=nil, same=false}
+returned parcel hold	{archivable=true, children={Doomed, Extra, Inside, Leaver}, extra=true, inside=server, tagged=false, value=server, version=1}
+held parcel after its return	{children={Doomed, Extra, Inside, Leaver}, parent=Workspace, same=true}
+held parcel changed in storage	{children={Doomed, Extra, Inside, Leaver}, parent=nil, same=false}
+parcel changed in storage	{archivable=true, children={Extra, Inside, Newcomer}, extra=true, inside=server, tagged=false, value=server, version=2}
+server order of a first spawn	{+Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, +Kept, +Reset, character parent Workspace}
+local interface made before the first spawn	{before=true, present=true}
+starter copies on the server	{Greeting=1, Kept=1, Marker=1, Reset=1, Wand=1}
+starter copies on their client	{Greeting=1, Kept=1, Marker=1, Reset=1, Wand=1}
+starter copies after a server change	{Greeting=1, Kept=1 tagged, Marker=1, Reset=1 tagged, Wand=1}
+server interface on its owner	{other=false, own=true}
+server interface on the other client	{other=false, own=false}
+position before a move	0 tens
+own character moved by its client	3 tens
+character moved by another client	3 tens
+character events of a respawn	{own true}
+interface after a respawn	{kept=true, reset=false}
+local interfaces after a respawn	{kept=true, mine=false}
+first local interface after a respawn	{before=true, present=false}
+interfaces when CharacterAdded fired	{{Greeting=1, Kept=0, Marker=0, Reset=0, Wand=1}, {Greeting=0, Kept=1 tagged, Marker=0, Reset=0, Wand=1}}
+server order of a respawn	{CharacterRemoving, character parent nil, -Wand, +Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, -Greeting, -Reset, -Greeting, +Reset, character parent Workspace, -Marker}
+starter copies on the server after a respawn	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
+starter copies on their client after a respawn	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
+death on its client	1
+death on the server	1
+character events after RespawnTime	{own true}
+server order of a respawn after death	{CharacterRemoving, character parent nil, -Wand, +Wand, +Greeting, CharacterAdded parent nil, CharacterAppearanceLoaded, -Greeting, -Reset, +Reset, character parent Workspace, -Marker}
+starter copies on their client after a death	{Greeting=0, Kept=1 tagged, Marker=1, Reset=1, Wand=1}
+departures on the server	1
+departures on the other client	{other}

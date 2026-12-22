@@ -1,5 +1,6 @@
 --!strict
 
+local Every = require "./every"
 local Generator = require "../core/random"
 
 export type Delay = number | { minimum: number, maximum: number }
@@ -113,11 +114,11 @@ local function create(clock: () -> number): Courier
 				end
 				return a.order < b.order
 			end)
-			for _, entry in due do
+			Every.run(due, function(entry: Due)
 				if not entry.held.closed then
 					entry.message.run()
 				end
-			end
+			end)
 		end,
 	}
 end

@@ -48,4 +48,121 @@ local function endpoint(probes: Probes)
 	end)
 end
 
-return { show = show, operation = operation, endpoint = endpoint }
+type Node = {
+	read Name: string,
+	read Parent: Node?,
+	read ChildAdded: Signal<Node>,
+	read ChildRemoved: Signal<Node>,
+	read AncestryChanged: Signal<Node, Node?>,
+	read GetChildren: (Node) -> { Node },
+	read GetAttribute: (Node, string) -> unknown,
+}
+type Signal<A...> = { read Connect: (Signal<A...>, (A...) -> ()) -> unknown }
+export type Spawner = Node & {
+	read CharacterAdded: Signal<Node>,
+	read CharacterRemoving: Signal<Node>,
+	read CharacterAppearanceLoaded: Signal<Node>,
+}
+type Owner = { read PlayerGui: Node, read Backpack: Node, read Character: Node }
+type Logs = { read GetService: (unknown, string) -> { read GetLogHistory: (unknown) -> { { message: string } } } }
+
+local function dropped(game: Logs, name: unknown): { string }
+	local lines: { string } = {}
+	for _, entry in game:GetService("LogService"):GetLogHistory() do
+		local text = entry.message
+		if
+			string.find(text, "events dropped)", 1, true) and string.find(text, "." .. tostring(name) .. ";", 1, true)
+		then
+			table.insert(lines, text)
+		end
+	end
+	return lines
+end
+
+local function names(object: Node): { string }
+	local found: { string } = {}
+	for _, child in object:GetChildren() do
+		table.insert(found, child.Name)
+	end
+	table.sort(found)
+	return found
+end
+
+local SPAWNED: { [string]: boolean } = { Kept = true, Reset = true, Greeting = true, Wand = true, Marker = true }
+local journals: { [string]: { string } } = {}
+
+local function journal(player: Spawner)
+	local rows: { string } = {}
+	journals[player.Name] = rows
+	local function watch(container: Node)
+		container.ChildAdded:Connect(function(child)
+			if SPAWNED[child.Name] then
+				table.insert(rows, "+" .. child.Name)
+			end
+		end)
+		container.ChildRemoved:Connect(function(child)
+			if SPAWNED[child.Name] then
+				table.insert(rows, "-" .. child.Name)
+			end
+		end)
+	end
+	for _, child in player:GetChildren() do
+		watch(child)
+	end
+	player.ChildAdded:Connect(watch)
+	player.CharacterRemoving:Connect(function()
+		table.insert(rows, "CharacterRemoving")
+	end)
+	player.CharacterAppearanceLoaded:Connect(function()
+		table.insert(rows, "CharacterAppearanceLoaded")
+	end)
+	player.CharacterAdded:Connect(function(character)
+		table.insert(rows, "CharacterAdded parent " .. tostring(character.Parent))
+		watch(character)
+		character.AncestryChanged:Connect(function(object, parent)
+			if object == character then
+				table.insert(rows, "character parent " .. tostring(parent))
+			end
+		end)
+	end)
+end
+
+local function journaled(name: unknown): { string }
+	local rows = assert(journals[tostring(name)], "no journal")
+	local copy = table.clone(rows)
+	table.clear(rows)
+	return copy
+end
+
+local function copies(player: Owner): { [string]: string }
+	local rows: { [string]: string } = {}
+	local places: { [string]: Node } = {
+		Kept = player.PlayerGui,
+		Reset = player.PlayerGui,
+		Greeting = player.PlayerGui,
+		Wand = player.Backpack,
+		Marker = player.Character,
+	}
+	for name, container in places do
+		local count, tagged = 0, false
+		for _, child in container:GetChildren() do
+			if child.Name == name then
+				count += 1
+				tagged = tagged or child:GetAttribute "Server" == true
+			end
+		end
+		rows[name] = tostring(count) .. (if tagged then " tagged" else "")
+	end
+	return rows
+end
+
+return {
+	show = show,
+	operation = operation,
+	endpoint = endpoint,
+	dropped = dropped,
+	names = names,
+	copies = copies,
+	journal = journal,
+	journaled = journaled,
+}

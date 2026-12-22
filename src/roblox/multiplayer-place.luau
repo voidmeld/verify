@@ -113,6 +113,7 @@ local DRAIN_ROUNDS = 64
 local SERVER_FRAMES = 4
 local SETTLE_SECONDS = 10
 local RUN_SECONDS = 10
+local CLOSE_SECONDS = 30
 local DEFAULT_VIEWPORT = { x = 1280, y = 720 }
 local FIRST_CONTAINERS = { "ReplicatedFirst" }
 local CLIENT_CONTAINERS = { "PlayerScripts", "ReplicatedStorage", "Workspace", "PlayerGui", "Backpack", "Character" }
@@ -123,6 +124,7 @@ local SERVER_SERVICES: { [string]: { string } } = {
 	MemoryStoreService = { "GetHashMap" },
 }
 
+type Push = { value: unknown, stamp: number }
 type Phase = "waiting" | "first" | "loaded"
 type Seat = {
 	link: Remotes.Link,
@@ -136,7 +138,7 @@ type Seat = {
 	connected: boolean,
 	snapshots: number,
 	pushed: { { object: Instance, member: string } },
-	values: { [Instance]: { [string]: unknown } },
+	values: { [Instance]: { [string]: Push } },
 	close: () -> (),
 }
 
@@ -155,7 +157,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 	local courier = Courier.create(group.clock)
 	local refused: { string } = {}
 	local closed = false
-	local stepping = false
+	local stepping, closing = false, false
 	local seats: { Seat } = {}
 	local history: { { actor: string, engine: Types.Engine } } = {}
 	local departures: { string } = {}
@@ -256,6 +258,12 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 	local terrain = workspace:FindFirstChildOfClass "Terrain"
 		or PlaceBoot.named(server, "Terrain", "Terrain", workspace)
 	serverEnvironment.poke(workspace, "Terrain", terrain)
+	local starterPlayer = server.service "StarterPlayer"
+	for _, name in { "StarterPlayerScripts", "StarterCharacterScripts" } do
+		if starterPlayer:FindFirstChildOfClass(name) == nil then
+			PlaceBoot.named(server, name, name, starterPlayer)
+		end
+	end
 
 	local serverSide: Remotes.Side =
 		{ actor = "server", engine = server, tag = { source = "network" }, refuse = refuser "server" }
@@ -279,6 +287,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			end
 			return false
 		end,
+		dressed = tracker.postpone,
 	}
 	local function spawnCharacter(player: Instance)
 		characters.spawn(player)
@@ -290,7 +299,14 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			end
 		end
 	end
+	local shutdown: { () -> () } = {}
 	local serverMethods = remotes.serverMethods()
+	serverMethods.DataModel = {
+		BindToClose = function(_game: Instance, callback: () -> ())
+			assert(type(callback) == "function", "BindToClose needs a function")
+			table.insert(shutdown, callback)
+		end,
+	}
 	serverMethods.Player = {
 		LoadCharacterAsync = spawnCharacter,
 		LoadCharacter = spawnCharacter,
@@ -377,31 +393,34 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 				arrive(seat, function()
 					seat.mirror.apply(batch)
 				end, "first")
-			elseif seat.phase == "first" and seat.snapshots == 1 then
-				local batch = tracker.snapshot(seat.link.player, "rest")
-				seat.snapshots += 1
-				arrive(seat, function()
-					seat.mirror.apply(batch)
-				end, "loaded")
 				tracker.attach {
 					player = seat.link.player,
+					loaded = false,
 					send = function(changes)
 						seat.state.down.send(function()
 							seat.mirror.apply(changes)
 						end)
 					end,
 				}
+			elseif seat.phase == "first" and seat.snapshots == 1 then
+				local batch = tracker.snapshot(seat.link.player, "rest")
+				seat.snapshots += 1
+				arrive(seat, function()
+					seat.mirror.apply(batch)
+				end, "loaded")
+				tracker.loaded(seat.link.player)
 			end
 			local pushed, values = seat.pushed, seat.values
 			seat.pushed, seat.values = {}, {}
 			for _, entry in pushed do
-				local value = values[entry.object][entry.member]
+				local push = values[entry.object][entry.member]
 				seat.state.up.send(function()
-					if
-						serverEnvironment.isAlive(entry.object)
-						and ownership.ownerOf(entry.object) == seat.link.player
-					then
-						tracker.relay(entry.object, entry.member, value, seat.link.player)
+					if not serverEnvironment.isAlive(entry.object) then
+						return
+					elseif ownership.ownerOf(entry.object) == seat.link.player then
+						tracker.relay(entry.object, entry.member, push.value, seat.link.player, push.stamp)
+					else
+						tracker.resend(entry.object, entry.member)
 					end
 				end)
 			end
@@ -651,7 +670,11 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 				return
 			end
 			if owner == player then
-				Characters.copyInterface(engine, playerGui, not spawned)
+				if spawned and engine.service("StarterGui").ResetPlayerGuiOnSpawn ~= false then
+					Characters.clearInterface(playerGui, function(child: Instance): boolean
+						return mirrored().toServer(child) ~= nil
+					end)
+				end
 				spawned = true
 			end
 			environment.fire(owner, "CharacterAdded", value)
@@ -697,7 +720,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 				carries = function(object: Instance): boolean
 					return ownership.carriedBy(object) == serverPlayer
 				end,
-				push = function(object: Instance, name: string, value: unknown)
+				push = function(object: Instance, name: string, value: unknown, stamp: number)
 					local seat = seated()
 					local values = seat.values[object]
 					if values == nil then
@@ -707,7 +730,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 					if values[name] == nil then
 						table.insert(seat.pushed, { object = object, member = name })
 					end
-					values[name] = value
+					values[name] = { value = value, stamp = stamp }
 				end,
 			}
 		)
@@ -848,10 +871,12 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 	end
 
 	local function ready(seat: Seat): boolean
-		if seat.stage == "character" then
-			return true
+		local expected = seat.link.player.Character
+		if expected ~= nil and tracker.visible(serverEnvironment.assertInstance(expected), seat.link.player) then
+			local copy = seat.mirror.toClient(serverEnvironment.assertInstance(expected))
+			return seat.stage == "character" and copy ~= nil and seat.client.player.Character == copy
 		end
-		return seat.stage == "client" and not characters.autoLoads()
+		return seat.stage == "character" or seat.stage == "client" and not characters.autoLoads()
 	end
 
 	local function settle(seconds: number?)
@@ -888,10 +913,50 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		until group.clock() >= deadline - 1e-9
 	end
 
+	local function bid(): string?
+		if serverEnvironment.scheduler.halted() then
+			return nil
+		end
+		local callbacks = shutdown
+		shutdown = {}
+		local pending = #callbacks
+		for _, callback in callbacks do
+			serverEnvironment.scheduler.spawnTagged({ source = "BindToClose" }, function()
+				local ok, failure = pcall(function(): nil
+					callback()
+					return nil
+				end)
+				pending -= 1
+				if not ok then
+					error(failure, 0)
+				end
+			end)
+		end
+		local deadline = group.clock() + CLOSE_SECONDS
+		while pending > 0 and group.clock() < deadline do
+			local ok, failure = pcall(function(): nil
+				step()
+				return nil
+			end)
+			if not ok then
+				return tostring(failure)
+			end
+		end
+		return if pending > 0
+			then ("%d BindToClose callback(s) did not finish within %d simulated seconds"):format(
+				pending,
+				CLOSE_SECONDS
+			)
+			else nil
+	end
+
 	local function close()
-		if closed then
+		if closed or closing then
 			return
 		end
+		assert(not stepping, "close cannot run inside a frame")
+		closing = true
+		local unfinished = bid()
 		for _, seat in table.clone(seats) do
 			seat.connected = false
 			seat.close()
@@ -906,6 +971,9 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			serverRuntime.closeHandlers[index]()
 		end
 		serverBridge.close()
+		if unfinished then
+			error(unfinished, 0)
+		end
 	end
 
 	local function diagnostics(): { Diagnostic }
@@ -920,10 +988,8 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 
 	local function host(options: HostOptions?): Core.CaseHost
 		local clients: { Cases.Actor } = {}
-		local found: { [Cases.Actor]: Client } = {}
 		for _, seat in seats do
 			table.insert(clients, seat.client)
-			found[seat.client] = seat.client
 		end
 		local settings: HostOptions = options or {}
 		return Cases.host {
@@ -932,11 +998,10 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 			server = serverActor,
 			clients = clients,
 			registryOf = function(actor: Cases.Actor): Native.Registry?
-				local client = found[actor]
-				if client == nil then
+				if actor == serverActor then
 					return settings.server
 				end
-				return if settings.client then settings.client(client) else nil
+				return if settings.client then settings.client(seatOf(actor.actor).client) else nil
 			end,
 			resolve = function(actor: string): Cases.Actor
 				return if actor == "server" then serverActor else seatOf(actor).client
@@ -964,7 +1029,7 @@ local function boot<B>(config: Config, deps: Deps<B>): Place
 		return nil
 	end)
 	if not booted then
-		close()
+		pcall(close)
 		error(problem, 0)
 	end
 

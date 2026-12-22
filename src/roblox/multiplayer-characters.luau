@@ -8,6 +8,7 @@ type Instance = Types.Instance
 export type Options = {
 	engine: Types.Engine,
 	mayRespawn: (player: Instance) -> boolean,
+	dressed: (copies: { Instance }) -> (),
 }
 export type Characters = {
 	spawn: (player: Instance) -> Instance,
@@ -21,27 +22,12 @@ local function resets(object: Instance): boolean
 	return not (object:IsA "LayerCollector" and object.ResetOnSpawn == false)
 end
 
-local function clearInterface(playerGui: Instance)
-	for _, child in playerGui:GetChildren() do
-		if resets(child) then
+local function clearInterface(playerGui: Instance, keeps: ((Instance) -> boolean)?)
+	local children = playerGui:GetChildren()
+	for index = #children, 1, -1 do
+		local child = children[index]
+		if resets(child) and not (keeps and keeps(child)) then
 			child:Destroy()
-		end
-	end
-end
-
-local function copyInterface(engine: Types.Engine, playerGui: Instance, first: boolean)
-	local starter = engine.service "StarterGui"
-	local reset = starter.ResetPlayerGuiOnSpawn ~= false
-	if not first and not reset then
-		return
-	end
-	clearInterface(playerGui)
-	for _, child in starter:GetChildren() do
-		if first or resets(child) then
-			local copy = child:Clone()
-			if copy then
-				copy.Parent = playerGui
-			end
 		end
 	end
 end
@@ -80,40 +66,56 @@ local function create(options: Options): Characters
 		return players.CharacterAutoLoads ~= false
 	end
 
+	local dressed: { [Instance]: boolean } = {}
+	setmetatable(dressed, { __mode = "ks" })
+
+	local function copy(source: Instance?, target: Instance, wanted: (Instance) -> boolean): { Instance }
+		local copies: { Instance } = {}
+		local children: { Instance } = if source then source:GetChildren() else {}
+		for _, child in children do
+			local made = if wanted(child) then child:Clone() else nil
+			if made then
+				made.Parent = target
+				table.insert(copies, made)
+			end
+		end
+		return copies
+	end
+
+	local function every(): boolean
+		return true
+	end
+
 	local function spawn(player: Instance): Instance
-		local playerGui = environment.childWhichIsA(player, "PlayerGui")
-		if playerGui and engine.service("StarterGui").ResetPlayerGuiOnSpawn ~= false then
-			clearInterface(playerGui)
-		end
-		local backpack = environment.childWhichIsA(player, "Backpack")
-		if backpack then
-			backpack:ClearAllChildren()
-		end
-		local character = CharacterFakes.load(engine, player)
-		local scripts = starterPlayer:FindFirstChild "StarterCharacterScripts"
-		if scripts then
-			for _, child in scripts:GetChildren() do
-				if character:FindFirstChild(tostring(child.Name)) == nil then
-					local copy = child:Clone()
-					if copy then
-						copy.Parent = character
-					end
+		return CharacterFakes.load(engine, player, {
+			equip = function(character: Instance)
+				local backpack = environment.childWhichIsA(player, "Backpack")
+				if backpack then
+					backpack:ClearAllChildren()
+					copy(engine.service "StarterPack", backpack, every)
+					copy(environment.childWhichIsA(player, "StarterGear"), backpack, every)
 				end
-			end
-		end
-		if backpack then
-			for _, container in { engine.service "StarterPack", environment.childWhichIsA(player, "StarterGear") } do
-				if container then
-					for _, child in container:GetChildren() do
-						local copy = child:Clone()
-						if copy then
-							copy.Parent = backpack
-						end
-					end
+				copy(starterPlayer:FindFirstChildOfClass "StarterCharacterScripts", character, function(child)
+					return character:FindFirstChild(tostring(child.Name)) == nil
+				end)
+			end,
+			dress = function()
+				local playerGui = environment.childWhichIsA(player, "PlayerGui")
+				if playerGui == nil then
+					return
 				end
-			end
-		end
-		return character
+				local starter = engine.service "StarterGui"
+				local first = not dressed[player]
+				dressed[player] = true
+				if not first then
+					if starter.ResetPlayerGuiOnSpawn == false then
+						return
+					end
+					clearInterface(playerGui)
+				end
+				options.dressed(copy(starter, playerGui, if first then every else resets))
+			end,
+		})
 	end
 
 	local health = watchHealth(engine, function(humanoid)
@@ -145,4 +147,4 @@ local function create(options: Options): Characters
 	}
 end
 
-return { create = create, copyInterface = copyInterface, watchHealth = watchHealth }
+return { create = create, clearInterface = clearInterface, watchHealth = watchHealth }

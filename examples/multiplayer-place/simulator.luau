@@ -103,7 +103,11 @@ return function(): Core.Report
 		assert(type(text) == "string")
 		return Core.decode(Lute.parse(text))
 	end)
+	local lines = place.lines()
 	place.close()
+	if ok and result.failed > 0 and #lines > 0 then
+		print(table.concat(lines, "\n"))
+	end
 	if not ok then
 		error(result, 0)
 	end

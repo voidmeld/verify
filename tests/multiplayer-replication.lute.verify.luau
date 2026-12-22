@@ -102,7 +102,7 @@ describe("server state in a multiplayer place", function()
 		model.Parent = folder
 		place.sleep(0.05)
 		local again = find(workspaceOf(ada), "Shelf.Crate")
-		expect(again == copy):toBe(false)
+		expect(again):toBe(copy)
 		folder:Destroy()
 		place.sleep(0.05)
 		expect(ada.engine.environment.isAlive(again)):toBe(false)

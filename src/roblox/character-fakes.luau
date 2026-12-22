@@ -6,17 +6,21 @@ local Datatypes = require "./datatypes"
 local Enums = require "./datatypes/enum"
 type Instance = Types.Instance
 
-local function load(engine: Types.Engine, player: Instance): Instance
+export type Stages = { equip: (character: Instance) -> (), dress: () -> () }
+
+local function load(engine: Types.Engine, player: Instance, stages: Stages?): Instance
 	assert(
 		player:IsA "Player" and player.Parent == engine.service "Players",
 		"character loading requires a connected player"
 	)
 	local environment = engine.environment
 	local previous = player.Character
-	if previous ~= nil then
-		local old = environment.assertInstance(previous)
+	local old = if previous ~= nil then environment.assertInstance(previous) else nil
+	if old then
 		environment.fire(player, "CharacterRemoving", old)
-		old:Destroy()
+		if environment.isAlive(old) then
+			old.Parent = nil
+		end
 	end
 	local template = engine.service("StarterPlayer"):FindFirstChild "StarterCharacter"
 	local character: Instance
@@ -38,10 +42,19 @@ local function load(engine: Types.Engine, player: Instance): Instance
 	local root = assert(character:FindFirstChild "HumanoidRootPart", "character requires HumanoidRootPart")
 	assert(root:IsA "BasePart", "character root must be a BasePart")
 	character.PrimaryPart = root
+	if stages then
+		stages.equip(character)
+	end
 	environment.poke(player, "Character", character)
 	environment.fire(player, "CharacterAdded", character)
 	environment.fire(player, "CharacterAppearanceLoaded", character)
+	if stages then
+		stages.dress()
+	end
 	character.Parent = engine.service "Workspace"
+	if old then
+		old:Destroy()
+	end
 	local spawn = player.RespawnLocation
 	if spawn ~= nil then
 		local location = environment.assertInstance(spawn)
