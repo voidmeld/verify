@@ -180,7 +180,51 @@ describe("path walking", function()
 		local failed = walk(blocked, { tolerance = 1, maxSeconds = 60, standoff = 6 })
 		expect({ failed.reason, failed.detail, failed.requests }):toEqual { "unreachable", "a wall", 8 }
 		blocked.requests = {}
-		expect(walk(blocked).requests):toBe(1)
+		expect(walk(blocked, { tolerance = 1, maxSeconds = 60, maxUnreachable = 1 }).requests):toBe(1)
+		expect((pcall(walk, blocked, { tolerance = 1, maxSeconds = 60, maxUnreachable = 0 }))):toBe(false)
+	end)
+
+	it("walks part of the way when the ground near the target is not loaded yet", function()
+		for _, standoff in { 0, 6 } do
+			local self = world(at(1000, 0))
+			self.path = function(from: P, to: P): Answer
+				if studs(from, to) > 130 then
+					return { status = "unreachable", detail = "no ground" }
+				end
+				return { status = "ok", steps = { { point = to } } }
+			end
+			local outcome = walk(self, { tolerance = 1, maxSeconds = 200, standoff = standoff })
+			expect({ outcome.ok, outcome.reason, outcome.replans }):toEqual { true, "arrived", 0 }
+			expect(self.here):toEqual(at(1000 - standoff, 0))
+			expect(self.legs[1].final):toBe(false)
+			expect(self.legs[1].point.X > 120):toBe(true)
+			expect(outcome.shortened >= 3):toBe(true)
+			expect(outcome.requests < 40):toBe(true)
+		end
+	end)
+
+	it("says that a target is unreachable when its ground never loads or a wall stays around it", function()
+		local function failed(open: number): (Scenario.PathWalkOutcome, World)
+			local self = world(at(400, 0))
+			self.path = function(_: P, to: P): Answer
+				if to.X > open then
+					return { status = "unreachable", detail = "no path" }
+				end
+				return { status = "ok", steps = { { point = to } } }
+			end
+			local outcome = walk(self, { tolerance = 1, maxSeconds = 600 })
+			expect({ outcome.ok, outcome.reason, outcome.detail }):toEqual { false, "unreachable", "no path" }
+			return outcome, self
+		end
+		local enclosed = failed(0)
+		expect({ enclosed.legs, enclosed.requests, enclosed.shortened }):toEqual { 0, 6, 5 }
+		expect(enclosed.remaining):toBe(400)
+		local edge = failed(120)
+		expect(edge.legs > 0 and edge.requests < 20):toBe(true)
+		expect(edge.remaining >= 280 and edge.remaining < 290):toBe(true)
+		local walled, self = failed(399)
+		expect({ walled.legs, walled.requests, walled.shortened }):toEqual { 2, 5, 2 }
+		expect(self.here):toEqual(at(300, 0))
 	end)
 
 	it("plans again for a target that moved, without using up a replan", function()

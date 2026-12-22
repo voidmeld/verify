@@ -34,6 +34,7 @@ export type Options = {
 	read height: number?,
 	read drift: number?,
 	read maxReplans: number?,
+	read maxUnreachable: number?,
 }
 export type Outcome = {
 	ok: boolean,
@@ -54,6 +55,7 @@ type Refusal = { reason: string, detail: string? }
 
 local HEIGHT_STUDS = 8
 local MAX_REPLANS = 4
+local MAX_UNREACHABLE = 3
 local SHORTEST_REQUEST_STUDS = 8
 local BEARINGS = table.freeze { 0, 45, -45, 90, -90, 135, -135, 180 }
 
@@ -97,8 +99,11 @@ local function run(context: Context, options: Options): Outcome
 	local height = Shape.nonnegativeNumber(options.height or HEIGHT_STUDS, "path walk height")
 	local drift = Shape.nonnegativeNumber(options.drift or tolerance, "path walk drift")
 	local maxReplans = Shape.nonnegativeNumber(options.maxReplans or MAX_REPLANS, "path walk maxReplans")
+	local maxUnreachable = options.maxUnreachable or MAX_UNREACHABLE
+	assert(maxUnreachable >= 1 and maxUnreachable % 1 == 0, "path walk maxUnreachable must be a positive whole number")
 	local began = context.now()
 	local reach = math.huge
+	local unreachable = 0
 	local outcome: Outcome = {
 		ok = false,
 		reason = "",
@@ -128,6 +133,14 @@ local function run(context: Context, options: Options): Outcome
 	local function plan(here: Point3, target: Point3): (Plan?, Refusal?)
 		local ring = if standoff > 0 then WalkArrival.standoffPoint(target, here, standoff) else target
 		local bearing = 1
+		local function shorten(distance: number): boolean
+			reach = math.min(reach, distance) / 2
+			if reach < SHORTEST_REQUEST_STUDS then
+				return false
+			end
+			outcome.shortened += 1
+			return true
+		end
 		while true do
 			local goal = turned(ring, target, BEARINGS[bearing])
 			local distance = apart(here, goal)
@@ -149,15 +162,17 @@ local function run(context: Context, options: Options): Outcome
 			elseif left() <= 0 then
 				return nil, { reason = "out_of_time", detail = found.detail }
 			elseif found.status == "timed_out" then
-				reach = math.min(reach, distance) / 2
-				if reach < SHORTEST_REQUEST_STUDS then
+				if not shorten(distance) then
 					return nil, { reason = "path_timed_out", detail = found.detail }
 				end
-				outcome.shortened += 1
-			elseif standoff > 0 and bearing < #BEARINGS then
+			elseif not partial and standoff > 0 and bearing < #BEARINGS then
 				bearing += 1
 			else
-				return nil, { reason = "unreachable", detail = found.detail }
+				unreachable += if partial then 0 else 1
+				bearing = 1
+				if unreachable >= maxUnreachable or not shorten(apart(here, ring)) then
+					return nil, { reason = "unreachable", detail = found.detail }
+				end
 			end
 		end
 	end
