@@ -32,8 +32,8 @@ release may change a public contract.
   not name the checkpoint. `Scenario.checkpoints` numbers its holds and the poll reports them, so a hold that began and
   ended between two polls also fails the receipt.
 - `Scenario.runRecord.refusal` says why a receipt is no evidence: its drive did not finish, a check was not reported or
-  something other than a check failed. A receipt lists those last reasons in `unusable`. Fault runs, parity reports,
-  sweeps and `Lute.scenario.readRun` all use this function.
+  something other than a check failed. A receipt lists those last reasons in `unusable`. Sweeps and
+  `Lute.scenario.readRun`, which reads a saved receipt, both use this function.
 - `detail` in a receipt and in a sweep entry lists every reason that a run failed. Before, a run that its judge rejected
   gave the detail `done`. A receipt returns its check rows in `checks`.
 - `Lute.scenario.sweep` takes `axes`, such as an hour or a character, and records every combination with the viewports.
@@ -59,13 +59,6 @@ release may change a public contract.
   asks again at each poll, keeps the first checkpoint held and fails with the last reason when it never becomes ready.
 - `Scenario.readback.instances(Instance.new, ReplicatedStorage)` gives a ready-made sink for `Scenario.readback.write`.
   Before, each place wrote its own functions for the folder and its values.
-- `Lute.faults.run` plants faults as edits to a worktree, one at a time, and requires that the named check fails and no
-  unrelated check does. It starts with a clean run, restores the file whatever happens and lists the faults that
-  nothing caught. A run that is no evidence is `broken` and never a catch. `Lute.faults.fromSweep` reads the runs of a
-  scenario sweep.
-- `Scenario.parity` compares repeated runs of two versions check by check and measurement by measurement. The spread of
-  the reference runs is the noise floor. A check without a counterpart fails unless it is listed with a reason.
-  `Lute.scenario.parity` does this for saved receipts, and `Lute.scenario.readRun` reads one.
 - `Scenario.pathWalk` walks a path that the caller computes. It plans again after a stall or when the target moves, stops
   at a stand-off and keeps to a time budget. It asks for shorter paths when a request times out or when a far target is
   unreachable, for example because its ground is not loaded yet.

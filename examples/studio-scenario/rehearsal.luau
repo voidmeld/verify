@@ -16,18 +16,13 @@ export type Rehearsal = {
 }
 
 local FRAME = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
+local WALK_STUDS_PER_SECOND = 16
 
 local function text(value: string): unknown
 	return { content = { { type = "text", text = value } } }
 end
 
-local function create(directory: string, visitorPath: string): Rehearsal
-	local visitor = Lute.chunk.load(fs.readFileToString(visitorPath), { name = visitorPath })()
-	local function ask(member: string, ...: number): number
-		local answer: unknown = Roblox.value.invoke(Roblox.value.read(visitor, member), ...)
-		assert(type(answer) == "number", member .. " returned no number")
-		return answer
-	end
+local function create(directory: string): Rehearsal
 	local bridge = Lute.fixture.bridge()
 	local host = Lute.fixture.host
 	local boot = Roblox.bootPlace({
@@ -58,7 +53,7 @@ local function create(directory: string, visitorPath: string): Rehearsal
 	local poses: { Scenario.MotionSample } = {}
 	local pixels: { number } = {}
 	for index = 1, 48 do
-		pixels[index] = ask("brightness", index)
+		pixels[index] = (index * 5) % 256
 	end
 	local frame: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = pixels }
 
@@ -70,7 +65,7 @@ local function create(directory: string, visitorPath: string): Rehearsal
 			now = scheduler.clock,
 			wait = function(seconds: number)
 				scheduler.wait(seconds)
-				place(ask("step", position, heading, seconds))
+				place(position + heading * WALK_STUDS_PER_SECOND * seconds)
 				table.insert(poses, { time = scheduler.clock(), position = { X = position, Y = 0, Z = 0 } })
 			end,
 			sample = function()

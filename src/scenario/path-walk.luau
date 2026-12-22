@@ -239,4 +239,4 @@ local function run(context: Context, options: Options): Outcome
 	end
 end
 
-return table.freeze { run = run, length = length }
+return table.freeze { run = run }

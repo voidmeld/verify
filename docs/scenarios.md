@@ -85,12 +85,6 @@ Verify judges every declared check after `judge` returns, so the judgment needs 
 
 Give a sampler that may see no event a series with no samples and the limit `count = 0`. A missing series then still shows that the sampler never ran. Use an empty limit, `{}`, for a value that a run must measure but that has no limit yet. A limit on `over` needs a series that was reduced with a threshold.
 
-### Prove that the checks can fail
-
-A check that never failed has proved little. `Lute.faults.run` plants one fault at a time as an edit to a worktree, runs your scenario and requires that the named check fails and that no unrelated check does. It restores the file whatever happens, also on the next run after a killed process.
-
-Plant a fault for each check that guards something you would ship by mistake. `uncaught` lists the faults that no check noticed. A build that breaks, a run that never reaches its end and a run without its frames count as `broken`, not as a catch. The [API entry](api.md#lutefaults) defines each status.
-
 ## Record a run
 
 Use `Lute.scenario.record` for an attached Studio in Edit when you need checkpoint files and a sealed report. Keep `run` for callers that already own persistence. Pass the same attach and place options to either entry point. The host selects a fresh run id for each viewport and checks the loaded build in `prepare`. For example, given your authorization, place, build reader and scenario commands, call the following once per viewport.
@@ -174,22 +168,6 @@ assert(swept.ok, table.concat(swept.failed, ", "))
 
 Each case is a separate attachment with its own run directory, frames, clips and sealed evidence. The example records six runs, from `desktop-hour_13` to `console-hour_22`. Your `prepare` applies the axis values, for example in the `arm` command. One failed case does not stop the others unless you set `stopAfterFailure`. `swept.entries` keeps every receipt in case order, and `detail` says why an entry failed.
 
-## Compare two versions of a scenario
-
-Use a parity report when you replace a scenario, a sampler or a harness and must show that the new one sees what the old one saw. Record the old version at least twice, better three to five times, because the spread of those runs is the noise floor.
-
-```luau
-local report = Lute.scenario.parity {
-    reference = { "runs/old-1/run.json", "runs/old-2/run.json", "runs/old-3/run.json" },
-    candidate = { "runs/new-1/run.json" },
-    directory = "runs/parity",
-    absent = { checks = { lamp_is_warm = "the lamp was replaced" } },
-}
-assert(report.ok, table.concat(report.failures, "\n"))
-```
-
-Every check needs the same verdict and every measurement needs its count, mean, p90 and max inside the noise. A check without a counterpart fails the report unless `absent` gives the reason. Every receipt must come from a [finished run](api.md#scenariorunrecord). Compare one viewport and case at a time. For receipts of another format, build the runs yourself and call `Scenario.parity.compare`.
-
 ## Judge saved frames
 
 `Lute.frames.read` decodes a saved still or clip into frames for [`Scenario.pixels`](#measure), so that `judge` can measure the evidence itself instead of numbers from the place. You supply the decoder. `Lute.frames.raw` builds one from any command that writes raw pixels. The frames come back in order, at the size and rate that you asked for.
@@ -204,4 +182,4 @@ Use a replay to repeat an exact input sequence against another build, viewport o
 
 The [Studio scenario example](../examples/studio-scenario.luau) has both halves. The [gallery](../examples/studio-scenario/gallery.luau) is the scenario as data: its route, checkpoints, clips, hours, observers and checks. The [tour](../examples/studio-scenario/tour.luau) is the place side: it arms the run, walks the route, holds two checkpoints and publishes what it measured. The [recorder](../examples/studio-scenario/record.luau) is the host side: it sweeps two device profiles over two hours, reads a monitor, a server fact and the clock through observers, and returns the measurements and rows for the declared checks.
 
-`lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). It then plants two faults in a copy of the [visitor](../examples/studio-scenario/visitor.luau), a jump and a flat picture, and requires that each fails only the check that names it. The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames, clips and device changes are placeholders. Give `record` a real attachment and place to capture a run in Studio.
+`lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames, clips and device changes are placeholders. Give `record` a real attachment and place to capture a run in Studio.

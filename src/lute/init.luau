@@ -12,7 +12,6 @@ local Checkpoints = require "@self/studio-checkpoints"
 local Mcp = require "@self/studio-mcp"
 local CloudChecks = require "@self/cloud-checks"
 local OpenCloud = require "@self/open-cloud"
-local Faults = require "@self/faults"
 local Fixture = require "@self/fixture"
 local Chunk = require "@self/chunk"
 local Loader = require "@self/loader"
@@ -97,16 +96,10 @@ export type ScenarioObservation = Scenario.Observation
 export type ScenarioAxis = Scenario.Axis
 export type ScenarioCase = Scenario.Case
 export type ScenarioRun = Scenario.SavedRun
-export type ScenarioParityOptions = Scenario.ParityOptions
 export type FrameOptions = Frames.Options
 export type FrameRequest = Frames.Request
 export type FrameDecoder = Frames.Decoder
 export type RawFrameOptions = Frames.RawOptions
-export type Fault = Faults.Fault
-export type FaultRun = Faults.Run
-export type FaultRow = Faults.Row
-export type FaultOptions = Faults.Options
-export type FaultOutcome = Faults.Outcome
 
 return {
 	platform = Platform,
@@ -119,7 +112,6 @@ return {
 	scenario = Scenario,
 	openCloud = OpenCloud,
 	cloudChecks = CloudChecks,
-	faults = Faults,
 	fixture = Fixture,
 	frames = Frames,
 	chunk = Chunk,
