@@ -7,9 +7,8 @@ local Roblox = require "../src/roblox"
 local case = require "../examples/instance-case"
 
 require "./native-ui-layout"()
-require "./native-text-metrics"()
+require "./native-facts"()
 require "./native-script-context"()
-require "./native-device-profiles"()
 
 local Files = require "../src/lute/files"
 local Place = require "../src/lute/place"

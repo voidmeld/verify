@@ -11,6 +11,7 @@ export type Face = {
 	tokens: { string },
 	pairs: { { number } },
 	sizes: { Row },
+	unit: number?,
 	pixelScale: number?,
 	measurements: { [string]: { number } }?,
 	measurementHeights: { number }?,
@@ -71,6 +72,7 @@ end
 local function create(face: Face): Model
 	assert(face.rounding == nil or face.rounding == "nearest", "unsupported text metric rounding")
 	local raster = if face.rounding == "nearest" then math.round else math.ceil
+	local unit = face.unit or 1
 	local pixelScale = face.pixelScale or 1
 	assert(pixelScale > 0 and pixelScale < math.huge, "invalid text metric pixel scale")
 	local slot = buffer.create(4)
@@ -156,8 +158,8 @@ local function create(face: Face): Model
 			local index = indices[matched]
 			pen.first = pen.first or index
 			local previous = pen.previous
-			pen.total += row.advances[index]
-			local startsLatin = not pen.latin and letter(matched)
+			pen.total += row.advances[index] * unit
+			local startsLatin = face.rounding ~= "nearest" and not pen.latin and letter(matched)
 			if startsLatin and previous and row.starts then
 				pen.latinBoundary = row.starts[index] + (if row.ends then row.ends[previous] else 0)
 			end
@@ -165,7 +167,7 @@ local function create(face: Face): Model
 				local adjustments = pairs[previous]
 				local pair = if adjustments then adjustments[index] else nil
 				if pair then
-					pen.total += row.adjustments[pair]
+					pen.total += row.adjustments[pair] * unit
 				end
 			end
 			pen.latin = pen.latin or startsLatin

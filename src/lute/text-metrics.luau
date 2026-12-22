@@ -83,6 +83,7 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 		tokens = tokens,
 		pairs = pairs,
 		sizes = sizes,
+		unit = if root.unit == nil then nil else Values.number(root.unit),
 		pixelScale = if root.pixelScale == nil then nil else Values.number(root.pixelScale),
 		measurements = measurements,
 		measurementHeights = measurementHeights,
