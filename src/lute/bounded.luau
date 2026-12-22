@@ -1,5 +1,6 @@
 --!strict
 
+local process = require "@std/process"
 local ExitStatus = require "./exit-status"
 local Runtime = require "./runtime"
 
@@ -63,9 +64,13 @@ local WATCHDOG = table.concat({
 	'if [ -z "$launch" ]; then echo ' .. UNSUPPORTED .. " >&2; exit 125; fi",
 	'spawn "$launch" "$@"',
 	"target=$child",
-	'spawn "$launch" sh -c \'exec 3>&2 2>/dev/null; trap "exit 0" TERM; sleep "$1" >/dev/null; kill -0 "-$2" 2>/dev/null && echo '
+	'spawn "$launch" sh -c \'exec 3>&2 2>/dev/null; trap "exit 0" TERM; trap "" PIPE; left=$1',
+	'while [ "$left" -gt 0 ]; do sleep 1 >/dev/null; left=$((left - 1))',
+	'  if ! kill -0 "$3" || ! kill -0 "$4"; then kill -KILL "-$2"; exit 0; fi',
+	"done",
+	'if kill -0 "-$2"; then echo '
 		.. MARKER
-		.. ' >&3 && kill -KILL "-$2" 2>/dev/null\' verify-timer "$limit" "$target"',
+		.. ' >&3; kill -KILL "-$2"; fi\' verify-timer "$limit" "$target" "$PPID" "$$"',
 	'dog=$child; { wait "$target"; } 2>/dev/null; status=$?',
 	"exec 2>/dev/null",
 	'kill -TERM "$dog"',
@@ -103,6 +108,7 @@ local function tree(
 	local command = table.clone(watchdog)
 	table.insert(command, "watch")
 	table.insert(command, tostring(math.ceil(seconds)))
+	table.insert(command, tostring(process.pid()))
 	table.insert(command, "--")
 	for _, value in argv do
 		table.insert(command, value)

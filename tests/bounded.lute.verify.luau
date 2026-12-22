@@ -117,7 +117,7 @@ describe("bounded host commands", function()
 				fs.writeStringToFile(
 					shim,
 					[[#!/bin/sh
-if [ "$1" = 9 ]; then echo $$ > "$0.timer"; fi
+if [ "$1" = 1 ]; then echo $$ > "$0.timer"; fi
 exec /bin/sleep "$@"
 ]]
 				)
@@ -201,6 +201,46 @@ exec /bin/sleep "$@"
 			expect(os.clock() - began < 4):toBe(true)
 		end)
 	end
+
+	it("ends the command soon after its gate was killed, alone or with the watchdog shell", function(_, context)
+		if windows then
+			return
+		end
+		local root = temporary(context, "verify-bounded-orphans")
+		fs.writeStringToFile(root .. "/taskkill", '#!/bin/sh\npkill -KILL -P "$4"\nkill -KILL "$4"\n')
+		assert(process.run({ "chmod", "+x", root .. "/taskkill" }).ok)
+		local script =
+			[[PATH="$1:$PATH"; marker="$1/$3-$4"; "$2" run tests/programs/bounded-run.luau "$3" "$marker" & gate=$!
+while [ ! -s "$marker" ]; do sleep 0.05; done
+read -r victim shell < "$marker"
+if [ "$4" = both ]; then kill -KILL "$gate" "$shell"; else kill -KILL "$gate"; fi
+{ wait "$gate"; } 2>/dev/null
+tries=0
+while kill -0 "$victim" 2>/dev/null && [ "$tries" -lt 80 ]; do sleep 0.1; tries=$((tries + 1)); done
+if kill -0 "$victim" 2>/dev/null; then echo alive; kill -KILL "$victim"; else echo ended; fi]]
+		for _, case in { { "auto", "gate" }, { "auto", "both" }, { "tree", "gate" } } do
+			local ran = process.run { "/bin/sh", "-c", script, "orphan", root, lute(), case[1], case[2] }
+			expect(case[1] .. " " .. case[2] .. " " .. ran.stdout):toBe(case[1] .. " " .. case[2] .. " ended\n")
+		end
+	end)
+
+	it("kills the command at the limit although nobody reads the watchdog's errors", function()
+		if windows then
+			return
+		end
+		local function closed(command: { string }): Runtime.ProcessResult
+			return process.run {
+				"/bin/sh",
+				"-c",
+				'{ "$@"; } 2>&1 >/dev/null | exec true; exit 0',
+				"closed",
+				table.unpack(command),
+			}
+		end
+		local began = os.clock()
+		Bounded.runWith({ "/bin/sh", "-c", "exec sleep 12 >/dev/null 2>&1" }, 1, closed, nil, choose("sh", "auto"))
+		expect(os.clock() - began < 6):toBe(true)
+	end)
 
 	it("fails closed when no mechanism may create a process group", function(_, caseContext)
 		local calls = 0
@@ -316,7 +356,17 @@ describe("bounded process trees", function()
 		end
 		local settings: Bounded.Settings = { mechanism = "tree", watchdog = { "lute", "run", "watchdog.luau" } }
 		local result = Bounded.runWith({ "tool", "a b" }, 1.5, fake, { cwd = "work" }, settings)
-		expect(seen):toEqual { "lute", "run", "watchdog.luau", "watch", "2", "--", "tool", "a b" }
+		expect(seen):toEqual {
+			"lute",
+			"run",
+			"watchdog.luau",
+			"watch",
+			"2",
+			tostring(process.pid()),
+			"--",
+			"tool",
+			"a b",
+		}
 		expect(passed):toEqual { cwd = "work" }
 		expect(result):toEqual {
 			ok = false,

@@ -71,6 +71,8 @@ The batch deadline kills the process tree of the worker, including grandchildren
 - On POSIX, `sh` kills the process group of the worker. Verify creates the group without a terminal. It tries shell job control, then `setsid`, then `perl` `setsid`, and it proves that the group exists before it starts the command.
 - On Windows, the Lute watchdog `src/lute/tree-watchdog.luau` starts a reporter process that records its process ID and runs the command. At the limit, the watchdog kills the tree of the reporter with `taskkill /T /F`. The watchdog returns the exit code, stdout and stderr in one length-framed record.
 
+Both watchdogs also end the command within seconds when the process that started it is gone, for example a gate that was killed.
+
 A command that a signal ended fails with exit code 128 plus the signal, as in a shell. So does a command whose watchdog was killed. The host refuses the report of a killed worker, even a complete one.
 
 If no mechanism works, the run does not start the command. It returns `unsupported = true` and `ok = false`, so the capabilities `posix-process-groups` and `process-tree-kill` are never claimed falsely. `src/lute/runtime.luau` selects `tree` on Windows and the POSIX mechanism elsewhere. Each worker resolves its own `require` paths relative to its script.
