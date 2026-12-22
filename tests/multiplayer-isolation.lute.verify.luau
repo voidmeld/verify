@@ -105,7 +105,9 @@ describe("clients of one multiplayer place stay isolated", function()
 			expect(client.engine.service("Workspace").CurrentCamera):toBe(client.camera)
 			expect(client.camera.CFrame):toBe(client.engine.datatypes.CFrame.new(client.subject.userId * 100, 0, 0))
 		end
-		expect(rows):toEqual { { true, false, 389 }, { false, true, 1919 }, { false, false, 640 } }
+		local phone, console = Roblox.deviceProfiles.get "phone_portrait", Roblox.deviceProfiles.get "console"
+		expect(phone.width == console.width):toBe(false)
+		expect(rows):toEqual { { true, false, phone.width }, { false, true, console.width }, { false, false, 640 } }
 		Roblox.deviceProfiles.apply(place.client("client-3").engine, "phone_landscape")
 		expect(place.client("client-3").runtime.device().id):toBe "iphone_14"
 		expect(place.client("client-2").runtime.device().id):toBe "xbox"
