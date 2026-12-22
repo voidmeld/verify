@@ -33,6 +33,18 @@ A hold that times out is released like any other, so check its outcome. In a dri
 
 The [exhibit example](../examples/scenario.luau) walks two points, faces a display, sends a keyboard press, waits for its control and taps it. Bind the device callbacks to the host's keyboard, touch and controller. Each press attempts release even if a device or wait callback raises. Use `Scenario.player.gamepad` for a controller button. `Scenario.walkTraversal.run` takes a walk context and its limits and drives a sampled steering leg. `Scenario.cameraAim` calibrates pan against observed angular motion.
 
+### Walk to a moving target
+
+`Scenario.pathWalk.run` walks a path of several legs to a target. You supply the path function and the leg, and it decides when to ask for another path. A leg that stalls leads to a new path from where the walker stands. A target that moved does too, without using up a replan. When a path request times out, it asks for half the distance, walks that part and doubles the next request.
+
+Set `standoff` to stop on a ring around the target, for example at talking distance. If no path leads to the near side, it tries seven other sides. Give `budget` to derive the allowed time from the length of the first path, for example with `Scenario.walkTraversal.travelSeconds`. The [API entry](api.md#scenariopathwalk) lists every reason that ends a walk.
+
+### Use a control or a prompt
+
+`Scenario.control.press` uses a control the way a player can. It waits until the control rests, takes the free point nearest to its center and scrolls toward it when no point is in view. It presses once and waits for your `confirm`. It never presses a control that is covered, disabled or still moving, and the outcome names which.
+
+`Scenario.control.hold` waits for a prompt to show, holds it a little longer than its duration and confirms in the same way. An effect that was there before the press gives `already_confirmed`, because the press proved nothing. Raise `attempts` only for a control that is safe to press twice.
+
 ## Measure
 
 Record frame deltas in seconds. Use `Scenario.frameTiming.summarize` for each phase and channel, then call the evaluator returned by `configure(measuredPhases, durationPhases, minimumDuration, p95LimitMs)`. Include render and work samples to distinguish render throttling from workload. A throttled render channel still fails the gate. The setup baseline can independently reject a run. For other numeric measurements use `Scenario.metrics.reduce`. Publish the summaries and judge them on the host with [declared checks](#declare-the-checks).
@@ -70,6 +82,12 @@ end
 Verify judges every declared check after `judge` returns, so the judgment needs no `ok`. Return `ok = false` to reject the run for a reason that no check names. A check that nothing measured or reported fails the run with `nothing reported this check`, also when `judge` raises or the drive never starts. `run.json` holds the rows in `checks`, the silent names in `unreported` and the summaries in `measurements`.
 
 Give a sampler that may see no event a series with no samples and the limit `count = 0`. A missing series then still shows that the sampler never ran. Use an empty limit, `{}`, for a value that a run must measure but that has no limit yet. A limit on `over` needs a series that was reduced with a threshold.
+
+### Prove that the checks can fail
+
+A check that never failed has proved little. `Lute.faults.run` plants one fault at a time as an edit to a worktree, runs your scenario and requires that the named check fails and that no unrelated check does. It restores the file whatever happens, also on the next run after a killed process.
+
+Plant a fault for each check that guards something you would ship by mistake. `uncaught` lists the faults that no check noticed. A build that breaks or a run that never reaches its end counts as `broken`, not as a catch. The [API entry](api.md#lutefaults) defines each status.
 
 ## Record a run
 
@@ -154,6 +172,26 @@ assert(swept.ok, table.concat(swept.failed, ", "))
 
 Each case is a separate attachment with its own run directory, frames, clips and sealed evidence. The example records six runs, from `desktop-hour_13` to `console-hour_22`. Your `prepare` applies the axis values, for example in the `arm` command. One failed case does not stop the others unless you set `stopAfterFailure`. `swept.entries` keeps every receipt in case order, and `detail` says why an entry failed.
 
+## Compare two versions of a scenario
+
+Use a parity report when you replace a scenario, a sampler or a harness and must show that the new one sees what the old one saw. Record the old version at least twice, better three to five times, because the spread of those runs is the noise floor.
+
+```luau
+local report = Lute.scenario.parity {
+    reference = { "runs/old-1/run.json", "runs/old-2/run.json", "runs/old-3/run.json" },
+    candidate = { "runs/new-1/run.json" },
+    directory = "runs/parity",
+    absent = { checks = { lamp_is_warm = "the lamp was replaced" } },
+}
+assert(report.ok, table.concat(report.failures, "\n"))
+```
+
+Every check needs the same verdict and every measurement needs its count, mean, p90 and max inside the noise. A check without a counterpart fails the report unless `absent` gives the reason. Compare one viewport and case at a time. For receipts of another format, build the runs yourself and call `Scenario.parity.compare`.
+
+## Judge saved frames
+
+`Lute.frames.read` decodes a saved still or clip into frames for [`Scenario.pixels`](#measure), so that `judge` can measure the evidence itself instead of numbers from the place. You supply the decoder. `Lute.frames.raw` builds one from any command that writes raw pixels. The frames come back in order, at the size and rate that you asked for.
+
 ## Replay recorded input
 
 `Scenario.inputLog` defines a versioned, line-delimited JSON log of key, controller and touch events. `Scenario.inputLog.recorder(device, now)` wraps the device that a scenario presses and records what it sent. `Scenario.inputLog.replay(events, device, clock)` sends a decoded log to a device at the recorded times and releases anything that the log left held. The [API entry](api.md#scenarioinputlog) defines the format.
@@ -164,4 +202,4 @@ Use a replay to repeat an exact input sequence against another build, viewport o
 
 The [Studio scenario example](../examples/studio-scenario.luau) has both halves. The [gallery](../examples/studio-scenario/gallery.luau) is the scenario as data: its route, checkpoints, clips, hours, observers and checks. The [tour](../examples/studio-scenario/tour.luau) is the place side: it arms the run, walks the route, holds two checkpoints and publishes what it measured. The [recorder](../examples/studio-scenario/record.luau) is the host side: it sweeps two device profiles over two hours, reads a monitor, a server fact and the clock through observers, and returns the measurements and rows for the declared checks.
 
-`lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). It then plants two faults, a visitor who jumps and a sampler that stays silent, and requires that each fails only the check that names it. The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames, clips and device changes are placeholders. Give `record` a real attachment and place to capture a run in Studio.
+`lute run examples/studio-scenario.luau` rehearses both against a [scripted Studio session](../examples/studio-scenario/rehearsal.luau). It then plants two faults in a copy of the [visitor](../examples/studio-scenario/visitor.luau), a jump and a flat picture, and requires that each fails only the check that names it. The rehearsal runs the generated commands in the simulated place, so it checks the protocol, the receipts and the sealing. Its frames, clips and device changes are placeholders. Give `record` a real attachment and place to capture a run in Studio.

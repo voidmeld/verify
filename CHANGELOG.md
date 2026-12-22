@@ -51,6 +51,17 @@ release may change a public contract.
   loaded machine failed as `unsent`, although part of it could have reached the child. A write that was cut off is now
   `possibly_sent`, and the next call starts a new child. A write to a child that exits ends at once with
   `sessionLost = true`.
+- `Lute.faults.run` plants faults as edits to a worktree, one at a time, and requires that the named check fails and no
+  unrelated check does. It starts with a clean run, restores the file whatever happens and lists the faults that
+  nothing caught. `Lute.faults.fromSweep` reads the runs of a scenario sweep.
+- `Scenario.parity` compares repeated runs of two versions check by check and measurement by measurement. The spread of
+  the reference runs is the noise floor. A check without a counterpart fails unless it is listed with a reason.
+  `Lute.scenario.parity` does this for saved receipts, and `Lute.scenario.readRun` reads one.
+- `Scenario.pathWalk` walks a path that the caller computes. It plans again after a stall or when the target moves, asks
+  for shorter paths when a request times out, stops at a stand-off and keeps to a time budget.
+- `Scenario.control` presses a control only at a free, visible point once it rests, scrolls it into view and confirms
+  the effect. `hold` does the same for a prompt. `Roblox.guiTarget` reads the control from a GuiObject.
+- `Lute.frames` reads a saved still or clip into pixel frames through a decoder that the caller supplies.
 
 Migration:
 

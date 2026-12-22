@@ -1709,6 +1709,41 @@ Failures: File failures return reasons or sealing issues. Invalid evidence polic
 local sink = Lute.evidenceStore.localDirectory(outputDirectory)
 ```
 
+### `Lute.faults`
+
+Source: [src/lute/faults.luau](../src/lute/faults.luau).
+
+`run(options: FaultOptions) -> FaultOutcome`; `restore(directory: string) -> string?`; `fromSweep(sweep: ScenarioSweep) -> { FaultRun }`
+
+Returns: `run` gives `{ ok, rows, uncaught, recovered?, detail? }` and writes the same to `faults.json` in `directory`. Each row is `{ name, file, status, failed, missed, unrelated, detail? }`. `restore` undoes a fault that a killed process left planted and returns its name. `fromSweep` turns the entries of a sweep into runs.
+
+Failures: `run` raises for a repeated or empty fault name, a fault without a check to catch it, an edit that changes nothing and a file that is not relative. `restore`, and `run` through it, raise when the file changed while the fault was planted. They then leave the file alone.
+
+`FaultOptions` is `{ worktree, directory, faults, run }`. `Fault` is `{ name, file, find, replace, caught, allowed? }`. `file` is relative to `worktree` and `find` must occur in it exactly once.
+`run(fault?)` runs the checks and returns one `FaultRun`, `{ checks?, stage?, detail? }`, per receipt. The first call has no fault and must pass, or nothing is planted. Use a worktree that nothing else edits.
+`status` is `caught` when every check in `caught` failed and nothing else did. It is `uncaught` when one of them passed, and `unrelated` when a check outside `caught` and `allowed` failed too. It is `broken` when the edit did not apply, the run raised, a run stopped before its drive ended or a name in `caught` is not a check of the clean run.
+`directory` must lie outside the files that the run reads. It holds the original text while a fault is planted.
+
+```luau
+local planted = Lute.faults.run {
+    worktree = worktree,
+    directory = output,
+    faults = {
+        {
+            name = "door-stays-shut",
+            file = "src/door.luau",
+            find = "hinge.angle = 90",
+            replace = "hinge.angle = 0",
+            caught = { "door_opens" },
+        },
+    },
+    run = function(fault)
+        return Lute.faults.fromSweep(sweepAt(worktree, if fault then fault.name else "clean"))
+    end,
+}
+assert(planted.ok, table.concat(planted.uncaught, ", "))
+```
+
 ### `Lute.fixture`
 
 Source: [src/lute/fixture.luau](../src/lute/fixture.luau).
@@ -1757,6 +1792,36 @@ When `SplitWord` ends at a space boundary, its bounds include the trailing space
 Wrapping splits an oversized word across measured characters while retaining kerning and the rounding of cumulative run positions. A fragment keeps an unavoidable rounded glyph advance even when it exceeds the constraint or that glyph's isolated width. Without trailing whitespace, its width is bounded by the larger of the constraint and the largest required rounded advance. Retained trailing spaces can extend this bound. Wrapping prefers whitespace between words and preserves independent paragraph bounds. TextScaled selects a font size at which whole words fit before it checks the wrapped height.
 
 TextScaled supports AutomaticSize. An automatic X axis measures without a width constraint; an automatic Y axis permits the measured height to grow. Automatic XY selects the largest permitted size. Authored dimensions remain minimum bounds, and UITextSizeConstraint still limits the selected size.
+
+### `Lute.frames`
+
+Source: [src/lute/frames.luau](../src/lute/frames.luau).
+
+`read(path: string, decoder: FrameDecoder, options: FrameOptions?) -> { PixelFrame }`; `raw(options: RawFrameOptions) -> FrameDecoder`
+
+Returns: `read` gives the decoded frames in order, one for a still. `raw` gives a decoder that runs a command.
+
+Failures: `read` raises for a missing or empty file, a still that is not an image, an unknown size, a crop outside a PNG and frames whose number, size or data does not match the request. A `raw` decoder raises when its command fails, passes its limit or writes part of a frame.
+
+`FrameOptions` is `{ fps?, from?, seconds?, crop?, width?, height? }`. `fps` makes the file a clip, and `from` and `seconds` select a part of it. `crop` is a region in source pixels, and `width` and `height` are the size of the result. They default to the crop, then to the size of a PNG.
+`FrameRequest` is what the decoder receives: the absolute `path`, `kind`, the options and a `width` and `height` that are always set.
+`RawFrameOptions` is `{ argv, channels, seconds? }`. `argv(request, output)` returns the command that writes the frames to `output` as rows of 8-bit pixels without a header, one frame after another. `channels` is 3 or 4, and `seconds` limits the command to 60 seconds by default. Verify has no decoder of its own.
+
+```luau
+local decoder = Lute.frames.raw {
+    channels = 3,
+    argv = function(request, output)
+        local size = ("scale=%d:%d"):format(request.width, request.height)
+        local filters = if request.fps then ("fps=%g,%s"):format(request.fps, size) else size
+        return {
+            "ffmpeg", "-loglevel", "error", "-i", request.path,
+            "-vf", filters, "-f", "rawvideo", "-pix_fmt", "rgb24", output,
+        }
+    end,
+}
+local frames = Lute.frames.read(clipPath, decoder, { fps = 5, width = 320, height = 180 })
+assert(Scenario.pixels.difference(frames[1], frames[#frames]).changedFraction > 0.01)
+```
 
 ### `Lute.gate`
 
@@ -2017,7 +2082,7 @@ The [scenario guide](scenarios.md) walks through one complete run.
 
 Source: [src/lute/studio-scenario.luau](../src/lute/studio-scenario.luau).
 
-`run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ReadbackNames, runId: string, fields: CheckpointFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
+`run<T>(attach: StudioAttachOptions, place: ScenarioPlace, prepare: (StudioSession) -> (StudioCheckpointOptions, T)) -> (StudioCheckpointOutcome, Cleanup, T, string)`; `record(options: ScenarioRecordOptions) -> ScenarioReceipt`; `sweep(options: ScenarioSweepOptions) -> ScenarioSweep`; `checkLock(lock: ScenarioLock?) -> ()`; `readRun(path: string) -> ScenarioRun`; `parity(options: ScenarioParityOptions) -> ParityReport`; `matches(place: ScenarioPlace, id: string?, name: string?) -> boolean`; `missingImages(expected: { string }, checkpoints) -> { string }`; `sources(names: ReadbackNames, runId: string, fields: CheckpointFields, refusalSource: string?) -> { poll: string, release: (checkpoint: string) -> string, result: (offset: number, size: number) -> string }`; `viewport: { source, check, reset, marker, profile, PROFILES }`
 
 Returns: `run` gives the checkpoint outcome, the cleanup acknowledgment, the data that `prepare` returned and the selected Studio id. `record` gives `{ ok, path, outcome, detail?, checks?, stage? }`, where `path` names `run.json`, `detail` says why a run failed and `checks` holds the check rows. `stage` is set only when the run did not finish, and only a sweep entry returns such a receipt. `sources` gives the Luau command text that a checkpoint drive runs in the place. `sweep` gives `{ ok, entries, failed, skipped }`. `viewport.source`, `check` and `reset` take a `ScenarioViewport` and return command text, and `marker` returns the reply that `source` must give. `viewport.profile(name)` returns the viewport of a [named device profile](#robloxdeviceprofiles), and `PROFILES` lists the names. The desktop and console viewports request their resolution and expect exactly that size. The phone viewports keep the device's own size.
 
@@ -2034,6 +2099,9 @@ Failures: A missing Studio id, a refused attachment, a place mismatch and a `pre
 `sweep` records the scenario once per case, in order, each as its own attachment and sealed run. A case is one viewport and one value of every axis. `ScenarioAxis` is `{ name, values }` with string or number values, and `ScenarioCase` is `{ name, viewport, values }`. Without `axes`, there is one case per viewport and it has the viewport name.
 `runId(viewport, case)` names each run. `prepare(session, directory, viewport, case)` and `judge(outcome, directory, viewport, case)` receive the case of that run, and `checks(viewport, case)` returns its declaration. `sweep` asks for every declaration before the first run. `sweep` sets the viewport of each drive and labels its evidence with the viewport name.
 Each entry is `{ viewport, case, runId, ok, receipt?, detail? }`. An error that `record` would raise becomes an entry with `ok = false` and the message in `detail`. Its receipt is missing only when the run directory could not be reserved. `failed` lists the case names that did not pass. With `stopAfterFailure`, the cases after the first failure are not run and appear in `skipped`.
+
+`readRun` gives `{ path, scenarioId?, viewport?, case, run }` from a saved `run.json`, where `run` is a [`ParityRun`](#scenarioparity). It raises for a run that stopped early or that failed for a reason other than its checks.
+`ScenarioParityOptions` is `{ reference, candidate, directory? }` with lists of `run.json` paths, and the fields of `ParityOptions`. `parity` raises when a path repeats or when the runs differ in viewport or case. With `directory` it writes `parity.json` and `parity.md` there.
 
 The generated `poll` reports a checkpoint and a failed hold only while the folder's run value equals `runId`. `release(checkpoint)` writes the acknowledgment attribute and returns `released|<checkpoint>`, or `late|<checkpoint>` when that hold had already ended without an acknowledgment. It raises `checkpoint_run_mismatch` for another run and `checkpoint_moved` when the scenario is neither held at that checkpoint nor past it. `result(offset, size)` reads one page of the results value and raises `scenario_result_missing` without it. `refusalSource` is optional Luau text that runs inside the poll before it answers.
 
@@ -2257,6 +2325,35 @@ local remaining, reason = Scenario.walkTraversal.run(walkContext, {
 })
 ```
 
+### `Scenario.pathWalk`
+
+Source: [src/scenario/path-walk.luau](../src/scenario/path-walk.luau).
+
+`run(context: PathWalkContext, options: PathWalkOptions) -> PathWalkOutcome`; `length(from: Point3, steps: { PathStep }) -> number`
+
+Returns: `run` gives `{ ok, reason, detail?, remaining, planned, allowedSeconds, seconds, legs, requests, shortened, replans }`. `remaining` and `planned` are studs. `length` sums the straight lines through the steps.
+
+Failures: `run` raises for a tolerance or time that is not positive and for a negative stand-off, height, drift or budget. Anything that stops the walk is a `reason`.
+
+`PathWalkContext` is `{ now, position, target, path, leg }`. `position()` and `target()` return a `Point3` or nil, and the target may move.
+`path(from, to, seconds)` returns a `PathAnswer`, `{ status, steps?, detail? }`, with the status `ok`, `unreachable` or `timed_out`. A `PathStep` is `{ point, action? }`.
+`leg(request)` walks one step and returns the distance and reason of [`walkTraversal`](#scenariowalktraversal). A `PathLeg` is `{ start, point, action?, index, final, seconds }`.
+`PathWalkOptions` is `{ tolerance, maxSeconds, budget?, standoff?, height?, drift?, maxReplans? }`. `budget(studs)` returns the seconds that the first planned path may take. `height` is the vertical distance that still counts as arrived, 8 studs by default. `drift` is how far the target may move before a new plan, and defaults to the tolerance. `maxReplans` defaults to 4.
+`reason` is `arrived`, `unreachable`, `path_timed_out`, `out_of_time`, `walker_lost`, `target_lost` or the reason of the leg that used the last replan.
+
+```luau
+local outcome = Scenario.pathWalk.run({
+    now = os.clock,
+    position = readRootPosition,
+    target = readKeeperPosition,
+    path = computePath,
+    leg = function(leg)
+        return Scenario.walkTraversal.run(contextToward(leg), walkOptions(leg.seconds))
+    end,
+}, { tolerance = 1, standoff = 6, maxSeconds = 60 })
+assert(outcome.ok, outcome.reason)
+```
+
 ### `Scenario.walkArrival`
 
 Source: [src/scenario/walk-arrival.luau](../src/scenario/walk-arrival.luau).
@@ -2306,6 +2403,32 @@ These functions hold the decisions only. The caller selects, presses and clicks 
 
 ```luau
 local route = Scenario.guiActivation.activationRoute(isSelected, isButton)
+```
+
+### `Scenario.control`
+
+Source: [src/scenario/control.luau](../src/scenario/control.luau).
+
+`press(options: ControlPressOptions) -> ControlOutcome`; `hold(options: ControlHoldOptions) -> ControlOutcome`; `mouse(device: ControlMouseDevice, clock: Clock) -> ControlPointer`; `touch(device: ControlTouchDevice, clock: Clock) -> ControlPointer`
+
+Returns: `press` and `hold` give `{ ok, reason, point?, presses, scrolls, seconds }`. `mouse` and `touch` give a pointer that presses and scrolls with that device.
+
+Failures: `press` and `hold` raise for a negative time, a poll interval of zero and a number of attempts that is not a positive whole number. `mouse` raises for a device without a mouse. A control that cannot be used is a `reason`.
+
+`ControlPressOptions` is `{ target, pointer, timing, holdSeconds? }`. A `ControlTarget` is `{ see, reaches }`: `see()` returns a `ControlSeen` or nil, and `reaches(point)` says whether a press there goes to the control. [`Roblox.guiTarget`](#robloxguitarget) builds one from a GuiObject.
+`ControlSeen` is `{ rect, shown?, visible, enabled, scroll? }`. `shown` is the part that nothing clips and `scroll` is the area of the scrolling ancestor.
+A `ControlPointer` is `{ press, scroll? }`. `scroll(area, toward)` scrolls once `up`, `down`, `left` or `right`.
+`ControlHoldOptions` is `{ prompt, press, timing, marginSeconds? }`. `prompt()` returns `{ shown, holdSeconds }` or nil, and `press(seconds)` holds the key or the touch. The margin, 0.2 seconds by default, is added to the hold.
+`ControlTiming` is `{ clock, confirm, timeoutSeconds?, confirmSeconds?, stillSeconds?, pollSeconds?, attempts? }`. The defaults are 10, 3, 0.1 and 0.05 seconds and one attempt.
+`reason` is `confirmed`, `unconfirmed`, `already_confirmed`, `absent`, `hidden`, `disabled`, `moving`, `covered` or `outside`. Only `confirmed` is `ok`.
+
+```luau
+local outcome = Scenario.control.press {
+    target = Roblox.guiTarget.of(findBuyButton, { playerGui = playerGui, guiService = guiService }),
+    pointer = Scenario.control.mouse(device, clock),
+    timing = { clock = clock, confirm = shopIsOpen },
+}
+assert(outcome.ok, outcome.reason)
 ```
 
 ### `Scenario.frameSamples`
@@ -2388,6 +2511,28 @@ local verdict = Scenario.checks.judge(
     { { name = "console_is_clean", ok = true } }
 )
 assert(verdict.ok, table.concat(verdict.failures, "\n"))
+```
+
+### `Scenario.parity`
+
+Source: [src/scenario/parity.luau](../src/scenario/parity.luau).
+
+`compare(reference: { ParityRun }, candidate: { ParityRun }, options: ParityOptions?) -> ParityReport`; `format(report: ParityReport) -> string`
+
+Returns: `compare` gives `{ ok, rows, failures }`. `format` gives a Markdown table with one line per check and per measured value.
+
+Failures: `compare` raises for fewer than two reference runs, no candidate run and reference runs without any check or measurement. It also raises for a check that appears twice in a run, two names with one counterpart, an empty reason and a tolerance for an unknown measurement.
+
+A `ParityRun` is `{ checks?, measurements? }`, with check rows and [metric summaries](#scenariometrics) as a receipt holds them.
+`ParityOptions` is `{ noise?, tolerance?, tolerances?, absent?, renamed? }`. For the count, mean, p90 and max of a measurement, the allowed range starts as the lowest and highest reference run. It grows on both sides by `noise` times that spread, 1 by default, or by `tolerance` times the reference mean, whichever is larger. `tolerances` replaces `tolerance` for a measurement by name. The candidate value is the mean of its runs.
+`absent` and `renamed` are `{ checks?, measurements? }`. `absent` maps a reference name to the reason that it has no counterpart, and `renamed` maps it to its new name.
+A row is `{ kind, name, counterpart?, status, detail, fields? }`. `status` is `same`, `differs`, `missing`, `excused` or `added`. `differs` and `missing` fail the report. A listed name that is no longer absent, or that the reference never had, fails it too.
+
+```luau
+local report = Scenario.parity.compare(oldRuns, newRuns, {
+    absent = { checks = { lamp_is_warm = "the lamp was replaced" } },
+})
+assert(report.ok, table.concat(report.failures, "\n"))
 ```
 
 ## Codecs
@@ -3124,6 +3269,26 @@ It supplies fixed deltas to callbacks. It does not model rollback or native prop
 ### `Roblox.promptHost`
 
 `Roblox.promptHost.simulated(engine, { player, visible })` opts into distance-gated prompt events and holds. `visible(prompt, origin, target)` supplies visibility and selection policy; this host does not infer native camera visibility, line of sight or exclusivity. Prompts must be enabled under Workspace, within `MaxActivationDistance` of the player's HumanoidRootPart, and parented to a BasePart, Attachment or Model with a PrimaryPart. The service must be enabled. Heartbeats emit prompt and service shown/hidden events. Public keyboard events and `InputHoldBegin`/`InputHoldEnd` share cancellable holds; a completed hold emits Triggered once. Removal, range loss, disabling and disconnect cancel pending holds. The returned connection disconnects the host. No rendering or native input acceptance is proved. Fixture services start with ProximityPromptService.Enabled true. Prompt defaults include Enabled and RequiresLineOfSight true, HoldDuration zero, MaxActivationDistance ten, keyboard E and gamepad ButtonX.
+
+### `Roblox.guiTarget`
+
+Source: [src/roblox/gui-target.luau](../src/roblox/gui-target.luau).
+
+`of(find: () -> unknown, services: GuiTargetServices) -> ControlTarget`
+
+Returns: The [`Scenario.control`](#scenariocontrol) target of the GuiObject that `find` returns. `find` runs again for every reading, so a control that is rebuilt stays usable.
+
+Failures: Reading raises when the object or a service lacks the members of the engine class.
+
+`GuiTargetServices` is `{ playerGui, guiService }`. Positions are viewport pixels with the GUI inset added, as input devices expect them. Clipping ancestors and the ScreenGui limit the shown part. A hidden ancestor or a disabled ScreenGui hides the control. `Interactable` set to false disables it, and so does `Active` set to false on a button.
+A press reaches the control when no other button, text box or active object lies above it at that point. Labels and inactive frames let it through.
+
+```luau
+local target = Roblox.guiTarget.of(function()
+    return playerGui:FindFirstChild("Buy", true)
+end, { playerGui = playerGui, guiService = game:GetService("GuiService") })
+assert(target.see(), "the shop has no buy button")
+```
 
 ### `Roblox.inputHost`
 
