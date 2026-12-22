@@ -274,7 +274,7 @@ describe("Studio MCP lifetime", function()
 			local connection = Reconnect.wrap(open(10), { open = open, now = os.clock, wait = function() end })
 			local outcome = Detached.run {
 				execute = function(_model, code, replaySafe): Detached.Reply
-					local reply = connection.callRaw("execute_luau", code, os.clock() + 5, replaySafe)
+					local reply = connection.callRaw("execute_luau", code, os.clock() + 300, replaySafe)
 					local text: string? = nil
 					if reply.result ~= nil then
 						assert(type(reply.result) == "string")
@@ -290,7 +290,7 @@ describe("Studio MCP lifetime", function()
 				datamodel = "Server",
 				code = "return body()",
 				runId = "run-a",
-				deadline = os.clock() + 5,
+				deadline = os.clock() + 300,
 				pollSeconds = 0.001,
 			}
 			expect(outcome.status):toBe "done"

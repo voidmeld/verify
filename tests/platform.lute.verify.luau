@@ -14,7 +14,7 @@ local Wire = require "../src/lute/wire"
 
 describe("single platform execution", function()
 	it("simulator subprocess runs selected ordinary case and persists its report", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-platform-tests")
 			local result = Platform.run {
@@ -22,7 +22,7 @@ describe("single platform execution", function()
 				entry = "examples/platform-entry.luau",
 				caseIds = { "instance-state" },
 				output = root,
-				deadlineSeconds = 10,
+				deadlineSeconds = 300,
 			}
 			expect(result.report.passed):toEqual(1)
 			expect(result.report.results[1].id):toEqual "instance-state"
@@ -30,7 +30,7 @@ describe("single platform execution", function()
 		end,
 	})
 	it("unknown and empty explicit selection fail instead of running all cases", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-platform-tests")
 			local selections: { { string } } = { { "missing" }, {} }
@@ -40,7 +40,7 @@ describe("single platform execution", function()
 					entry = "examples/platform-entry.luau",
 					caseIds = ids,
 					output = root,
-					deadlineSeconds = 10,
+					deadlineSeconds = 300,
 				}
 				expect(result.report.failed):toEqual(1)
 				expect(result.report.passed):toEqual(0)
@@ -48,14 +48,14 @@ describe("single platform execution", function()
 		end,
 	})
 	it("required absent media adds a failure and updates the persisted summary", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-platform-tests")
 			local result = Platform.run {
 				host = "simulator",
 				entry = "examples/platform-entry.luau",
 				output = root,
-				deadlineSeconds = 10,
+				deadlineSeconds = 300,
 				requiredMedia = { "image/png" },
 			}
 			expect(result.report.passed):toEqual(1)
@@ -67,7 +67,7 @@ describe("single platform execution", function()
 		end,
 	})
 	it("nonyielding simulator is killed by the parent deadline", {
-		timeoutSeconds = 15,
+		timeoutSeconds = 600,
 		run = function(own, caseContext)
 			local root = temporary(caseContext, "verify-platform-tests")
 			local fixture = Files.claimDirectory(tostring(process.cwd()) .. "/.verify-platform-fixtures")

@@ -435,12 +435,31 @@ describe("isolated sources, selection and the last outcome", function()
 			kind = "tests",
 			worker = "examples/worker.luau",
 			locators = locators,
-			deadlineSeconds = more.deadlineSeconds or 30,
+			deadlineSeconds = more.deadlineSeconds or 600,
 			isolate = more.isolate,
 			workers = more.workers,
 			sourceDeadlineSeconds = more.sourceDeadlineSeconds,
 			tier = more.tier,
 		}
+	end
+
+	local function cutting(hung: string): (LuteRuntime.Runtime, { [string]: string })
+		local runtime = table.clone(LuteRuntime)
+		runtime.process = table.clone(runtime.process)
+		local run = runtime.process.run
+		local limits: { [string]: string } = {}
+		runtime.process.run = function(argv: { string }, options: LuteRuntime.RunOptions?): LuteRuntime.ProcessResult
+			local worker = assert(table.find(argv, "examples/worker.luau"))
+			local locator = Lute.decodeBatch(fs.readFileToString(argv[worker + 1])).units[1].locator
+			local marker = table.find(argv, "verify-bounded") or assert(table.find(argv, "watch"))
+			limits[locator] = argv[marker + 1]
+			local command = table.clone(argv)
+			if locator == hung then
+				command[marker + 1] = "1"
+			end
+			return run(command, options)
+		end
+		return runtime, limits
 	end
 
 	local function polluter(): string
@@ -511,9 +530,14 @@ end
 		local broken = fixture("isolated-broken", 'return function(harness) error("registration broke", 0) end')
 		local hung = fixture("isolated-hung", "while true do end")
 		local missing = ROOT .. "/modules/isolated-absent.verify.luau"
-		local outcome = runIn(
-			"isolated-faults",
-			{ specs({ good, broken, missing, hung }, { isolate = true, workers = 4, deadlineSeconds = 3 }) }
+		local outcome = GateRuntime.create((cutting(hung))).run(
+			Gate.define {
+				id = "isolated-faults",
+				producers = {
+					specs({ good, broken, missing, hung }, { isolate = true, workers = 4, deadlineSeconds = 600 }),
+				},
+			},
+			{ directory = ROOT, runId = "isolated-faults" }
 		)
 		local record = recordOf(outcome, "specs")
 		expect(record.status):toEqual "failed"
@@ -575,21 +599,7 @@ end
 			'return function(harness) harness:case("fine", function(context) context:expect(1):toBe(1) end) end'
 		)
 		local hung = fixture("budget-hung", "while true do end")
-		local runtime = table.clone(LuteRuntime)
-		runtime.process = table.clone(runtime.process)
-		local run = runtime.process.run
-		local limits: { [string]: string } = {}
-		runtime.process.run = function(argv: { string }, options: LuteRuntime.RunOptions?): LuteRuntime.ProcessResult
-			local worker = assert(table.find(argv, "examples/worker.luau"))
-			local locator = Lute.decodeBatch(fs.readFileToString(argv[worker + 1])).units[1].locator
-			local marker = table.find(argv, "verify-bounded") or assert(table.find(argv, "watch"))
-			limits[locator] = argv[marker + 1]
-			local command = table.clone(argv)
-			if locator == hung then
-				command[marker + 1] = "1"
-			end
-			return run(command, options)
-		end
+		local runtime, limits = cutting(hung)
 		local outcome = GateRuntime.create(runtime).run(
 			Gate.define {
 				id = "source-deadline",

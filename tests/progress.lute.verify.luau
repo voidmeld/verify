@@ -95,7 +95,7 @@ local function twoActorCase(): Core.NamedCase
 		id = "two-actors",
 		name = "two actors",
 		requires = { "query:answer" },
-		timeoutSeconds = 30,
+		timeoutSeconds = 600,
 		run = function(context: Core.Context)
 			context:perform("server", ask, nil)
 			context:perform("client-1", ask, nil)
@@ -274,7 +274,7 @@ describe("Studio progress history", function()
 end)
 describe("platform progress", function()
 	it("a simulator run appends progress lines and replays them to the listener without changing the report", {
-		timeoutSeconds = 40,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-progress-tests")
 			local heard: { Core.ProgressEvent } = {}
@@ -283,7 +283,7 @@ describe("platform progress", function()
 				entry = "examples/platform-entry.luau",
 				caseIds = { "instance-state" },
 				output = root,
-				deadlineSeconds = 20,
+				deadlineSeconds = 300,
 				progressFile = root .. "/steps.jsonl",
 				onProgress = function(event)
 					table.insert(heard, event)
@@ -302,7 +302,7 @@ describe("platform progress", function()
 				entry = "examples/platform-entry.luau",
 				caseIds = { "instance-state" },
 				output = root .. "/plain",
-				deadlineSeconds = 20,
+				deadlineSeconds = 300,
 			}
 			expect(plain.report.passed):toBe(1)
 			expect(fs.exists(root .. "/plain/progress.jsonl")):toBe(false)

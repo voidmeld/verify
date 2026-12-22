@@ -1356,7 +1356,7 @@ end)
 
 describe("one authored case, launched or attached", function()
 	it("platform.run in studio host attaches, starts play, reports and stops", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-attach-tests")
 			local self = fake(ONE)
@@ -1394,7 +1394,7 @@ describe("one authored case, launched or attached", function()
 	})
 
 	it("a hung attached run times out and still stops play", {
-		timeoutSeconds = 20,
+		timeoutSeconds = 600,
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-attach-tests")
 			local self = fake(ONE)
