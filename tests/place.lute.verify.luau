@@ -6,6 +6,8 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local temporary = require "./temporary"
 
 local fs = require "@std/fs"
+local Checks = require "../src/checks"
+local Denylist = require "../src/checks/denylist"
 local Core = require "../src/core"
 local Place = require "../src/lute/place"
 local Model = require "../src/lute/model"
@@ -404,6 +406,17 @@ describe("native place bundler", function()
 		expect(pcall(function()
 			Place.bundle { roots = {}, modules = { root .. "/nested/std.luau" }, rootName = "Mounted" }
 		end)):toBe(false)
+	end)
+	it("needs only the core root beside the roblox root in a place", function()
+		local rules: { Denylist.Rule } = {}
+		for _, entry in fs.listDirectory "src" do
+			if entry.type == "dir" and entry.name ~= "core" and entry.name ~= "roblox" then
+				local pattern = 'require "../' .. entry.name
+				table.insert(rules, { pattern = pattern, plain = true, why = "a place may mount only core and roblox" })
+			end
+		end
+		expect(#rules > 0):toBe(true)
+		expect(Checks.boundary { root = "src/roblox", exclude = "attribute%-access", rules = rules }):toEqual {}
 	end)
 	it("bundles the real portable framework dependency graph", function(_, caseContext)
 		local root = directory(caseContext)

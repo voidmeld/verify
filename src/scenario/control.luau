@@ -1,24 +1,16 @@
 --!strict
 
+local ControlTarget = require "../core/control-target"
 local GuiActivation = require "./gui-activation"
 local Input = require "./input"
 local Player = require "./player"
 local Shape = require "../core/shape"
 local Wait = require "../core/wait"
 
-export type Point = { x: number, y: number }
-export type Rect = { read x: number, read y: number, read width: number, read height: number }
-export type Seen = {
-	read rect: Rect,
-	read shown: Rect?,
-	read visible: boolean,
-	read enabled: boolean,
-	read scroll: Rect?,
-}
-export type Target = {
-	read see: () -> Seen?,
-	read reaches: (at: Point) -> boolean,
-}
+export type Point = ControlTarget.Point
+export type Rect = ControlTarget.Rect
+export type Seen = ControlTarget.Seen
+export type Target = ControlTarget.Target
 export type Toward = "up" | "down" | "left" | "right"
 export type Pointer = {
 	read press: (at: Point, seconds: number) -> (),

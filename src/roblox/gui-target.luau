@@ -1,7 +1,7 @@
 --!strict
 --!nolint DeprecatedApi
 
-local Control = require "../scenario/control"
+local Control = require "../core/control-target"
 local Vm = require "./value"
 
 type Point = Control.Point
