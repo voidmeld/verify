@@ -102,6 +102,7 @@ return table.freeze {
 	"tests/scenario-input-log.lute.verify.luau",
 	"tests/scenario-judgments.lute.verify.luau",
 	"tests/scenario-measure.verify.luau",
+	"tests/scenario-parity.lute.verify.luau",
 	"tests/scenario-receipts.lute.verify.luau",
 	"tests/scenario-result.verify.luau",
 	"tests/scenario-route.verify.luau",

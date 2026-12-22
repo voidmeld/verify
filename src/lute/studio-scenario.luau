@@ -6,6 +6,7 @@ local Provenance = require "../core/provenance"
 local Attach = require "./studio-attach"
 local Checkpoints = require "./studio-checkpoints"
 local Files = require "./files"
+local Parity = require "./scenario-parity"
 local Readback = require "./scenario-readback"
 local Receipt = require "./studio-receipt"
 local Shape = require "../core/shape"
@@ -60,6 +61,8 @@ export type Observation = Checkpoints.Observation
 export type Judgment = Receipt.Judgment
 export type Lock = { read path: string, read owner: string }
 export type Receipt = Receipt.Receipt
+export type SavedRun = Parity.Saved
+export type ParityOptions = Parity.Options
 
 export type RecordOptions = {
 	attach: Attach.Options,
@@ -335,6 +338,8 @@ return {
 	matches = matches,
 	record = record,
 	checkLock = checkLock,
+	readRun = Parity.read,
+	parity = Parity.compare,
 	viewport = Viewport,
 	missingImages = Receipt.missingImages,
 	sources = Readback.sources,

@@ -11,6 +11,7 @@ local Input = require "@self/input"
 local InputLog = require "@self/input-log"
 local Metrics = require "@self/metrics"
 local Motion = require "@self/motion"
+local Parity = require "@self/parity"
 local Pixels = require "@self/pixels"
 local Player = require "@self/player"
 local Readback = require "@self/readback"
@@ -58,6 +59,12 @@ export type CheckLimits = Checks.Limits
 export type ReportedCheck = Checks.Reported
 export type CheckRow = Checks.Row
 export type CheckVerdict = Checks.Verdict
+export type ParityRun = Parity.Run
+export type ParityNames = Parity.Names
+export type ParityOptions = Parity.Options
+export type ParityField = Parity.Field
+export type ParityRow = Parity.Row
+export type ParityReport = Parity.Report
 export type WalkSample<P, D> = WalkTraversal.Sample<P, D>
 export type WalkContext<P, D> = WalkTraversal.Context<P, D>
 export type WalkTracker = WalkArrival.Tracker
@@ -83,5 +90,6 @@ return table.freeze {
 	readback = Readback,
 	checkpoints = Checkpoints,
 	checks = Checks,
+	parity = Parity,
 	route = Route,
 }
