@@ -54,6 +54,8 @@ release may change a public contract.
   out optional fields needs its type on the variable, for example `local CLOCK: Scenario.Clock = { ... }`.
 - The type that `Roblox.environmentEngine` returns names the optional `readProperty`, `writeProperty` and `phase`, so the
   engine fits a scene library that declares them.
+- The gate runs on Lute `1.0.1-nightly.20261219`, luau-lsp 1.71.0, StyLua 2.7.0 and Rojo 7.8.1. Lute
+  `1.0.1-nightly.20261120` stays the oldest supported version.
 - The native gate drives a small scenario in a launched Studio: a client and a server observer, a read during a hold, a
   release that comes too late and the active clock. The same commands run against the simulated place in every gate.
 - `Lute.studio.attach` accepts `now` with a custom `transport`. Every session deadline then uses that clock.

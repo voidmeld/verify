@@ -129,7 +129,7 @@ through adopting it in a repository. To work on this repository, install the too
 
 The supported unit is an exact commit. The package version in `pkg.luau` follows
 [semantic versioning](https://semver.org) at `0.x`, so any minor release may change a contract;
-[CHANGELOG.md](CHANGELOG.md) records releases. Verify supports Lute `1.0.1-nightly.20261120`.
+[CHANGELOG.md](CHANGELOG.md) records releases. Verify supports Lute `1.0.1-nightly.20261120` or newer.
 The API reference defines public behavior, and the [laws](docs/laws.md) define what a
 report must contain. A contract changes together with its consumers. Your repository
 decides which cases exist, who may run them, where reports go and what counts as a
