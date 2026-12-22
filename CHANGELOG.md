@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.23.0
+
 - A checkpoint drive takes `observers`. Each one installs Luau on the client or the server before the first checkpoint is
   released and is read at a named hold or before Play stops. The outcome holds one entry per observer in `observations`,
   with its text or the reason that it was not read. A recorded scenario saves and seals each text and fails when an
