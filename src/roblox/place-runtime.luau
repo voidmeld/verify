@@ -349,6 +349,10 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 				parts[#parts + 1] = tostring((select(index, ...)))
 			end
 			engine.record(kind, table.concat(parts, " "), engine.currentSource())
+			local stopped = scheduler.halted()
+			if stopped then
+				error(stopped, 0)
+			end
 		end
 	end
 	globals.print = logger "print"
@@ -490,40 +494,30 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 			end
 		end
 	end
+	local renders = seat == nil or seat.role == "client"
 	function runtime.frame(seconds: number)
 		environment.poke(engine.service "Stats", "FrameTime", seconds)
 		local run = engine.service "RunService"
 		environment.heartbeat:Fire(seconds)
-		if context() == "client" then
+		if renders then
 			if options.beforeRender then
 				options.beforeRender()
 			end
 			runRenderSteps(seconds)
-			environment.fire(run, "PreRender", seconds)
 			environment.fire(run, "RenderStepped", seconds)
+			environment.fire(run, "PreRender", seconds)
 		end
-		environment.fire(run, "PreSimulation", seconds)
+		environment.fire(run, "PreAnimation", seconds)
 		environment.fire(run, "Stepped", scheduler.clock(), seconds)
+		environment.fire(run, "PreSimulation", seconds)
 		environment.fire(run, "PostSimulation", seconds)
 		environment.fire(run, "Heartbeat", seconds)
 	end
 	function runtime.step(seconds: number)
 		assert(seconds >= 0 and seconds < math.huge, "frame duration must be finite and nonnegative")
-		environment.poke(engine.service "Stats", "FrameTime", seconds)
-		local run = engine.service "RunService"
 		scheduler.advance(seconds)
 		scheduler.drain(64)
-		environment.heartbeat:Fire(seconds)
-		if options.beforeRender then
-			options.beforeRender()
-		end
-		environment.fire(run, "PreRender", seconds)
-		environment.fire(run, "Stepped", scheduler.clock(), seconds)
-		environment.fire(run, "PreSimulation", seconds)
-		environment.fire(run, "PostSimulation", seconds)
-		environment.fire(run, "RenderStepped", seconds)
-		environment.fire(run, "Heartbeat", seconds)
-		runRenderSteps(seconds)
+		runtime.frame(seconds)
 		scheduler.drain(64)
 	end
 	local client = options.client

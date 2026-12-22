@@ -44,6 +44,20 @@ release may change a public contract.
   follows Studio: output from inside such a handler is not logged and does not fire the event again. Before, the
   handler called itself without an end.
 - Fixed: `GetFullName` no longer starts with `DataModel.`. The engine gives `Workspace.Part`.
+- A simulated place stops with an error when it runs away inside one frame. More than 10,000 lines raise
+  `runaway_output` with the last line and its script. More than 100,000 waiting threads raise `runaway_threads`. Before,
+  such a place ran until the memory of the machine was full.
+- Fixed: `step` runs the signals of a frame in the order of the engine: `BindToRenderStep`, `RenderStepped`,
+  `PreRender`, `PreAnimation`, `Stepped`, `PreSimulation`, `PostSimulation`, `Heartbeat`. Before, bound render steps ran
+  last, `RenderStepped` ran after the simulation signals, and `PreAnimation` never fired.
+- Fixed: simulated events follow the order that Studio shows. The newest handler of a signal runs first, and a thread in
+  `Signal:Wait()` resumes inside the fire. `DescendantAdded` fires before `ChildAdded`. `AncestryChanged` fires from
+  the leaves up, before `Changed`. `Changed` fires before the property signal, and `AttributeChanged` before the
+  attribute signal. `Changed` of a value object gives the new value, and fires for `Value` alone.
+  `CollectionService:GetTagged` lists a new instance once its added signal fires.
+- Fixed: `tostring` of a simulated instance gives its name. Before, it gave a table address.
+- `lute run tools/native-event-order.luau` checks the frame and event order in Studio, on the client and the server. The
+  native gate runs it.
 
 Migration:
 
@@ -54,6 +68,13 @@ Migration:
 - A simulated test that sends `VirtualInput` mouse input and reads the result at once must step one frame first. A test
   that expected a `MouseEnter` from a press must move the pointer first.
 - Text that a test compares with `GetFullName`, or with the script name in a diagnostic, loses its `DataModel.` prefix.
+- A test that relied on the old frame order must follow the new one. A value that a bound render step writes is now
+  ready in `RenderStepped`, `Stepped` and `Heartbeat` of the same frame. A hand-written engine that declares the events
+  of `RunService` must also declare `PreAnimation`.
+- A test that relied on handlers running oldest first must not: the engine runs the newest first. A handler that must
+  run before another belongs in the same function. Joined messages of `handlerErrors = "raise"` follow the same order.
+- A `Changed` handler of an `IntValue`, `StringValue` or other value object gets the new value, not `"Value"`.
+- A test that writes more than 10,000 lines in one frame must step the place between them.
 - Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
 
 ## 0.20.0

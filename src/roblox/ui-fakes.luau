@@ -251,9 +251,9 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		end
 		release(false, nil, true)
 		focused = object
-		focusConnection = object.Destroying:Connect(function()
+		focusConnection = env.connect(object.Destroying, function()
 			release(false)
-		end)
+		end, true)
 		if object.ClearTextOnFocus == true then
 			object.Text = ""
 		end

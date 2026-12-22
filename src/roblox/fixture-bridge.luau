@@ -16,6 +16,7 @@ local TextContent = require "./text-content"
 local AttachmentFakes = require "./attachment-fakes"
 local Scheduler = require "./scheduler"
 
+local MAX_LINES = 10_000
 local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 	GuiService = {
 		ViewportDisplaySize = Datatypes.Enum.DisplaySize.Medium,
@@ -386,6 +387,7 @@ local function create(options: Options): Bridge
 		end
 		local services: { [string]: Environment.Instance } = {}
 		local diagnostics: { PlaceRuntime.Diagnostic } = {}
+		local recordedAt, recorded = -1, 0
 		local recordLog: ((string, string) -> ())? = nil
 		local source = function(): string
 			return "fixture"
@@ -438,6 +440,25 @@ local function create(options: Options): Bridge
 				return source()
 			end,
 			record = function(kind: string, text: string, origin: string)
+				local scheduler = environment.scheduler
+				if scheduler.halted() then
+					return
+				end
+				if recordedAt ~= scheduler.clock() then
+					recordedAt, recorded = scheduler.clock(), 0
+				end
+				recorded += 1
+				if recorded > MAX_LINES then
+					local message = ("runaway_output: the place wrote more than %d lines in one frame, so it stopped; the last is %s from %s: %s"):format(
+						MAX_LINES,
+						kind,
+						origin,
+						string.sub(text, 1, 200)
+					)
+					scheduler.halt(message)
+					table.insert(diagnostics, { kind = "error", text = message, source = origin })
+					return
+				end
 				table.insert(diagnostics, { kind = kind, text = text, source = origin })
 				if recordLog then
 					recordLog(kind, text)

@@ -229,7 +229,7 @@ describe("handler errors", function()
 		end)
 		expect(thrown(function()
 			widget.Count = 1
-		end)):toBe "first\nsecond"
+		end)):toBe "second\nfirst"
 		expect(ran):toBe(2)
 	end)
 

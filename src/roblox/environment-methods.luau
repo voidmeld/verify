@@ -368,8 +368,8 @@ local function create(dependencies: Dependencies)
 				touch()
 				state.attributes[name] = value
 				attributeChanged(object, name)
-				fireSignal(state, "attr:" .. name)
 				fireSignal(state, "AttributeChanged", name)
+				fireSignal(state, "attr:" .. name)
 			end
 		elseif key == "GetAttribute" then
 			return function(_self: Instance, name: string): unknown

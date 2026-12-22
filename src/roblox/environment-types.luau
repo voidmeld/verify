@@ -174,7 +174,7 @@ export type Environment = {
 	releaseObject: (object: Object) -> (),
 	snapshot: (object: Instance) -> Snapshot,
 	newSignal: <A...>() -> Signal<A...>,
-	connect: (signal: unknown, handler: (...unknown) -> ()) -> Connection,
+	connect: (signal: unknown, handler: (...unknown) -> (), early: boolean?) -> Connection,
 	step: (seconds: number) -> (),
 	now: () -> number,
 	childrenOf: (object: Instance) -> { Instance },

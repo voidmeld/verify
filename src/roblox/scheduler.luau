@@ -9,6 +9,7 @@ type Ready = { thread: thread, arguments: Arguments, depth: number }
 local pack: (...unknown) -> Arguments = table.pack
 
 local MAX_DEFER_DEPTH = 80
+local MAX_WAITING = 100_000
 
 export type Scheduler = {
 	clock: () -> number,
@@ -27,6 +28,8 @@ export type Scheduler = {
 	cancel: (thread: thread) -> (),
 	failures: { string },
 	pending: () -> number,
+	halt: (message: string) -> (),
+	halted: () -> string?,
 	scope: (tag: {}) -> (),
 	own: (tag: unknown, dispose: () -> ()) -> () -> (),
 	retire: (tag: {}) -> (),
@@ -60,6 +63,12 @@ local function createGroup(): Group
 	setmetatable(scopes, WEAK_KEYS)
 	setmetatable(retired, WEAK_KEYS)
 	local active: unknown = nil
+	local stopped: string? = nil
+	local function alive()
+		if stopped then
+			error(stopped, 0)
+		end
+	end
 	local primary: Owner? = nil
 	local function record(owned: Owner?, message: string)
 		local owner = assert(owned or primary, message)
@@ -120,6 +129,9 @@ local function createGroup(): Group
 	end
 
 	local function start(thread: thread, ...: unknown)
+		if stopped then
+			return
+		end
 		local tag = tags[thread]
 		local ok, message = run(thread, ...)
 		if not ok then
@@ -130,7 +142,23 @@ local function createGroup(): Group
 		end
 	end
 
+	local function halt(message: string)
+		stopped = stopped or message
+		table.clear(ready)
+		table.clear(timers)
+	end
+
+	local function admit()
+		if #ready + #timers >= MAX_WAITING then
+			halt(("runaway_threads: more than %d threads wait in this place, so it stopped"):format(MAX_WAITING))
+		end
+		alive()
+	end
+
 	local function push(thread: thread, depth: number, ...: unknown)
+		if stopped then
+			return
+		end
 		ready[#ready + 1] = { thread = thread, arguments = pack(...), depth = depth }
 	end
 
@@ -140,6 +168,9 @@ local function createGroup(): Group
 		for _, entry in batch do
 			if coroutine.status(entry.thread) == "dead" then
 				continue
+			end
+			if stopped then
+				break
 			end
 			local outer = running
 			running = entry.depth
@@ -153,6 +184,7 @@ local function createGroup(): Group
 	end
 
 	local function advance(seconds: number)
+		alive()
 		now += seconds
 		local due: { { at: number, thread: thread, order: number } } = {}
 		local keep: { Timer } = {}
@@ -187,6 +219,7 @@ local function createGroup(): Group
 			step()
 			rounds += 1
 		end
+		alive()
 	end
 
 	local function pending(): number
@@ -208,7 +241,12 @@ local function createGroup(): Group
 				owners[thread] = owner
 			end
 		end
-		local scheduler = { clock = clock, advance = advance, drain = drain, pending = pending, failures = failures }
+		local scheduler =
+			{ clock = clock, advance = advance, drain = drain, pending = pending, halt = halt, failures = failures }
+
+		function scheduler.halted(): string?
+			return stopped
+		end
 
 		function scheduler.resume(thread: thread, ...: unknown)
 			release(thread)
@@ -217,6 +255,7 @@ local function createGroup(): Group
 
 		function scheduler.spawn<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
 			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			alive()
 			adopt(thread)
 			start(thread, ...)
 			return thread
@@ -224,6 +263,7 @@ local function createGroup(): Group
 
 		function scheduler.spawnTagged<A..., R...>(tag: unknown, callback: Callback<A..., R...>, ...: A...): thread
 			local thread = coroutine.create(callback)
+			alive()
 			tags[thread], owners[thread] = tag, owner
 			start(thread, ...)
 			return thread
@@ -235,6 +275,7 @@ local function createGroup(): Group
 			if depth > MAX_DEFER_DEPTH then
 				error(("Maximum re-entrancy depth (%d) exceeded calling task.defer"):format(MAX_DEFER_DEPTH), 2)
 			end
+			admit()
 			adopt(thread)
 			push(thread, depth, ...)
 			return thread
@@ -243,6 +284,7 @@ local function createGroup(): Group
 		function scheduler.delay<A..., R...>(seconds: number, callback: Task<A..., R...>, ...: A...): thread
 			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
 			local arguments = pack(...)
+			admit()
 			adopt(thread)
 			local waiter = coroutine.create(function()
 				start(thread, table.unpack(arguments, 1, arguments.n))
@@ -266,6 +308,7 @@ local function createGroup(): Group
 
 		function scheduler.wait(seconds: number?): number
 			local thread = coroutine.running()
+			admit()
 			adopt(thread)
 			timers[#timers + 1] = { at = now + math.max(seconds or 0, 0), thread = thread }
 			coroutine.yield()

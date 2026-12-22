@@ -37,7 +37,15 @@ local function engine(): Roblox.PlaceBootEngine
 	local environment = Roblox.testEnvironment(options)
 	local declared: { [string]: boolean } = { Animator = true, Animation = true, AnimationTrack = true }
 	local events: { [string]: { string } } = {
-		RunService = { "PreRender", "RenderStepped", "Heartbeat", "Stepped", "PreSimulation", "PostSimulation" },
+		RunService = {
+			"RenderStepped",
+			"PreRender",
+			"PreAnimation",
+			"Stepped",
+			"PreSimulation",
+			"PostSimulation",
+			"Heartbeat",
+		},
 		Players = { "PlayerAdded" },
 		Player = { "CharacterAdded" },
 	}
@@ -758,7 +766,7 @@ it("CollectionService shares Instance tags and matches native DataModel entry an
 	child:AddTag "Hot"
 	child.Parent = parent
 	parent.Parent = game
-	expect(events):toEqual { "added:true:true:2", "added:true:true:2" }
+	expect(events):toEqual { "added:true:true:1", "added:true:true:2" }
 	table.clear(events)
 	local container = fixture.engine.newInstance "Folder"
 	container.Parent = game

@@ -428,9 +428,10 @@ local function install<B>(
 				return host.decodeJson(text)
 			end,
 		}
-		local pendingDetach: { [Instance]: boolean } = {}
+		local announces = options.methodDoubles == nil or table.find(options.methodDoubles, "CollectionService") ~= nil
+		local announced: { [Instance]: boolean } = {}
 		do
-			local weak = pendingDetach
+			local weak = announced
 			setmetatable(weak, { __mode = "ks" })
 		end
 		local function tagged(tag: string): { Instance }
@@ -438,13 +439,17 @@ local function install<B>(
 			local candidates = engine.game:GetDescendants()
 			table.insert(candidates, 1, engine.game)
 			for _, object in candidates do
-				if not pendingDetach[object] and environment.hasTag(object, tag) then
+				if (announced[object] or not announces) and environment.hasTag(object, tag) then
 					table.insert(out, object)
 				end
 			end
 			return out
 		end
-		if options.methodDoubles == nil or table.find(options.methodDoubles, "CollectionService") then
+		if announces then
+			announced[engine.game] = true
+			for _, object in engine.game:GetDescendants() do
+				announced[object] = true
+			end
 			local function notify(object: Instance, present: boolean)
 				for _, tag in environment.tagsOf(object) do
 					local signals: { [string]: Environment.Signal } = if present
@@ -457,15 +462,16 @@ local function install<B>(
 				end
 			end
 			local added = engine.game.DescendantAdded:Connect(function(object)
-				pendingDetach[object] = nil
+				announced[object] = true
 				notify(object, true)
 			end)
-			local removed = engine.game.DescendantRemoving:Connect(function(object)
-				pendingDetach[object] = true
+			local removed = environment.connect(engine.game.DescendantRemoving, function(value: unknown)
+				local object = environment.assertInstance(value)
+				announced[object] = nil
 				notify(object, false)
-			end)
+			end, true)
 			local tags = environment.tagChanged:Connect(function(object, tag, present)
-				if not pendingDetach[object] and (object == engine.game or object:IsDescendantOf(engine.game)) then
+				if announced[object] then
 					local signals: { [string]: Environment.Signal } = if present
 						then runtime.tagAdded
 						else runtime.tagRemoved
@@ -485,7 +491,7 @@ local function install<B>(
 					end
 					table.clear(map)
 				end
-				table.clear(pendingDetach)
+				table.clear(announced)
 			end)
 		end
 		overrides.CollectionService = {
@@ -683,14 +689,14 @@ local function install<B>(
 			if overrides.UserInputService and object.ClassName == "UserInputService" then
 				local service = Environment.assertInstance(object)
 				for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
-					local connection = environment.event(service, event):Connect(function(input: unknown)
+					local connection = environment.connect(environment.event(service, event), function(input: unknown)
 						assert(engine.isInstance(input), "input event requires an InputObject")
 						local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
 						if inputType ~= lastInput then
 							lastInput = inputType
 							environment.fire(service, "LastInputTypeChanged", inputType)
 						end
-					end)
+					end, true)
 					table.insert(runtime.closeHandlers, function()
 						connection:Disconnect()
 					end)

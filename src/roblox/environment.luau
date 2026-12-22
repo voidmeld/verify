@@ -296,6 +296,18 @@ local function create(options: Options?): Environment
 
 	local memberWrites: { [string]: { { callback: (Instance, string) -> (), connected: boolean } } } = {}
 
+	local function announce(state: State, property: string)
+		if not isA(state.className, "ValueBase") then
+			fireSignal(state, "Changed", property)
+			fireSignal(state, "prop:" .. property)
+			return
+		end
+		fireSignal(state, "prop:" .. property)
+		if property == "Value" then
+			fireSignal(state, "Changed", state.values.Value)
+		end
+	end
+
 	local function changed(object: Instance, state: State, property: string)
 		local writes = memberWrites[property]
 		if writes ~= nil then
@@ -329,14 +341,12 @@ local function create(options: Options?): Environment
 		if inputActions then
 			inputActions.changed(object, property, next(state.children) ~= nil)
 		end
-		fireSignal(state, "prop:" .. property)
-		fireSignal(state, "Changed", property)
+		announce(state, property)
 		local dependents = if settings.computedDependents then settings.computedDependents[property] else nil
 		if dependents then
 			for _, dependent in dependents do
 				if computedFor(state.className, dependent) then
-					fireSignal(state, "prop:" .. dependent)
-					fireSignal(state, "Changed", dependent)
+					announce(state, dependent)
 				end
 			end
 		end
@@ -419,6 +429,18 @@ local function create(options: Options?): Environment
 		return objects
 	end
 
+	local function upward(object: Instance): { Instance }
+		local objects: { Instance } = {}
+		local function visit(current: Instance)
+			for _, child in stateOf(current).children do
+				visit(child)
+			end
+			table.insert(objects, current)
+		end
+		visit(object)
+		return objects
+	end
+
 	local function ancestors(parent: Instance?): { Instance }
 		local objects: { Instance } = {}
 		local walk = parent
@@ -473,23 +495,23 @@ local function create(options: Options?): Environment
 				end
 			end
 		end
+		stampUp(previous)
+		stampDown(object)
 		if previous ~= nil then
 			fireSignal(stateOf(previous), "ChildRemoved", object)
-		end
-		if parent ~= nil then
-			fireSignal(stateOf(parent), "ChildAdded", object)
 		end
 		for _, descendant in objects do
 			for _, ancestor in joining do
 				fireSignal(stateOf(ancestor), "DescendantAdded", descendant)
 			end
 		end
-		changed(object, state, "Parent")
-		stampUp(previous)
-		stampDown(object)
-		for _, descendant in objects do
+		if parent ~= nil then
+			fireSignal(stateOf(parent), "ChildAdded", object)
+		end
+		for _, descendant in upward(object) do
 			fireSignal(stateOf(descendant), "AncestryChanged", object, parent)
 		end
+		changed(object, state, "Parent")
 	end
 
 	local function setParent(object: Instance, state: State, parent: Instance?)
@@ -829,6 +851,11 @@ local function create(options: Options?): Environment
 	local objectMetatable = {
 		__index = readMember,
 		__newindex = operation(writeMember),
+		__tostring = function(object: Instance): string
+			local state = stateOf(object)
+			local name = state.values.Name
+			return if type(name) == "string" then name else state.className
+		end,
 	}
 
 	local minted: unknown

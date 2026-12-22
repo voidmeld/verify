@@ -5,6 +5,8 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
+local eventOrder = require "./fixtures/event-order"
+local frameOrder = require "./fixtures/frame-order"
 
 local function runtime(own: (() -> ()) -> (), source: string): (Roblox.PlaceRuntime, Roblox.PlaceRuntimeEngine)
 	local bridge = Lute.fixture.bridge()
@@ -109,6 +111,50 @@ describe("scripts of a single-client place", function()
 				expect(script:GetAttribute "Lines"):toBe(2)
 			end
 		end
+	end)
+
+	it("stops a place that writes lines or starts threads without an end in one frame", function(own)
+		local loops: { [string]: string } = {
+			["while true do print('line') end"] = "runaway_output: the place wrote more than 10000 lines in one frame",
+			["while true do task.defer(function() end) end"] = "runaway_threads: more than 100000 threads wait",
+			["while true do task.delay(1, function() end) end"] = "runaway_threads: more than 100000 threads wait",
+			["while true do task.spawn(function() task.wait(1) end) end"] = "runaway_threads: more than 100000 threads wait",
+			["local event = Instance.new('BindableEvent'); event.Event:Connect(function() event:Fire(); event:Fire(); error('again', 0) end); event:Fire()"] = "runaway_output: the place wrote more than 10000 lines in one frame",
+		}
+		for loop, text in loops do
+			local made, engine = runtime(own, "task.wait()\n" .. loop)
+			for _ = 1, 2 do
+				local ok, failure = pcall(function(): nil
+					made.step(1 / 60)
+					return nil
+				end)
+				expect(ok):toBe(false)
+				expect(tostring(failure)):toContain(text)
+			end
+			expect(#engine.diagnostics <= 10_001):toBe(true)
+		end
+	end)
+
+	it("counts the lines of each frame on their own", function(own)
+		local made, engine = runtime(own, "while true do for _ = 1, 6000 do print('line') end task.wait() end")
+		made.step(1 / 60)
+		made.step(1 / 60)
+		expect(#engine.diagnostics):toBe(18_000)
+	end)
+
+	it("runs the signals of a frame in the measured engine order", function(own)
+		local made, engine = runtime(own, "script:SetAttribute('Order', (function()\n" .. frameOrder .. "\nend)())")
+		for _ = 1, 80 do
+			made.step(1 / 60)
+		end
+		expect(texts(engine)):toEqual {}
+		expect(assert(engine.service("ReplicatedFirst"):FindFirstChild "Subject"):GetAttribute "Order"):toBe "BindToRenderStep > RenderStepped > PreRender > PreAnimation > Stepped > PreSimulation > PostSimulation > Heartbeat"
+	end)
+
+	it("runs handlers, tree events and property events in the measured engine order", function(own)
+		local made, engine = runtime(own, eventOrder)
+		made.step(1 / 60)
+		expect(texts(engine)):toEqual {}
 	end)
 
 	it("cancels a scheduled task", function(own)
