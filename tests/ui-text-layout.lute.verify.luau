@@ -142,6 +142,17 @@ it("automatic text grows past the room that its parent has left", function(_, ca
 		limit.MaxSize, limit.Parent = Vector2.new(400, 20), wrapped
 		task.wait(0.05)
 		assert(wrapped.AbsoluteSize.Y <= 20 and not wrapped.TextFits, "limited height " .. tostring(wrapped.AbsoluteSize))
+		local body = Instance.new("Frame")
+		body.AutomaticSize, body.Parent = Enum.AutomaticSize.XY, screen
+		local widest = Instance.new("UISizeConstraint")
+		widest.MaxSize, widest.Parent = Vector2.new(324, 600), body
+		local flow = Instance.new("Frame")
+		flow.AutomaticSize, flow.Parent = Enum.AutomaticSize.XY, body
+		Instance.new("UIListLayout").Parent = flow
+		local copy = label(true, "Y", UDim2.fromScale(1, 0))
+		copy.Text, copy.Position, copy.Parent = long, UDim2.new(), flow
+		task.wait(0.05)
+		assert(copy.AbsoluteSize.X <= 324 and copy.AbsoluteSize.Y > 16, "width from the constraint above " .. tostring(copy.AbsoluteSize))
 		screen:Destroy()
 		return true
 	]=]
