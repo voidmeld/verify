@@ -1,15 +1,29 @@
 --!strict
 
+local process = require "@std/process"
 local Verify = require "../src/core"
 local Benchmark = require "../src/benchmark"
 local Lute = require "../src/lute"
+
+local SECONDS_PER_STEP = 1e-7
+
+local steps = 0
+local function counted(): number
+	return steps * SECONDS_PER_STEP
+end
+local clock: () -> number = if process.args[2] == "--wall" then os.clock else counted
+
+local function ascending(left: number, right: number): boolean
+	steps += 1
+	return left < right
+end
 
 local data: { number } = {}
 for index = 1, 2000 do
 	data[index] = (index * 7919) % 1009
 end
 
-local harness = Verify.createHarness { now = os.clock }
+local harness = Verify.createHarness { now = clock }
 harness:case(
 	"sort 2000 numbers",
 	Benchmark.case {
@@ -20,8 +34,9 @@ harness:case(
 		iterations = 5,
 		workload = function()
 			local copy = table.clone(data)
-			table.sort(copy)
+			table.sort(copy, ascending)
 		end,
+		clock = clock,
 		budget = { p95 = 250, maximum = 1000 },
 		environment = { observed = "example-machine", accepted = { "example-machine" } },
 		yardstick = {
@@ -29,6 +44,7 @@ harness:case(
 				local total = 0
 				for index = 1, 20000 do
 					total += index % 7
+					steps += 1
 				end
 			end,
 			samples = 5,
@@ -57,7 +73,7 @@ local phases: { Benchmark.Phase } = {
 	{
 		name = "sort",
 		run = function()
-			table.sort(sample)
+			table.sort(sample, ascending)
 		end,
 		budget = { p95 = 250 },
 	},
@@ -66,6 +82,7 @@ local phases: { Benchmark.Phase } = {
 		run = function(_state: unknown, sampler: Benchmark.Sampler)
 			local largest: { number } = {}
 			for _, value in sample do
+				steps += 1
 				largest[1] = math.max(largest[1] or 0, value)
 			end
 			sampler.series("largest", largest)
@@ -81,6 +98,7 @@ local screen: Benchmark.Spec = {
 	warmupScope = "sample",
 	samples = 8,
 	environment = { observed = "example-machine" },
+	clock = clock,
 	beforeSample = function()
 		sample = table.clone(data)
 		return sample

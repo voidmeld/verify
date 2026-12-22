@@ -91,7 +91,7 @@ Use `context:attach(name, mediaType, text)` to attach text. `Lute.platform.run` 
 
 ## Gates and benchmarks
 
-Run `lute run examples/gate.luau` for a combined gate. Append producer IDs to select work. A selected run prints `selected`. Run `lute run examples/benchmark.luau` for a benchmark case. See [gates](execution.md#declarative-gates) and [benchmarks](experience.md#benchmarks).
+Run `lute run examples/gate.luau` for a combined gate. Append producer IDs to select work. A selected run prints `selected`. Run `lute run examples/benchmark.luau` for a benchmark case. Its clock counts work steps, so every machine prints the same numbers. Add `--wall` to measure elapsed time. See [gates](execution.md#declarative-gates) and [benchmarks](experience.md#benchmarks).
 
 ## Repository gate
 
