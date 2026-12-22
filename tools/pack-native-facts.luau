@@ -24,9 +24,17 @@ local function read(path: string): json.Object
 	)
 end
 
+local engine: { path: string, version: string }? = nil
 local function versionOf(capture: json.Object, path: string): string
 	local version = Values.string(capture.engineVersion)
 	assert(version ~= "", path .. " names no engine version")
+	local own: { path: string, version: string } = { path = path, version = version }
+	local first = engine or own
+	engine = first
+	assert(
+		first.version == version,
+		`{first.path} was captured from engine {first.version} and {path} from {version}; capture every fact from one engine`
+	)
 	return version
 end
 

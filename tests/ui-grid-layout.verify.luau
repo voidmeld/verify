@@ -80,7 +80,7 @@ it("default cell constraints and scale preserve grid geometry", function(_, case
 	expect(grid.AbsoluteCellCount):toEqual(library.Vector2.new(1, 1))
 end)
 
-it("unmodeled grid constraints fail before geometry changes", function(_, caseContext)
+it("a grid that is not modeled withholds its size or its cells and nothing else", function(_, caseContext)
 	for _, scenario in { "scaled automatic axis", "negative cell" } do
 		local bridge, root, grid, library = fixture(caseContext)
 		local env = bridge.environment
@@ -88,13 +88,20 @@ it("unmodeled grid constraints fail before geometry changes", function(_, caseCo
 		if scenario == "scaled automatic axis" then
 			grid.CellSize = library.UDim2.new(0, 50, 1, 20)
 		else
+			root.AutomaticSize = library.Enum.AutomaticSize.None
 			grid.CellSize = library.UDim2.fromOffset(-1, 20)
 		end
-		local before = env.propertyOf(root, "AbsoluteSize")
+		assert(bridge.layout).step()
 		expect(function()
-			assert(bridge.layout).step()
+			env.propertyOf(child, "AbsoluteSize")
 		end):toThrow "unsupported_ui_layout"
-		expect(env.propertyOf(root, "AbsoluteSize")):toEqual(before)
+		if scenario == "scaled automatic axis" then
+			expect(function()
+				env.propertyOf(root, "AbsoluteSize")
+			end):toThrow "unsupported_ui_layout"
+		else
+			env.propertyOf(root, "AbsoluteSize")
+		end
 	end
 end)
 

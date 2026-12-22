@@ -12,6 +12,10 @@ export type Rectangle = {
 	scale: number,
 	flexWidth: number?,
 	flexHeight: number?,
+	naturalWidth: number?,
+	naturalHeight: number?,
+	roomWidth: number?,
+	roomHeight: number?,
 }
 export type Item = { object: Instance, rectangle: Rectangle, index: number }
 export type Result = { items: { Item }, width: number, height: number }

@@ -29,18 +29,22 @@ local function column(share: number): json.Array
 	return values
 end
 
-local function captured(scale: number): string
+local VERSION = assert(
+	assert(json.asObject(json.deserialize(fs.readFileToString "tests/fixtures/device-readings.json"))).engineVersion
+)
+
+local function captured(scale: number, version: json.Value?, share: number?): string
 	local heights: json.Array = {}
 	for size = 1, 100 do
 		table.insert(heights, size)
 	end
 	return json.serialize(json.object {
-		engineVersion = "9.9.9.9",
+		engineVersion = version or VERSION,
 		facts = json.object {
 			displayScale = scale,
 			tokens = { "a", "…" },
 			heights = heights,
-			advances = { column(0.5), column(1) },
+			advances = { column(0.5), column(share or 1) },
 			pairs = {},
 			kerns = {},
 			lone = {},
@@ -99,24 +103,31 @@ describe("pack-native-facts", function()
 		expect(fs.readFileToString(`{work.root}/{DEVICES}`)):toBe(fs.readFileToString(DEVICES))
 	end)
 
-	it("writes nothing from an incomplete capture or from two display scales", function(_, context)
-		local work = workspace(context, "verify-pack-refused")
-		local last = `{work.capture}/faces/{Faces.faces[#Faces.faces].name}.json`
-		local function refused(message: string)
-			local result = work.pack()
-			expect(result.ok):toBe(false)
-			expect(result.stderr .. result.stdout):toContain(message)
-			expect(fs.exists(`{work.root}/{ARCHIVE}`)):toBe(false)
-			expect(fs.exists(`{work.root}/tests/fixtures/text-readings.json`)):toBe(false)
+	it(
+		"writes nothing from an incomplete capture or from one of two scales, engines or fallback fonts",
+		function(_, context)
+			local work = workspace(context, "verify-pack-refused")
+			local last = `{work.capture}/faces/{Faces.faces[#Faces.faces].name}.json`
+			local function refused(message: string)
+				local result = work.pack()
+				expect(result.ok):toBe(false)
+				expect(result.stderr .. result.stdout):toContain(message)
+				expect(fs.exists(`{work.root}/{ARCHIVE}`)):toBe(false)
+				expect(fs.exists(`{work.root}/tests/fixtures/text-readings.json`)):toBe(false)
+			end
+			fs.writeStringToFile(last, captured(1.5))
+			refused "was captured at display scale 1 and"
+			fs.writeStringToFile(last, captured(1, "9.9.9.9"))
+			refused(`faces/{Faces.faces[#Faces.faces].name}.json from 9.9.9.9; capture every fact from one engine`)
+			fs.writeStringToFile(last, captured(1, nil, 1.25))
+			refused '"…" was not measured with the fallback font'
+			fs.remove(last)
+			refused "run tools/capture-native-facts.luau again"
+			fs.writeStringToFile(last, captured(1))
+			fs.remove(`{work.capture}/devices.json`)
+			refused "devices.json"
 		end
-		fs.writeStringToFile(last, captured(1.5))
-		refused "was captured at display scale 1 and"
-		fs.remove(last)
-		refused "run tools/capture-native-facts.luau again"
-		fs.writeStringToFile(last, captured(1))
-		fs.remove(`{work.capture}/devices.json`)
-		refused "devices.json"
-	end)
+	)
 end)
 
 return nil

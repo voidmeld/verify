@@ -1,6 +1,7 @@
 --!strict
 
-export type Face = { name: string, family: string, weight: string, style: string, borrows: { string } }
+export type Face =
+	{ name: string, family: string, weight: string, style: string, borrows: { string }, swaps: { string } }
 
 local FALLBACK = "rbxasset://fonts/families/SourceSansPro.json"
 local ACCENTED = "e\u{301}"
@@ -14,7 +15,14 @@ local BORROWED_BY_WEIGHT: { [string]: string } = {
 	Bold = "ṽ",
 	Heavy = "ṽ⌫",
 }
-local FAMILIES: { { family: string, weights: { string }, borrows: string?, clusters: { string }? } } = {
+type Family = {
+	family: string,
+	weights: { string },
+	borrows: string?,
+	clusters: { string }?,
+	swaps: { [string]: { string } }?,
+}
+local FAMILIES: { Family } = {
 	{
 		family = "BuilderSans",
 		weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" },
@@ -30,7 +38,12 @@ local FAMILIES: { { family: string, weights: { string }, borrows: string?, clust
 	{ family = "Guru", weights = { "Regular" }, borrows = JAPANESE },
 	{ family = "LegacyArial", weights = { "Regular" } },
 	{ family = "Michroma", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" }, borrows = SHAPES .. "ţ" },
-	{ family = "Nunito", weights = { "Regular", "Medium", "SemiBold", "Bold" }, borrows = SHAPES },
+	{
+		family = "Nunito",
+		weights = { "Regular", "Medium", "SemiBold", "Bold" },
+		borrows = SHAPES,
+		swaps = { SemiBold = { "ß" }, Bold = { "ß" } },
+	},
 	{ family = "RobotoMono", weights = { "Regular" }, borrows = SHAPES },
 	{ family = "SourceSansPro", weights = { "Regular", "SemiBold", "Bold", "Heavy" } },
 }
@@ -54,13 +67,17 @@ end
 
 local faces: { Face } = {}
 for _, entry in FAMILIES do
+	local none: { [string]: { string } } = {}
+	local swaps = entry.swaps or none
 	for _, weight in entry.weights do
+		local swapped: { string } = swaps[weight] or {}
 		table.insert(faces, {
 			name = `{entry.family}-{weight}-Normal`,
 			family = `rbxasset://fonts/families/{entry.family}.json`,
 			weight = weight,
 			style = "Normal",
 			borrows = borrowed(entry.borrows, entry.clusters, weight),
+			swaps = swapped,
 		})
 	end
 end

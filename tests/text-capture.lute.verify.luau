@@ -60,6 +60,18 @@ local function build(change: ((row: Metrics.Row, size: number) -> ())?): Metrics
 	return { tokens = TOKENS, pairs = pairs, sizes = sizes, unit = 1 / 64 }
 end
 
+local function joining(tokens: { string }): Metrics.Face
+	local sizes: { Metrics.Row } = {}
+	for size = 1, 100 do
+		local advances: { number } = {}
+		for index in tokens do
+			advances[index] = 32 * size + 7 * index
+		end
+		sizes[size] = { advances = advances, adjustments = {}, height = size }
+	end
+	return { tokens = tokens, pairs = {}, sizes = sizes, unit = 1 / 64 }
+end
+
 local function hostOf(face: Metrics.Face, scale: number?): Capture.Host
 	local model = Metrics.create(face)
 	return {
@@ -199,6 +211,72 @@ describe("text capture", function()
 				pause = function() end,
 			}
 		end):toThrow "the separator has no width at size 1"
+	end)
+
+	it("finds a ligature that only a character before a shorter one completes", function()
+		local characters = { " ", "A", "H", "f", "i", "…", Capture.SEPARATOR }
+		local joined = table.clone(characters)
+		table.insert(joined, "fi")
+		table.insert(joined, "ffi")
+		local capture = Capture.capture(hostOf(joining(joined)), characters, { "ffi fi" })
+		expect(capture.tokens):toEqual(joined)
+	end)
+
+	it("refuses an engine with fractional advances, another empty height or a ligature of five characters", function()
+		local plain = hostOf(build())
+		local function changed(change: (text: string, size: number, width: number) -> (number, number)): Capture.Host
+			return {
+				bounds = function(text: string, size: number, limit: number): (number, number)
+					local width, height = plain.bounds(text, size, limit)
+					local wider, taller = change(text, size, width)
+					return width + wider, height + taller
+				end,
+				pause = plain.pause,
+			}
+		end
+		local separators = string.rep(Capture.SEPARATOR, Capture.COPIES * 2)
+		expect(function()
+			Capture.capture(
+				changed(function(text: string, size: number): (number, number)
+					return if size == 9 and string.sub(text, 1, #separators) == separators then 1 else 0, 0
+				end),
+				CHARACTERS,
+				TEXTS
+			)
+		end):toThrow "advances are not whole 1/64 pixels at size 9"
+		expect(function()
+			Capture.capture(
+				changed(function(text: string, size: number): (number, number)
+					return 0, if text == "" and size == 9 then 1 else 0
+				end),
+				CHARACTERS,
+				TEXTS
+			)
+		end):toThrow "an empty text has another height at size 9"
+		local characters = { " ", "A", "H", "f", "…", Capture.SEPARATOR }
+		local joined = table.clone(characters)
+		for length = 2, 5 do
+			table.insert(joined, string.rep("f", length))
+		end
+		expect(function()
+			Capture.capture(hostOf(joining(joined)), characters, { "f" })
+		end):toThrow "the face joins 5 characters or more"
+	end)
+
+	it("measures every pair by itself at two sizes", function()
+		local plain = hostOf(build())
+		for _, size in { 57, 100 } do
+			local capture = Capture.capture({
+				bounds = function(text: string, at: number, limit: number): (number, number)
+					local width, height = plain.bounds(text, at, limit)
+					return if text == "AV" and at == size then width + 1 else width, height
+				end,
+				pause = plain.pause,
+			}, CHARACTERS, TEXTS)
+			expect(function()
+				Record.face(capture, FACE, "9.9.9.9")
+			end):toThrow(`"AV" at size {size}, limit 0`)
+		end
 	end)
 
 	it("refuses a capture with a missing or malformed part", function()

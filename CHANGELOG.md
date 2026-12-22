@@ -59,6 +59,12 @@ release may change a public contract.
 
 Migration:
 
+- A test with its own fake `transport` that uses a profile viewport, for example with `Lute.scenario.sweep`, must answer
+  one more command. Before it sets the viewport, Verify sends `Lute.scenario.viewport.scaling(view)` through
+  `execute_luau`. Reply with the text `viewport-scaling:FitToWindow`, or another scaling mode name after the colon.
+  Without it, the run stops with `viewport scaling mode is unknown`. The cleanup command is then
+  `Lute.scenario.viewport.reset(view, "FitToWindow")` instead of `reset(view)`, and its reply stays `viewport-reset`.
+  The simulated engine answers both.
 - A check that pins the size of a profile must take the new size: 1920 for 1919, 390 by 763 for 389 by 762 and 750 by
   390 for 749 by 389. A frame that was recorded on a phone profile has the old size, so record it again before you
   compare it with a new one.
@@ -67,8 +73,6 @@ Migration:
   boxes, minimum widths, heights and areas, and counts of differing pixels. Shares of the frame and colours keep their
   meaning. The capture tool limits a tall frame: `tablet_portrait` gives 750 by 1080. To keep the old frames, copy the
   profile viewport and set `scalingMode` to `FitToWindow`, with `width` and `height` as Studio then reports them.
-- A custom `transport` or a script of expected Studio commands sees one more command before the viewport is set, which
-  reads the scaling mode. The simulated engine answers it.
 - A simulated check that pins `TextBounds`, `GetTextBoundsAsync`, `GetTextSize`, an automatic size or a scaled text size
   must take the new value. Read it from the failure or from Studio on a display at 100% scale.
 - A cut-off label can be a few pixels wider, because it keeps the space at the end of a line as Studio does. A label

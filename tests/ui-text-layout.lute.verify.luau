@@ -122,9 +122,6 @@ end)
 
 it("refuses scaled and cut-off text whose size is not known", function(_, caseContext)
 	local cases: { [string]: string } = {
-		["TextScaled with AutomaticSize inside a parent that is automatic on the same axis"] = [=[
-			parent.AutomaticSize, label.AutomaticSize = Enum.AutomaticSize.X, Enum.AutomaticSize.X
-		]=],
 		["TextScaled with RichText and AutomaticSize"] = [=[
 			label.RichText, label.AutomaticSize = true, Enum.AutomaticSize.Y
 		]=],
@@ -155,7 +152,7 @@ it("refuses scaled and cut-off text whose size is not known", function(_, caseCo
 				label.Parent = parent
 				screen.Parent = game.Players.LocalPlayer.PlayerGui
 				task.wait(0.05)
-				return true
+				return label.TextBounds ~= nil
 			]=])
 		expect({ message, complete }):toEqual { message, false }
 		expect(table.concat(messages, "\n")):toContain(message)
@@ -191,8 +188,8 @@ end)
 it("rich text with tags that change metrics is refused", function(_, caseContext)
 	for _, row in
 		{
-			{ "<b>Save</b> changes", "mixed font weights" },
 			{ '<font size="24">Save</font> changes', "<font size>" },
+			{ "<i>Save</i> changes", "<i>" },
 		}
 	do
 		local complete, messages = mountProbe(
@@ -206,7 +203,7 @@ it("rich text with tags that change metrics is refused", function(_, caseContext
 						label.RichText, label.Text = true, %q
 						label.Size, label.Parent = UDim2.fromOffset(400, 40), screen
 						task.wait(0.05)
-						return true
+						return label.TextBounds ~= nil
 					]],
 				row[1]
 			)

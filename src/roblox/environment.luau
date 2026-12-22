@@ -241,6 +241,14 @@ local function create(options: Options?): Environment
 		stampUp(if state then state.parent else nil)
 	end
 
+	local function valueOf(state: State, key: string): unknown
+		local value = state.values[key]
+		if value == nil and state.withheld ~= nil and state.withheld[key] ~= nil then
+			error(state.withheld[key], 0)
+		end
+		return value
+	end
+
 	local function isObject(value: unknown): boolean
 		return objectStates[value] ~= nil
 	end
@@ -359,6 +367,9 @@ local function create(options: Options?): Environment
 			end
 		end
 		state.values[key] = value
+		if state.withheld ~= nil then
+			state.withheld[key] = nil
+		end
 		changed(object, state, key)
 		if state.class.properties.TextScaled ~= nil and state.class.properties.TextWrapped ~= nil then
 			if key == "TextScaled" and value == true and state.values.TextWrapped ~= true then
@@ -608,7 +619,7 @@ local function create(options: Options?): Environment
 		local state = stateOf(object)
 		local plain = plainReads[state.className]
 		if plain ~= nil and plain[key] and state.doubles[key] == nil then
-			return state.values[key]
+			return valueOf(state, key)
 		end
 		if key == "ClassName" or key == "Parent" and state.class.instance then
 			local access = state.class.access[key]
@@ -659,7 +670,7 @@ local function create(options: Options?): Environment
 				end
 				known[key] = true
 			end
-			return state.values[key]
+			return valueOf(state, key)
 		end
 		local override = state.doubles[key]
 		if override and override.handler ~= nil then
@@ -714,10 +725,10 @@ local function create(options: Options?): Environment
 			if computed ~= nil or not writableComputed(state.className, key) then
 				return computed
 			end
-			return state.values[key]
+			return valueOf(state, key)
 		end
 		if state.class.properties[key] ~= nil or state.extras[key] then
-			return state.values[key]
+			return valueOf(state, key)
 		end
 		for _, child in state.children do
 			if stateOf(child).values.Name == key then
@@ -1108,7 +1119,7 @@ local function create(options: Options?): Environment
 	end
 	environment.propertyOf = function(object: Object, key: string): unknown
 		local state = stateOf(object)
-		return if state.class.access[key] == "callback" then doubleHandler(state.doubles[key]) else state.values[key]
+		return if state.class.access[key] == "callback" then doubleHandler(state.doubles[key]) else valueOf(state, key)
 	end
 	environment.defaultPropertyOf = function(object: Instance, key: string): unknown
 		local state = stateOf(object)
@@ -1189,6 +1200,17 @@ local function create(options: Options?): Environment
 		publishing = true
 		environment.poke(object, key, value)
 		publishing = false
+	end
+	environment.withhold = function(object: Instance, key: string, reason: string)
+		local state = stateOf(object)
+		local withheld = state.withheld or {}
+		if withheld[key] == reason then
+			return
+		end
+		withheld[key] = reason
+		state.withheld, state.values[key] = withheld, nil
+		publishing = true
+		changed(object, state, key)
 	end
 	environment.touch = touch
 	environment.layoutStamp = function(object: Instance): number

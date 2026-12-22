@@ -130,7 +130,7 @@ local function ligatures(host: Host, tokens: { string }): { string }
 			end
 		end
 	end
-	assert(#fresh == 0, ("the face joins more than %d characters"):format(LONGEST))
+	assert(#fresh == 0, ("the face joins %d characters or more"):format(LONGEST))
 	return found
 end
 

@@ -43,7 +43,8 @@ end)
 
 it("shapes a leading quote, a digit and a symbol apart from the word that follows", function()
 	local recorded = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.json")
-	local model = Metrics.create(NativeMetrics.decode(recorded["BuilderSans-Regular-Normal"]()))
+	local face = NativeMetrics.decode(recorded["BuilderSans-Regular-Normal"]())
+	local model = Metrics.create(face)
 	for _, row in LEADING do
 		expect(`{row.text} {(model.wrap(row.text, row.size, 0))}`):toBe(`{row.text} {row.width}`)
 	end
@@ -113,16 +114,16 @@ it("refuses a face with a missing size, a short row or a pair of unknown tokens"
 			table.remove(assert(json.asArray(root.sizes)))
 		end,
 		["one advance for each token"] = function(_, row)
-			row.advances = { 1 }
+			row.advances = json.deserialize "[1]"
 		end,
 		["one adjustment for each pair"] = function(_, row)
 			row.adjustments = {}
 		end,
 		["needs two tokens"] = function(root)
-			root.pairs = { { 1 } }
+			root.pairs = json.deserialize "[[1]]"
 		end,
 		["names an unknown token"] = function(root)
-			root.pairs = { { 1, 3 } }
+			root.pairs = json.deserialize "[[1, 3]]"
 		end,
 	}
 	for message, change in changes do
