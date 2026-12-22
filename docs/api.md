@@ -1274,6 +1274,8 @@ Runtime defaults preserve methods configured before runtime creation. `environme
 
 The optional `client = { name, userId, viewport = { x, y } }` creates a Player, PlayerGui and camera. Viewport dimensions must be positive and finite. This sets `runtime.localPlayer` and `Players.LocalPlayer`. It does not start scripts or create a character. `runtime.step(seconds)` advances the scheduler and simulated RunService frame events. It calls `beforeRender()` before render events. Hosts can use `bridge.layout.step` there. Reader errors stop execution before render publication. These frames do not prove native rendering or physics. `StudioDeviceSimulatorService:SetDeviceAsync(id)` applies captured Studio facts for `iphone_14`, `xbox`, `hd_1080` and `generic_handheld_720`. `GetDeviceAsync()` returns that id. It raises `unsupported_method` before a device is set and again after `StopSimulationAsync` restores the client viewport. [`Roblox.deviceProfiles`](#robloxdeviceprofiles) names the first three devices. `runtime.device()` returns current device facts. `runtime.screenArea(screenGui)` returns the device area for that ScreenGui and its `ScreenInsets`. `IgnoreGuiInset` selects `DeviceSafeInsets` or `CoreUISafeInsets`, as in Studio.
 
+The runtime records every error of a script, an event handler or a delayed callback in `engine.diagnostics`, with the script that owns it. `task.cancel` cancels the scheduled thread. Render-step callbacks run by priority, then by name, in the context of the script that bound them. A coroutine that waits keeps the context of the script that started it.
+
 ModuleScript results are cached by instance and execution context. Relative requires use the mounted source tree. Runtime and compile failures stay in the cache. Another require raises the same failure.
 
 ### `Roblox.buildPlaceTree`
@@ -2165,7 +2167,7 @@ Returns: `decode` and `validate` give checked events. `encode` gives the log tex
 
 Failures: `decode` raises for a missing header, another version, a line that is not a JSON object, an unknown kind, a missing or mistyped field and a time that goes backwards. Each message names the line. `replay` raises for a speed that is not positive and finite. A device error raises after every held input is released.
 
-The format is line-delimited JSON. Lines end with a line feed, a carriage return and line feed, or a bare carriage return, and blank lines are skipped but counted. The first line is the header `{"format":"verify-input-log","version":1}`. Each later line is one event with `t`, the seconds since the start of the log, and a `kind`.
+The format is line-delimited JSON. Lines end with a line feed, a carriage return and line feed, or a bare carriage return, and blank lines are skipped but counted. The first line is the header `{"format":"verify-input-log","version":2}`. Each later line is one event with `t`, the seconds since the start of the log, and a `kind`.
 
 | Kind | Fields | Meaning |
 | --- | --- | --- |
@@ -2173,10 +2175,16 @@ The format is line-delimited JSON. Lines end with a line feed, a carriage return
 | `gamepad` | `button`, `down` | A controller button by key code name. |
 | `touch` | `x`, `y`, `down` | One touch in screen pixels. |
 | `mark` | `name` | A label, such as a checkpoint. It sends no input. |
+| `mouse` | `button`, `x`, `y`, `down` | A `left`, `right` or `middle` button. Version 2. |
+| `move` | `x`, `y` | A mouse move. Version 2. |
+| `wheel` | `x`, `y`, `delta` | Wheel notches. Version 2. |
+| `stick` | `stick`, `x`, `y` | A stick, each axis from -1 to 1. Version 2. |
+| `trigger` | `trigger`, `value` | A trigger, from 0 to 1. Version 2. |
+| `finger` | `id`, `x`, `y`, `phase` | One of several touches, with phase `begin`, `move` or `end`. Version 2. |
 
-Version 1 covers exactly what the `Scenario.player` device can send: key presses, controller buttons and one touch point. It has no mouse buttons or movement, no analog stick or trigger values, no second touch and no text input, because that device has no call for them.
-A reader refuses a version that it does not know. A later version keeps the header line, raises `version` and may add kinds or fields. When the device contract gains an input, the format gains a version with it.
-`replay` sleeps until each event is due and sends it to the [`Scenario.player`](#scenarioplayer) device. `speed` divides the times. `onMark(name, t)` runs at each mark. Inputs that the log leaves down are released in reverse order when the replay ends, and their names are in `released`.
+The reader reads versions 1 and 2, and `VERSION` is the newest. `encode` writes version 1 when every event is a version 1 kind, so older readers and stored logs keep working. A version 1 log that holds a version 2 kind raises.
+Text input has no kind, because the device has no call for it. A later version keeps the header line, raises `version` and may add kinds or fields.
+`replay` sleeps until each event is due and sends it to the [`Scenario.player`](#scenarioplayer) device. A log that needs a device call which the device lacks raises before any input is sent. `speed` divides the times. `onMark(name, t)` runs at each mark. Inputs that the log leaves down are released in reverse order when the replay ends, and their names are in `released`.
 `recorder` wraps a device. It forwards each call and records it with the elapsed time, so a scenario can save the inputs that it sent.
 To replay into a booted place, bind the device to your input host, take `now` from `engine.environment.scheduler.clock` and step the runtime in `sleep`. A replay repeats inputs, not outcomes. It proves nothing about a build whose timing or layout changed.
 
@@ -2190,13 +2198,13 @@ assert(#replay.released == 0, "the log ended with inputs held")
 
 Source: [src/scenario/player.luau](../src/scenario/player.luau).
 
-`keyboard(device, code: string, clock: Clock, seconds: number) -> ()`; `gamepad(device, button: string, clock: Clock, seconds: number) -> ()`; `tap(device, x: number, y: number, clock: Clock, seconds: number) -> ()`; `walk<P>(points: { P }, leg: (P) -> (number, string)) -> (boolean, number?, string?)`; `act<T>(target: T, face: (T) -> boolean, interact: (T) -> ()) -> boolean`; `waitForControl`
+`keyboard(device, code: string, clock: Clock, seconds: number) -> ()`; `gamepad(device, button: string, clock: Clock, seconds: number) -> ()`; `tap(device, x: number, y: number, clock: Clock, seconds: number) -> ()`; `click(device, button, at: Point, clock, seconds)`; `drag(device, button, from: Point, to: Point, clock, seconds, steps: number?)`; `scroll(device, at: Point, notches: number, clock, interval)`; `stick(device, name, tilt: Point, clock, seconds)`; `trigger(device, name, value: number, clock, seconds)`; `swipe(device, from: Point, to: Point, clock, seconds, steps: number?)`; `pinch(device, center: Point, fromGap: number, toGap: number, clock, seconds, steps: number?)`; `walk<P>(points: { P }, leg: (P) -> (number, string)) -> (boolean, number?, string?)`; `act<T>(target: T, face: (T) -> boolean, interact: (T) -> ()) -> boolean`; `waitForControl`
 
 Returns: The press functions return no value. `walk` returns true, or false with the index and stop reason of the first leg that ended with a reason other than `arrived` or `destination_reached`. `act` returns false without interacting when `face` refuses. `waitForControl` is [`Core.awaitValue`](#coreawaitvalue).
 
-Failures: A device or clock error propagates after the release attempt. A negative or nonfinite duration raises.
+Failures: A device or clock error propagates after the release attempt. A negative or nonfinite duration raises. A function whose device member is missing raises with its name.
 
-`Device` is `{ key(code, down), touch(x, y, down), gamepad(button, down) }`. Each function needs only the member it calls. `Clock` supplies `now` and `sleep`. Bind them to the host's virtual input and scheduler.
+`Device` is `{ key(code, down), touch(x, y, down), gamepad(button, down), mouse?(button, x, y, down), move?(x, y), wheel?(x, y, delta), stick?(name, x, y), trigger?(name, value), finger?(id, x, y, phase) }`. [`Roblox.inputHost.device`](#input-drivers) builds a complete one. A `Point` is `{ x, y }` in screen pixels, or a stick position for `stick`. `drag`, `swipe` and `pinch` move in `steps` equal parts, 8 by default. Each function needs only the member it calls. `Clock` supplies `now` and `sleep`. Bind them to the host's virtual input and scheduler.
 
 ```luau
 Scenario.player.keyboard(device, "E", waitOps, 0.05)
@@ -2447,6 +2455,7 @@ The simulator proves Luau logic over the declared surface, ordering and disposal
 - `handlerErrors`: `"collect"` (default) or `"raise"`. See [handler errors](#handler-errors).
 - `computed`: a table of `["Class.Property"] = function(object) -> value`. See [computed reads](#computed-reads).
 - `undeclaredWrites = true` accepts a write to a property that the class does not declare. See [undeclared writes](#undeclared-writes).
+- `scheduler`: a scheduler to use instead of a new one, so that several environments run on one clock.
 - `functionDoubles = true` lets a function assignment install a method double. See [method doubles](#method-doubles).
 
 The result has these members:
@@ -2467,6 +2476,10 @@ The result has these members:
 - `scopeMethods(classes)` takes a map of class names to method handlers. It returns an installer for individual objects and a cleanup function. Objects enrolled in the same scope share their class defaults. An existing method implementation or explicit double takes precedence.
 - `provideModifierKeys(provider)` makes every InputObject answer `IsModifierKeyDown` through `provider(name)`, where `name` is `Shift`, `Ctrl`, `Alt` or `Meta`. It returns cleanup. With no provider the answer is false. The simulated input host installs one while it is open.
 - `connectionsOf(signal)`, `firesOf(signal)` and `connectionsOfInstance(object)`.
+- `onHandlerError(hook)` calls the hook with each handler error that `"collect"` keeps, in the context of the connected handler. It returns a connection.
+- `onMutation(hook)` calls the hook after each change with the object, the kind of change (`property`, `attribute`, `tag`, `parent`, `destroy` or `hidden`) and the member, before any signal fires. It returns a connection.
+- `factsOf(object)` returns the class, the properties that differ from their defaults, the attributes, the tags and the state that the simulated engine keeps beside properties, such as terrain edits. `adopt(facts)` creates an unparented instance from them, without that side state.
+- `hiddenOf`, `hide` and `hiddenChanged` serve that side state. The simulated engine owns them.
 
 `createInstance` takes children in the array part: `createInstance("Model", {Name = "m", childA, childB, Parent = root})`. `Roblox.isInstance(value)` and `Roblox.typeName(value)` identify instances and datatypes. `Roblox.assertInstance(value: unknown)` returns the registered simulated `Instance`. It raises an error for other values. Use it when an unknown or native type contains a simulated instance. It keeps identity after destruction. It rejects lookalike tables, native instances and Object-only values. The weak registry does not keep instances. `isInstance` rejects Objects that do not inherit Instance. `typeName` returns `Object` for those Objects. A Studio Client capture, version `0.744.0.7441077`, confirmed this identity for VirtualInput, its distinct factory objects and its Object-only members.
 
@@ -2735,7 +2748,7 @@ local count = Roblox.value.read(wrapped, "count")
 - `ui.requirePlayerGui = true` requires the target to descend from a `PlayerGui`.
 - `GuiService.GetGuiInset` requires an explicit `ui.methods["GuiService.GetGuiInset"]` handler that returns both current inset vectors. There is no inferred inset or relationship to `TopbarInset`. A provider provides representative host state; it does not establish native inset or safe-area coverage.
 
-The options `defaultProperty`, `computed`, `handlerErrors`, `undeclaredWrites` and `functionDoubles` pass to the environment. `Lute.fixture.bridge` accepts the same options.
+The options `defaultProperty`, `computed`, `handlerErrors`, `undeclaredWrites`, `functionDoubles` and `scheduler` pass to the environment. `Lute.fixture.bridge` accepts the same options.
 
 The bridge returns `{ environment, engine, ui, layout, unavailable, faults, hasClass, observe, track, record, instanceHost, accounting, close }`.
 
@@ -3019,6 +3032,46 @@ Roblox.deviceFakes.configure(placeEngine, deviceOptions)
 
 The preset installs an all-buttons-up baseline for GetKeysPressed, GetMouseButtonsPressed, IsKeyDown, IsMouseButtonPressed and IsGamepadButtonDown. Input-host operations can override it with live simulated state. Every InputObject answers `IsModifierKeyDown`, including one a test builds itself. While a simulated input host is open, the answer comes from the keys held when it is asked. Shift, Ctrl and Alt count their left and right keys. Meta counts the left and right Meta and Super keys. Without an open host the answer is false. This helper invents no device dimensions and does not advance physical input. For captured Studio device profiles, viewport changes and ScreenGui layout areas, use createPlaceRuntime and StudioDeviceSimulatorService as documented above. `Roblox.deviceProfiles.fakes(name, datatypes)` builds these options from a named profile.
 
+### `Roblox.bootMultiplayerPlace`
+
+Source: [src/roblox/multiplayer-place.luau](../src/roblox/multiplayer-place.luau). The [multiplayer guide](multiplayer.md) owns the behaviour, the limits and the cost. The [shared example](../examples/multiplayer-place.luau) is a complete program.
+
+`bootMultiplayerPlace<B>(config: MultiplayerPlaceConfig, dependencies: MultiplayerPlaceDeps<B>) -> MultiplayerPlace`
+
+Returns: A booted server with its connected clients, after every client in `config.clients` settled.
+
+Failures: Invalid configuration, an unmodelled place setting and a client that does not settle raise. `step`, `sleep`, `settle` and `run` raise `unsupported_` messages for refused behaviour, prefixed with the actor. Script errors do not raise. They appear in `lines()` and `diagnostics()`. After `close()`, every other call raises.
+
+`MultiplayerPlaceConfig` is `{ projectPath, identity, aliases, engineProvidedInput, jobId?, clients?, network?, seed?, frameSeconds?, serverFrames?, settleSeconds?, layoutEachFrame?, streaming?, opaque?, observe? }`. `identity`, `aliases`, `engineProvidedInput` and `opaque` mean the same as for `bootPlace`. `observe(stage, view)` receives `{ actor, engine, runtime, player? }`.
+`MultiplayerPlaceDeps` is `{ newBridge, cache, host, files }`. `newBridge(options: ReflectionSnapshotOptions, actor: string) -> FixtureBridge` must build a new bridge with the given `scheduler` and `layout`.
+`MultiplayerSubject` is `{ name, userId, device?, viewport?, displaySize?, network?, joinData? }`. `joinData` answers `Player:GetJoinData()`. Two connected clients cannot share a `userId`.
+`MultiplayerNetwork` is `{ seed?, delaySeconds?, unreliableLoss? }`. `delaySeconds` is a number or `{ minimum, maximum }`.
+
+`MultiplayerPlace` has these members:
+
+| Member | Signature |
+| --- | --- |
+| `server` | `MultiplayerPlaceActor`, `{ actor, engine, runtime, bridge, run, scripts }` |
+| `clients`, `client` | `() -> { MultiplayerPlaceClient }`; `(actor: string) -> MultiplayerPlaceClient` |
+| `join`, `rejoin` | `(subject) -> MultiplayerPlaceClient`; `(actor, subject?) -> MultiplayerPlaceClient` |
+| `disconnect`, `respawn` | `(actor) -> ()` |
+| `lifecycle` | `(actor, "respawn" \| "disconnect" \| "rejoin") -> ()` |
+| `settle`, `step`, `sleep` | `(seconds?) -> ()`; `(seconds?) -> ()`; `(seconds) -> ()` |
+| `now` | `() -> number` |
+| `diagnostics`, `lines` | `() -> { { actor, kind, text, source } }`; `() -> { string }` |
+| `host` | `(MultiplayerPlaceHostOptions?) -> CaseHost`, where the options are `{ server?, client?, capabilities?, capture? }` |
+| `close` | `() -> ()` |
+
+A `MultiplayerPlaceClient` adds `{ subject, player, playerGui, camera, serverPlayer, input, device, stage, network }` to the actor fields. `input` is the [simulated input driver](#input-drivers) and `device` its scenario device. `network()` counts the unreliable messages that the network dropped and those that no listener received.
+
+```luau
+local place = Roblox.bootMultiplayerPlace(multiplayerConfig, multiplayerDependencies)
+local late = place.join { name = "Cy", userId = 3, device = "console" }
+place.settle()
+assert(late.stage() == "character")
+place.close()
+```
+
 ### `Roblox.deviceProfiles`
 
 Source: [src/roblox/device-profiles.luau](../src/roblox/device-profiles.luau).
@@ -3096,9 +3149,9 @@ It supplies fixed deltas to callbacks. It does not model rollback or native prop
 
 Source: [src/roblox/input-host.luau](../src/roblox/input-host.luau).
 
-`simulated(environment, options: SimulatedOptions) -> Simulated`; `native() -> Backend?`; `registry(backend) -> Registry`; `screenCenter(target: GuiTarget) -> { x, y }`
+`simulated(environment, options: SimulatedOptions) -> Simulated`; `native(options: { controller: boolean? }?) -> InputDriver?`; `device(driver: InputDriver) -> InputDevice`; `registry(backend) -> Registry`; `screenCenter(target: GuiTarget) -> { x, y }`
 
-Returns: An input binding, native backend when available, operation registry or screen point. `key`, `pointer` and `text` are typed operations.
+Returns: An input binding, native driver when available, scenario device, operation registry or screen point. `key`, `pointer`, `text`, `move`, `wheel`, `touch`, `gamepad`, `stick` and `trigger` are typed operations. `registry` binds an operation only when the backend has its function.
 
 Failures: Unsupported native input returns nil. Invalid input or unsupported simulated geometry raises.
 Virtual mouse-button input uses its explicit coordinates without requiring a preceding pointer move.
@@ -3109,7 +3162,7 @@ local point = Roblox.inputHost.screenCenter(guiTarget)
 ```
 
 
-When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input creates touch contacts. Each press creates one InputObject that persists through movement and release. The host emits GUI contact events, the general input events, and TouchStarted, TouchMoved and TouchEnded. It uses the device's `GetInsetArea(None)` origin for touch coordinates. Shared native cases check entry, movement, exit, release, button activation and UIDragDetector capture with TranslatePlane and CustomOffset. Long press begins after 0.5 virtual seconds; movement of five pixels or more before recognition cancels it. Recognized movement emits Change and release emits End. GUI long-press positions include the GUI inset; service positions match the InputObject. Other gestures, GUI events for a second contact and native touch scrolling remain unmodeled.
+When `TouchEnabled` is true and `MouseEnabled` is false, virtual mouse input creates touch contacts. Each press creates one InputObject that persists through movement and release. The host emits GUI contact events, the general input events, and TouchStarted, TouchMoved and TouchEnded. It uses the device's `GetInsetArea(None)` origin for touch coordinates. Shared native cases check entry, movement, exit, release, button activation and UIDragDetector capture with TranslatePlane and CustomOffset. Long press begins after 0.5 virtual seconds; movement of five pixels or more before recognition cancels it. Recognized movement emits Change and release emits End. GUI long-press positions include the GUI inset; service positions match the InputObject. Other gestures and native touch scrolling remain unmodeled. [Input drivers](#input-drivers) describes several simultaneous touches.
 
 Pointer focus passes through Frames and TextLabels, stops at buttons, and can focus a read-only TextBox. ClearTextOnFocus clears before caret placement. Trailing caret placement supports alignment and physical padding; an existing edit also supports a leading click. Interior, wrapped and rotated placement remains unsupported. Cursor positions use byte offsets. Text input replaces the selection in either direction; Backspace removes the selection or one complete UTF-8 codepoint. IsMouseButtonPressed reports the modeled left button state.
 
@@ -3124,6 +3177,55 @@ Controller emulation sets `GamepadEnabled` and `PreferredInput` to gamepad. It p
 `connectGamepad()` starts controller emulation on an open host, as when a player connects a pad. It sets `GamepadEnabled`, fires `GamepadConnected` with `Gamepad1` and answers `GetConnectedGamepads` and `GetGamepadConnected`. It does not change `PreferredInput`. `disconnectGamepad()` stops emulation, restores the values from before the connection and fires `GamepadDisconnected`. Keys then reach the keyboard again. A second connection or a disconnection without a pad is unsupported. In either mode, gamepad input sets `PreferredInput` to gamepad. Keyboard and mouse input do not change `PreferredInput` back.
 
 Repeated thumbstick key presses accumulate axis values, including values outside -1 to 1. Each release subtracts one press. The system menu remains unsupported. The mode supports raw input and boolean action bindings. It does not model the character controller or its processed-input flags.
+
+#### Input drivers
+
+`simulated` and `native` return the same driver, so one input script runs on both hosts. `device(driver)` turns a driver into the device that `Scenario.player` and `Scenario.inputLog` use.
+
+| Driver call | Device call | Effect |
+| --- | --- | --- |
+| `key { code, down }` | `key(code, down)` | A keyboard key. |
+| `pointer { x, y, button, down }` | `mouse(button, x, y, down)` | A left, right or middle button at a screen position. |
+| `move { x, y }` | `move(x, y)` | A mouse move. A move between a press and a release is a drag. |
+| `wheel { x, y, delta }` | `wheel(x, y, delta)` | Wheel notches. A positive delta scrolls up. |
+| `touch { id, x, y, phase }` | `finger(id, x, y, phase)` | One of several touches. `phase` is `begin`, `move` or `end`. |
+| | `touch(x, y, down)` | The single touch of older scripts, sent as finger 0. |
+| `gamepad { button, down }` | `gamepad(button, down)` | A controller button by key code name. |
+| `stick { stick, x, y }` | `stick(name, x, y)` | `Thumbstick1` or `Thumbstick2`, each axis from -1 to 1. |
+| `trigger { trigger, value }` | `trigger(name, value)` | `ButtonL2` or `ButtonR2`, from 0 to 1. |
+| `text(value)` | | Text for the focused TextBox. |
+
+Mouse calls need a device with a mouse and touch calls need a touch device. Controller calls need a connected controller, from `connectGamepad()` or a device profile that has one.
+
+In the simulated engine:
+
+- Each touch has its own InputObject and its own GUI press, so two fingers can hold two buttons. The first finger drives the touch input actions.
+- A trigger begins when it leaves zero and ends when it returns to zero. A stick reports `InputChanged` until it returns to zero, then `InputEnded`.
+- A Bool action on a trigger presses above `PressedThreshold` and releases below `ReleasedThreshold`. The raw value is compared.
+- `Scale` and `Vector2Scale` multiply a full stick or trigger value.
+
+These raise `unsupported_simulated_input`, because their engine behaviour was not measured:
+
+- A stick or trigger held part way on a bound direction action, where `Deadzone` shapes the value.
+- A stick held part way while a GuiObject is selected.
+- A middle press on a GuiObject, and two mouse buttons at once.
+- Two fingers in one ScrollingFrame, and a second finger while the service has a pan, pinch, rotate, swipe or tap gesture listener.
+- Touch actions with three fingers, or after the first finger lifted.
+
+In Studio, `native` uses `VirtualInput`. It raises `unsupported_native_input` where that has no equivalent:
+
+- Without `VirtualInput:SendTouch`, only one touch can be down.
+- `VirtualInput` has no controller call. Turn on the Controller Emulator and pass `controller = true`. The emulator holds only -1, 0 or 1 on a stick axis and 0 or 1 on a trigger, and maps no key to `DPadUp`.
+
+`close()` releases every input that the driver still holds.
+
+```luau
+local driver = assert(Roblox.inputHost.native())
+local device = Roblox.inputHost.device(driver)
+device.finger(1, 200, 300, "begin")
+device.finger(2, 600, 300, "begin")
+driver.close()
+```
 
 #### Input actions from device input
 
@@ -3169,7 +3271,7 @@ Modelling choices, not measured:
 These raise `unsupported_simulated_input` because they were not measured:
 
 - A right press on a GuiObject other than a button.
-- Lifting the first finger while the second is down.
+- Lifting the first finger while the second is down, when a touch action is bound or `secondFinger` placed the second.
 - A second finger while a `TouchDelta` action is bound.
 - A second finger with bound `TouchPosition` or `TouchPinch` actions when the first touch began on a consuming GuiObject or the second lands on a GuiObject.
 - A `TouchPosition`, `TouchDelta`, `TouchPinch`, `MousePosition`, `MouseLeftButton` or `MouseRightButton` binding on an action of the wrong Type.

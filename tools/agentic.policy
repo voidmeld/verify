@@ -14,6 +14,7 @@ doc docs/execution.md
 doc docs/experience.md
 doc docs/laws.md
 doc docs/lint.md
+doc docs/multiplayer.md
 doc docs/quickstart.md
 doc docs/running.md
 doc docs/scenarios.md
@@ -26,6 +27,9 @@ target docs/execution.md
 target docs/experience.md
 target docs/laws.md
 target docs/lint.md
+target docs/multiplayer.md
+target src/roblox/multiplayer-place.luau
+target tests/multiplayer-place.lute.verify.luau
 target docs/quickstart.md
 target docs/running.md
 target src/checks/agentic.luau

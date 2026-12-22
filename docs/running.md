@@ -129,6 +129,8 @@ To divide a gate across N machines, run shards `1/N` through `N/N` with the same
 
 Run `lute run examples/multiplayer.luau simulator` or `lute run examples/multiplayer.luau studio`. The [same case](../examples/multiplayer/case.luau) clicks in client one, observes the server, then observes client two. The simulator uses explicit application fakes. Studio uses two clients, virtual input and replication. Simulation does not prove native input, rendering, physics or replication. Native CaptureService references are temporary. This example claims no retained screenshots or visual judgment. Give a durable capture adapter and separate actor requirements when necessary.
 
+`lute run examples/multiplayer-place.luau studio` compares the [simulated multiplayer place](multiplayer.md#run-one-case-on-both-hosts) with two Studio clients, row by row. `lute run tools/native-input-driver.luau` checks the mouse and touch rows of the [input driver](api.md#input-drivers) in Studio. The `--native` gate runs both.
+
 ## Published Player
 
 Prepare and publish an authorized test place in the consumer. It must run the requested entry and selection, then emit the framed report in the owning client. Launch it with `lute run tools/run.luau --entry examples/platform-entry.luau --host player --place-id YOUR_TEST_PLACE_ID`. Keep account authorization and published source in consumer configuration. Launch data grants no authority. See [Player execution](execution.md#published-player-execution). When the Player log is off limits, give `Lute.player.run` a `readReport` [report channel](execution.md#player-report-channel).

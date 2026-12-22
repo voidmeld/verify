@@ -114,7 +114,7 @@ Each viewport is a separate attachment with its own run directory, frames, clips
 
 ## Replay recorded input
 
-`Scenario.inputLog` defines a versioned, line-delimited JSON log of key, controller and touch events. `Scenario.inputLog.recorder(device, now)` wraps the device that a scenario presses and records what it sent. `Scenario.inputLog.replay(events, device, clock)` sends a decoded log to a device at the recorded times and releases anything that the log left held. The [API entry](api.md#scenarioinputlog) defines the format.
+`Scenario.inputLog` defines a versioned, line-delimited JSON log of key, mouse, controller and touch events. `Scenario.inputLog.recorder(device, now)` wraps the device that a scenario presses and records what it sent. `Scenario.inputLog.replay(events, device, clock)` sends a decoded log to a device at the recorded times and releases anything that the log left held. The [API entry](api.md#scenarioinputlog) defines the format.
 
 Use a replay to repeat an exact input sequence against another build, viewport or host. In a headless place, take the time from the engine scheduler and step the runtime in `sleep`.
 

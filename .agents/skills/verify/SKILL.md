@@ -5,7 +5,6 @@ description: Use when authoring, running or interpreting Verify workloads in a c
 
 # Verify consumer guide
 
-This skill guides a consumer through authoring, running and reading Verify workloads.
 Verify provides the lifecycle and the reports.
 The consumer owns the work, locator resolution, host operations, external changes and credentials.
 A capability describes what a host can observe. It grants no permission.
@@ -37,6 +36,7 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 | Assert on a built model or place | [Model files](../../../docs/api.md#lutemodel). Build the XML format. |
 | Drive or record a Studio scenario | [Scenarios](../../../docs/scenarios.md) |
 | Boot a Rojo project headless | [Place boot](../../../docs/experience.md#headless-place-boot) |
+| Test several clients headless | [Multiplayer places](../../../docs/multiplayer.md) |
 | Coordinate native clients | [Multiplayer](../../../docs/running.md#multiplayer) |
 | Simulate several players | [`SimulatedPlayers.run`](../../../docs/api.md#simulatedplayersrun) |
 | Implement a host | [Host boundary](../../../docs/execution.md#host-boundary) |

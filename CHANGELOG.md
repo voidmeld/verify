@@ -5,6 +5,42 @@ release may change a public contract.
 
 ## Unreleased
 
+- `Roblox.bootMultiplayerPlace` boots one Rojo project once as a server and connects isolated clients to it. Each client
+  has its own data model, LocalPlayer, PlayerGui, scripts, module results, camera, device, input and remote callbacks.
+  Clients join late, disconnect, rejoin and respawn. Before, a multiplayer rule in place scripts needed a hand-written
+  authority or a real Studio. The [multiplayer guide](docs/multiplayer.md) lists what is isolated, shared and refused.
+- A multiplayer place runs on one deterministic scheduler. `seed` and `network` repeat a run with delays, reordering
+  between clients and lost unreliable events. Behaviour without a model raises `unsupported_replication`,
+  `unsupported_remote` or `unsupported_remote_argument`, also when place code catches the error.
+- `examples/multiplayer-place.luau` runs the same server, client and case files in the simulated place and in Studio,
+  and prints each observation that differs. The native gate runs it.
+- The input drivers of `Roblox.inputHost` send mouse moves, the wheel, the middle button, analog sticks and triggers,
+  controller buttons and several touches with ids, in the simulated engine and through Studio's `VirtualInput`.
+  `Roblox.inputHost.device(driver)` gives the matching `Scenario` device. `native` raises `unsupported_native_input`
+  for an input that Studio cannot send. `lute run tools/native-input-driver.luau` checks the rows in Studio.
+- `Scenario.player` gains `click`, `drag`, `scroll`, `stick`, `trigger`, `swipe` and `pinch`. The new members of its
+  device are optional.
+- `Scenario.inputLog` version 2 records mouse, wheel, stick, trigger and finger events. It reads version 1 logs, and
+  `encode` still writes version 1 when a log needs nothing newer.
+- An engine record for `Roblox.experienceHost` and `Roblox.multiplayer` accepts `simulated = true`. Such a host reports
+  itself as `roblox-simulator`, not as a Player.
+- Fixed in every place runtime: errors of event handlers and delayed callbacks now reach `engine.diagnostics` and the
+  boot report, with the script that owns them. Before, they were lost.
+- Fixed: `task.cancel` in place code cancels the thread. Before, it did nothing.
+- Fixed: `RunService:BindToRenderStep` callbacks run by priority, in the context of the script that bound them. Before,
+  the order was undefined and `RunService:IsClient()` was false inside a client callback. A coroutine that waits also
+  keeps its script context.
+- Fixed: `UserInputService:IsGamepadButtonDown` reports held buttons of the simulated controller. Before, it was always
+  false. `Scale` and `Vector2Scale` of an InputBinding now apply to a simulated thumbstick.
+
+Migration:
+
+- A headless boot that checks `report.lines` or `engine.diagnostics` can now report errors that handlers and delayed
+  callbacks raised before without a trace. Fix the script, or expect the line.
+- A place test that relied on a cancelled task still running must stop cancelling it.
+- `Scenario.inputLog.VERSION` is 2. Code that compares a header with it must accept version 1 too.
+- Nothing is removed. `createPlaceRuntime`, `bootPlace` and the input backends keep their signatures.
+
 ## 0.20.0
 
 - A missing GUI font family at Heavy weight now follows engine 0.751, which draws it with SourceSansPro Heavy. Before,
