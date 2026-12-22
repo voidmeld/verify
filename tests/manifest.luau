@@ -51,6 +51,7 @@ return table.freeze {
 	"tests/files.lute.verify.luau",
 	"tests/fixture-bridge.verify.luau",
 	"tests/foundation.verify.luau",
+	"tests/frames.lute.verify.luau",
 	"tests/gate-shard.lute.verify.luau",
 	"tests/gate.verify.luau",
 	"tests/gui-target.lute.verify.luau",
