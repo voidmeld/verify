@@ -208,6 +208,7 @@ export type Environment = {
 	pendingFailures: () -> number,
 	observe: (listener: (event: Event) -> (), filter: ObserveFilter?) -> Connection,
 	publish: (object: Instance, key: string, value: unknown) -> (),
+	publishTogether: (publish: () -> ()) -> (),
 	withhold: (object: Instance, key: string, reason: string) -> (),
 	touch: () -> (),
 	revision: () -> (number, number),

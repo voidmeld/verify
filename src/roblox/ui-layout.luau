@@ -56,6 +56,7 @@ end
 local TALLEST = 100
 local BROKEN_ROOM = "RichText with TextWrapped in a width that is not a whole number of pixels"
 local NO_ROOM = -1
+local PASSES_PER_STEP = 64
 
 local function refusalOf(failure: unknown): string
 	if type(failure) == "string" and string.find(failure, "unsupported_", 1, true) then
@@ -1512,13 +1513,14 @@ local function attach(environment: Environment.Environment, options: Options): C
 			error(failure, 0)
 		end
 		local before = environment.revision()
-		for _, publish in publications do
-			publish()
-			if environment.revision() ~= before then
-				table.clear(placedTrees)
-				step(target)
-				break
+		environment.publishTogether(function()
+			for _, publish in publications do
+				publish()
 			end
+		end)
+		if environment.revision() ~= before then
+			table.clear(placedTrees)
+			step(target)
 		end
 	end
 	local measuring = false
@@ -1551,7 +1553,9 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end
 		settledAt = nil
 		measuring = true
+		local passes = 0
 		repeat
+			passes += 1
 			pending = false
 			if pendingAll then
 				target = nil
@@ -1563,7 +1567,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 				measuring = false
 				error(problem, 0)
 			end
-		until not pending
+		until not pending or passes == PASSES_PER_STEP
 		measuring = false
 		local after, publishedAfter = environment.revision()
 		if target == nil and not busy and after == before and publishedAfter == publishedBefore then
