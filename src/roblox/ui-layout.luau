@@ -492,8 +492,13 @@ local function attach(environment: Environment.Environment, options: Options): C
 		local automatic = growthOf(object)
 		local autoX = if growsX ~= nil then growsX else automatic == "X" or automatic == "XY"
 		local autoY = automatic == "Y" or automatic == "XY"
+		local constraint = object:FindFirstChildWhichIsA "UISizeConstraint"
+		local maximum = if constraint then Values.vector(read(constraint, "MaxSize")) else nil
 		local function room(alongX: boolean): number
-			return within(object, rectangle, growthRoom(object, parent, rectangle.scale, alongX), alongX)
+			if maximum == nil then
+				return math.huge
+			end
+			return within(object, rectangle, (if alongX then maximum.X else maximum.Y) * rectangle.scale, alongX)
 		end
 		local roomX = if autoX then room(true) else contentWidth
 		local roomY = if autoY then room(false) else contentHeight

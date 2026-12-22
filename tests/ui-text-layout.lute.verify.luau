@@ -114,6 +114,42 @@ it("automatic text includes its padding when a child uses a relative position", 
 	expect(complete):toBe(true)
 end)
 
+it("automatic text grows past the room that its parent has left", function(_, caseContext)
+	local complete, messages = mountProbe(
+		caseContext,
+		[=[
+		local screen = Instance.new("ScreenGui")
+		screen.Parent = game.Players.LocalPlayer.PlayerGui
+		local header = Instance.new("Frame")
+		header.Size, header.Parent = UDim2.fromOffset(400, 44), screen
+		local function label(wrapped, automatic, size)
+			local made = Instance.new("TextLabel")
+			made.FontFace, made.TextSize = Font.new("rbxasset://fonts/families/BuilderSans.json"), 16
+			made.Text, made.TextWrapped, made.AutomaticSize = "Title", wrapped, Enum.AutomaticSize[automatic]
+			made.Position, made.Size, made.Parent = UDim2.fromOffset(0, 8), size, header
+			return made
+		end
+		local wrapped, line = label(true, "Y", UDim2.fromScale(1, 0)), label(false, "XY", UDim2.new())
+		task.wait(0.05)
+		assert(wrapped.AbsoluteSize.Y == 16 and wrapped.TextFits, "one line " .. tostring(wrapped.AbsoluteSize))
+		local long = string.rep("inspect the route and confirm the crossing ", 6)
+		wrapped.Text, line.Text = long, long
+		task.wait(0.05)
+		assert(wrapped.AbsoluteSize.Y > 44 and wrapped.AbsoluteSize.Y == wrapped.TextBounds.Y, "wrapped height " .. tostring(wrapped.AbsoluteSize))
+		assert(line.AbsoluteSize.X > 400 and line.AbsoluteSize.X == line.TextBounds.X, "line width " .. tostring(line.AbsoluteSize))
+		assert(wrapped.TextFits and line.TextFits, "grown text fits")
+		local limit = Instance.new("UISizeConstraint")
+		limit.MaxSize, limit.Parent = Vector2.new(400, 20), wrapped
+		task.wait(0.05)
+		assert(wrapped.AbsoluteSize.Y <= 20 and not wrapped.TextFits, "limited height " .. tostring(wrapped.AbsoluteSize))
+		screen:Destroy()
+		return true
+	]=]
+	)
+	expect(table.concat(messages, "\n")):toBe ""
+	expect(complete):toBe(true)
+end)
+
 it("truncation accepts exact and fractional width boundaries", function(_, caseContext)
 	local complete, messages = mountProbe(caseContext, require "./fixtures/ui-truncation-boundary")
 	expect(table.concat(messages, "\n")):toBe ""
