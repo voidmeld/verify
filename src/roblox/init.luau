@@ -16,6 +16,7 @@ local UiLayout = require "@self/ui-layout"
 local FixtureBridge = require "@self/fixture-bridge"
 local ReflectionSnapshot = require "@self/reflection-snapshot"
 local Multiplayer = require "@self/multiplayer"
+local GuiTarget = require "@self/gui-target"
 local InputHost = require "@self/input-host"
 local ControllerHost = require "@self/controller-host"
 local PathfindingHost = require "@self/pathfinding-host"
@@ -44,6 +45,7 @@ export type EnvironmentEvent = Environment.Event
 export type EnvironmentObserveFilter = Environment.ObserveFilter
 export type EnvironmentClass<P = { [string]: unknown }, M = { [string]: unknown }> = Environment.ClassSpec<P, M>
 export type MultiplayerRemote = Multiplayer.Remote
+export type GuiTargetServices = GuiTarget.Services
 export type InputGuiTarget = InputHost.GuiTarget
 export type UiLayoutOptions = UiLayout.Options
 export type UiProjectionHost = UiLayout.ProjectionHost
@@ -103,6 +105,7 @@ return {
 	fixtureBridge = FixtureBridge.create,
 	reflectionSnapshot = ReflectionSnapshot,
 	multiplayer = Multiplayer,
+	guiTarget = GuiTarget,
 	inputHost = InputHost,
 	controllerHost = ControllerHost,
 	pathfindingHost = PathfindingHost,
