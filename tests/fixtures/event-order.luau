@@ -5,7 +5,13 @@ local CollectionService=game:GetService("CollectionService")
 local rows={}
 local function log(text) table.insert(rows,text) end
 local wrong={}
+local trial,ran=Instance.new("BindableEvent"),false
+trial.Event:Connect(function() ran=true end)
+trial:Fire()
+local immediate=ran
+local behavior=if immediate then "Immediate" else "Deferred"
 local function same(label,expected)
+ if not immediate then task.wait(.1) end
  local seen=table.concat(rows," | ")
  table.clear(rows)
  if seen~=expected then table.insert(wrong,label..": expected "..expected..", saw "..seen) end
@@ -63,9 +69,13 @@ end
 table.insert(connections,box.Changed:Connect(function(name) log("Changed "..name) end))
 table.insert(connections,box:GetPropertyChangedSignal("Parent"):Connect(function() log("signal Parent") end))
 box.Parent=workspace
-same("enter","+ Box 0 | game+ Box 0 | tag+ Box 1 | + A 1 | game+ A 1 | tag+ A 2 | + A1 2 | game+ A1 2 | + B 2 | game+ B 2 | child+ Box 2 | ancestry A1 Box Workspace | ancestry A Box Workspace | ancestry B Box Workspace | ancestry Box Box Workspace | Changed Parent | signal Parent")
+same("enter",if immediate
+ then "+ Box 0 | game+ Box 0 | tag+ Box 1 | + A 1 | game+ A 1 | tag+ A 2 | + A1 2 | game+ A1 2 | + B 2 | game+ B 2 | child+ Box 2 | ancestry A1 Box Workspace | ancestry A Box Workspace | ancestry B Box Workspace | ancestry Box Box Workspace | Changed Parent | signal Parent"
+ else "+ Box 2 | game+ Box 2 | tag+ Box 2 | + A 2 | game+ A 2 | tag+ A 2 | + A1 2 | game+ A1 2 | + B 2 | game+ B 2 | child+ Box 2 | ancestry A1 Box Workspace | ancestry A Box Workspace | ancestry B Box Workspace | ancestry Box Box Workspace | Changed Parent | signal Parent")
 box.Parent=nil
-same("leave","- Box 2 | tag- Box 1 | game- Box 1 | - A 1 | tag- A 0 | game- A 0 | - A1 0 | game- A1 0 | - B 0 | game- B 0 | child- Box 0 | ancestry A1 Box nil | ancestry A Box nil | ancestry B Box nil | ancestry Box Box nil | Changed Parent | signal Parent")
+same("leave",if immediate
+ then "- Box 2 | tag- Box 1 | game- Box 1 | - A 1 | tag- A 0 | game- A 0 | - A1 0 | game- A1 0 | - B 0 | game- B 0 | child- Box 0 | ancestry A1 Box nil | ancestry A Box nil | ancestry B Box nil | ancestry Box Box nil | Changed Parent | signal Parent"
+ else "- Box 0 | tag- Box 0 | game- Box 0 | - A 0 | tag- A 0 | game- A 0 | - A1 0 | game- A1 0 | - B 0 | game- B 0 | child- Box 0 | ancestry A1 Box nil | ancestry A Box nil | ancestry B Box nil | ancestry Box Box nil | Changed Parent | signal Parent")
 for _,connection in connections do connection:Disconnect() end
 
 local part=Instance.new("Part")
@@ -90,5 +100,5 @@ box.Name=""
 log("["..tostring(box).."]")
 same("text","Box Workspace Part Box | []")
 assert(#wrong==0,table.concat(wrong,"\n"))
-return "events ran in the measured order"
+return behavior.." signals ran in the measured order"
 ]==]

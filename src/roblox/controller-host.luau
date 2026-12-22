@@ -24,7 +24,7 @@ local function simulated(engine: Types.Engine): Environment.Connection
 		added(object)
 	end
 	local created = environment.onCreate(added)
-	local connection = environment.connect(
+	local connection = environment.connectFirst(
 		environment.event(engine.service "RunService", "PreSimulation"),
 		function(raw: unknown)
 			local seconds = number(raw)
@@ -91,8 +91,7 @@ local function simulated(engine: Types.Engine): Environment.Connection
 				local pivot = Frames.expect(environment.method(model, "GetPivot")(model), 1)
 				environment.method(model, "PivotTo")(model, pivot + (destination - frame.Position))
 			end
-		end,
-		true
+		end
 	)
 
 	return {

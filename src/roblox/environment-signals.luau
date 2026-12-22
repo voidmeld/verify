@@ -6,6 +6,12 @@ local Names = require "./datatypes/names"
 type Signal<A... = ...unknown> = Types.Signal<A...>
 type Connection = Types.Connection
 
+type Meter = {
+	connections: () -> number,
+	fires: () -> number,
+	connect: ((...unknown) -> (), early: boolean?) -> Connection,
+}
+
 local heldWait: unknown
 local waitSlot: { <A...>(Signal<A...>) -> A... } = setmetatable({}, {
 	__index = function(): unknown
@@ -26,14 +32,7 @@ local function create(
 	local connections = 0
 	local running: { [thread]: boolean } = {}
 	setmetatable(running, { __mode = "ks" })
-	local meters: {
-		[unknown]: {
-			connections: () -> number,
-			fires: () -> number,
-			connect: ((...unknown) -> (), early: boolean?) -> Connection,
-		},
-	} =
-		{}
+	local meters: { [unknown]: Meter } = {}
 	setmetatable(meters, { __mode = "ks" })
 
 	local function finish<R...>(thread: thread, start: number, ok: boolean, ...: R...): R...
@@ -213,11 +212,18 @@ local function create(
 		return signal
 	end
 
+	local function meterOf(value: unknown): Meter
+		local meter = meters[value]
+		assert(meter ~= nil, "expected a signal from this environment")
+		return meter
+	end
+
 	return {
-		connect = function(value: unknown, handler: (...unknown) -> (), early: boolean?): Connection
-			local meter = meters[value]
-			assert(meter ~= nil, "expected a signal from this environment")
-			return meter.connect(handler, early)
+		connect = function(value: unknown, handler: (...unknown) -> ()): Connection
+			return meterOf(value).connect(handler)
+		end,
+		connectFirst = function(value: unknown, handler: (...unknown) -> ()): Connection
+			return meterOf(value).connect(handler, true)
 		end,
 		newSignal = newSignal,
 		operation = operation,

@@ -465,11 +465,11 @@ local function install<B>(
 				announced[object] = true
 				notify(object, true)
 			end)
-			local removed = environment.connect(engine.game.DescendantRemoving, function(value: unknown)
+			local removed = environment.connectFirst(engine.game.DescendantRemoving, function(value: unknown)
 				local object = environment.assertInstance(value)
 				announced[object] = nil
 				notify(object, false)
-			end, true)
+			end)
 			local tags = environment.tagChanged:Connect(function(object, tag, present)
 				if announced[object] then
 					local signals: { [string]: Environment.Signal } = if present
@@ -689,14 +689,17 @@ local function install<B>(
 			if overrides.UserInputService and object.ClassName == "UserInputService" then
 				local service = Environment.assertInstance(object)
 				for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
-					local connection = environment.connect(environment.event(service, event), function(input: unknown)
-						assert(engine.isInstance(input), "input event requires an InputObject")
-						local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
-						if inputType ~= lastInput then
-							lastInput = inputType
-							environment.fire(service, "LastInputTypeChanged", inputType)
+					local connection = environment.connectFirst(
+						environment.event(service, event),
+						function(input: unknown)
+							assert(engine.isInstance(input), "input event requires an InputObject")
+							local inputType = environment.propertyOf(Environment.assertInstance(input), "UserInputType")
+							if inputType ~= lastInput then
+								lastInput = inputType
+								environment.fire(service, "LastInputTypeChanged", inputType)
+							end
 						end
-					end, true)
+					)
 					table.insert(runtime.closeHandlers, function()
 						connection:Disconnect()
 					end)

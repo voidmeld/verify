@@ -50,14 +50,18 @@ release may change a public contract.
 - Fixed: `step` runs the signals of a frame in the order of the engine: `BindToRenderStep`, `RenderStepped`,
   `PreRender`, `PreAnimation`, `Stepped`, `PreSimulation`, `PostSimulation`, `Heartbeat`. Before, bound render steps ran
   last, `RenderStepped` ran after the simulation signals, and `PreAnimation` never fired.
-- Fixed: simulated events follow the order that Studio shows. The newest handler of a signal runs first, and a thread in
+- Fixed: simulated events follow the order measured in Studio with engine 0.751, on the client and the server. The order
+  is the same with Immediate and Deferred signals. No live server was measured. Roblox promises no order between
+  handlers, so code must not depend on it. The newest handler of a signal runs first, and a thread in
   `Signal:Wait()` resumes inside the fire. `DescendantAdded` fires before `ChildAdded`. `AncestryChanged` fires from
   the leaves up, before `Changed`. `Changed` fires before the property signal, and `AttributeChanged` before the
   attribute signal. `Changed` of a value object gives the new value, and fires for `Value` alone.
   `CollectionService:GetTagged` lists a new instance once its added signal fires.
 - Fixed: `tostring` of a simulated instance gives its name. Before, it gave a table address.
-- `lute run tools/native-event-order.luau` checks the frame and event order in Studio, on the client and the server. The
-  native gate runs it.
+- `lute run tools/native-event-order.luau` checks the frame order and the event order in Studio, on the client and the
+  server, with Immediate and with Deferred signals. The native gate runs it, so a change in the engine shows there.
+- `environment.connectFirst(signal, handler)` connects a handler that runs before the others, for a fake of an engine
+  service.
 
 Migration:
 

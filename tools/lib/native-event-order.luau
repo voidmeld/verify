@@ -1,5 +1,7 @@
 --!strict
 
+local fs = require "@std/fs"
+
 local Core = require "../../src/core"
 local Files = require "../../src/lute/files"
 local Lute = require "../../src/lute"
@@ -28,24 +30,50 @@ local function case(name: string, probe: string): string
 	)
 end
 
-return function()
-	local place = Files.temporary "Verify-Event-Order.rbxlx"
+type Run = { context: "Client" | "Server", behavior: "Immediate" | "Deferred" }
+local RUNS: { Run } = {
+	{ context = "Client", behavior = "Immediate" },
+	{ context = "Client", behavior = "Deferred" },
+	{ context = "Server", behavior = "Immediate" },
+	{ context = "Server", behavior = "Deferred" },
+}
+local BEHAVIORS = { Immediate = 1, Deferred = 2 }
+local WORKSPACE = '<Item class="Workspace">'
+
+local function build(behavior: "Immediate" | "Deferred"): string
+	local place = Files.temporary(("Verify-Event-Order-%s.rbxlx"):format(behavior))
 	Lute.place.build { output = place, roots = { "src/core", "src/roblox" }, rootName = ROOT }
-	local contexts: { "Client" | "Server" } = { "Client", "Server" }
-	for _, context in contexts do
+	local text, count = string.gsub(
+		fs.readFileToString(place),
+		WORKSPACE,
+		('%s<Properties><token name="SignalBehavior2">%d</token></Properties>'):format(WORKSPACE, BEHAVIORS[behavior])
+	)
+	assert(count == 1, "the place needs one Workspace")
+	fs.writeStringToFile(place, text)
+	return place
+end
+
+return function()
+	local places = { Immediate = build "Immediate", Deferred = build "Deferred" }
+	for _, run in RUNS do
 		local result = Lute.studio.run {
-			place = place,
+			place = places[run.behavior],
 			worker = "tools/studio-worker.luau",
-			context = context,
+			context = run.context,
 			deadlineSeconds = 120,
 			code = NativeCode(ROOT, HEAD .. case("frame order", frames) .. case("event order", events) .. TAIL),
 		}
 		assert(result.status == "returned", result.detail)
 		local report = Core.decode(result.report)
 		print(Core.format(report))
-		assert(report.total == 2 and report.passed == 2, context .. " frames or events ran in another order")
+		assert(
+			report.total == 2 and report.passed == 2,
+			("%s frames or %s events ran in another order"):format(run.context, run.behavior)
+		)
 		for _, row in report.results do
-			print(("native %s, %s: %s"):format(row.name, context, assert(row.artifacts[1].content)))
+			print(("native %s, %s: %s"):format(row.name, run.context, assert(row.artifacts[1].content)))
 		end
+		local signals = assert(report.results[2].artifacts[1].content)
+		assert(string.find(signals, run.behavior, 1, true) == 1, "Studio ran " .. signals .. " for " .. run.behavior)
 	end
 end

@@ -1121,6 +1121,7 @@ local function create(options: Options?): Environment
 		end
 	end
 	environment.connect = signals.connect
+	environment.connectFirst = signals.connectFirst
 	environment.newSignal = function<A...>(): Signal<A...>
 		return newSignal()
 	end
