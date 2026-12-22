@@ -106,7 +106,6 @@ return {
 		finiteNonnegative = Shape.finiteNonnegative,
 		nonnegativeInteger = Shape.nonnegativeInteger,
 		denseRows = Shape.denseRows,
-		strings = Shape.copyStrings,
 	},
 	memorySink = Provenance.memorySink,
 	decode = ReportModel.decode,
