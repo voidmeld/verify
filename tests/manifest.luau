@@ -73,6 +73,7 @@ return table.freeze {
 	"tests/model.lute.verify.luau",
 	"tests/multiplayer.verify.luau",
 	"tests/native-contract.lute.verify.luau",
+	"tests/native-scenario.lute.verify.luau",
 	"tests/open-cloud.lute.verify.luau",
 	"tests/operation-deadline.verify.luau",
 	"tests/pathfinding-host.lute.verify.luau",

@@ -103,6 +103,8 @@ lute run tools/gate.luau --tier fast
 
 The fast tier selects `static` and `behavior`. It accepts an uncommitted tree and excludes fresh-clone and native checks. Run `lute run tools/gate.luau` for the full portable gate. Add `--native` to include Studio checks on the reference host. They include a readback of every [named device profile](api.md#robloxdeviceprofiles), twice in sorted order, in one launched Studio.
 
+The native checks also drive one small scenario in a launched Studio. It installs a client and a server observer, reads one during a hold, lets a hold end before its release and compares the active clock with the held time.
+
 ## Gate command line
 
 `Lute.gate.cli(draft, args, options?)` defines and runs a gate. It returns an exit code. Give flags without the script name. A script must handle its own flags, such as `--native`, before this call. `options.options` contains `Lute.gate.run` options. `options.usage` replaces the usage line.

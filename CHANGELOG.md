@@ -27,6 +27,8 @@ release may change a public contract.
   accepted a frame that could show a scene that had moved on.
 - A judge field that repeats a receipt field or cannot be written as JSON fails the receipt. Before, it raised after the
   run and left no `run.json`.
+- The native gate drives a small scenario in a launched Studio: a client and a server observer, a read during a hold, a
+  release that comes too late and the active clock. The same commands run against the simulated place in every gate.
 - `Core.shape.strings` copies a dense array of strings, for reading published lists.
 
 Migration:

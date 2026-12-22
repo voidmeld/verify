@@ -1,0 +1,17 @@
+{
+  "name": "VerifyScenarioPlace",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "VerifyScenarioFixture": {
+        "$className": "Folder",
+        "src": {
+          "$className": "Folder",
+          "core": { "$path": "../../../src/core" },
+          "scenario": { "$path": "../../../src/scenario" }
+        }
+      }
+    }
+  }
+}
