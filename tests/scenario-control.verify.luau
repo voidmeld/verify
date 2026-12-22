@@ -213,6 +213,47 @@ describe("using a control", function()
 		local outcome = press(self)
 		expect({ outcome.ok, outcome.reason, #self.pressed }):toEqual { false, "already_confirmed", 0 }
 	end)
+
+	it("does not press when the effect came by itself while it waited for the control", function()
+		local self = screen(nil)
+		self.onSleep = function()
+			if self.time >= 1 then
+				self.effect, self.seen = true, at(100)
+			end
+		end
+		local outcome = press(self)
+		expect({ outcome.ok, outcome.reason, outcome.presses, #self.pressed }):toEqual {
+			false,
+			"already_confirmed",
+			0,
+			0,
+		}
+		local settling = screen(at(100))
+		settling.blocked = function(): boolean
+			settling.effect = true
+			return false
+		end
+		expect(press(settling).reason):toBe "already_confirmed"
+		expect(#settling.pressed):toBe(0)
+	end)
+
+	it("confirms a press whose effect came late without a second press", function()
+		for _, stays in { true, false } do
+			local self = screen(at(100))
+			local due = math.huge
+			self.onPress = function()
+				due = self.time + 1.02
+			end
+			self.onSleep = function()
+				if self.time >= due then
+					self.effect = true
+					self.seen = if stays then self.seen else nil
+				end
+			end
+			local outcome = press(self, 2)
+			expect({ outcome.ok, outcome.reason, outcome.presses, #self.pressed }):toEqual { true, "confirmed", 1, 1 }
+		end
+	end)
 end)
 
 describe("holding a prompt", function()
@@ -244,6 +285,15 @@ describe("holding a prompt", function()
 			return { shown = false, holdSeconds = 1.5 }
 		end)
 		expect({ outcome.reason, #held }):toEqual { "hidden", 0 }
+	end)
+
+	it("never holds a prompt whose effect came by itself while it waited", function()
+		local self = screen(nil)
+		local outcome, held = hold(self, function(): Scenario.ControlPrompt?
+			self.effect = self.time >= 1
+			return if self.effect then { shown = true, holdSeconds = 1.5 } else nil
+		end)
+		expect({ outcome.ok, outcome.reason, outcome.presses, #held }):toEqual { false, "already_confirmed", 0, 0 }
 	end)
 end)
 

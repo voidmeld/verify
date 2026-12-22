@@ -155,7 +155,10 @@ local function act(timing: Timing, outcome: Outcome, look: (still: number) -> Re
 		outcome.seconds = clock.now() - began
 		return outcome
 	end
-	if timing.confirm() then
+	local function confirmed(): boolean
+		return timing.confirm() == true
+	end
+	if confirmed() then
 		return finish "already_confirmed"
 	end
 	local reason: Reason = "absent"
@@ -163,7 +166,10 @@ local function act(timing: Timing, outcome: Outcome, look: (still: number) -> Re
 		while true do
 			local ready = look(limits.still)
 			reason = ready.reason
-			if ready.press ~= nil or clock.now() >= deadline then
+			if confirmed() then
+				reason = if outcome.presses == 0 then "already_confirmed" else "confirmed"
+				return nil
+			elseif ready.press ~= nil or clock.now() >= deadline then
 				return ready.press
 			end
 			clock.sleep(limits.poll)
@@ -177,13 +183,13 @@ local function act(timing: Timing, outcome: Outcome, look: (still: number) -> Re
 		outcome.presses += 1
 		send()
 		local confirmBy = clock.now() + limits.confirm
-		local confirmed = timing.confirm()
-		while not confirmed and clock.now() < confirmBy do
+		while true do
+			if confirmed() then
+				return finish "confirmed"
+			elseif clock.now() >= confirmBy then
+				break
+			end
 			clock.sleep(math.min(limits.poll, confirmBy - clock.now()))
-			confirmed = timing.confirm()
-		end
-		if confirmed then
-			return finish "confirmed"
 		end
 	end
 	return finish "unconfirmed"
