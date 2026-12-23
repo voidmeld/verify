@@ -128,20 +128,21 @@ local function interpolate(a: unknown, b: unknown, t: number): unknown
 	local function c(key: string): number
 		return lerp(Values.number(left[key]), Values.number(right[key]), t)
 	end
+	local function at(slot: number): number
+		return lerp(Values.number(left[slot]), Values.number(right[slot]), t)
+	end
 	if kind == "Color3" then
-		return Datatypes.Color3.new(c "R", c "G", c "B")
+		return Datatypes.Color3.new(at(1), at(2), at(3))
 	elseif kind == "Vector2" then
-		return Datatypes.Vector2.new(c "X", c "Y")
+		return Datatypes.Vector2.new(at(1), at(2))
 	elseif kind == "Vector2int16" then
 		return Datatypes.Vector2int16.new(c "X", c "Y")
 	elseif kind == "Vector3" then
-		return Datatypes.Vector3.new(c "X", c "Y", c "Z")
+		return Datatypes.Vector3.new(at(1), at(2), at(3))
 	elseif kind == "UDim" then
-		return Datatypes.UDim.new(c "Scale", math.round(c "Offset"))
+		return Datatypes.UDim.new(at(1), math.round(at(2)))
 	elseif kind == "UDim2" then
-		local x, y =
-			Values.dimension(interpolate(left.X, right.X, t)), Values.dimension(interpolate(left.Y, right.Y, t))
-		return Datatypes.UDim2.new(x.Scale, x.Offset, y.Scale, y.Offset)
+		return Datatypes.UDim2.new(at(1), math.round(at(2)), at(3), math.round(at(4)))
 	elseif kind == "Rect" then
 		local mn, mx =
 			Values.vector(interpolate(left.Min, right.Min, t)), Values.vector(interpolate(left.Max, right.Max, t))

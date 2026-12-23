@@ -175,6 +175,28 @@ local function fields(value: unknown): Fields
 	return stored
 end
 
+local function readField(value: unknown, key: unknown): unknown
+	local stored = fieldStore[value]
+	assert(stored ~= nil)
+	if type(key) == "string" then
+		local direct = stored[key]
+		if direct ~= nil then
+			return direct
+		end
+	end
+	local found = behaviorOf(value)
+	if found ~= nil then
+		local lookup = found.fields.__index
+		if type(lookup) == "function" then
+			rawBox[1] = lookup
+			local fn: (Fields, unknown) -> unknown = makeBox[1]
+			rawBox[1] = nil
+			return fn(stored, key)
+		end
+	end
+	return stored[key]
+end
+
 local function of(value: unknown): string?
 	local found = behaviorOf(value)
 	return if found ~= nil then found.name else nil
@@ -204,6 +226,7 @@ return {
 	behavior = behavior,
 	make = make,
 	fields = fields,
+	read = readField,
 	of = of,
 	kind = kind,
 	is = is,

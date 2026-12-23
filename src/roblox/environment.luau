@@ -1910,7 +1910,7 @@ local function read(value: unknown, key: unknown): unknown
 		return state.object[key]
 	end
 	if Names.of(value) ~= nil then
-		return Names.fields(value)[key]
+		return Names.read(value, key)
 	end
 	assert(type(value) == "table", "expected a table or simulated datatype")
 	for name, item in value do

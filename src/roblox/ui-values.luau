@@ -30,12 +30,12 @@ end
 
 local function vector(value: unknown): Vector
 	local valueFields = fields(value, "Vector2")
-	return { X = number(valueFields.X), Y = number(valueFields.Y) }
+	return { X = number(valueFields[1]), Y = number(valueFields[2]) }
 end
 
 local function dimension(value: unknown): Dimension
 	local valueFields = fields(value, "UDim")
-	return { Scale = number(valueFields.Scale), Offset = number(valueFields.Offset) }
+	return { Scale = number(valueFields[1]), Offset = number(valueFields[2]) }
 end
 
 local function dimensions(value: unknown): Dimensions
@@ -50,7 +50,7 @@ end
 
 local function enumName(value: unknown, family: string): string
 	assert(Enum.isItem(value) and Enum.enumType(value) == family, "expected Enum." .. family)
-	return string(Names.fields(value).Name)
+	return string(Names.fields(value)[1])
 end
 
 return {
