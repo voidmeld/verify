@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.22.3
+
+- Replaced `string:format` with string interpolation in `src/lute/studio-scenario.luau` for clean `luau-lsp@1.70.1`
+  typechecking.
+
 ## 0.22.2
 
 - Restored genuine `userdata` (`newproxy(true)`) representation for simulated Roblox datatypes in `datatypes/names.luau`
