@@ -264,6 +264,7 @@ export type State = {
 	parentOrder: number?,
 	hotFires: number?,
 	layoutStamp: number?,
+	downStamp: number?,
 	ancestryOrders: { [Instance]: number }?,
 	attributes: { [string]: unknown }?,
 	tags: { [string]: boolean }?,

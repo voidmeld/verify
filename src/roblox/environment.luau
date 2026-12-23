@@ -269,24 +269,11 @@ local function create(options: Options?): Environment
 
 	local function stampDown(object: Instance)
 		local state = stateOf(object)
-		if state.children == nil or #state.children == 0 then
+		state.downStamp = mutations
+		if state.layoutStamp ~= mutations then
 			state.layoutStamp = mutations
 			stampUp(state.parent)
-			return
 		end
-		local pending: { Instance } = { object }
-		while #pending > 0 do
-			local at = pending[#pending]
-			pending[#pending] = nil
-			local atState = stateOf(at)
-			atState.layoutStamp = mutations
-			if atState.children ~= nil then
-				for _, child in atState.children do
-					table.insert(pending, child)
-				end
-			end
-		end
-		stampUp(state.parent)
 	end
 
 	local function valueOf(state: State, key: string): unknown
@@ -588,18 +575,20 @@ local function create(options: Options?): Environment
 		end
 		local hasKids = state.children ~= nil and #state.children > 0
 		local objects: { Instance } = if hasKids then subtree(object) else { object }
-		local leaving = ancestors(previous)
-		local joining = ancestors(parent)
+		local leaving: { Instance } = if previous ~= nil then ancestors(previous) else {}
+		local joining: { Instance } = if parent ~= nil then ancestors(parent) else {}
 		while #leaving > 0 and #joining > 0 and leaving[#leaving] == joining[#joining] do
 			table.remove(leaving)
 			table.remove(joining)
 		end
-		for _, descendant in objects do
-			stateOf(descendant).removing = true
-		end
-		for _, descendant in objects do
-			for _, ancestor in leaving do
-				fireSignal(stateOf(ancestor), "DescendantRemoving", descendant)
+		if #leaving > 0 then
+			for _, descendant in objects do
+				stateOf(descendant).removing = true
+			end
+			for _, descendant in objects do
+				for _, ancestor in leaving do
+					fireSignal(stateOf(ancestor), "DescendantRemoving", descendant)
+				end
 			end
 		end
 		if previous ~= nil then
@@ -1539,7 +1528,22 @@ local function create(options: Options?): Environment
 	end
 	environment.touch = touch
 	environment.layoutStamp = function(object: Instance): number
-		return stateOf(object).layoutStamp or 0
+		local state = stateOf(object)
+		local best = state.layoutStamp or 0
+		local down = state.downStamp
+		if down ~= nil and down > best then
+			best = down
+		end
+		local at = state.parent
+		while at ~= nil do
+			local parentState = stateOf(at)
+			local pDown = parentState.downStamp
+			if pDown ~= nil and pDown > best then
+				best = pDown
+			end
+			at = parentState.parent
+		end
+		return best
 	end
 	environment.layoutEpoch = function(): number
 		return layoutEpoch
