@@ -171,8 +171,14 @@ end
 
 local function fields(value: unknown): Fields
 	local stored = fieldStore[value]
-	assert(stored ~= nil)
-	return stored
+	if stored ~= nil then
+		return stored
+	end
+	assert(type(value) == "table")
+	rawBox[1] = value
+	local out: Fields = makeBox[1]
+	rawBox[1] = nil
+	return out
 end
 
 local function readField(value: unknown, key: unknown): unknown

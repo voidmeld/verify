@@ -418,9 +418,9 @@ end
 
 Vector3Kind.meta.__add = function(left: unknown, right: unknown): Vector3Value
 	if
-		type(left) == "table"
+		type(left) == "userdata"
 		and getmetatable(left) == Vector3Kind
-		and type(right) == "table"
+		and type(right) == "userdata"
 		and getmetatable(right) == Vector3Kind
 	then
 		local ax, ay, az = xyz(left)
@@ -431,9 +431,9 @@ Vector3Kind.meta.__add = function(left: unknown, right: unknown): Vector3Value
 end
 Vector3Kind.meta.__sub = function(left: unknown, right: unknown): Vector3Value
 	if
-		type(left) == "table"
+		type(left) == "userdata"
 		and getmetatable(left) == Vector3Kind
-		and type(right) == "table"
+		and type(right) == "userdata"
 		and getmetatable(right) == Vector3Kind
 	then
 		local ax, ay, az = xyz(left)
@@ -443,8 +443,8 @@ Vector3Kind.meta.__sub = function(left: unknown, right: unknown): Vector3Value
 	return Names.arithmetic("sub", left, right)
 end
 Vector3Kind.meta.__mul = function(left: unknown, right: unknown): Vector3Value
-	local leftIs = type(left) == "table" and getmetatable(left) == Vector3Kind
-	local rightIs = type(right) == "table" and getmetatable(right) == Vector3Kind
+	local leftIs = type(left) == "userdata" and getmetatable(left) == Vector3Kind
+	local rightIs = type(right) == "userdata" and getmetatable(right) == Vector3Kind
 	if leftIs and type(right) == "number" then
 		local ax, ay, az = xyz(left)
 		local s = f32(right)
