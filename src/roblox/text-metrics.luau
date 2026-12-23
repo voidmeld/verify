@@ -80,10 +80,10 @@ local function describe(token: string): Token
 	}
 end
 
+local f32Slot = buffer.create(4)
 local function float(value: number): number
-	local slot = buffer.create(4)
-	buffer.writef32(slot, 0, value)
-	return buffer.readf32(slot, 0)
+	buffer.writef32(f32Slot, 0, value)
+	return buffer.readf32(f32Slot, 0)
 end
 
 local function seam(face: number): string
@@ -91,12 +91,15 @@ local function seam(face: number): string
 end
 
 local function shaper(face: Face, described: { Token }, tokenBase: number, pairBase: number): Shaper
-	local starting: { [string]: { number } } = {}
+	local starting: { [number]: { number } } = {}
 	for index, token in face.tokens do
-		local first = string.sub(token, 1, 1)
-		local entries = starting[first] or {}
+		local first = string.byte(token, 1)
+		local entries = starting[first]
+		if entries == nil then
+			entries = {}
+			starting[first] = entries
+		end
 		table.insert(entries, index)
-		starting[first] = entries
 	end
 	for _, entries in starting do
 		table.sort(entries, function(left: number, right: number): boolean
@@ -118,12 +121,16 @@ local function shaper(face: Face, described: { Token }, tokenBase: number, pairB
 		pairs = pairs,
 		swapped = swapped,
 		matching = function(text: string, cursor: number, script: Script?): number?
-			for _, index in starting[string.sub(text, cursor, cursor)] or {} do
+			local entries = starting[string.byte(text, cursor)]
+			if entries == nil then
+				return nil
+			end
+			for _, index in entries do
 				local token, facts = face.tokens[index], described[tokenBase + index]
 				if not facts.leads and facts.script ~= script then
 					continue
 				end
-				if string.sub(text, cursor, cursor + #token - 1) == token then
+				if #token == 1 or string.sub(text, cursor, cursor + #token - 1) == token then
 					return tokenBase + index
 				end
 			end

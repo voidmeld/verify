@@ -27,14 +27,14 @@ end
 
 local function ray(origin: Vector3?, direction: Vector3?): RayValue
 	return Names.make(RayKind, {
-		Origin = if origin == nil then Vector.Vector3.zero else vector(origin, 1),
-		Direction = if direction == nil then Vector.Vector3.zero else vector(direction, 2),
+		if origin == nil then Vector.Vector3.zero else vector(origin, 1),
+		if direction == nil then Vector.Vector3.zero else vector(direction, 2),
 	})
 end
 
 local function region(minimum: Vector3, maximum: Vector3): Region3Value
 	local low, high = vector(minimum, 1), vector(maximum, 2)
-	return Names.make(RegionKind, { CFrame = CFrame.CFrame.new((low + high) / 2), Size = high - low })
+	return Names.make(RegionKind, { CFrame.CFrame.new((low + high) / 2), high - low })
 end
 
 local function closest(self: RayValue, point: Vector3): Vector3
@@ -53,8 +53,12 @@ local rayMethods: { [unknown]: unknown } = {
 	end,
 }
 RayKind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "Unit" then
-		return ray(vector(fields.Origin, 1), vector(fields.Direction, 2).Unit)
+	if key == "Origin" then
+		return fields[1]
+	elseif key == "Direction" then
+		return fields[2]
+	elseif key == "Unit" then
+		return ray(vector(fields[1], 1), vector(fields[2], 2).Unit)
 	end
 	return rayMethods[key] or Names.missing(RayKind, key)
 end
@@ -73,8 +77,12 @@ local function expand(self: Region3Value, resolution: number): Region3Value
 	local low, high = self.CFrame.Position - self.Size / 2, self.CFrame.Position + self.Size / 2
 	return region((low / resolution):Floor() * resolution, (high / resolution):Ceil() * resolution)
 end
-RegionKind.fields.__index = function(_: Names.Fields, key: unknown): unknown
-	if key == "ExpandToGrid" then
+RegionKind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
+	if key == "CFrame" then
+		return fields[1]
+	elseif key == "Size" then
+		return fields[2]
+	elseif key == "ExpandToGrid" then
 		return expand
 	end
 	return Names.missing(RegionKind, key)

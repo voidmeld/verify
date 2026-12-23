@@ -2,60 +2,64 @@
 
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local temporary = require "./temporary"
+
+local fs = require "@std/fs"
+local json = require "@std/json"
+local luau = require "@std/luau"
+local process = require "@std/process"
+local system = require "@std/system"
+local task = require "@std/task"
+
+local Verify = require "../src/core"
+local Shape = require "../src/core/shape"
+local Lute = require "../src/lute"
+local Files = require "../src/lute/files"
+local sha256 = require "../src/lute/hash"
+local Platform = require "../src/lute/platform"
+local ProgressFile = require "../src/lute/progress-file"
+local Attach = require "../src/lute/studio-attach"
+local Detached = require "../src/lute/studio-detached"
+local Mcp = require "../src/lute/studio-mcp"
+local Reply = require "../src/lute/studio-reply"
+local Wire = require "../src/lute/wire"
+local Roblox = require "../src/roblox"
+local Channel = require "../src/roblox/report-channel"
+local StudioEngine = require "./studio-engine"
 
 local function asString(value: unknown): string
 	assert(type(value) == "string")
 	return value
 end
 
-local temporary = require "./temporary"
-
-local fs = require "@std/fs"
-local json = require "@std/json"
-local process = require "@std/process"
-local system = require "@std/system"
-local task = require "@std/task"
-local sha256 = require "../src/lute/hash"
-local Verify = require "../src/core"
-local Channel = require "../src/roblox/report-channel"
-local Shape = require "../src/core/shape"
-local StudioEngine = require "./studio-engine"
-local Attach = require "../src/lute/studio-attach"
-local Detached = require "../src/lute/studio-detached"
-local Files = require "../src/lute/files"
-local Lute = require "../src/lute"
-local Mcp = require "../src/lute/studio-mcp"
-local ProgressFile = require "../src/lute/progress-file"
-local Reply = require "../src/lute/studio-reply"
-local Platform = require "../src/lute/platform"
-local Roblox = require "../src/roblox"
-local Wire = require "../src/lute/wire"
-local luau = require "@std/luau"
-
 it("loads host helpers without importing unrelated transport implementations", function()
 	local Chunk = require "../src/lute/chunk"
 	local import: (string) -> unknown = require
 	local blocked: { [string]: string } = {
-		["attachments"] = "./evidence-store",
+		attachments = "./evidence-store",
 		["open-cloud"] = "./studio-attach",
 		["studio-identity"] = "./studio-mcp",
 		["studio-reply"] = "./studio-mcp",
-		["studio"] = "./studio-mcp",
+		studio = "./studio-mcp",
 	}
 	for name, unrelated in blocked do
-		local function dependency(path: string): unknown
-			assert(path ~= unrelated, name .. " imported " .. path)
-			return import(if path:sub(1, 1) == "@" then path else "../src/lute/" .. path)
-		end
-		local module = Chunk.load(
-			fs.readFileToString("src/lute/" .. name .. ".luau"),
-			{ environment = { require = dependency } }
-		)()
+		local module = Chunk.load(fs.readFileToString("src/lute/" .. name .. ".luau"), {
+			environment = {
+				require = function(path: string): unknown
+					assert(path ~= unrelated, name .. " imported " .. path)
+					return import(if path:sub(1, 1) == "@" then path else "../src/lute/" .. path)
+				end,
+			},
+		})()
 		expect(type(module)):toBe "table"
 	end
 end)
 
 local PNG = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
+local ONE: { Lute.StudioInfo } = { { id = "studio-a", name = "Alpha" } }
+local TWO: { Lute.StudioInfo } = { { id = "studio-a", name = "Alpha" }, { id = "studio-b", name = "Alpha" } }
+local ACK_INPUT =
+	"for _, f in game:GetService('ReplicatedStorage'):GetChildren() do f:SetAttribute('inputAck', f:GetAttribute('inputSequence')) end"
 
 type Call = { tool: string, arguments: { [string]: unknown } }
 
@@ -80,16 +84,24 @@ type Fake = {
 	callCost: number,
 }
 
+local function frozen(): number
+	return 0
+end
+
+local function allow(): Lute.StudioAuthorization
+	return { ok = true, reason = nil }
+end
+
 local function text(value: string): unknown
 	return { content = { { type = "text", text = value } } }
 end
 
+local function okReply(value: string?): Detached.Reply
+	return { ok = true, text = value, lost = false, expired = false }
+end
+
 local function passingReport(runId: string, extra: number?): string
-	local harness = Verify.createHarness {
-		now = function(): number
-			return 0
-		end,
-	}
+	local harness = Verify.createHarness { now = frozen }
 	harness:case("attached" .. string.rep("n", extra or 0), function(context)
 		context:expect(1):toBe(1)
 	end)
@@ -97,8 +109,7 @@ local function passingReport(runId: string, extra: number?): string
 end
 
 local function fake(studios: { Lute.StudioInfo }): Fake
-	local gate = { open = false }
-	local clock = { now = 0 }
+	local gate, clock = { open = false }, { now = 0 }
 	local sandbox = StudioEngine.new {
 		passingReport = passingReport,
 		gate = gate,
@@ -131,7 +142,7 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 		clock = clock,
 		callCost = 0,
 		engine = function(datamodel: string, code: string): string
-			if string.find(code, 'local P = "VerifyRun', 1, true) ~= nil then
+			if string.find(code, '"VerifyRun', 1, true) ~= nil then
 				local body = string.match(code, "publish%(pcall%(function%(%)\n(.-)\nend%)%)")
 				local runId = if body ~= nil then string.match(body, 'local runId = "([^"]+)"') else nil
 				if
@@ -141,18 +152,18 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 					and string.find(body, "gate.", 1, true) == nil
 				then
 					local start, finish = string.find(code, body, 1, true)
-					code = string.sub(code, 1, (assert(start)) - 1)
+					code = string.sub(code, 1, assert(start) - 1)
 						.. 'local runId = "'
 						.. runId
 						.. '"; return passingReport(runId)'
-						.. string.sub(code, (assert(finish)) + 1)
+						.. string.sub(code, assert(finish) + 1)
 				end
 				return sandbox.run(datamodel, code)
 			end
-			local runId = string.match(code, 'local runId = "([^"]+)"')
 			if string.find(code, "passingReport", 1, true) ~= nil then
 				return sandbox.run(datamodel, code)
 			end
+			local runId = string.match(code, 'local runId = "([^"]+)"')
 			return if runId ~= nil then passingReport(runId) else datamodel .. ":" .. code
 		end,
 	}
@@ -180,24 +191,17 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 				}
 			end
 			if tool == "list_roblox_studios" then
-				return {
-					status = "answered",
-					result = text(json.serialize(assert { studios = self.studios })),
-				}
+				return { status = "answered", result = text(json.serialize(assert { studios = self.studios })) }
 			elseif tool == "execute_luau" then
 				if self.lose.execute_luau then
 					return { status = "unanswered", detail = "studio_mcp_exited", lost = true }
 				end
+				local code = arguments.code
 				if
-					arguments.code == Roblox.progressChannel.read
-					or (
-						type(arguments.code) == "string"
-						and string.find(arguments.code, "local PROGRESS_TOKEN = ", 1, true)
-					)
+					code == Roblox.progressChannel.read
+					or (type(code) == "string" and string.find(code, "local PROGRESS_TOKEN = ", 1, true))
 				then
-					local make = self.console
-					local runId: string?
-					local token: string?
+					local make, runId: string?, token: string? = self.console, nil, nil
 					for index = #self.calls_by_source, 1, -1 do
 						local source = self.calls_by_source[index]
 						local foundToken = string.match(source, 'local progressToken = "([^"]+)"')
@@ -228,12 +232,12 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 							end,
 						},
 					}
-					local output = native.run("Client", asString(arguments.code))
+					local output = native.run("Client", asString(code))
 					return { status = "answered", result = text(string.sub(output, 1, self.consoleLimit or #output)) }
 				end
-				table.insert(self.calls_by_source, asString(arguments.code))
+				table.insert(self.calls_by_source, asString(code))
 				local began = clock.now
-				local output = self.engine(asString(arguments.datamodel_type), asString(arguments.code))
+				local output = self.engine(asString(arguments.datamodel_type), asString(code))
 				if self.requestSeconds ~= nil and clock.now - began > self.requestSeconds then
 					return { status = "answered", detail = '{"message":"Request timeout","code":-32603}' }
 				end
@@ -257,17 +261,6 @@ local function fake(studios: { Lute.StudioInfo }): Fake
 		end,
 	}
 	return self
-end
-
-local ONE: { Lute.StudioInfo } = { { id = "studio-a", name = "Alpha" } }
-local TWO: { Lute.StudioInfo } = { { id = "studio-a", name = "Alpha" }, { id = "studio-b", name = "Alpha" } }
-
-local function frozen(): number
-	return 0
-end
-
-local function allow(): Lute.StudioAuthorization
-	return { ok = true, reason = nil }
 end
 
 local function clockOf(self: Fake): () -> number
@@ -294,10 +287,10 @@ local function attached(self: Fake, patch: ((Lute.StudioAttachOptions) -> ())?):
 	return session
 end
 
-local function segmentCalls(self: Fake): number
+local function countTool(self: Fake, name: string): number
 	local count = 0
-	for _, source in self.calls_by_source do
-		if string.find(source, "local I = ", 1, true) ~= nil then
+	for _, call in self.calls do
+		if call.tool == name then
 			count += 1
 		end
 	end
@@ -312,21 +305,75 @@ local function tools(self: Fake): { string }
 	return names
 end
 
+type DetachedExtra = {
+	execute: ((string, string, boolean?) -> Detached.Reply)?,
+	input: ((string, unknown) -> Detached.Reply)?,
+	pollSeconds: number?,
+	runner: boolean?,
+}
+
+local function runDetached(
+	engine: StudioEngine.Engine,
+	datamodel: string,
+	code: string,
+	runId: string,
+	extra: DetachedExtra?
+): Detached.Outcome
+	local opts: DetachedExtra = extra or {}
+	return Detached.run {
+		execute = opts.execute or function(model: string, source: string, _replaySafe: boolean?): Detached.Reply
+			return okReply(engine.run(model, source))
+		end,
+		input = opts.input,
+		datamodel = datamodel,
+		code = code,
+		runId = runId,
+		pollSeconds = opts.pollSeconds,
+		runner = opts.runner,
+		deadline = 1,
+		now = frozen,
+	}
+end
+
+local function isServerService(server: boolean): { [string]: unknown }
+	return {
+		IsServer = function(_self: unknown): boolean
+			return server
+		end,
+	}
+end
+
+local function waitless()
+	return {
+		spawn = function(_callback: () -> ()) end,
+		wait = function(_seconds: number?): number
+			return 100
+		end,
+	}
+end
+
+local function storage(children: { [string]: unknown }): { [string]: unknown }
+	return {
+		FindFirstChild = function(_self: unknown, name: string): unknown
+			return children[name]
+		end,
+		WaitForChild = function(_self: unknown, name: string): unknown
+			return children[name]
+		end,
+	}
+end
+
 describe("attach to an open Studio", function()
 	it("runs checkpoints on the named local build and closes after a preparation error", function()
 		local runner = require "../src/lute/studio-scenario"
 		local self = fake(TWO)
+		local replies: { [string]: string } = {
+			["return tostring(game.PlaceId)"] = "0",
+			["return game.Name"] = "gallery.rbxl",
+			poll = '{"done":true}',
+		}
 		self.engine = function(_: string, code: string): string
-			if code == "return tostring(game.PlaceId)" then
-				return "0"
-			end
-			if code == "return game.Name" then
-				return "gallery.rbxl"
-			end
-			if code == "poll" then
-				return '{"done":true}'
-			end
-			error("unexpected source: " .. code)
+			return replies[code] or error("unexpected source: " .. code)
 		end
 		local options: Lute.StudioAttachOptions =
 			{ authorize = allow, studioId = "studio-b", transport = self.transport }
@@ -356,41 +403,37 @@ describe("attach to an open Studio", function()
 	end)
 
 	it("selects by id or predicate and refuses absent, ambiguous and implicit targets", function()
-		local one = fake(ONE)
-		local byId = attached(one)
-		expect(byId.studio.id):toEqual "studio-a"
-		local byMatch = Lute.studio.attach {
-			authorize = allow,
-			match = function(info: Lute.StudioInfo): boolean
-				return info.name == "Alpha"
-			end,
-			transport = one.transport,
-		}
-		expect((assert(byMatch)).studio.id):toEqual "studio-a"
+		local one, two = fake(ONE), fake(TWO)
+		local matchAlpha = function(info: Lute.StudioInfo): boolean
+			return info.name == "Alpha"
+		end
+		expect(attached(one).studio.id):toEqual "studio-a"
+		local byMatch = Lute.studio.attach { authorize = allow, match = matchAlpha, transport = one.transport }
+		expect(assert(byMatch).studio.id):toEqual "studio-a"
 
-		local absent, absentRefusal = Lute.studio.attach {
-			authorize = allow,
-			studioId = "missing",
-			transport = one.transport,
+		local attachCases: { { opts: Lute.StudioAttachOptions, kind: string, count: number? } } = {
+			{
+				opts = { authorize = allow, studioId = "missing", transport = one.transport },
+				kind = "absent",
+				count = 1,
+			},
+			{
+				opts = { authorize = allow, match = matchAlpha, transport = two.transport },
+				kind = "ambiguous",
+				count = 2,
+			},
+			{ opts = { authorize = allow, transport = one.transport }, kind = "invalid", count = nil },
 		}
-		expect(absent):toBeNil()
-		expect((assert(absentRefusal)).kind):toEqual "absent"
-		expect(#assert(assert(absentRefusal).candidates)):toEqual(1)
+		for _, case in attachCases do
+			local session, refusal = Lute.studio.attach(case.opts)
+			expect(session):toBeNil()
+			local denied = assert(refusal)
+			expect(denied.kind):toEqual(case.kind)
+			if case.count ~= nil then
+				expect(#assert(denied.candidates)):toEqual(case.count)
+			end
+		end
 
-		local two = fake(TWO)
-		local ambiguous, ambiguousRefusal = Lute.studio.attach {
-			authorize = allow,
-			match = function(info: Lute.StudioInfo): boolean
-				return info.name == "Alpha"
-			end,
-			transport = two.transport,
-		}
-		expect(ambiguous):toBeNil()
-		expect((assert(ambiguousRefusal)).kind):toEqual "ambiguous"
-		expect(#assert(assert(ambiguousRefusal).candidates)):toEqual(2)
-
-		local _, implicit = Lute.studio.attach { authorize = allow, transport = one.transport }
-		expect((assert(implicit)).kind):toEqual "invalid"
 		local unauthorized = Lute.chunk.load("local _, refusal = attach(options); return refusal", {
 			environment = {
 				attach = Lute.studio.attach,
@@ -410,7 +453,7 @@ describe("attach to an open Studio", function()
 			transport = denied.transport,
 		}
 		expect(session):toBeNil()
-		expect((assert(refusal)).kind):toEqual "refused"
+		expect(assert(refusal).kind):toEqual "refused"
 		expect(#denied.calls):toEqual(0)
 
 		local seen: { Lute.StudioRequest } = {}
@@ -418,17 +461,16 @@ describe("attach to an open Studio", function()
 		local session2 = attached(self, function(options)
 			options.authorize = function(request: Lute.StudioRequest): Lute.StudioAuthorization
 				table.insert(seen, request)
-				if request.tool == "execute_luau" then
-					return { ok = false, reason = "digest not granted" }
-				end
-				return { ok = true, reason = nil }
+				return if request.tool == "execute_luau" then { ok = false, reason = "digest not granted" } else allow()
 			end
 		end)
 		local response = session2.execute("Edit", "return 1")
-		expect(response.ok):toEqual(false)
-		expect(response.refused):toEqual(true)
-		expect(response.delivery):toEqual "unsent"
-		expect(response.detail):toEqual "digest not granted"
+		expect({ response.ok, response.refused, response.delivery, response.detail }):toEqual {
+			false,
+			true,
+			"unsent",
+			"digest not granted",
+		}
 		expect(tools(self)):toEqual { "list_roblox_studios" }
 		local request = seen[#seen]
 		expect(request.bytes):toEqual '{"name":"execute_luau","arguments":{"studio_id":"studio-a","datamodel_type":"Edit","code":"return 1"}}'
@@ -443,33 +485,32 @@ describe("attach to an open Studio", function()
 			studioId = "studio-a",
 			transport = self.transport,
 		}
-		expect((assert(raised)).kind):toEqual "refused"
-		expect((assert(raised)).detail):toContain "policy broke"
+		expect(assert(raised).kind):toEqual "refused"
+		expect(assert(raised).detail):toContain "policy broke"
 	end)
 
 	it("refuses a request aimed at another Studio or an unknown datamodel without sending", function()
 		local self = fake(ONE)
 		local session = attached(self)
 		local before = #self.calls
-		local other = session.call("execute_luau", '{"studio_id":"studio-b","datamodel_type":"Edit","code":"x"}')
-		expect(other.delivery):toEqual "unsent"
-		local unknown = session.execute("Workspace", "x")
-		expect(unknown.delivery):toEqual "unsent"
-		local malformed = session.call("execute_luau", "not json")
-		expect(malformed.delivery):toEqual "unsent"
+		expect(session.call("execute_luau", '{"studio_id":"studio-b","datamodel_type":"Edit","code":"x"}').delivery):toEqual "unsent"
+		expect(session.execute("Workspace", "x").delivery):toEqual "unsent"
+		expect(session.call("execute_luau", "not json").delivery):toEqual "unsent"
 		expect(#self.calls):toEqual(before)
 	end)
 
 	it("executes in Edit, Server and Client", function()
 		local self = fake(ONE)
 		local session = attached(self)
+		local seen: { string } = {}
 		for _, datamodel in { "Edit", "Server", "Client" } do
 			local response = session.execute(datamodel, "return 7")
-			expect(response.ok):toEqual(true)
-			expect(response.delivery):toEqual "answered"
-			expect(response.text):toEqual(datamodel .. ":return 7")
+			expect({ response.ok, response.delivery, response.text }):toEqual {
+				true,
+				"answered",
+				datamodel .. ":return 7",
+			}
 		end
-		local seen: { string } = {}
 		for _, call in self.calls do
 			if call.tool == "execute_luau" then
 				table.insert(seen, asString(call.arguments.datamodel_type))
@@ -478,9 +519,7 @@ describe("attach to an open Studio", function()
 		expect(seen):toEqual { "Edit", "Server", "Client" }
 		self.failTool.execute_luau = true
 		local failed = session.execute("Edit", "boom")
-		expect(failed.ok):toEqual(false)
-		expect(failed.delivery):toEqual "answered"
-		expect(failed.detail):toEqual "tool failed"
+		expect({ failed.ok, failed.delivery, failed.detail }):toEqual { false, "answered", "tool failed" }
 	end)
 
 	it("waits for a datamodel that does not answer yet", function()
@@ -490,10 +529,8 @@ describe("attach to an open Studio", function()
 		task.delay(0.4, function()
 			self.failTool.execute_luau = false
 		end)
-		local reached = session.ready("Client", 5)
-		expect(reached.ok):toEqual(true)
-		self.failTool.execute_luau = true
-		self.callCost = 0.1
+		expect(session.ready("Client", 5).ok):toEqual(true)
+		self.failTool.execute_luau, self.callCost = true, 0.1
 		local before = #self.calls
 		local absent = session.ready("Client", 0.25)
 		expect(absent.ok):toEqual(false)
@@ -507,10 +544,7 @@ describe("attach to an open Studio", function()
 		expect(session.play(true).ok):toEqual(true)
 		expect(self.playing):toEqual(true)
 		local cleanup = session.close()
-		expect(cleanup.acknowledged):toEqual(true)
-		expect(cleanup.restored):toEqual(true)
-		expect(self.playing):toEqual(false)
-		expect(self.closes):toEqual(1)
+		expect({ cleanup.acknowledged, cleanup.restored, self.playing, self.closes }):toEqual { true, true, false, 1 }
 		expect(session.close()):toBe(cleanup)
 		for _, tool in tools(self) do
 			expect(tool == "list_roblox_studios" or tool == "start_stop_play"):toEqual(true)
@@ -526,8 +560,7 @@ describe("attach to an open Studio", function()
 		expect(playingStudio.playing):toEqual(true)
 
 		local untouched = fake(ONE)
-		local idle = attached(untouched)
-		expect(idle.close().acknowledged):toEqual(true)
+		expect(attached(untouched).close().acknowledged):toEqual(true)
 		expect(tools(untouched)):toEqual { "list_roblox_studios" }
 	end)
 
@@ -535,17 +568,14 @@ describe("attach to an open Studio", function()
 		local self = fake(ONE)
 		local session = attached(self, function(options)
 			options.authorize = function(request: Lute.StudioRequest): Lute.StudioAuthorization
-				if request.tool == "start_stop_play" and request.fields.is_start == false then
-					return { ok = false, reason = "stop not granted" }
-				end
-				return { ok = true, reason = nil }
+				return if request.tool == "start_stop_play" and request.fields.is_start == false
+					then { ok = false, reason = "stop not granted" }
+					else allow()
 			end
 		end)
 		session.play(true)
 		local cleanup = session.close()
-		expect(cleanup.acknowledged):toEqual(false)
-		expect(cleanup.detail):toEqual "stop not granted"
-		expect(self.closes):toEqual(1)
+		expect({ cleanup.acknowledged, cleanup.detail, self.closes }):toEqual { false, "stop not granted", 1 }
 	end)
 
 	it("ends a call at its deadline, never retries it and still cleans up", function()
@@ -554,21 +584,16 @@ describe("attach to an open Studio", function()
 		expect(session.play(true).ok):toEqual(true)
 		self.hang.execute_luau = true
 		local response = session.execute("Client", "while true do end")
-		expect(self.clock.now):toEqual(0.3)
-		expect(response.ok):toEqual(false)
-		expect(response.delivery):toEqual "possibly_sent"
-		expect(response.expired):toEqual(true)
+		expect({ self.clock.now, response.ok, response.delivery, response.expired }):toEqual {
+			0.3,
+			false,
+			"possibly_sent",
+			true,
+		}
 		expect(self.closes >= 1):toEqual(true)
-		local executions = 0
-		for _, call in self.calls do
-			if call.tool == "execute_luau" then
-				executions += 1
-			end
-		end
-		expect(executions):toEqual(1)
+		expect(countTool(self, "execute_luau")):toEqual(1)
 		self.hang.execute_luau = false
-		local cleanup = session.close()
-		expect(cleanup.acknowledged):toEqual(true)
+		expect(session.close().acknowledged):toEqual(true)
 		expect(self.playing):toEqual(false)
 	end)
 
@@ -576,21 +601,13 @@ describe("attach to an open Studio", function()
 		local self = fake(ONE)
 		local session = attached(self)
 		self.silent.start_stop_play = true
-		local response = session.play(true)
-		expect(response.delivery):toEqual "possibly_sent"
+		expect(session.play(true).delivery):toEqual "possibly_sent"
 		local count = #self.calls
 		expect(session.capture().ok):toEqual(false)
 		expect(#self.calls):toEqual(count)
 		self.silent.start_stop_play = false
-		local cleanup = session.close()
-		expect(cleanup.acknowledged):toEqual(true)
-		local plays = 0
-		for _, call in self.calls do
-			if call.tool == "start_stop_play" then
-				plays += 1
-			end
-		end
-		expect(plays):toEqual(2)
+		expect(session.close().acknowledged):toEqual(true)
+		expect(countTool(self, "start_stop_play")):toEqual(2)
 	end)
 
 	it("refuses a clock without the transport that shares it", function()
@@ -607,18 +624,16 @@ describe("attach to an open Studio", function()
 		expect(session.play(true).ok):toEqual(true)
 		self.clock.now += 0.25
 		local late = session.execute("Server", "return 1")
-		expect(late.delivery):toEqual "unsent"
-		expect(late.expired):toEqual(true)
+		expect({ late.delivery, late.expired }):toEqual { "unsent", true }
 		expect(session.close().acknowledged):toEqual(true)
 		expect(self.playing):toEqual(false)
 	end)
 
 	it("retrieves the ordinary run-bound report and rejects another run", function()
-		local self = fake(ONE)
-		local session = attached(self)
+		local session = attached(fake(ONE))
 		local result = session.report("Server", 'local runId = "run-1"; return 1', "run-1")
 		expect(result.problem):toBeNil()
-		expect((assert(result.report)).passed):toEqual(1)
+		expect(assert(result.report).passed):toEqual(1)
 		local wrong = session.report("Server", 'local runId = "run-1"; return 1', "run-2")
 		expect(wrong.report):toBeNil()
 		expect(wrong.problem):toContain "identity"
@@ -632,24 +647,33 @@ describe("attach to an open Studio", function()
 		local session = attached(self, function(options)
 			options.callSeconds = 3
 		end)
+		local function segmentCalls(): number
+			local count = 0
+			for _, source in self.calls_by_source do
+				if
+					string.find(source, "local I,R=", 1, true) ~= nil
+					or string.find(source, "local I = ", 1, true) ~= nil
+				then
+					count += 1
+				end
+			end
+			return count
+		end
 		local small = session.report("Server", 'local runId = "run-1"; return passingReport(runId)', "run-1")
 		expect(small.problem):toBeNil()
-		expect(segmentCalls(self)):toEqual(1)
+		expect(segmentCalls()):toEqual(1)
 		local large = session.report("Server", 'local runId = "run-1"; return passingReport(runId, 250000)', "run-1")
 		expect(large.problem):toBeNil()
-		local size = #(assert(large.response.text))
+		local size = #assert(large.response.text)
 		expect(size > 250000):toBe(true)
-		expect(segmentCalls(self)):toEqual(1 + math.ceil(size / Detached.SEGMENT_BYTES))
-		expect((assert(large.report)).passed):toEqual(1)
+		expect(segmentCalls()):toEqual(1 + math.ceil(size / Detached.SEGMENT_BYTES))
+		expect(assert(large.report).passed):toEqual(1)
 	end)
 
 	it("terminates execution and publication failures with intact errors and owned cleanup", function()
 		for _, failure in
 			{
-				{
-					code = 'error(string.rep("execution failure", 20))',
-					needle = string.rep("execution failure", 20),
-				},
+				{ code = 'error(string.rep("execution failure", 20))', needle = string.rep("execution failure", 20) },
 				{
 					code = 'local occupied = Instance.new("Folder") occupied.Name = "p1" occupied.Parent = RS:FindFirstChild(P) return "report"',
 					needle = "Value",
@@ -662,16 +686,7 @@ describe("attach to an open Studio", function()
 					runs += 1
 				end,
 			}
-			local outcome = Detached.run {
-				execute = function(datamodel, code): Detached.Reply
-					return { ok = true, text = engine.run(datamodel, code), lost = false, expired = false }
-				end,
-				datamodel = "Server",
-				code = "run() " .. failure.code,
-				runId = "failed-publication",
-				deadline = 1,
-				now = frozen,
-			}
+			local outcome = runDetached(engine, "Server", "run() " .. failure.code, "failed-publication")
 			expect(outcome.status):toBe "failed"
 			expect(outcome.detail):toContain(failure.needle)
 			expect(runs):toBe(1)
@@ -681,8 +696,7 @@ describe("attach to an open Studio", function()
 
 	it("authorizes MCP input against the attached Studio and propagates refusal", function()
 		for _, refused in { false, true } do
-			local self = fake(ONE)
-			local authorized = 0
+			local self, authorized = fake(ONE), 0
 			local session = attached(self, function(options)
 				options.authorize = function(request): Lute.StudioAuthorization
 					if request.tool == "user_keyboard_input" then
@@ -691,7 +705,7 @@ describe("attach to an open Studio", function()
 						expect(request.fields.datamodel_type):toBe "Client"
 						return { ok = not refused, reason = "input refused" }
 					end
-					return { ok = true }
+					return allow()
 				end
 			end)
 			local result = session.report(
@@ -702,14 +716,7 @@ describe("attach to an open Studio", function()
 			expect(authorized):toBe(1)
 			if refused then
 				expect(result.problem):toContain "input refused"
-				self.sandbox.run(
-					"Client",
-					[[
-for _, folder in game:GetService('ReplicatedStorage'):GetChildren() do
- folder:SetAttribute('inputAck', folder:GetAttribute('inputSequence'))
-end
-]]
-				)
+				self.sandbox.run("Client", ACK_INPUT)
 			else
 				expect(result.problem):toBeNil()
 				expect(assert(result.report).passed):toBe(1)
@@ -718,19 +725,13 @@ end
 	end)
 
 	it("delivers ordered keyboard gamepad and pointer requests without HTTP", function()
+		local noopConnect = {
+			Connect = function()
+				return { Disconnect = function() end }
+			end,
+		}
 		local engine = StudioEngine.new({}, {
-			UserInputService = {
-				InputBegan = {
-					Connect = function()
-						return { Disconnect = function() end }
-					end,
-				},
-				InputEnded = {
-					Connect = function()
-						return { Disconnect = function() end }
-					end,
-				},
-			},
+			UserInputService = { InputBegan = noopConnect, InputEnded = noopConnect },
 			GuiService = {
 				GetGuiInset = function()
 					return { X = 4, Y = 8 }
@@ -738,35 +739,20 @@ end
 			},
 		})
 		local requests: { string } = {}
-		local outcome = Detached.run {
-			execute = function(datamodel, code): Detached.Reply
-				return { ok = true, text = engine.run(datamodel, code), lost = false, expired = false }
-			end,
-			input = function(tool, actions): Detached.Reply
-				table.insert(requests, tool .. ":" .. Wire.encode(actions))
-				return { ok = true, lost = false, expired = false }
-			end,
-			datamodel = "Client",
-			code = [[
-local first = studioInput()
-first:SendKey(true, {Name = 'DPadDown'}, false)
-first:SendKey(false, {Name = 'DPadDown'}, false)
-local second = studioInput()
-second:SendTextInput('hello')
-second:SendMousePosition({X = 20, Y = 40})
-second:SendKey(true, {Name = 'A'}, false)
-second.close()
-second.close()
-return 'input done'
-]],
-			runId = "input-run",
-			pollSeconds = 0.001,
-			deadline = 1,
-			now = frozen,
-		}
-		expect(outcome.status):toBe "done"
-		expect(outcome.text):toBe "input done"
-		expect(#requests):toBe(6)
+		local outcome = runDetached(
+			engine,
+			"Client",
+			"local first = studioInput() first:SendKey(true, {Name = 'DPadDown'}, false) first:SendKey(false, {Name = 'DPadDown'}, false) local second = studioInput() second:SendTextInput('hello') second:SendMousePosition({X = 20, Y = 40}) second:SendKey(true, {Name = 'A'}, false) second.close() second.close() return 'input done'",
+			"input-run",
+			{
+				pollSeconds = 0.001,
+				input = function(tool, actions): Detached.Reply
+					table.insert(requests, tool .. ":" .. Wire.encode(actions))
+					return okReply()
+				end,
+			}
+		)
+		expect({ outcome.status, outcome.text, #requests }):toEqual { "done", "input done", 6 }
 		expect(requests[1]):toContain "user_keyboard_input:"
 		expect(requests[1]):toContain "DPadDown"
 		expect(requests[2]):toContain "keyUp"
@@ -778,61 +764,51 @@ return 'input done'
 	end)
 
 	it("batches a timed key press so transport latency cannot extend the hold", function()
-		local engine = StudioEngine.new {}
 		local sent = 0
-		local outcome = Detached.run {
-			execute = function(model, code): Detached.Reply
-				return { ok = true, text = engine.run(model, code), lost = false, expired = false }
-			end,
-			input = function(tool, actions): Detached.Reply
-				sent += 1
-				expect(tool):toBe "user_keyboard_input"
-				expect(actions):toEqual {
-					{ action = "keyDown", key_code = "Down" },
-					{ action = "wait", wait_time_ms = 50 },
-					{ action = "keyUp", key_code = "Down" },
-				}
-				return { ok = true, lost = false, expired = false }
-			end,
-			datamodel = "Client",
-			code = "studioInput():PressKey({Name = 'Down'}, 0.05); return 'done'",
-			runId = "timed-input-batch",
-			pollSeconds = 0.001,
-			deadline = 1,
-			now = frozen,
-		}
-		expect(outcome.status):toBe "done"
-		expect(sent):toBe(1)
+		local outcome = runDetached(
+			StudioEngine.new {},
+			"Client",
+			"studioInput():PressKey({Name = 'Down'}, 0.05); return 'done'",
+			"timed-input-batch",
+			{
+				pollSeconds = 0.001,
+				input = function(tool, actions): Detached.Reply
+					sent += 1
+					expect(tool):toBe "user_keyboard_input"
+					expect(actions):toEqual {
+						{ action = "keyDown", key_code = "Down" },
+						{ action = "wait", wait_time_ms = 50 },
+						{ action = "keyUp", key_code = "Down" },
+					}
+					return okReply()
+				end,
+			}
+		)
+		expect({ outcome.status, sent }):toEqual { "done", 1 }
 	end)
 
 	it("serializes input adapters created before either adapter sends", function()
-		local engine = StudioEngine.new {}
 		local sent: { unknown } = {}
-		local outcome = Detached.run {
-			execute = function(model, code): Detached.Reply
-				return { ok = true, text = engine.run(model, code), lost = false, expired = false }
-			end,
-			input = function(_tool, actions): Detached.Reply
-				table.insert(sent, actions)
-				return { ok = true, lost = false, expired = false }
-			end,
-			datamodel = "Client",
-			code = "local first, second = studioInput(), studioInput(); first:SendTextInput('first'); second:SendTextInput('second'); return 'done'",
-			runId = "multiple-input-adapters",
-			pollSeconds = 0.001,
-			deadline = 1,
-			now = frozen,
-		}
-		expect(outcome.status):toBe "done"
-		expect(#sent):toBe(2)
+		local outcome = runDetached(
+			StudioEngine.new {},
+			"Client",
+			"local first, second = studioInput(), studioInput(); first:SendTextInput('first'); second:SendTextInput('second'); return 'done'",
+			"multiple-input-adapters",
+			{
+				pollSeconds = 0.001,
+				input = function(_tool, actions): Detached.Reply
+					table.insert(sent, actions)
+					return okReply()
+				end,
+			}
+		)
+		expect({ outcome.status, #sent }):toEqual { "done", 2 }
 		expect(Wire.encode(sent[1])):toContain "first"
 		expect(Wire.encode(sent[2])):toContain "second"
 	end)
 
 	it("resumes a key sender on the engine event before the MCP round trip ends", function()
-		local began: ((unknown) -> ())? = nil
-		local advanced = false
-		local keyCode = { Name = "Down" }
+		local began: ((unknown) -> ())?, advanced, keyCode, sent = nil, false, { Name = "Down" }, 0
 		local engine = StudioEngine.new({
 			keyCode = keyCode,
 			advance = function()
@@ -848,84 +824,64 @@ return 'input done'
 				},
 			},
 		})
-		local sent = 0
-		local outcome = Detached.run {
-			execute = function(model, code): Detached.Reply
-				return { ok = true, text = engine.run(model, code), lost = false, expired = false }
-			end,
-			input = function(): Detached.Reply
-				sent += 1
-				assert(began) { KeyCode = keyCode }
-				for _ = 1, 10000 do
-					if advanced then
-						break
+		local outcome = runDetached(
+			engine,
+			"Client",
+			"studioInput():SendKey(true, keyCode, false); advance(); return 'observed'",
+			"observed-input",
+			{
+				input = function(): Detached.Reply
+					sent += 1
+					assert(began) { KeyCode = keyCode }
+					for _ = 1, 10000 do
+						if advanced then
+							break
+						end
+						task.wait()
 					end
-					task.wait()
-				end
-				expect(advanced):toBe(true)
-				return { ok = true, lost = false, expired = false }
-			end,
-			datamodel = "Client",
-			code = "studioInput():SendKey(true, keyCode, false); advance(); return 'observed'",
-			runId = "observed-input",
-			deadline = 1,
-			now = frozen,
-		}
-		expect(outcome.status):toBe "done"
-		expect(sent):toBe(1)
+					expect(advanced):toBe(true)
+					return okReply()
+				end,
+			}
+		)
+		expect({ outcome.status, sent }):toEqual { "done", 1 }
 	end)
 
 	it("never replays input after delivery refusal reply loss or acknowledgement loss", function()
 		for _, boundary in { "refused", "lost", "ack" } do
-			local engine = StudioEngine.new {}
-			local sent = 0
-			local outcome = Detached.run {
-				execute = function(datamodel, code): Detached.Reply
-					if boundary == "ack" and string.find(code, "SetAttribute('inputAck'", 1, true) then
-						return { ok = false, lost = true, expired = false, detail = "ack lost" }
-					end
-					return { ok = true, text = engine.run(datamodel, code), lost = false, expired = false }
-				end,
-				input = function(): Detached.Reply
-					sent += 1
-					return { ok = boundary == "ack", lost = boundary == "lost", expired = false, detail = boundary }
-				end,
-				datamodel = "Client",
-				code = "studioInput():SendTextInput('once'); return 'done'",
-				runId = "input-" .. boundary,
-				pollSeconds = 0.001,
-				deadline = 1,
-				now = frozen,
-			}
+			local engine, sent = StudioEngine.new {}, 0
+			local outcome = runDetached(
+				engine,
+				"Client",
+				"studioInput():SendTextInput('once'); return 'done'",
+				"input-" .. boundary,
+				{
+					pollSeconds = 0.001,
+					execute = function(datamodel, code): Detached.Reply
+						if boundary == "ack" and string.find(code, "SetAttribute('inputAck'", 1, true) then
+							return { ok = false, lost = true, expired = false, detail = "ack lost" }
+						end
+						return okReply(engine.run(datamodel, code))
+					end,
+					input = function(): Detached.Reply
+						sent += 1
+						return { ok = boundary == "ack", lost = boundary == "lost", expired = false, detail = boundary }
+					end,
+				}
+			)
 			expect(outcome.status):toBe(if boundary == "refused" then "failed" else "session_lost")
 			expect(outcome.detail):toContain "not be replayed"
 			expect(sent):toBe(1)
-			engine.run(
-				"Client",
-				[[
-for _, folder in game:GetService('ReplicatedStorage'):GetChildren() do
- folder:SetAttribute('inputAck', folder:GetAttribute('inputSequence'))
-end
-]]
-			)
+			engine.run("Client", ACK_INPUT)
 		end
 	end)
 
 	it("keeps multibyte text whole when it cuts a segment", function()
 		local self = fake(ONE)
-		local expected = "a" .. string.rep("\226\130\172", 20000)
-		local outcome = Detached.run {
-			execute = function(datamodel: string, code: string): Detached.Reply
-				return { ok = true, text = self.sandbox.run(datamodel, code), lost = false, expired = false }
-			end,
-			datamodel = "Server",
-			code = "return 'a' .. string.rep('\\226\\130\\172', 20000)",
-			runId = "run-1",
-			deadline = 1,
-			now = frozen,
-		}
+		local outcome =
+			runDetached(self.sandbox, "Server", "return 'a' .. string.rep('\\226\\130\\172', 20000)", "run-1")
 		expect(outcome.status):toEqual "done"
-		expect(outcome.text):toEqual(expected)
+		expect(outcome.text):toEqual("a" .. string.rep("\226\130\172", 20000))
 	end)
 
 	it("raises a clear error when the server runner never receives its request", function()
@@ -940,46 +896,11 @@ end
 			require = function(_module: unknown): unknown
 				return nil
 			end,
-		}, {
-			RunService = {
-				IsServer = function(_self: unknown): boolean
-					return true
-				end,
-			},
-		})
+		}, { RunService = isServerService(true) })
 		local ok, failure = pcall(engine.run, "Server", Detached.runnerSource "VerifyModules")
 		expect(ok):toBe(false)
-		expect(string.find(tostring(failure), "was not delivered to the server", 1, true) ~= nil):toBe(true)
+		expect(tostring(failure)):toContain "was not delivered to the server"
 	end)
-
-	local function errorOf(result: unknown): string?
-		if type(result) ~= "table" then
-			return nil
-		end
-		local fields = Shape.record(result, "end test result")
-		local message = fields.error
-		return if type(message) == "string" then message else nil
-	end
-
-	local function waitless()
-		return {
-			spawn = function(callback: () -> ()): () end,
-			wait = function(seconds: number?): number
-				return 100
-			end,
-		}
-	end
-
-	local function storage(children: { [string]: unknown }): { [string]: unknown }
-		return {
-			FindFirstChild = function(_self: unknown, name: string): unknown
-				return children[name]
-			end,
-			WaitForChild = function(_self: unknown, name: string): unknown
-				return children[name]
-			end,
-		}
-	end
 
 	it("raises the delivery error on a client and reports it through the delivery channel", function()
 		local reports: { string } = {}
@@ -989,121 +910,57 @@ end
 			end,
 		}
 		local engine = StudioEngine.new({ task = waitless() }, {
-			RunService = {
-				IsServer = function(_self: unknown): boolean
-					return false
-				end,
-			},
+			RunService = isServerService(false),
 			ReplicatedStorage = storage { VerifyDelivery = channel },
 		})
 		local ok, failure = pcall(engine.run, "Client", Detached.runnerSource "VerifyModules")
-		expect(ok):toBe(false)
 		local message = "Verify run request was not delivered to the client within 10 seconds"
-		expect(string.find(tostring(failure), message, 1, true) ~= nil):toBe(true)
+		expect(ok):toBe(false)
+		expect(tostring(failure)):toContain(message)
 		expect(reports):toEqual { "request_missing|" .. message }
 	end)
 
 	it("still raises on a client when the delivery channel is absent", function()
 		local engine = StudioEngine.new({ task = waitless() }, {
-			RunService = {
-				IsServer = function(_self: unknown): boolean
-					return false
-				end,
-			},
+			RunService = isServerService(false),
 			ReplicatedStorage = storage {},
 		})
 		local ok, failure = pcall(engine.run, "Client", Detached.runnerSource "VerifyModules")
 		expect(ok):toBe(false)
-		expect(string.find(tostring(failure), "was not delivered to the client", 1, true) ~= nil):toBe(true)
+		expect(tostring(failure)):toContain "was not delivered to the client"
 	end)
 
-	it("ends a multiplayer run at once with the first client delivery report", function()
+	local function runMultiplayer(triggerFailure: boolean): ({ unknown }, boolean)
 		local ended: { unknown } = {}
 		local handlers: { (unknown, unknown, unknown) -> () } = {}
-		local created: { [string]: unknown } = {}
-		local request = { context = "Multiplayer", runId = "run-1", progressToken = "token-1" }
-		local holder = {
-			IsA = function(_self: unknown, class: string): boolean
-				return class == "StringValue"
-			end,
-			Value = "{}",
-		}
+		local createdChannel = false
 		local engine = StudioEngine.new({
 			task = waitless(),
 			Instance = {
 				new = function(class: string): unknown
 					expect(class):toBe "RemoteEvent"
-					local fake = {
+					createdChannel = true
+					return {
 						OnServerEvent = {
 							Connect = function(_self: unknown, handler: (unknown, unknown, unknown) -> ())
 								table.insert(handlers, handler)
 							end,
 						},
 					}
-					created.channel = fake
-					return fake
 				end,
 			},
 			require = function(_module: unknown): unknown
 				return function(): string
-					for _, handler in handlers do
-						handler({ Name = "player-one" }, "request_missing", "no request for this client")
+					if triggerFailure then
+						for _, handler in handlers do
+							handler({ Name = "player-one" }, "request_missing", "no request for this client")
+						end
 					end
 					return "finished"
 				end
 			end,
 		}, {
-			RunService = {
-				IsServer = function(_self: unknown): boolean
-					return true
-				end,
-			},
-			HttpService = {
-				JSONDecode = function(_self: unknown, _text: string): unknown
-					return request
-				end,
-			},
-			StudioTestService = {
-				EndTest = function(_self: unknown, result: unknown)
-					table.insert(ended, result)
-				end,
-			},
-			ReplicatedStorage = storage {
-				VerifyRequest = holder,
-				VerifyModules = storage { VerifyRequest = storage {} },
-			},
-		})
-		engine.run("Server", Detached.runnerSource "VerifyModules")
-		expect(#ended):toBe(1)
-		local reported = errorOf(ended[1])
-		expect(reported):toBe "client delivery failed: request_missing: no request for this client (player-one)"
-		expect(created.channel ~= nil):toBe(true)
-	end)
-
-	it("keeps a normal multiplayer result when no client reports a delivery failure", function()
-		local ended: { unknown } = {}
-		local engine = StudioEngine.new({
-			task = waitless(),
-			Instance = {
-				new = function(_class: string): unknown
-					return {
-						OnServerEvent = {
-							Connect = function() end,
-						},
-					}
-				end,
-			},
-			require = function(_module: unknown): unknown
-				return function(): string
-					return "finished"
-				end
-			end,
-		}, {
-			RunService = {
-				IsServer = function(_self: unknown): boolean
-					return true
-				end,
-			},
+			RunService = isServerService(true),
 			HttpService = {
 				JSONDecode = function(_self: unknown, _text: string): unknown
 					return { context = "Multiplayer", runId = "run-1", progressToken = "token-1" }
@@ -1125,6 +982,18 @@ end
 			},
 		})
 		engine.run("Server", Detached.runnerSource "VerifyModules")
+		return ended, createdChannel
+	end
+
+	it("ends a multiplayer run at once with the first client delivery report", function()
+		local ended, created = runMultiplayer(true)
+		expect(#ended):toBe(1)
+		expect(Shape.record(ended[1], "end test result").error):toBe "client delivery failed: request_missing: no request for this client (player-one)"
+		expect(created):toBe(true)
+	end)
+
+	it("keeps a normal multiplayer result when no client reports a delivery failure", function()
+		local ended = runMultiplayer(false)
 		expect(ended):toEqual { "finished" }
 	end)
 
@@ -1142,11 +1011,7 @@ end
 					)()
 				end,
 			}, {
-				RunService = {
-					IsServer = function(_self: unknown): boolean
-						return true
-					end,
-				},
+				RunService = isServerService(true),
 				HttpService = {
 					JSONEncode = function(_self: unknown, value: unknown): string
 						return Wire.encode(value)
@@ -1163,22 +1028,15 @@ end
 			engine.run("Server", Detached.runnerSource "VerifyModules")
 			return engine
 		end
-		local engine = engineFor("runner-1", "Server")
-		local sent: { string } = {}
-		local outcome = Detached.run {
+		local engine, sent: { string } = engineFor("runner-1", "Server"), {}
+		local outcome = runDetached(engine, "Server", "error('the runner owns the code')", "runner-1", {
+			runner = true,
 			execute = function(datamodel: string, code: string): Detached.Reply
 				table.insert(sent, code)
-				return { ok = true, text = engine.run(datamodel, code), lost = false, expired = false }
+				return okReply(engine.run(datamodel, code))
 			end,
-			datamodel = "Server",
-			code = "error('the runner owns the code')",
-			runId = "runner-1",
-			deadline = 1,
-			now = frozen,
-			runner = true,
-		}
-		expect(outcome.status):toEqual "done"
-		expect(outcome.text):toEqual "ran runner-1 token-1"
+		})
+		expect({ outcome.status, outcome.text }):toEqual { "done", "ran runner-1 token-1" }
 		for _, code in sent do
 			expect(string.find(code, "the runner owns the code", 1, true)):toBeNil()
 		end
@@ -1192,16 +1050,40 @@ end
 	end)
 
 	it("fails closed on a corrupted, missing, repeated or mismatched segment", function()
-		local function failing(change: (segment: number, reply: string) -> string): string
+		for _, case in
+			{
+				{
+					index = 2,
+					pattern = '"payload":"x',
+					repl = '"payload":"y',
+					expected = "segment 2/3 failed its own digest check",
+				},
+				{
+					index = 3,
+					pattern = ',?"payload":"[^"]*"',
+					repl = "",
+					expected = "segment 3 of 3 is missing or malformed",
+				},
+				{
+					index = 2,
+					pattern = '"index":2',
+					repl = '"index":1',
+					expected = "requested segment 2 of 3 but the engine returned segment 1",
+				},
+				{
+					index = 3,
+					pattern = '"totalDigest":"%x+',
+					repl = '"totalDigest":"00000000',
+					expected = "whole payload's digest",
+				},
+			}
+		do
 			local self = fake(ONE)
 			local base = self.engine
 			self.engine = function(datamodel: string, code: string): string
 				local reply = base(datamodel, code)
-				local index = string.match(code, "local I = (%d+)")
-				if index == nil then
-					return reply
-				end
-				return change(assert(tonumber(index)), reply)
+				local index = tonumber(string.match(code, "local I,R=(%d+)") or string.match(code, "local I = (%d+)"))
+				return if index == case.index then (reply:gsub(case.pattern, case.repl, 1)) else reply
 			end
 			local session = attached(self, function(options)
 				options.callSeconds = 2
@@ -1209,20 +1091,8 @@ end
 			local result = session.report("Server", "return string.rep('x', 70000)", "run-1")
 			expect(result.report):toBeNil()
 			session.close()
-			return result.problem or ""
+			expect(result.problem or ""):toContain(case.expected)
 		end
-		expect(failing(function(index: number, reply: string): string
-			return if index == 2 then reply:gsub('"payload":"x', '"payload":"y', 1) else reply
-		end)):toContain "segment 2/3 failed its own digest check"
-		expect(failing(function(index: number, reply: string): string
-			return if index == 3 then reply:gsub(',?"payload":"[^"]*"', "", 1) else reply
-		end)):toContain "segment 3 of 3 is missing or malformed"
-		expect(failing(function(index: number, reply: string): string
-			return if index == 2 then reply:gsub('"index":2', '"index":1', 1) else reply
-		end)):toContain "requested segment 2 of 3 but the engine returned segment 1"
-		expect(failing(function(index: number, reply: string): string
-			return if index == 3 then reply:gsub('"totalDigest":"%x+', '"totalDigest":"00000000', 1) else reply
-		end)):toContain "whole payload's digest"
 	end)
 
 	it("completes a run that outlasts the request timeout of the MCP server", function()
@@ -1242,10 +1112,10 @@ end
 		local result = session.report("Server", body, "run-1")
 		expect(result.problem):toBeNil()
 		expect(self.clock.now - began >= 0.9):toBe(true)
-		expect((assert(result.report)).passed):toEqual(1)
+		expect(assert(result.report).passed):toEqual(1)
 	end)
 
-	it("times out at the caller deadline when the engine never completes", function(own)
+	it("times out at the caller deadline when the engine never completes", function(own, caseContext)
 		local self = fake(ONE)
 		own(function()
 			self.gate.open = true
@@ -1261,13 +1131,10 @@ end
 		local outcome = Lute.studio.run {
 			code = body,
 			deadlineSeconds = 1.2,
-			directory = Files.claimDirectory(Files.temporary "verify-attach-tests-never"),
+			directory = temporary(caseContext, "verify-attach-tests-never"),
 			attach = { authorize = allow, studioId = "studio-a", transport = self.transport, now = clockOf(self) },
 		}
 		expect(outcome.status):toEqual "timed_out"
-		pcall(function()
-			fs.removeDirectory(Files.temporary "verify-attach-tests-never", { recursive = true })
-		end)
 	end)
 
 	it("classifies a run that vanished or a lost session as session_lost", function(own)
@@ -1299,19 +1166,18 @@ end
 	it("targets the visible data model for captures across play transitions", function()
 		local self = fake(ONE)
 		local session = attached(self)
-		local function check(expected: string)
-			expect(session.capture().ok):toEqual(true)
+		local function check(expected: string, captureId: string?, argumentsJson: string?)
+			local response = if argumentsJson ~= nil
+				then session.capture { argumentsJson = argumentsJson }
+				else session.capture()
+			expect(response.ok):toEqual(true)
 			local fields = self.calls[#self.calls].arguments
-			expect(fields.datamodel_type):toEqual(expected)
-			expect(fields.capture_id):toEqual "verify-capture"
+			expect({ fields.datamodel_type, fields.capture_id }):toEqual { expected, captureId or "verify-capture" }
 		end
 		check "Edit"
 		expect(session.play(true).ok):toEqual(true)
 		check "Client"
-		local custom = '{"studio_id":"studio-a","datamodel_type":"Edit","capture_id":"custom"}'
-		expect(session.capture({ argumentsJson = custom }).ok):toEqual(true)
-		expect(self.calls[#self.calls].arguments.datamodel_type):toEqual "Edit"
-		expect(self.calls[#self.calls].arguments.capture_id):toEqual "custom"
+		check("Edit", "custom", '{"studio_id":"studio-a","datamodel_type":"Edit","capture_id":"custom"}')
 		expect(session.play(false).ok):toEqual(true)
 		check "Edit"
 		expect(session.close().restored):toEqual(true)
@@ -1319,9 +1185,7 @@ end
 
 	it("captures an image to a file", function(_, caseContext)
 		local root = temporary(caseContext, "verify-attach-tests")
-		local self = fake(ONE)
-		local session = attached(self)
-		local response = session.capture { directory = root, stem = "view" }
+		local response = attached(fake(ONE)).capture { directory = root, stem = "view" }
 		expect(response.ok):toEqual(true)
 		local artifact = assert(response.artifact)
 		expect(artifact.mediaType):toEqual "image/png"
@@ -1343,14 +1207,20 @@ end
 	end)
 
 	it("decodes capture data in Luau for every padding length and refuses malformed data", function()
-		expect(Reply.decodeBase64 "TWFu"):toEqual "Man"
-		expect(Reply.decodeBase64 "TWE="):toEqual "Ma"
-		expect(Reply.decodeBase64 "TQ=="):toEqual "M"
-		expect(Reply.decodeBase64 "iVBO\nRw0K\r\nGgo="):toEqual "\137PNG\r\n\26\n"
-		expect(Reply.decodeBase64 ""):toEqual ""
-		expect((pcall(Reply.decodeBase64, "TWF"))):toEqual(false)
-		expect((pcall(Reply.decodeBase64, "T*Fu"))):toEqual(false)
-		expect((pcall(Reply.decodeBase64, "T=Fu"))):toEqual(false)
+		for _, pair in
+			{
+				{ "TWFu", "Man" },
+				{ "TWE=", "Ma" },
+				{ "TQ==", "M" },
+				{ "iVBO\nRw0K\r\nGgo=", "\137PNG\r\n\26\n" },
+				{ "", "" },
+			}
+		do
+			expect(Reply.decodeBase64(pair[1])):toEqual(pair[2])
+		end
+		for _, bad in { "TWF", "T*Fu", "T=Fu" } do
+			expect((pcall(Reply.decodeBase64, bad))):toEqual(false)
+		end
 	end)
 end)
 
@@ -1358,20 +1228,15 @@ describe("one authored case, launched or attached", function()
 	it("platform.run in studio host attaches, starts play, reports and stops", {
 		timeoutSeconds = 600,
 		run = function(_, caseContext)
-			local root = temporary(caseContext, "verify-attach-tests")
 			local self = fake(ONE)
 			local result = Platform.run {
 				host = "studio",
 				entry = "examples/platform-entry.luau",
-				output = root,
+				output = temporary(caseContext, "verify-attach-tests"),
 				deadlineSeconds = 5,
 				context = "Client",
 				finalCapture = true,
-				attach = {
-					authorize = allow,
-					studioId = "studio-a",
-					transport = self.transport,
-				},
+				attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
 			}
 			expect(result.report.passed):toEqual(1)
 			expect(result.report.results[1].artifacts[1].mediaType):toEqual "image/png"
@@ -1387,22 +1252,23 @@ describe("one authored case, launched or attached", function()
 				"screen_capture",
 				"start_stop_play",
 			}
-			expect(self.calls[3].arguments.datamodel_type):toEqual "Server"
-			expect(self.calls[4].arguments.datamodel_type):toEqual "Client"
-			expect(self.playing):toEqual(false)
+			expect({ self.calls[3].arguments.datamodel_type, self.calls[4].arguments.datamodel_type, self.playing }):toEqual {
+				"Server",
+				"Client",
+				false,
+			}
 		end,
 	})
 
 	it("a hung attached run times out and still stops play", {
 		timeoutSeconds = 600,
 		run = function(_, caseContext)
-			local root = temporary(caseContext, "verify-attach-tests")
 			local self = fake(ONE)
 			self.hang.execute_luau = true
 			local outcome = Lute.studio.run {
 				code = "return 1",
 				deadlineSeconds = 0.4,
-				directory = root,
+				directory = temporary(caseContext, "verify-attach-tests"),
 				attach = {
 					authorize = allow,
 					studioId = "studio-a",
@@ -1411,9 +1277,11 @@ describe("one authored case, launched or attached", function()
 					now = clockOf(self),
 				},
 			}
-			expect(outcome.status):toEqual "timed_out"
-			expect(self.playing):toEqual(false)
-			expect(tools(self)[#tools(self)]):toEqual "start_stop_play"
+			expect({ outcome.status, self.playing, tools(self)[#tools(self)] }):toEqual {
+				"timed_out",
+				false,
+				"start_stop_play",
+			}
 		end,
 	})
 
@@ -1424,18 +1292,20 @@ describe("one authored case, launched or attached", function()
 			players = 2,
 			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
 		}
-		expect(result.status):toEqual "returned"
-		expect(table.concat(self.calls_by_source, "\n")):toContain "ExecuteMultiplayerTestAsync(2, {})"
-		expect(self.playing):toEqual(false)
+		expect({ result.status, self.playing }):toEqual { "returned", false }
+		expect(string.match(table.concat(self.calls_by_source, "\n"), "ExecuteMultiplayerTestAsync%(2,%s*{}%)") ~= nil):toBe(
+			true
+		)
 	end)
 
 	it(
 		"an attached run fails when the consumer refuses or the Studio is absent or a player count is invalid",
-		function()
+		function(_, caseContext)
 			local self = fake(ONE)
+			local dir = temporary(caseContext, "verify-attach-tests-refused")
 			local refused = Lute.studio.run {
 				code = "return 1",
-				directory = Files.temporary "verify-attach-tests-refused",
+				directory = dir,
 				attach = {
 					authorize = function(): Lute.StudioAuthorization
 						return { ok = false, reason = "no grant" }
@@ -1447,37 +1317,29 @@ describe("one authored case, launched or attached", function()
 			expect(refused.status):toEqual "faulted"
 			expect(refused.detail):toContain "no grant"
 			expect(#self.calls):toEqual(0)
-			local players = Lute.studio.run {
+			expect(Lute.studio.run({
 				code = "return 1",
 				players = 9,
 				attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
-			}
-			expect(players.status):toEqual "faulted"
-			local absent = Lute.studio.run {
+			}).status):toEqual "faulted"
+			expect(Lute.studio.run({
 				code = "return 1",
-				directory = Files.temporary "verify-attach-tests-refused",
+				directory = dir,
 				attach = { authorize = allow, studioId = "gone", transport = self.transport },
-			}
-			expect(absent.detail):toContain "absent"
-			pcall(function()
-				fs.removeDirectory(Files.temporary "verify-attach-tests-refused", { recursive = true })
-			end)
+			}).detail):toContain "absent"
 		end
 	)
 
 	it("the Studio host attaches per batch with the same code builder", function(_, caseContext)
-		local root = temporary(caseContext, "verify-attach-tests")
-		local self = fake(ONE)
 		local host = Lute.studio.host {
-			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
+			attach = { authorize = allow, studioId = "studio-a", transport = fake(ONE).transport },
 			capabilities = { "studio" },
-			directory = root,
+			directory = temporary(caseContext, "verify-attach-tests"),
 			codeForBatch = function(): string
 				return "return 1"
 			end,
 		}
-		local outcome = host.runBatch { id = "b", index = 1, units = {}, deadlineSeconds = 5 }
-		expect(outcome.status):toEqual "returned"
+		expect(host.runBatch({ id = "b", index = 1, units = {}, deadlineSeconds = 5 }).status):toEqual "returned"
 	end)
 end)
 
@@ -1502,11 +1364,14 @@ describe("a Studio MCP child that exits", function()
 	local function child(caseContext: Verify.Context): (string, string)
 		local root = temporary(caseContext, "verify-mcp-exit-tests")
 		if system.win32 then
-			local program = Files.absolute "tests/programs/fake-mcp.luau"
 			local launcher = root .. "/child.cmd"
 			fs.writeStringToFile(
 				launcher,
-				('@"%s" run "%s" "%s"\r\n'):format(tostring(process.execPath()), program, root)
+				('@"%s" run "%s" "%s"\r\n'):format(
+					tostring(process.execPath()),
+					Files.absolute "tests/programs/fake-mcp.luau",
+					root
+				)
 			)
 			return launcher, root
 		end
@@ -1516,35 +1381,37 @@ describe("a Studio MCP child that exits", function()
 		return script, root
 	end
 
-	it("reopens a pipe with no reader without repeating its uncertain call", function(_, caseContext)
-		local script, root = child(caseContext)
-		local connection = Mcp.connect(script, root .. "/direct", os.clock() + 120)
-		caseContext:defer(connection.close)
-		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
-		local dying = connection.callRaw("die_now", "{}", os.clock() + 120)
-		expect(dying.status):toBe "unanswered"
-		expect(dying.lost):toBe(true)
-		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
-	end)
-
-	it("reopens the session once and retries after the child exited", function(_, caseContext)
+	local function childSession(caseContext: Verify.Context, subdir: string): (Lute.StudioSession, string)
 		local script, root = child(caseContext)
 		local session = attached(fake(ONE), function(options)
 			options.transport = nil
 			options.now = nil
 			options.mcpExecutable = script
-			options.directory = root .. "/attach"
+			options.directory = root .. "/" .. subdir
 			options.callSeconds = 120
 			options.runSeconds = 600
 		end)
 		caseContext:defer(function()
 			session.close()
 		end)
+		return session, root
+	end
+
+	it("reopens a pipe with no reader without repeating its uncertain call", function(_, caseContext)
+		local script, root = child(caseContext)
+		local connection = Mcp.connect(script, root .. "/direct", os.clock() + 120)
+		caseContext:defer(connection.close)
+		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
+		local dying = connection.callRaw("die_now", "{}", os.clock() + 120)
+		expect({ dying.status, dying.lost }):toEqual { "unanswered", true }
+		expect(connection.callRaw("echo", "{}", os.clock() + 120).status):toBe "answered"
+	end)
+
+	it("reopens the session once and retries after the child exited", function(_, caseContext)
+		local session = childSession(caseContext, "attach")
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		local lost = session.call("die_now", ARGS)
-		expect(lost.ok):toBe(false)
-		expect(lost.sessionLost):toBe(true)
-		expect(lost.expired):toBe(false)
+		expect({ lost.ok, lost.sessionLost, lost.expired }):toEqual { false, true, false }
 		expect(session.call("echo", ARGS).ok):toBe(true)
 	end)
 
@@ -1572,41 +1439,28 @@ describe("a Studio MCP child that exits", function()
 			session.close()
 		end)
 		expect(session.call("echo", ARGS).ok):toBe(true)
-		local held = session.call("hold_reply", ARGS)
-		local again = session.call("echo", ARGS)
+		local held, again = session.call("hold_reply", ARGS), session.call("echo", ARGS)
 		session.close()
-		expect(held.ok):toBe(false)
-		expect(held.delivery):toBe "possibly_sent"
-		expect(held.expired):toBe(true)
+		expect({ held.ok, held.delivery, held.expired }):toEqual { false, "possibly_sent", true }
 		expect(again.ok == true):toBeTrueWith(again.detail or "no detail")
 	end)
 
 	it("classifies a session that cannot be reopened as session_lost, not a deadline", function(_, caseContext)
-		local script, root = child(caseContext)
-		local session = attached(fake(ONE), function(options)
-			options.transport = nil
-			options.now = nil
-			options.mcpExecutable = script
-			options.directory = root .. "/lost"
-			options.callSeconds = 120
-			options.runSeconds = 600
-		end)
-		caseContext:defer(function()
-			session.close()
-		end)
+		local session, root = childSession(caseContext, "lost")
 		expect(session.call("echo", ARGS).ok):toBe(true)
 		session.call("die_now", ARGS)
 		fs.writeStringToFile(root .. "/broken", "")
 		local response = session.call("echo", ARGS)
-		expect(response.ok):toBe(false)
+		expect({ response.ok, response.expired, response.delivery }):toEqual { false, false, "unsent" }
 		expect(response.sessionLost == true):toBeTrueWith(response.detail or "no detail")
-		expect(response.expired):toBe(false)
-		expect(response.delivery):toBe "unsent"
 		expect(response.detail):toContain "session_lost"
 	end)
-	it("polls Logger history for structured progress during an attached run and writes it in order", function()
-		local self = fake(ONE)
-		self.console = function(runId: string, token: string): string
+
+	local function makeConsole(tamper: boolean?, onRunId: ((string) -> ())?): (runId: string, token: string) -> string
+		return function(runId: string, token: string): string
+			if onRunId ~= nil then
+				onRunId(runId)
+			end
 			local lines: { unknown } = {}
 			local publisher = Roblox.progressChannel.publisher(runId, token, function(message, context)
 				table.insert(
@@ -1616,57 +1470,58 @@ describe("a Studio MCP child that exits", function()
 			end)
 			publisher.publish("case-1", "server", "first", "started", nil)
 			publisher.publish("case-1", "server", "first", "finished", "passed")
+			if tamper then
+				lines[2] = { loggerFullPath = Roblox.progressChannel.LOGGER, context = { token = token, event = {} } }
+			end
 			return Wire.encode(lines)
 		end
-		local directory = Files.claimDirectory(Files.temporary "verify-attach-progress-a")
-		local file = directory .. "/progress.jsonl"
-		local seen: { string } = {}
-		local runIdSeen = ""
-		local frames = assert(self.console)
-		self.console = function(runId: string, token: string): string
-			runIdSeen = runId
-			return frames(runId, token)
+	end
+
+	it(
+		"polls Logger history for structured progress during an attached run and writes it in order",
+		function(_, caseContext)
+			local self, seen: { string }, runIdSeen = fake(ONE), {}, ""
+			self.console = makeConsole(false, function(runId)
+				runIdSeen = runId
+			end)
+			local directory = temporary(caseContext, "verify-attach-progress-a")
+			local file = directory .. "/progress.jsonl"
+			local outcome = Lute.studio.run {
+				code = "return 1",
+				directory = directory,
+				progressFile = file,
+				attach = {
+					authorize = function(request): Lute.StudioAuthorization
+						table.insert(seen, request.tool)
+						return allow()
+					end,
+					studioId = "studio-a",
+					transport = self.transport,
+				},
+			}
+			expect(outcome.status):toEqual "returned"
+			expect(table.find(seen, "get_console_output")):toBeNil()
+			local read, injected = false, false
+			for _, call in self.calls do
+				read = read or string.find(tostring(call.arguments.code), "local PROGRESS_TOKEN = ", 1, true) ~= nil
+			end
+			for _, source in self.calls_by_source do
+				injected = injected or string.find(source, "local progressToken = ", 1, true) ~= nil
+			end
+			expect(table.find(seen, "execute_luau") ~= nil and read and injected):toBe(true)
+			local events = ProgressFile.read(file, runIdSeen)
+			expect({ #events, events[1].sequence, events[2].sequence, fs.exists(file .. ".diagnostics") }):toEqual {
+				2,
+				1,
+				2,
+				false,
+			}
 		end
-		local outcome = Lute.studio.run {
-			code = "return 1",
-			directory = directory,
-			progressFile = file,
-			attach = {
-				authorize = function(request): Lute.StudioAuthorization
-					table.insert(seen, request.tool)
-					return allow()
-				end,
-				studioId = "studio-a",
-				transport = self.transport,
-			},
-		}
-		expect(outcome.status):toEqual "returned"
-		expect(table.find(seen, "get_console_output")):toBeNil()
-		local first = table.find(seen, "execute_luau")
-		local read = false
-		for _, call in self.calls do
-			read = read or string.find(tostring(call.arguments.code), "local PROGRESS_TOKEN = ", 1, true) ~= nil
-		end
-		expect(first ~= nil and read):toBe(true)
-		local events = ProgressFile.read(file, runIdSeen)
-		expect(#events):toBe(2)
-		expect(events[1].sequence):toBe(1)
-		expect(events[2].sequence):toBe(2)
-		expect(fs.exists(file .. ".diagnostics")):toBe(false)
-		local injected = false
-		for _, source in self.calls_by_source do
-			injected = injected or string.find(source, "local progressToken = ", 1, true) ~= nil
-		end
-		expect(injected):toBe(true)
-		pcall(function()
-			fs.removeDirectory(directory, { recursive = true })
-		end)
-	end)
+	)
 
 	it("drains long progress histories below the Studio output limit without losing events", function(_, caseContext)
-		local self = fake(ONE)
+		local self, runIdSeen = fake(ONE), ""
 		self.consoleLimit = 100000
-		local runIdSeen = ""
 		self.console = function(runId: string, token: string): string
 			runIdSeen = runId
 			local rows: { unknown } = {}
@@ -1682,13 +1537,12 @@ describe("a Studio MCP child that exits", function()
 		end
 		local directory = temporary(caseContext, "verify-attach-progress-large")
 		local file = directory .. "/progress.jsonl"
-		local outcome = Lute.studio.run {
+		expect(Lute.studio.run({
 			code = "return 1",
 			directory = directory,
 			progressFile = file,
 			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
-		}
-		expect(outcome.status):toEqual "returned"
+		}).status):toEqual "returned"
 		local events: { Verify.ProgressEvent } = if fs.exists(file) then ProgressFile.read(file, runIdSeen) else {}
 		expect(#events):toBe(512)
 		for index, event in events do
@@ -1697,84 +1551,61 @@ describe("a Studio MCP child that exits", function()
 		expect(fs.exists(file .. ".diagnostics")):toBe(false)
 	end)
 
-	it("surfaces rejected progress contexts and a refused history read without failing the run", function()
-		local tampered = fake(ONE)
-		tampered.console = function(runId: string, token: string): string
-			local lines: { unknown } = {}
-			local publisher = Roblox.progressChannel.publisher(runId, token, function(message, context)
-				table.insert(
-					lines,
-					{ message = message, loggerFullPath = Roblox.progressChannel.LOGGER, context = context }
-				)
-			end)
-			publisher.publish("case-1", "server", "first", "started", nil)
-			publisher.publish("case-1", "server", "first", "finished", "passed")
-			lines[2] = { loggerFullPath = Roblox.progressChannel.LOGGER, context = { token = token, event = {} } }
-			return Wire.encode(lines)
-		end
-		local directory = Files.claimDirectory(Files.temporary "verify-attach-progress-b")
-		local file = directory .. "/progress.jsonl"
-		local outcome = Lute.studio.run {
-			code = "return 1",
-			directory = directory,
-			progressFile = file,
-			attach = { authorize = allow, studioId = "studio-a", transport = tampered.transport },
-		}
-		expect(outcome.status):toEqual "returned"
-		expect(fs.exists(file .. ".diagnostics")):toBe(true)
-		pcall(function()
-			fs.removeDirectory(directory, { recursive = true })
-		end)
-		local refused = fake(ONE)
-		refused.console = tampered.console
-		local second = Files.claimDirectory(Files.temporary "verify-attach-progress-c")
-		local outcome2 = Lute.studio.run {
-			code = "return 1",
-			directory = second,
-			progressFile = second .. "/progress.jsonl",
-			attach = {
-				authorize = function(request): Lute.StudioAuthorization
-					return {
-						ok = string.find(tostring(request.fields.code), "local PROGRESS_TOKEN = ", 1, true) == nil,
-						reason = "history reads are not granted",
-					}
-				end,
-				studioId = "studio-a",
-				transport = refused.transport,
-			},
-		}
-		expect(outcome2.status):toEqual "returned"
-		local diagnostics = fs.readFileToString(second .. "/progress.jsonl.diagnostics")
-		expect(diagnostics):toContain "history read"
-		pcall(function()
-			fs.removeDirectory(second, { recursive = true })
-		end)
-	end)
+	it(
+		"surfaces rejected progress contexts and a refused history read without failing the run",
+		function(_, caseContext)
+			local tampered = fake(ONE)
+			tampered.console = makeConsole(true)
+			local first = temporary(caseContext, "verify-attach-progress-b")
+			local file = first .. "/progress.jsonl"
+			expect(Lute.studio.run({
+				code = "return 1",
+				directory = first,
+				progressFile = file,
+				attach = { authorize = allow, studioId = "studio-a", transport = tampered.transport },
+			}).status):toEqual "returned"
+			expect(fs.exists(file .. ".diagnostics")):toBe(true)
 
-	it("an attached run without a listener never reads the console or injects a token", function()
-		local self = fake(ONE)
-		local directory = Files.claimDirectory(Files.temporary "verify-attach-progress-d")
-		local tools: { string } = {}
-		local outcome = Lute.studio.run {
+			local refused = fake(ONE)
+			refused.console = tampered.console
+			local second = temporary(caseContext, "verify-attach-progress-c")
+			expect(Lute.studio.run({
+				code = "return 1",
+				directory = second,
+				progressFile = second .. "/progress.jsonl",
+				attach = {
+					authorize = function(request): Lute.StudioAuthorization
+						return {
+							ok = string.find(tostring(request.fields.code), "local PROGRESS_TOKEN = ", 1, true) == nil,
+							reason = "history reads are not granted",
+						}
+					end,
+					studioId = "studio-a",
+					transport = refused.transport,
+				},
+			}).status):toEqual "returned"
+			expect(fs.readFileToString(second .. "/progress.jsonl.diagnostics")):toContain "history read"
+		end
+	)
+
+	it("an attached run without a listener never reads the console or injects a token", function(_, caseContext)
+		local self, seen: { string } = fake(ONE), {}
+		expect(Lute.studio.run({
 			code = "return 1",
-			directory = directory,
+			directory = temporary(caseContext, "verify-attach-progress-d"),
 			attach = {
 				authorize = function(request): Lute.StudioAuthorization
-					table.insert(tools, request.tool)
+					table.insert(seen, request.tool)
 					return allow()
 				end,
 				studioId = "studio-a",
 				transport = self.transport,
 			},
-		}
-		expect(outcome.status):toEqual "returned"
-		expect(table.find(tools, "get_console_output")):toBeNil()
+		}).status):toEqual "returned"
+		expect(table.find(seen, "get_console_output")):toBeNil()
 		for _, source in self.calls_by_source do
 			expect((string.find(source, "progressToken", 1, true))):toBeNil()
 		end
-		pcall(function()
-			fs.removeDirectory(directory, { recursive = true })
-		end)
 	end)
 end)
 

@@ -6,12 +6,23 @@ local Types = require "../core/types"
 
 export type Kind = "tests" | "command" | "build" | "native" | "benchmark"
 export type ExitClass = "passed" | "failed" | "deferred" | "unsupported"
+export type ReportExpectation = { cases: { string }?, minimum: number?, exact: boolean? }
+export type GateDraft = { id: string, producers: { ProducerDraft }, policy: PolicyDraft? }
+export type Reuse = { report: unknown, reference: string, validatedBy: string, build: Provenance.Build? }
+export type Task = { poll: () -> JobOutcome? }
+export type Executor = { now: () -> number, wait: (seconds: number) -> (), start: (job: Job) -> Task }
+export type Verdict = "release" | "deferred" | "selected" | "failed"
+export type Log = { stdout: string, stderr: string, bytes: number, truncated: boolean, reference: string? }
 
-export type ReportExpectation = {
-	cases: { string }?,
-	minimum: number?,
-	exact: boolean?,
-}
+export type Status =
+	"passed"
+	| "failed"
+	| "timed_out"
+	| "unsupported"
+	| "deferred"
+	| "blocked"
+	| "not_run"
+	| "not_selected"
 
 export type ProducerDraft = {
 	id: string,
@@ -89,12 +100,6 @@ export type Policy = {
 	requires: { string },
 }
 
-export type GateDraft = {
-	id: string,
-	producers: { ProducerDraft },
-	policy: PolicyDraft?,
-}
-
 export type Gate = {
 	schemaVersion: number,
 	id: string,
@@ -111,13 +116,6 @@ export type Selection = {
 	cases: { string }?,
 	nameContains: string?,
 	sources: { string }?,
-}
-
-export type Reuse = {
-	report: unknown,
-	reference: string,
-	validatedBy: string,
-	build: Provenance.Build?,
 }
 
 export type Job = {
@@ -151,16 +149,6 @@ export type JobOutcome = {
 	logReference: string?,
 }
 
-export type Task = {
-	poll: () -> JobOutcome?,
-}
-
-export type Executor = {
-	now: () -> number,
-	wait: (seconds: number) -> (),
-	start: (job: Job) -> Task,
-}
-
 export type RunOptions = {
 	runId: string,
 	build: Provenance.Build?,
@@ -173,24 +161,6 @@ export type RunOptions = {
 	pollSeconds: number?,
 	observe: ((record: ProducerRecord) -> ())?,
 	fixtures: { { name: string, acquire: () -> (), release: (() -> ())? } }?,
-}
-
-export type Status =
-	"passed"
-	| "failed"
-	| "timed_out"
-	| "unsupported"
-	| "deferred"
-	| "blocked"
-	| "not_run"
-	| "not_selected"
-
-export type Log = {
-	stdout: string,
-	stderr: string,
-	bytes: number,
-	truncated: boolean,
-	reference: string?,
 }
 
 export type ProducerRecord = {
@@ -214,8 +184,6 @@ export type ProducerRecord = {
 	deferral: string?,
 	blockedBy: string?,
 }
-
-export type Verdict = "release" | "deferred" | "selected" | "failed"
 
 export type Acceptance = {
 	verdict: Verdict,

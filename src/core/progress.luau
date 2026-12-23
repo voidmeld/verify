@@ -1,7 +1,5 @@
 --!strict
-
 local Shape = require "./shape"
-
 export type Phase = "started" | "finished"
 export type Event = {
 	runId: string,
@@ -20,64 +18,51 @@ export type Progress = {
 local function create(runId: string, emit: (Event) -> ()): Progress
 	assert(type(runId) == "string" and runId ~= "", "progress needs a run identity")
 	assert(type(emit) == "function", "progress needs an emit function")
-	local identity: string = runId
-	local sequence = 0
+	local id: string, seq = runId, 0
 	return {
-		runId = runId,
+		runId = id,
 		publish = function(caseId: string, actor: string, step: string, phase: Phase, status: string?)
-			sequence += 1
-			local ok = pcall(emit, {
-				runId = identity,
-				sequence = sequence,
+			seq += 1
+			pcall(emit, {
+				runId = id,
+				sequence = seq,
 				actor = actor,
 				caseId = caseId,
 				step = step,
 				phase = phase,
 				status = status,
 			})
-			if not ok then
-				return
-			end
 		end,
 	}
 end
-
-local function valid(value: unknown, runId: string): Event
-	assert(type(value) == "table", "progress event must be a record")
-	local fields = Shape.record(value, "progress event")
-	assert(fields.runId == runId, "progress run identity mismatch")
-	assert(type(fields.sequence) == "number" and fields.sequence >= 1 and fields.sequence % 1 == 0, "progress sequence")
-	assert(
-		type(fields.actor) == "string" and type(fields.caseId) == "string" and type(fields.step) == "string",
-		"progress names"
-	)
-	assert(fields.phase == "started" or fields.phase == "finished", "progress phase")
-	assert(fields.status == nil or type(fields.status) == "string", "progress status")
+local function valid(v: unknown, runId: string): Event
+	assert(type(v) == "table", "progress event must be a record")
+	local f = Shape.record(v, "progress event")
+	assert(f.runId == runId, "progress run identity mismatch")
+	assert(type(f.sequence) == "number" and f.sequence >= 1 and f.sequence % 1 == 0, "progress sequence")
+	assert(type(f.actor) == "string" and type(f.caseId) == "string" and type(f.step) == "string", "progress names")
+	assert(f.phase == "started" or f.phase == "finished", "progress phase")
+	assert(f.status == nil or type(f.status) == "string", "progress status")
 	return {
 		runId = runId,
-		sequence = fields.sequence,
-		actor = fields.actor,
-		caseId = fields.caseId,
-		step = fields.step,
-		phase = fields.phase,
-		status = if type(fields.status) == "string" then fields.status else nil,
+		sequence = f.sequence,
+		actor = f.actor,
+		caseId = f.caseId,
+		step = f.step,
+		phase = f.phase,
+		status = if type(f.status) == "string" then f.status else nil,
 	}
 end
-
 local function pending(events: { Event }): { Event }
 	local open: { Event } = {}
-	for _, event in events do
-		if event.phase == "started" then
-			table.insert(open, event)
+	for _, e in events do
+		if e.phase == "started" then
+			open[#open + 1] = e
 		else
-			for index = #open, 1, -1 do
-				local candidate = open[index]
-				if
-					candidate.actor == event.actor
-					and candidate.caseId == event.caseId
-					and candidate.step == event.step
-				then
-					table.remove(open, index)
+			for i = #open, 1, -1 do
+				local c = open[i]
+				if c.actor == e.actor and c.caseId == e.caseId and c.step == e.step then
+					table.remove(open, i)
 					break
 				end
 			end
@@ -85,5 +70,4 @@ local function pending(events: { Event }): { Event }
 	end
 	return open
 end
-
 return { create = create, valid = valid, pending = pending }

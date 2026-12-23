@@ -1,5 +1,4 @@
 --!strict
-
 local Core = require "../core"
 local Courier = require "./multiplayer-courier"
 local FixtureBridge = require "./fixture-bridge"

@@ -14,32 +14,37 @@ local function create(
 	settled: ((code: string, value: number) -> ())?
 )
 	local states: { [string]: { Instance } } = {}
+	local byCode: { [string]: { [unknown]: Instance } } = {}
 	local held: { [string]: number } = {}
-	local function state(kind: EnumTypes.EnumItem): { Instance }
+	local function ensure(kind: EnumTypes.EnumItem): ({ Instance }?, { [unknown]: Instance }?)
 		local name = kind.Name
 		if not name:match "^Gamepad[1-8]$" then
-			return {}
+			return nil, nil
 		end
 		local entries = states[name]
 		if entries == nil then
-			entries = {}
+			local list, map: { [unknown]: Instance } = {}, {}
 			for _, code in Controls.CONTROLS do
-				local object = input(kind)
-				env.publish(object, "KeyCode", library.Enum.KeyCode:FromName(code))
+				local object, keyCode = input(kind), library.Enum.KeyCode:FromName(code)
+				env.publish(object, "KeyCode", keyCode)
 				env.publish(object, "UserInputState", library.Enum.UserInputState.End)
-				table.insert(entries, object)
+				table.insert(list, object)
+				if keyCode ~= nil then
+					map[keyCode] = object
+				end
 			end
-			states[name] = entries
+			states[name], byCode[name] = list, map
+			return list, map
 		end
-		return table.clone(entries)
+		return entries, byCode[name]
+	end
+	local function state(kind: EnumTypes.EnumItem): { Instance }
+		local entries = ensure(kind)
+		return if entries then table.clone(entries) else {}
 	end
 	local function find(code: unknown): Instance?
-		for _, candidate in state(library.Enum.UserInputType.Gamepad1) do
-			if env.propertyOf(candidate, "KeyCode") == code then
-				return candidate
-			end
-		end
-		return nil
+		local _, map = ensure(library.Enum.UserInputType.Gamepad1)
+		return if map and code ~= nil then map[code] else nil
 	end
 	local function change(control: string, x: number, y: number, z: number)
 		local target = find(library.Enum.KeyCode:FromName(control))
@@ -47,14 +52,13 @@ local function create(
 			error("unsupported_simulated_input: unknown controller control " .. control, 0)
 		end
 		local before = env.propertyOf(target, "Position")
-		local beforeX, beforeY, beforeZ =
-			Environment.read(before, "X"), Environment.read(before, "Y"), Environment.read(before, "Z")
-		assert(type(beforeX) == "number" and type(beforeY) == "number" and type(beforeZ) == "number")
-		if beforeX == x and beforeY == y and beforeZ == z then
+		local bx, by, bz = Environment.read(before, "X"), Environment.read(before, "Y"), Environment.read(before, "Z")
+		assert(type(bx) == "number" and type(by) == "number" and type(bz) == "number")
+		if bx == x and by == y and bz == z then
 			return
 		end
 		env.publish(target, "Position", library.Vector3.new(x, y, z))
-		env.publish(target, "Delta", library.Vector3.new(x - beforeX, y - beforeY, z - beforeZ))
+		env.publish(target, "Delta", library.Vector3.new(x - bx, y - by, z - bz))
 		local analog, trigger = Controls.STICKS[control] == true, Controls.TRIGGERS[control] == true
 		local ended = x == 0 and y == 0 and z == 0
 		if trigger then
@@ -62,7 +66,7 @@ local function create(
 			emit("InputChanged", target)
 			env.publish(target, "Delta", library.Vector3.zero)
 		end
-		if not trigger or ended or beforeZ == 0 then
+		if not trigger or ended or bz == 0 then
 			local phase = if ended then "End" elseif analog then "Change" else "Begin"
 			env.publish(target, "UserInputState", library.Enum.UserInputState:FromName(phase))
 			emit(if ended then "InputEnded" elseif analog then "InputChanged" else "InputBegan", target)
@@ -71,8 +75,8 @@ local function create(
 			settled(control, z)
 		end
 	end
-	local function axis(positive: string, negative: string): number
-		return (held[positive] or 0) - (held[negative] or 0)
+	local function axis(pos: string, neg: string): number
+		return (held[pos] or 0) - (held[neg] or 0)
 	end
 	local function key(code: string, down: boolean)
 		if code == "One" or code == "Tab" then
@@ -80,8 +84,7 @@ local function create(
 				"VirtualInput::SendKey: key is permanently bound to a CoreGUI core action. VirtualInput cannot process this key.",
 				0
 			)
-		end
-		if code == "U" then
+		elseif code == "U" then
 			error("unsupported_simulated_input: virtual controller system menu", 0)
 		end
 		local control = Controls.BUTTONS[code] or Controls.STICK_AXES[code]
@@ -90,7 +93,7 @@ local function create(
 			return
 		end
 		held[code] = if Controls.STICK_AXES[code] then (held[code] or 0) + (if down then 1 else -1) else value
-		local x, y, z = 0, 0, if down then 1 else 0
+		local x, y, z = 0, 0, value
 		if control == "Thumbstick1" then
 			x, y, z = axis("D", "A"), axis("W", "S"), 0
 		elseif control == "Thumbstick2" then

@@ -15,16 +15,26 @@ export type Rehearsal = {
 	close: () -> (),
 }
 
-local FRAME = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
-local WALK_STUDS_PER_SECOND = 16
+local FRAME, WALK_SPEED = "iVBORw0KGgp2ZXJpZnktZnJhbWU=", 16
+local PIXELS: { number } = table.create(48, 0)
+for i = 1, 48 do
+	PIXELS[i] = (i * 5) % 256
+end
+local PIXEL_FRAME: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = PIXELS }
 
-local function text(value: string): unknown
-	return { content = { { type = "text", text = value } } }
+local function answer(value: string, isError: boolean?): Lute.StudioExchange
+	return { status = "answered", result = { isError = isError, content = { { type = "text", text = value } } } }
+end
+local function noop() end
+local function alwaysTrue(): boolean
+	return true
+end
+local function getFrame(): Scenario.PixelFrame?
+	return PIXEL_FRAME
 end
 
 local function create(directory: string): Rehearsal
-	local bridge = Lute.fixture.bridge()
-	local host = Lute.fixture.host
+	local bridge, host = Lute.fixture.bridge(), Lute.fixture.host
 	local boot = Roblox.bootPlace({
 		projectPath = "examples/place-boot/default.project.json",
 		identity = { universeId = 0, placeId = 0, placeVersion = 0 },
@@ -43,56 +53,40 @@ local function create(directory: string): Rehearsal
 	local engine, runtime = boot.engine, boot.runtime
 	local scheduler = engine.environment.scheduler
 	local storage, workspace = engine.service "ReplicatedStorage", engine.service "Workspace"
-	local position = 0
+	local position, recordings, tour: thread? = 0, 0, nil
+	local poses: { Scenario.MotionSample } = {}
+	local sink = Scenario.readback.instances(engine.newInstance, storage)
 	local function place(studs: number)
 		position = studs
 		workspace:SetAttribute("VisitorPosition", studs)
 	end
-	local tour: thread? = nil
-	local recordings = 0
-	local poses: { Scenario.MotionSample } = {}
-	local pixels: { number } = {}
-	for index = 1, 48 do
-		pixels[index] = (index * 5) % 256
-	end
-	local frame: Scenario.PixelFrame = { width = 4, height = 4, channels = 3, data = pixels }
-
-	local sink = Scenario.readback.instances(engine.newInstance, storage)
-
 	local function walkContext(waypoint: Scenario.Waypoint<number>): Scenario.WalkContext<number, number>
 		local heading = 0
 		return {
 			now = scheduler.clock,
 			wait = function(seconds: number)
 				scheduler.wait(seconds)
-				place(position + heading * WALK_STUDS_PER_SECOND * seconds)
+				place(position + heading * WALK_SPEED * seconds)
 				table.insert(poses, { time = scheduler.clock(), position = { X = position, Y = 0, Z = 0 } })
 			end,
 			sample = function()
-				local remaining = waypoint.point - position
-				return {
-					position = position,
-					direction = if remaining >= 0 then 1 else -1,
-					distance = math.abs(remaining),
-				}
+				local rem = waypoint.point - position
+				return { position = position, direction = if rem >= 0 then 1 else -1, distance = math.abs(rem) }
 			end,
 			position = function(): number?
 				return position
 			end,
-			advance = function() end,
-			steer = function(direction: number)
-				heading = direction
+			advance = noop,
+			steer = function(dir: number)
+				heading = dir
 			end,
-			retry = function(): boolean
-				return true
-			end,
+			retry = alwaysTrue,
 			release = function()
 				heading = 0
 			end,
 			continuousSteering = true,
 		}
 	end
-
 	local function play(start: boolean)
 		if tour ~= nil then
 			scheduler.cancel(tour)
@@ -113,8 +107,8 @@ local function create(directory: string): Rehearsal
 				end,
 				clock = {
 					now = scheduler.clock,
-					sleep = function(seconds: number)
-						scheduler.wait(seconds)
+					sleep = function(s: number)
+						scheduler.wait(s)
 					end,
 				},
 				walk = Scenario.route.traversal(
@@ -126,14 +120,11 @@ local function create(directory: string): Rehearsal
 					poses = {}
 					return leg
 				end,
-				frame = function(): Scenario.PixelFrame?
-					return frame
-				end,
+				frame = getFrame,
 				encode = Lute.encode,
 			}
 		end)
 	end
-
 	local function execute(code: string): Lute.StudioExchange
 		local finished, ok, reply: unknown = false, false, nil
 		scheduler.spawn(function()
@@ -149,65 +140,48 @@ local function create(directory: string): Rehearsal
 			end
 			runtime.step(0.05)
 		end
-		if not finished or not ok then
-			return {
-				status = "answered",
-				result = {
-					isError = true,
-					content = {
-						{ type = "text", text = if finished then tostring(reply) else "command did not finish" },
-					},
-				},
-			}
-		end
-		return { status = "answered", result = text(tostring(reply)) }
+		return if not finished or not ok
+			then answer(if finished then tostring(reply) else "command did not finish", true)
+			else answer(tostring(reply))
 	end
-
 	local function call(tool: string, argumentsJson: string): Lute.StudioExchange
-		local arguments = Core.shape.record(Lute.parse(argumentsJson), "tool arguments")
+		local args = Core.shape.record(Lute.parse(argumentsJson), "tool arguments")
 		if tool == "list_roblox_studios" then
-			return { status = "answered", result = text '[{"id":"rehearsal","name":"Rehearsal"}]' }
+			return answer '[{"id":"rehearsal","name":"Rehearsal"}]'
 		elseif tool == "execute_luau" then
-			return execute(tostring(arguments.code))
+			return execute(tostring(args.code))
 		elseif tool == "start_stop_play" then
-			play(arguments.is_start == true)
-			return { status = "answered", result = text "ok" }
+			play(args.is_start == true)
 		elseif tool == "screen_capture" then
 			return {
 				status = "answered",
 				result = { content = { { type = "image", mimeType = "image/png", data = FRAME } } },
 			}
 		elseif tool == "video_capture" then
-			if arguments.is_start == true then
-				return { status = "answered", result = text "recording" }
+			if args.is_start == true then
+				return answer "recording"
 			end
 			recordings += 1
 			local path = directory .. "/rehearsal-recording.mp4"
 			fs.writeStringToFile(path, "rehearsal clip " .. recordings)
-			return {
-				status = "answered",
-				result = text(Lute.encode {
-					recording_id = "rehearsal-" .. recordings,
-					status = "completed",
-					artifacts = { video = path },
-					warnings = {},
-				}),
-			}
+			return answer(Lute.encode {
+				recording_id = "rehearsal-" .. recordings,
+				status = "completed",
+				artifacts = { video = path },
+				warnings = {},
+			})
 		end
-		return { status = "answered", result = text "ok" }
+		return answer "ok"
 	end
-
 	return {
-		transport = { call = call, close = function() end },
+		transport = { call = call, close = noop },
 		now = scheduler.clock,
-		wait = function(seconds: number)
-			runtime.step(seconds)
-		end,
+		wait = runtime.step,
 		place = { placeId = "0", localFile = tostring(engine.game.Name) },
 		close = function()
 			play(false)
-			for index = #runtime.closeHandlers, 1, -1 do
-				runtime.closeHandlers[index]()
+			for i = #runtime.closeHandlers, 1, -1 do
+				runtime.closeHandlers[i]()
 			end
 			bridge.close()
 		end,

@@ -1,39 +1,35 @@
 --!strict
-
 local Types = require "./environment-types"
-
-type Instance = Types.Instance
-type Map = (Instance) -> Instance?
-type Store<T> = { [Instance]: T }
-type Changed = (Instance) -> ()
+type Inst = Types.Instance
+type Map = (Inst) -> Inst?
+type Store<T> = { [Inst]: T }
+type Changed = (Inst) -> ()
 type Held<T> = { values: Store<T>, changed: Changed? }
 
-local function same(object: Instance): Instance?
-	return object
+local WEAK_KVS, WEAK_KS = { __mode = "kvs" }, { __mode = "ks" }
+local function same(obj: Inst): Inst?
+	return obj
 end
 
 local function registry<T>(name: string, copy: (T, Map) -> T): (Types.Environment, Changed?) -> Store<T>
-	local stores: { [Types.Environment]: Held<T> } = {}
-	setmetatable(stores, { __mode = "kvs" })
-	return function(environment: Types.Environment, changed: Changed?): Store<T>
-		local store: Store<T> = {}
-		setmetatable(store, { __mode = "ks" })
+	local stores: { [Types.Environment]: Held<T> } = setmetatable({}, WEAK_KVS)
+	return function(env: Types.Environment, changed: Changed?): Store<T>
+		local store: Store<T> = setmetatable({}, WEAK_KS)
 		local held: Held<T> = { values = store, changed = changed }
-		stores[environment] = held
-		environment.hide(name, function(object: Instance): Types.Restore?
-			local value = held.values[object]
+		stores[env] = held
+		env.hide(name, function(obj: Inst): Types.Restore?
+			local value = held.values[obj]
 			if value == nil then
 				return nil
 			end
 			local kept = copy(value, same)
-			return function(target: Types.Environment, counterpart: Instance, map: Map)
+			return function(target: Types.Environment, counterpart: Inst, map: Map)
 				local other = stores[target]
-				if other == nil then
-					return
-				end
-				other.values[counterpart] = copy(kept, map)
-				if other.changed then
-					other.changed(counterpart)
+				if other ~= nil then
+					other.values[counterpart] = copy(kept, map)
+					if other.changed then
+						other.changed(counterpart)
+					end
 				end
 			end
 		end)

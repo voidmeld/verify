@@ -1,106 +1,79 @@
 --!strict
-
 local Model = require "./harness-types"
 local Attachment = require "./attachment"
 local Matchers = require "./matchers"
 local Types = require "./types"
 local Operations = require "./operations"
 local Performance = require "./performance"
+local Shape = require "./shape"
 
-type Status = Model.Status
-type Failure = Model.Failure
-type Origin = Model.Origin
-type CaseResult = Model.CaseResult
-type Expectation<T = unknown> = Model.Expectation<T>
-type InvocationResult = Model.InvocationResult
-type Invoker = Model.Invoker
-type StepOptions = Model.StepOptions
-type Disposable<T = unknown> = Model.Disposable<T>
-type Resource<T = unknown> = Model.Resource<T>
 type Context = Model.Context
-type RunOptions = Model.RunOptions
-type CaseEntry = Model.CaseEntry
-type Suite = Model.Suite
+type InvocationResult = Model.InvocationResult
 
-local function snapshotFields(source: { [string]: unknown }, target: { [string]: unknown })
-	for key, value in source do
-		assert(type(key) == "string", "observations require string keys")
-		target[key] = Operations.snapshot(value)
+local RuntimeSkip, StepAbort, TimedOut, Cancelled, Unsupported = {}, {}, {}, {}, {}
+local VALID_OUTCOME: { [string]: boolean } = { returned = true, failed = true, timed_out = true, cancelled = true }
+local ensure = Shape.ensure
+
+local function snapshotFields(src: { [string]: unknown }, dst: { [string]: unknown })
+	for k, v in src do
+		assert(type(k) == "string", "observations require string keys")
+		dst[k] = Operations.snapshot(v)
 	end
-	table.freeze(target)
+	table.freeze(dst)
 end
-
-local RuntimeSkip = {}
-local StepAbort = {}
-local TimedOut = {}
-local Cancelled = {}
-local Unsupported = {}
-
-local function failureFields(value: unknown): (unknown, unknown, unknown)
-	local signal, reason, detail: unknown = nil, nil, nil
-	if type(value) == "table" then
-		for key, item in next, value do
-			if key == "signal" then
-				signal = item
-			elseif key == "reason" then
+local function failureFields(v: unknown): (unknown, unknown, unknown)
+	local sig, reason, detail: unknown = nil, nil, nil
+	if type(v) == "table" then
+		for k, item in next, v do
+			if k == "signal" then
+				sig = item
+			elseif k == "reason" then
 				reason = item
-			elseif key == "detail" then
+			elseif k == "detail" then
 				detail = item
 			end
 		end
 	end
-	return signal, reason, detail
+	return sig, reason, detail
 end
-
-local checkedName = Model.checkedName
-local ancestors = Model.ancestors
-local suitePath = Model.suitePath
-local micros = Model.micros
-local function statusFor(failures: { Failure }, runtimeSkipReason: string?, missing: { string }): Status
-	for _, failure in failures do
-		if failure.outcome == "timed_out" then
+local function statusFor(failures: { Model.Failure }, skipReason: string?, missing: { string }): Model.Status
+	local cancelled = false
+	for _, f in failures do
+		if f.outcome == "timed_out" then
 			return "timed_out"
+		elseif f.outcome == "cancelled" then
+			cancelled = true
 		end
 	end
-	for _, failure in failures do
-		if failure.outcome == "cancelled" then
-			return "cancelled"
-		end
-	end
-	if #failures > 0 then
-		return "failed"
-	elseif #missing > 0 then
-		return "unsupported"
-	elseif runtimeSkipReason ~= nil then
-		return "skipped"
-	end
-	return "passed"
+	return if cancelled
+		then "cancelled"
+		elseif #failures > 0 then "failed"
+		elseif #missing > 0 then "unsupported"
+		elseif skipReason ~= nil then "skipped"
+		else "passed"
 end
 
 local function executeCase(
-	suite: Suite,
-	entry: CaseEntry,
+	suite: Model.Suite,
+	entry: Model.CaseEntry,
 	available: { [string]: boolean },
-	runOrigin: Origin,
-	invoker: Invoker,
-	runOptions: RunOptions,
+	runOrigin: Model.Origin,
+	invoker: Model.Invoker,
+	runOptions: Model.RunOptions,
 	settings: { now: () -> number, limits: Attachment.Resolved, bytes: number }
-): CaseResult
-	local now = settings.now
-	local attachmentLimits = settings.limits
-	local chain = ancestors(suite)
-	local path = suitePath(chain)
+): Model.CaseResult
+	local now, chain = settings.now, Model.ancestors(suite)
 	local missing: { string } = {}
-	for _, requirement in entry.requires do
-		if not available[requirement] then
-			table.insert(missing, requirement)
+	for _, req in entry.requires do
+		if not available[req] then
+			missing[#missing + 1] = req
 		end
 	end
-	local base: CaseResult = {
+	local base: Model.CaseResult = {
 		status = "passed",
 		id = entry.id,
 		source = entry.source,
-		path = path,
+		path = Model.suitePath(chain),
 		name = entry.name,
 		durationMicros = 0,
 		failures = {},
@@ -114,487 +87,360 @@ local function executeCase(
 	if #missing > 0 then
 		base.status = "unsupported"
 		return base
-	end
-	if entry.skipReason ~= nil then
-		local result = table.clone(base)
-		result.status = "skipped"
-		result.skipReason = entry.skipReason
-		return result
+	elseif entry.skipReason ~= nil then
+		base.status, base.skipReason = "skipped", entry.skipReason
+		return base
 	end
 
-	local failures = base.failures
-	local steps = base.steps
-	local artifacts = base.artifacts
-	local cleanups: { () -> () } = {}
-	local runtimeSkipReason: string? = nil
+	local failures, steps, artifacts = base.failures, base.steps, base.artifacts
+	local cleanups: { () -> () }, runtimeSkipReason: string? = {}, nil
 	local started = now()
-	local context: Context
 	local deadline = if entry.timeoutSeconds then started + entry.timeoutSeconds else math.huge
 	local host: Operations.Host? = nil
 	local evidence: Types.Evidence = { observations = {}, checkpoints = {}, reviews = {}, measurements = {} }
-	local releasing = false
-	local attachmentNames: { [string]: boolean } = {}
-	local attachmentCount = 0
-	local cleanupDeadline = math.huge
+	local cpByKey: { [string]: Types.Checkpoint }, attNames: { [string]: boolean } = {}, {}
+	local releasing, attCount, cleanupDeadline = false, 0, math.huge
+
+	local function activeLimit(): number
+		return if releasing then cleanupDeadline else deadline
+	end
 	local function withinDeadline()
-		if releasing then
-			if now() >= cleanupDeadline then
-				error({ signal = TimedOut }, 0)
-			end
-			return
-		end
-		if runOptions.cancelled and runOptions.cancelled() then
+		if not releasing and runOptions.cancelled and runOptions.cancelled() then
 			error({ signal = Cancelled }, 0)
-		end
-		if now() >= deadline then
+		elseif now() >= activeLimit() then
 			error({ signal = TimedOut }, 0)
 		end
 	end
-
-	local function invoke(phase: Types.InvocationPhase, callback: () -> ()): InvocationResult
+	local function invoke(phase: Types.InvocationPhase, cb: () -> ()): InvocationResult
 		if phase == "cleanup" or phase == "teardown" then
 			cleanupDeadline = now() + (entry.cleanupTimeoutSeconds or 5)
 		end
-		local ok, result = pcall(invoker, phase, function()
+		local ok, res = pcall(invoker, phase, function()
 			withinDeadline()
-			callback()
+			cb()
 			withinDeadline()
 		end)
 		if not ok then
-			return { outcome = "failed", error = "executor invoker failed: " .. tostring(result) }
-		end
-		if type(result) ~= "table" then
+			return { outcome = "failed", error = "executor invoker failed: " .. tostring(res) }
+		elseif type(res) ~= "table" then
 			return { outcome = "failed", error = "executor invoker returned a non-table result" }
-		end
-		local invocation = result
-		if
-			invocation.outcome ~= "returned"
-			and invocation.outcome ~= "failed"
-			and invocation.outcome ~= "timed_out"
-			and invocation.outcome ~= "cancelled"
-		then
+		elseif not VALID_OUTCOME[res.outcome] then
 			return { outcome = "failed", error = "executor invoker returned an unknown outcome" }
 		end
-		local thrown = invocation.error
-		local signal, _, detail = failureFields(thrown)
-		local abort = signal == StepAbort
-		if not abort and now() >= (if releasing then cleanupDeadline else deadline) then
-			return {
-				outcome = "timed_out",
-				error = "case deadline exceeded: " .. tostring(invocation.error or "late completion"),
-			}
-		end
-		if invocation.outcome == "failed" and type(thrown) == "table" then
-			if signal == TimedOut then
-				return {
-					outcome = "timed_out",
-					error = if type(detail) == "string" then detail else "case deadline exceeded",
-				}
-			end
-			if signal == Cancelled then
+		local thrown = res.error
+		local sig, _, det = failureFields(thrown)
+		if sig ~= StepAbort and now() >= activeLimit() then
+			return { outcome = "timed_out", error = "case deadline exceeded: " .. tostring(thrown or "late completion") }
+		elseif res.outcome == "failed" and type(thrown) == "table" then
+			if sig == TimedOut then
+				return { outcome = "timed_out", error = if type(det) == "string" then det else "case deadline exceeded" }
+			elseif sig == Cancelled then
 				return { outcome = "cancelled", error = "case cancelled" }
 			end
 		end
-		return invocation
+		return res
 	end
-
-	local function record(phase: Types.FailurePhase, invocation: InvocationResult): boolean
-		if invocation.outcome == "returned" then
+	local function record(phase: Types.FailurePhase, inv: InvocationResult): boolean
+		if inv.outcome == "returned" then
 			return true
 		end
-		local thrown = invocation.error
+		local thrown = inv.error
 		if type(thrown) == "table" then
-			local signal, reason = failureFields(thrown)
-			if signal == RuntimeSkip then
+			local sig, reason = failureFields(thrown)
+			if sig == RuntimeSkip then
 				runtimeSkipReason = tostring(reason)
 				return false
-			elseif signal == Unsupported then
-				table.insert(missing, tostring(reason))
+			elseif sig == Unsupported then
+				missing[#missing + 1] = tostring(reason)
 				return false
-			elseif signal == StepAbort then
+			elseif sig == StepAbort then
 				return false
 			end
 		end
-		local outcome: Types.FailureOutcome = if invocation.outcome == "timed_out"
+		local out: Types.FailureOutcome = if inv.outcome == "timed_out"
 			then "timed_out"
-			elseif invocation.outcome == "cancelled" then "cancelled"
+			elseif inv.outcome == "cancelled" then "cancelled"
 			else "failed"
-		table.insert(failures, {
-			phase = phase,
-			outcome = outcome,
-			message = tostring(thrown or ("executor reported " .. invocation.outcome)),
-		})
+		failures[#failures + 1] =
+			{ phase = phase, outcome = out, message = tostring(thrown or ("executor reported " .. inv.outcome)) }
 		return false
 	end
 
-	local function context_expect<T>(self: Context, value: T?): Expectation<T>
-		return Matchers.expect(value)
+	local function cExpect<T>(_: Context, v: T?): Model.Expectation<T>
+		return Matchers.expect(v)
 	end
-
-	local function context_defer(self: Context, cleanup: () -> ())
-		if type(cleanup) ~= "function" then
-			error("defer requires a cleanup function", 2)
-		end
-		table.insert(cleanups, cleanup)
+	local function cDefer(_: Context, fn: () -> ())
+		ensure(type(fn) == "function", "defer requires a cleanup function")
+		cleanups[#cleanups + 1] = fn
 	end
-
-	local function context_own<T>(self: Context, resource: Resource<T>)
-		if type(resource) == "function" then
-			table.insert(cleanups, resource)
+	local function cOwn<T>(_: Context, res: Model.Resource<T>)
+		if type(res) == "function" then
+			cleanups[#cleanups + 1] = res
 			return
 		end
-		if type(resource) ~= "table" then
-			error("own requires a function or a table carrying dispose or destroy", 2)
+		ensure(type(res) == "table", "own requires a function or a table carrying dispose or destroy")
+		local h: T & Model.Disposable<T> = res
+		local rel = h.dispose or h.destroy
+		ensure(type(rel) == "function", "own requires a resource with a dispose or destroy method")
+		assert(type(rel) == "function")
+		cleanups[#cleanups + 1] = function()
+			rel(h)
 		end
-		local handle: T & Disposable<T> = resource
-		local release = (handle.dispose or handle.destroy)
-		if type(release) ~= "function" then
-			error("own requires a resource with a dispose or destroy method", 2)
-		end
-		table.insert(cleanups, function()
-			release(handle)
-		end)
 	end
-
-	local function context_unsupported(self: Context, requirement: string): never
-		checkedName("missing requirement", requirement)
-		error({ signal = Unsupported, reason = requirement }, 0)
+	local function cUnsupported(_: Context, req: string): never
+		Model.checkedName("missing requirement", req)
+		error({ signal = Unsupported, reason = req }, 0)
 	end
-
-	local function context_skip(self: Context, reason: string): never
-		if reason == "" then
-			error("runtime skip reason must not be empty", 2)
-		end
+	local function cSkip(_: Context, reason: string): never
+		ensure(reason ~= "", "runtime skip reason must not be empty")
 		error({ signal = RuntimeSkip, reason = reason }, 0)
 	end
-
-	local function context_step(self: Context, name: string, definition: (() -> ()) | StepOptions)
-		checkedName("step", name)
-		local actor: string? = nil
-		local stepRun: () -> ()
-		if type(definition) == "function" then
-			stepRun = definition
+	local function cStep(_: Context, name: string, def: (() -> ()) | Model.StepOptions)
+		Model.checkedName("step", name)
+		local actor: string?, run: () -> () = nil, function() end
+		if type(def) == "function" then
+			run = def
 		else
-			if type(definition.run) ~= "function" then
-				error(("step %q requires a run function"):format(name), 2)
-			end
-			if definition.actor == "" then
-				error("step actor must not be empty", 2)
-			end
-			actor = definition.actor
-			stepRun = definition.run
+			ensure(type(def.run) == "function", ("step %q requires a run function"):format(name))
+			ensure(def.actor ~= "", "step actor must not be empty")
+			actor, run = def.actor, def.run
 		end
-		local stepStarted = now()
-		if runOptions.progress ~= nil then
-			runOptions.progress.publish(entry.id, actor or "case", name, "started", nil)
+		local t0, prog = now(), runOptions.progress
+		if prog ~= nil then
+			prog.publish(entry.id, actor or "case", name, "started", nil)
 		end
-		local invocation = invoke("step", stepRun)
-		local unsupported = failureFields(invocation.error) == Unsupported
-		local stepStatus: "passed" | "failed" | "timed_out" | "cancelled" | "unsupported" = if unsupported
+		local inv = invoke("step", run)
+		local st: "passed" | "failed" | "timed_out" | "cancelled" | "unsupported" = if failureFields(inv.error)
+				== Unsupported
 			then "unsupported"
-			elseif invocation.outcome == "returned" then "passed"
-			elseif invocation.outcome == "timed_out" then "timed_out"
-			elseif invocation.outcome == "cancelled" then "cancelled"
+			elseif inv.outcome == "returned" then "passed"
+			elseif inv.outcome == "timed_out" then "timed_out"
+			elseif inv.outcome == "cancelled" then "cancelled"
 			else "failed"
-		if runOptions.progress ~= nil then
-			runOptions.progress.publish(entry.id, actor or "case", name, "finished", stepStatus)
+		if prog ~= nil then
+			prog.publish(entry.id, actor or "case", name, "finished", st)
 		end
-		table.insert(steps, {
+		steps[#steps + 1] = {
 			name = name,
 			actor = actor,
-			status = stepStatus,
-			durationMicros = micros(now() - stepStarted),
-			message = if invocation.outcome == "returned" then nil else tostring(invocation.error),
-		})
-		if invocation.outcome ~= "returned" then
-			if not record("step", invocation) then
-				error({ signal = StepAbort }, 0)
-			end
+			status = st,
+			durationMicros = Model.micros(now() - t0),
+			message = if inv.outcome == "returned" then nil else tostring(inv.error),
+		}
+		if inv.outcome ~= "returned" and not record("step", inv) then
+			error({ signal = StepAbort }, 0)
 		end
 	end
-
-	local function context_artifact(self: Context, name: string, reference: string, mediaType: string?)
-		checkedName("artifact", name)
-		if reference == "" then
-			error("artifact reference must not be empty", 2)
-		end
-		if mediaType == "" then
-			error("artifact media type must not be empty", 2)
-		end
-		table.insert(artifacts, { name = name, reference = reference, mediaType = mediaType })
+	local function cArtifact(_: Context, name: string, ref: string, media: string?)
+		Model.checkedName("artifact", name)
+		ensure(ref ~= "", "artifact reference must not be empty")
+		ensure(media ~= "", "artifact media type must not be empty")
+		artifacts[#artifacts + 1] = { name = name, reference = ref, mediaType = media }
 	end
-
-	local function context_attach(self: Context, name: string, mediaType: string, text: string)
+	local function cAttach(_: Context, name: string, media: string, text: string)
 		local refusal = Attachment.check(
 			name,
-			mediaType,
+			media,
 			text,
-			attachmentLimits,
-			{ count = attachmentCount, total = settings.bytes, names = attachmentNames }
+			settings.limits,
+			{ count = attCount, total = settings.bytes, names = attNames }
 		)
-		if refusal ~= nil then
-			error(refusal, 2)
-		end
-		attachmentNames[name] = true
-		attachmentCount += 1
-		settings.bytes += #text
-		table.insert(artifacts, {
-			name = name,
-			reference = "attachment:" .. name,
-			mediaType = mediaType,
-			content = text,
-		})
+		ensure(refusal == nil, tostring(refusal))
+		attNames[name], attCount, settings.bytes = true, attCount + 1, settings.bytes + #text
+		artifacts[#artifacts + 1] =
+			{ name = name, reference = "attachment:" .. name, mediaType = media, content = text }
 	end
-
-	local function context_remainingSeconds(self: Context): number
-		return math.max(0, (if releasing then cleanupDeadline else deadline) - now())
+	local function cRemaining(_: Context): number
+		return math.max(0, activeLimit() - now())
 	end
-
-	local function context_perform<I, O>(
+	local context: Context
+	local function actorStep(self: Context, actor: string, title: string, run: () -> ())
+		self:step(title, { actor = actor, run = run })
+	end
+	local function cPerform<I, O>(self: Context, actor: string, op: Operations.Operation<I, O>, inp: I, dl: number?): O
+		ensure(dl == nil or (dl > 0 and dl < math.huge), "operation deadline must be positive and finite")
+		local out: { O } = {}
+		actorStep(self, actor, op.kind .. " " .. op.name, function()
+			ensure(actor ~= "", "operation needs an actor")
+			local bound = assert(host, "case has no operation host")
+			assert(table.find(bound.capabilities, op.kind .. ":" .. op.name), "operation unavailable")
+			local payload, caseLim = Operations.snapshot(op.input(inp)), activeLimit()
+			local callLim = if dl ~= nil then math.min(caseLim, now() + dl) else caseLim
+			local function stuck(cause: string?): never
+				error({
+					signal = TimedOut,
+					detail = ("operation deadline exceeded: %s %s %s%s"):format(
+						actor,
+						op.kind,
+						op.name,
+						if cause ~= nil then " (" .. cause .. ")" else ""
+					),
+				}, 0)
+			end
+			local ok, val = pcall(
+				bound.invoke,
+				{ kind = op.kind, actor = actor, name = op.name, payload = payload, deadline = callLim }
+			)
+			local over = dl ~= nil and callLim < caseLim and now() >= callLim
+			if not ok then
+				if over then
+					stuck(tostring(val))
+				end
+				error(val, 0)
+			elseif over then
+				stuck(nil)
+			end
+			withinDeadline()
+			out[1] = op.output(Operations.snapshot(val))
+			evidence.observations[#evidence.observations + 1] = {
+				step = #steps + 1,
+				kind = op.kind,
+				actor = actor,
+				name = op.name,
+				value = Operations.snapshot(out[1]),
+				input = payload,
+			}
+		end)
+		return out[1]
+	end
+	local function cAwait<I, O>(
 		self: Context,
 		actor: string,
-		operation: Operations.Operation<I, O>,
-		input: I,
-		deadlineSeconds: number?
+		op: Operations.Operation<I, O>,
+		inp: I,
+		pred: (O) -> boolean,
+		poll: number,
+		dl: number?
 	): O
-		if deadlineSeconds ~= nil and not (deadlineSeconds > 0 and deadlineSeconds < math.huge) then
-			error("operation deadline must be positive and finite", 2)
-		end
-		local output: { O } = {}
-		self:step(operation.kind .. " " .. operation.name, {
-			actor = actor,
-			run = function()
-				assert(actor ~= "", "operation needs an actor")
-				local bound = host
-				assert(bound ~= nil, "case has no operation host")
-				assert(table.find(bound.capabilities, operation.kind .. ":" .. operation.name), "operation unavailable")
-				local payload = Operations.snapshot(operation.input(input))
-				local caseLimit = if releasing then cleanupDeadline else deadline
-				local callLimit = if deadlineSeconds ~= nil
-					then math.min(caseLimit, now() + deadlineSeconds)
-					else caseLimit
-				local function stuck(cause: string?): never
-					error({
-						signal = TimedOut,
-						detail = ("operation deadline exceeded: %s %s %s%s"):format(
-							actor,
-							operation.kind,
-							operation.name,
-							if cause ~= nil then " (" .. cause .. ")" else ""
-						),
-					}, 0)
-				end
-				local request: Operations.Request = {
-					kind = operation.kind,
-					actor = actor,
-					name = operation.name,
-					payload = payload,
-					deadline = callLimit,
-				}
-				local called, value = pcall(bound.invoke, request)
-				if not called then
-					if deadlineSeconds ~= nil and callLimit < caseLimit and now() >= callLimit then
-						stuck(tostring(value))
-					end
-					error(value, 0)
-				end
-				if deadlineSeconds ~= nil and callLimit < caseLimit and now() >= callLimit then
-					stuck(nil)
-				end
-				withinDeadline()
-				output[1] = operation.output(Operations.snapshot(value))
-				table.insert(evidence.observations, {
-					step = #steps + 1,
-					kind = operation.kind,
-					actor = actor,
-					name = operation.name,
-					value = Operations.snapshot(output[1]),
-					input = payload,
-				})
-			end,
-		})
-		return output[1]
-	end
-
-	local function context_await<I, O>(
-		self: Context,
-		actor: string,
-		operation: Operations.Operation<I, O>,
-		input: I,
-		predicate: (O) -> boolean,
-		pollSeconds: number,
-		deadlineSeconds: number?
-	): O
-		assert(operation.kind == "query", "await only retries queries")
-		if deadlineSeconds ~= nil and not (deadlineSeconds > 0 and deadlineSeconds < math.huge) then
-			error("await deadline must be positive and finite", 2)
-		end
-		local awaitLimit = if deadlineSeconds ~= nil then now() + deadlineSeconds else math.huge
-		assert(pollSeconds > 0 and pollSeconds < math.huge, "poll interval must be positive and finite")
+		assert(op.kind == "query", "await only retries queries")
+		ensure(dl == nil or (dl > 0 and dl < math.huge), "await deadline must be positive and finite")
+		local lim = if dl ~= nil then now() + dl else math.huge
+		assert(poll > 0 and poll < math.huge, "poll interval must be positive and finite")
 		assert(deadline < math.huge, "await requires a case timeout")
-		local values: { O } = {}
-		self:step("await " .. operation.name, {
-			actor = actor,
-			run = function()
-				while true do
-					local remaining = if awaitLimit < math.huge then awaitLimit - now() else nil
-					if remaining ~= nil and remaining <= 0 then
-						error({
-							signal = TimedOut,
-							detail = ("await deadline exceeded: %s %s"):format(actor, operation.name),
-						}, 0)
-					end
-					local observed = self:perform(actor, operation, input, remaining)
-					if predicate(observed) then
-						values[1] = observed
-						return
-					end
-					local bound = host
-					assert(bound ~= nil and bound.sleep ~= nil, "await requires a host clock and sleep")
-					bound.sleep(
-						math.min(
-							pollSeconds,
-							self:remainingSeconds(),
-							if remaining ~= nil then math.max(awaitLimit - now(), 0) else math.huge
-						)
-					)
-					withinDeadline()
+		local vals: { O } = {}
+		actorStep(self, actor, "await " .. op.name, function()
+			while true do
+				local rem = if lim < math.huge then lim - now() else nil
+				if rem ~= nil and rem <= 0 then
+					error({ signal = TimedOut, detail = ("await deadline exceeded: %s %s"):format(actor, op.name) }, 0)
 				end
-			end,
-		})
-		return values[1]
-	end
-
-	local function context_checkpoint(self: Context, actor: string, name: string)
-		self:step("checkpoint " .. name, {
-			actor = actor,
-			run = function()
-				assert(actor ~= "" and name ~= "", "checkpoint needs actor and name")
-				for _, prior in evidence.checkpoints do
-					assert(prior.actor ~= actor or prior.name ~= name, "duplicate checkpoint")
+				local obs = self:perform(actor, op, inp, rem)
+				if pred(obs) then
+					vals[1] = obs
+					return
 				end
 				local bound = host
-				assert(
-					bound ~= nil and bound.capture ~= nil and table.find(bound.capabilities, "capture"),
-					"capture unavailable"
+				assert(bound ~= nil and bound.sleep ~= nil, "await requires a host clock and sleep")
+				bound.sleep(
+					math.min(poll, self:remainingSeconds(), if rem ~= nil then math.max(lim - now(), 0) else math.huge)
 				)
-				local captures = bound.capture(actor, name)
 				withinDeadline()
-				assert(#captures > 0, "capture returned no evidence")
-				local copies: { Types.Artifact } = {}
-				for _, artifact in captures do
-					self:artifact(artifact.name, artifact.reference, artifact.mediaType)
-					table.insert(copies, table.freeze(table.clone(artifact)))
-				end
-				table.insert(
-					evidence.checkpoints,
-					{ step = #steps + 1, actor = actor, name = name, artifacts = table.freeze(copies) }
-				)
-			end,
-		})
+			end
+		end)
+		return vals[1]
 	end
-
-	local function context_judge(self: Context, actor: string, checkpoint: string, criterion: string)
-		self:step("judge " .. criterion, {
-			actor = actor,
-			run = function()
-				assert(criterion ~= "", "judgment needs a criterion")
-				local captured: Types.Checkpoint? = nil
-				for _, candidate in evidence.checkpoints do
-					if candidate.actor == actor and candidate.name == checkpoint then
-						captured = candidate
-					end
-				end
-				assert(captured ~= nil, "judgment requires captured evidence")
-				local bound = host
-				assert(
-					bound ~= nil and bound.judge ~= nil and table.find(bound.capabilities, "judgment"),
-					"judgment unavailable"
-				)
-				local result = bound.judge {
-					actor = actor,
-					checkpoint = checkpoint,
-					criterion = criterion,
-					artifacts = captured.artifacts,
-				}
-				withinDeadline()
-				assert(result.reviewer ~= "" and result.detail ~= "", "judgment needs reviewer and reasoning")
-				assert(
-					result.status == "passed" or result.status == "failed" or result.status == "unreviewed",
-					"invalid judgment status"
-				)
-				table.insert(evidence.reviews, {
-					step = #steps + 1,
-					actor = actor,
-					checkpoint = checkpoint,
-					criterion = criterion,
-					judgment = table.freeze(table.clone(result)),
-				})
-				if result.status == "unreviewed" then
-					self:unsupported("judgment:" .. criterion)
-				end
-				self:expect(result.status):toBe "passed"
-			end,
-		})
+	local function cCheckpoint(self: Context, actor: string, name: string)
+		actorStep(self, actor, "checkpoint " .. name, function()
+			ensure(actor ~= "" and name ~= "", "checkpoint needs actor and name")
+			local key = actor .. "\0" .. name
+			assert(cpByKey[key] == nil, "duplicate checkpoint")
+			local bound = host
+			assert(
+				bound ~= nil and bound.capture ~= nil and table.find(bound.capabilities, "capture"),
+				"capture unavailable"
+			)
+			local caps = bound.capture(actor, name)
+			withinDeadline()
+			assert(#caps > 0, "capture returned no evidence")
+			local copies: { Types.Artifact } = {}
+			for _, a in caps do
+				self:artifact(a.name, a.reference, a.mediaType)
+				copies[#copies + 1] = table.freeze(table.clone(a))
+			end
+			local cp: Types.Checkpoint =
+				{ step = #steps + 1, actor = actor, name = name, artifacts = table.freeze(copies) }
+			cpByKey[key], evidence.checkpoints[#evidence.checkpoints + 1] = cp, cp
+		end)
 	end
-
-	local function context_measure(
-		self: Context,
-		actor: string,
-		name: string,
-		input: Performance.Input,
-		limits: Performance.Limits
-	)
-		self:step("measure " .. name, {
-			actor = actor,
-			run = function()
-				assert(actor ~= "" and name ~= "", "measurement needs actor and name")
-				assert(getmetatable(input) == nil, "observations must be plain values")
-				local capturedInput = table.clone(input)
-				snapshotFields(input, capturedInput)
-				assert(getmetatable(limits) == nil, "observations must be plain values")
-				local capturedLimits = table.clone(limits)
-				snapshotFields(limits, capturedLimits)
-				local evaluation = Performance.evaluate(Performance.summarize(capturedInput), capturedLimits)
-				table.insert(evidence.measurements, {
-					step = #steps + 1,
-					actor = actor,
-					name = name,
-					input = capturedInput,
-					limits = capturedLimits,
-					evaluation = evaluation,
-				})
-				if evaluation.status == "unsupported" then
-					self:unsupported("measurement:" .. evaluation.reason)
-				end
-				self:expect(evaluation.status):toBe "passed"
-			end,
-		})
+	local function cJudge(self: Context, actor: string, cp: string, crit: string)
+		actorStep(self, actor, "judge " .. crit, function()
+			ensure(crit ~= "", "judgment needs a criterion")
+			local cap = assert(cpByKey[actor .. "\0" .. cp], "judgment requires captured evidence")
+			local bound = host
+			assert(
+				bound ~= nil and bound.judge ~= nil and table.find(bound.capabilities, "judgment"),
+				"judgment unavailable"
+			)
+			local res = bound.judge { actor = actor, checkpoint = cp, criterion = crit, artifacts = cap.artifacts }
+			withinDeadline()
+			ensure(res.reviewer ~= "" and res.detail ~= "", "judgment needs reviewer and reasoning")
+			ensure(
+				res.status == "passed" or res.status == "failed" or res.status == "unreviewed",
+				"invalid judgment status"
+			)
+			evidence.reviews[#evidence.reviews + 1] = {
+				step = #steps + 1,
+				actor = actor,
+				checkpoint = cp,
+				criterion = crit,
+				judgment = table.freeze(table.clone(res)),
+			}
+			if res.status == "unreviewed" then
+				self:unsupported("judgment:" .. crit)
+			end
+			self:expect(res.status):toBe "passed"
+		end)
+	end
+	local function cMeasure(self: Context, actor: string, name: string, inp: Performance.Input, lim: Performance.Limits)
+		actorStep(self, actor, "measure " .. name, function()
+			ensure(actor ~= "" and name ~= "", "measurement needs actor and name")
+			assert(getmetatable(inp) == nil and getmetatable(lim) == nil, "observations must be plain values")
+			local cInp, cLim = table.clone(inp), table.clone(lim)
+			snapshotFields(inp, cInp)
+			snapshotFields(lim, cLim)
+			local ev = Performance.evaluate(Performance.summarize(cInp), cLim)
+			evidence.measurements[#evidence.measurements + 1] =
+				{ step = #steps + 1, actor = actor, name = name, input = cInp, limits = cLim, evaluation = ev }
+			if ev.status == "unsupported" then
+				self:unsupported("measurement:" .. ev.reason)
+			end
+			self:expect(ev.status):toBe "passed"
+		end)
 	end
 
 	context = {
 		id = entry.id,
-		expect = context_expect,
-		defer = context_defer,
-		own = context_own,
-		unsupported = context_unsupported,
-		skip = context_skip,
-		step = context_step,
-		artifact = context_artifact,
-		attach = context_attach,
-		remainingSeconds = context_remainingSeconds,
-		perform = context_perform,
-		await = context_await,
-		checkpoint = context_checkpoint,
-		judge = context_judge,
-		measure = context_measure,
+		expect = cExpect,
+		defer = cDefer,
+		own = cOwn,
+		unsupported = cUnsupported,
+		skip = cSkip,
+		step = cStep,
+		artifact = cArtifact,
+		attach = cAttach,
+		remainingSeconds = cRemaining,
+		perform = cPerform,
+		await = cAwait,
+		checkpoint = cCheckpoint,
+		judge = cJudge,
+		measure = cMeasure,
 	}
+	local function runHook(phase: Types.InvocationPhase, hook: Model.CaseRun): boolean
+		return record(
+			phase,
+			invoke(phase, function()
+				hook(context)
+			end)
+		)
+	end
+
 	local setupPassed = true
 	if runOptions.bind ~= nil then
+		local bind = runOptions.bind
 		setupPassed = record(
 			"setup",
 			invoke("setup", function()
-				local bound = (runOptions.bind)(context)
+				local bound = bind(context)
 				host = bound
 				if bound.close then
 					context:defer(bound.close)
@@ -602,45 +448,27 @@ local function executeCase(
 			end)
 		)
 	end
-	for _, suiteInChain in chain do
-		for _, hook in suiteInChain.beforeEach do
+	for _, s in chain do
+		for _, hook in s.beforeEach do
 			if setupPassed and runtimeSkipReason == nil then
-				setupPassed = record(
-					"setup",
-					invoke("setup", function()
-						hook(context)
-					end)
-				)
+				setupPassed = runHook("setup", hook)
 			end
 		end
 	end
 	if setupPassed and runtimeSkipReason == nil then
-		record(
-			"case",
-			invoke("case", function()
-				entry.run(context)
-			end)
-		)
+		runHook("case", entry.run)
 	end
 	releasing = true
-	for index = #chain, 1, -1 do
-		for _, hook in chain[index].afterEach do
-			record(
-				"teardown",
-				invoke("teardown", function()
-					hook(context)
-				end)
-			)
+	for i = #chain, 1, -1 do
+		for _, hook in chain[i].afterEach do
+			runHook("teardown", hook)
 		end
 	end
-	for index = #cleanups, 1, -1 do
-		record("cleanup", invoke("cleanup", cleanups[index]))
+	for i = #cleanups, 1, -1 do
+		record("cleanup", invoke("cleanup", cleanups[i]))
 	end
-
-	base.status = statusFor(failures, runtimeSkipReason, missing)
-	base.evidence = evidence
-	base.durationMicros = micros(now() - started)
-	base.skipReason = runtimeSkipReason
+	base.status, base.evidence = statusFor(failures, runtimeSkipReason, missing), evidence
+	base.durationMicros, base.skipReason = Model.micros(now() - started), runtimeSkipReason
 	return base
 end
 

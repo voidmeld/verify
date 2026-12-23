@@ -21,7 +21,6 @@ export type Options = {
 }
 
 local DIRECTIONS = { "Up", "Down", "Left", "Right" }
-
 local lookup = Vm.value(function(object: { [string]: unknown }, key: string): unknown
 	return object[key]
 end)
@@ -31,82 +30,54 @@ local function read(object: unknown, key: string): unknown
 	local ok, value = pcall(lookup, object, key)
 	return if ok then value else nil
 end
-
 local function call(object: unknown, method: string, ...: unknown): (boolean, unknown, unknown)
-	local callback = Vm.value(read(object, method))
-	if type(callback) ~= "function" then
+	local cb = Vm.value(read(object, method))
+	if type(cb) ~= "function" then
 		return false, nil, nil
 	end
-	local ok, first, second = pcall(callback, object, ...)
-	return ok, if ok then first else nil, if ok then second else nil
+	local ok, a, b = pcall(cb, object, ...)
+	return ok, if ok then a else nil, if ok then b else nil
 end
-
 local function isA(object: unknown, class: string): boolean
-	local ok, answer = call(object, "IsA", class)
-	return ok and answer == true
+	local ok, ans = call(object, "IsA", class)
+	return ok and ans == true
 end
-
 local function styled(object: unknown, key: string): unknown
 	local ok, value = call(object, "GetStyled", key)
 	return if ok then value else read(object, key)
 end
-
-local function numberOf(value: unknown, fallback: number): number
-	if type(value) == "number" and value == value and math.abs(value) ~= math.huge then
-		return value
-	end
-	return fallback
+local function numberOf(v: unknown, fallback: number): number
+	return if type(v) == "number" and v == v and math.abs(v) ~= math.huge then v else fallback
 end
-
-local function vector(value: unknown): (number, number)
-	return numberOf(read(value, "X"), 0), numberOf(read(value, "Y"), 0)
+local function clamp01(v: unknown, fallback: number): number
+	return math.clamp(numberOf(v, fallback), 0, 1)
 end
-
-local function colorOf(value: unknown): Audit.Color
-	return {
-		r = numberOf(read(value, "R"), 0),
-		g = numberOf(read(value, "G"), 0),
-		b = numberOf(read(value, "B"), 0),
-	}
+local function vector(v: unknown): (number, number)
+	return numberOf(read(v, "X"), 0), numberOf(read(v, "Y"), 0)
 end
-
-local function enumName(value: unknown): string?
-	local name = read(value, "Name")
-	if type(name) == "string" then
-		return name
-	end
-	return nil
+local function colorOf(v: unknown): Audit.Color
+	return { r = numberOf(read(v, "R"), 0), g = numberOf(read(v, "G"), 0), b = numberOf(read(v, "B"), 0) }
 end
-
-local function textOf(value: unknown): string?
-	if type(value) == "string" then
-		return value
-	end
-	return nil
+local function textOf(v: unknown): string?
+	return if type(v) == "string" then v else nil
 end
-
+local function enumName(v: unknown): string?
+	return textOf(read(v, "Name"))
+end
 local function children(object: unknown)
 	local ok, list = call(object, "GetChildren")
-	if ok and type(list) == "table" then
-		return list
-	end
-	return {}
+	return if ok and type(list) == "table" then list else {}
 end
-
 local function fullName(object: unknown): string
 	local ok, name = call(object, "GetFullName")
-	if ok and type(name) == "string" then
-		return name
-	end
-	return textOf(read(object, "Name")) or "?"
+	return if ok and type(name) == "string" then name else textOf(read(object, "Name")) or "?"
 end
-
-local function intersect(left: Audit.Rect?, right: Audit.Rect?): Audit.Rect?
-	return Audit.intersect(left, right)
-end
-
 local function offsetOf(udim: unknown, size: number): number
 	return numberOf(read(udim, "Offset"), 0) + numberOf(read(udim, "Scale"), 0) * size
+end
+local function service(game: unknown, name: string): unknown
+	local ok, found = call(game, "GetService", name)
+	return if ok then found else nil
 end
 
 local function rendersSomething(object: unknown, depth: number): boolean
@@ -117,11 +88,11 @@ local function rendersSomething(object: unknown, depth: number): boolean
 		if read(object, "Visible") == false then
 			return false
 		end
-		if numberOf(read(object, "BackgroundTransparency"), 1) < 1 then
-			return true
-		end
-		local image = textOf(read(object, "Image"))
-		if image ~= nil and image ~= "" and numberOf(read(object, "ImageTransparency"), 0) < 1 then
+		local img = textOf(read(object, "Image"))
+		if
+			numberOf(read(object, "BackgroundTransparency"), 1) < 1
+			or (img ~= nil and img ~= "" and numberOf(read(object, "ImageTransparency"), 0) < 1)
+		then
 			return true
 		end
 	end
@@ -141,30 +112,15 @@ local function rendersSomething(object: unknown, depth: number): boolean
 	return false
 end
 
-local function service(game: unknown, name: string): unknown
-	local ok, found = call(game, "GetService", name)
-	if ok then
-		return found
-	end
-	return nil
-end
-
 local function collect(options: Options?): Audit.Dump
 	local given: Options = options or {}
-	local game = given.game
-	if game == nil then
-		game = engineGlobals().game
-	end
-	local guiService = service(game, "GuiService")
-	local players = service(game, "Players")
-	local workspace = service(game, "Workspace")
-	local player = read(players, "LocalPlayer")
-	local _, playerGui = call(player, "FindFirstChildOfClass", "PlayerGui")
-	local camera = read(workspace, "CurrentCamera")
-	local width, height = vector(read(camera, "ViewportSize"))
+	local game = if given.game ~= nil then given.game else engineGlobals().game
+	local guiService, players, workspace =
+		service(game, "GuiService"), service(game, "Players"), service(game, "Workspace")
+	local _, playerGui = call(read(players, "LocalPlayer"), "FindFirstChildOfClass", "PlayerGui")
+	local width, height = vector(read(read(workspace, "CurrentCamera"), "ViewportSize"))
 	local insetOk, topLeft, bottomRight = call(guiService, "GetGuiInset")
-	local insetLeft, insetTop = 0, 0
-	local insetRight, insetBottom = 0, 0
+	local insetLeft, insetTop, insetRight, insetBottom = 0, 0, 0, 0
 	if insetOk then
 		insetLeft, insetTop = vector(topLeft)
 		insetRight, insetBottom = vector(bottomRight)
@@ -176,20 +132,18 @@ local function collect(options: Options?): Audit.Dump
 	if given.roots ~= nil then
 		roots = table.clone(given.roots)
 	else
-		local sources: { unknown } = {}
 		for _, child in children(playerGui) do
 			if isA(child, "LayerCollector") then
-				table.insert(sources, child)
+				table.insert(roots, child)
 			end
 		end
-		if #sources == 0 then
+		if #roots == 0 then
 			for _, child in children(service(game, "StarterGui")) do
 				if isA(child, "LayerCollector") then
-					table.insert(sources, child)
+					table.insert(roots, child)
 				end
 			end
 		end
-		roots = sources
 		if given.world == true then
 			local ok, descendants = call(workspace, "GetDescendants")
 			if ok and type(descendants) == "table" then
@@ -202,20 +156,16 @@ local function collect(options: Options?): Audit.Dump
 		end
 	end
 
-	local dumpRoots: { Audit.Root } = {}
-	local elements: { Audit.Element } = {}
-	local indexOf: { [unknown]: number } = {}
-	local pending: { { element: Audit.Element, instance: unknown } } = {}
-	local instances = 0
-	local truncated = false
+	local dumpRoots: { Audit.Root }, elements: { Audit.Element } = {}, {}
+	local indexOf: { [unknown]: number }, pending: { { element: Audit.Element, instance: unknown } } = {}, {}
+	local instances, truncated = 0, false
 
 	local function rectOf(object: unknown, world: boolean): Audit.Rect
 		local x, y = vector(read(object, "AbsolutePosition"))
 		local w, h = vector(read(object, "AbsoluteSize"))
-		if world then
-			return { x = x, y = y, width = w, height = h }
-		end
-		return { x = x + insetLeft, y = y + insetTop, width = w, height = h }
+		return if world
+			then { x = x, y = y, width = w, height = h }
+			else { x = x + insetLeft, y = y + insetTop, width = w, height = h }
 	end
 
 	local function visit(
@@ -237,14 +187,13 @@ local function collect(options: Options?): Audit.Dump
 				end
 				local rect = rectOf(child, world)
 				local visible = shown and read(child, "Visible") ~= false
-				local groupTransparency = if isA(child, "CanvasGroup")
-					then math.clamp(numberOf(styled(child, "GroupTransparency"), 0), 0, 1)
-					else nil
-				local childOpacity = opacity * (1 - (groupTransparency or 0))
+				local gt = if isA(child, "CanvasGroup") then clamp01(styled(child, "GroupTransparency"), 0) else nil
+				local childOpacity = opacity * (1 - (gt or 0))
+				local idx = #elements + 1
 				local element: Audit.Element = {
-					groupTransparency = groupTransparency,
+					groupTransparency = gt,
 					opacity = childOpacity,
-					index = #elements + 1,
+					index = idx,
 					parent = parent,
 					root = rootIndex,
 					class = textOf(read(child, "ClassName")) or "GuiObject",
@@ -255,7 +204,7 @@ local function collect(options: Options?): Audit.Dump
 					clip = clip,
 					scrollClip = scrollClip,
 					zIndex = numberOf(read(child, "ZIndex"), 1),
-					order = #elements + 1,
+					order = idx,
 					interactive = isA(child, "GuiButton") or isA(child, "TextBox"),
 					selectable = read(child, "Selectable") == true,
 					active = read(child, "Active") == true,
@@ -266,31 +215,27 @@ local function collect(options: Options?): Audit.Dump
 					stops = {},
 					background = {
 						color = colorOf(styled(child, "BackgroundColor3")),
-						transparency = math.clamp(numberOf(styled(child, "BackgroundTransparency"), 1), 0, 1),
+						transparency = clamp01(styled(child, "BackgroundTransparency"), 1),
 					},
 				}
-				for _, direction in DIRECTIONS do
-					if enumName(read(child, "SelectionBehavior" .. direction)) == "Stop" then
-						table.insert(element.stops, string.lower(direction))
+				for _, dir in DIRECTIONS do
+					if enumName(read(child, "SelectionBehavior" .. dir)) == "Stop" then
+						table.insert(element.stops, string.lower(dir))
 					end
 				end
 				if isA(child, "ImageLabel") or isA(child, "ImageButton") then
-					local image = textOf(read(child, "Image"))
-					if image ~= nil and image ~= "" then
-						element.image = {
-							transparency = math.clamp(numberOf(styled(child, "ImageTransparency"), 0), 0, 1),
-						}
+					local img = textOf(read(child, "Image"))
+					if img ~= nil and img ~= "" then
+						element.image = { transparency = clamp01(styled(child, "ImageTransparency"), 0) }
 					end
 				end
 				if isA(child, "TextLabel") or isA(child, "TextButton") or isA(child, "TextBox") then
-					local boundsX, boundsY = vector(read(child, "TextBounds"))
-					local face = styled(child, "FontFace")
-					local weight = numberOf(read(read(face, "Weight"), "Value"), 400)
-					local fits = read(child, "TextFits")
+					local bx, by = vector(read(child, "TextBounds"))
+					local face, fits = styled(child, "FontFace"), read(child, "TextFits")
 					element.text = {
 						content = textOf(read(child, "ContentText")) or textOf(read(child, "Text")) or "",
 						size = numberOf(styled(child, "TextSize"), 14),
-						bounds = { width = boundsX, height = boundsY },
+						bounds = { width = bx, height = by },
 						xAlignment = enumName(read(child, "TextXAlignment")),
 						yAlignment = enumName(read(child, "TextYAlignment")),
 						fits = if type(fits) == "boolean" then fits else nil,
@@ -298,50 +243,48 @@ local function collect(options: Options?): Audit.Dump
 						wrapped = styled(child, "TextWrapped") == true,
 						truncate = enumName(styled(child, "TextTruncate")),
 						font = textOf(read(face, "Family")),
-						bold = weight >= 600,
+						bold = numberOf(read(read(face, "Weight"), "Value"), 400) >= 600,
 						color = colorOf(styled(child, "TextColor3")),
-						transparency = math.clamp(numberOf(styled(child, "TextTransparency"), 0), 0, 1),
+						transparency = clamp01(styled(child, "TextTransparency"), 0),
 					}
 				end
 				if element.interactive then
-					local selection = read(child, "SelectionImageObject")
-					if selection == nil then
-						selection = defaultSelection
+					local sel = read(child, "SelectionImageObject")
+					if sel == nil then
+						sel = defaultSelection
 					end
-					local state: "default" | "visible" | "hidden" = "default"
-					if selection ~= nil then
-						state = if rendersSomething(selection, 0) then "visible" else "hidden"
-					end
-					local hover = textOf(read(child, "HoverImage"))
-					local pressed = textOf(read(child, "PressedImage"))
-					local auto = styled(child, "AutoButtonColor")
+					local hover, pressed, auto =
+						textOf(read(child, "HoverImage")),
+						textOf(read(child, "PressedImage")),
+						styled(child, "AutoButtonColor")
 					local stateStyled = given.stateStyled
 					element.focus = {
-						selectionImage = state,
+						selectionImage = if sel == nil
+							then "default"
+							elseif rendersSomething(sel, 0) then "visible"
+							else "hidden",
 						autoButtonColor = if type(auto) == "boolean" then auto else nil,
 						hoverImage = hover ~= nil and hover ~= "",
 						pressedImage = pressed ~= nil and pressed ~= "",
 						stateStyled = stateStyled ~= nil and stateStyled(child) == true,
 					}
 				end
-				table.insert(elements, element)
-				indexOf[child] = element.index
+				elements[idx] = element
+				indexOf[child] = idx
 				table.insert(pending, { element = element, instance = child })
-				local innerClip = clip
-				local innerScroll = scrollClip
+				local innerClip, innerScroll = clip, scrollClip
 				if isA(child, "ScrollingFrame") then
-					local windowX, windowY = vector(read(child, "AbsoluteWindowSize"))
-					local window: Audit.Rect = {
+					local wx, wy = vector(read(child, "AbsoluteWindowSize"))
+					innerScroll = Audit.intersect(scrollClip, {
 						x = rect.x,
 						y = rect.y,
-						width = if windowX > 0 then windowX else rect.width,
-						height = if windowY > 0 then windowY else rect.height,
-					}
-					innerScroll = intersect(scrollClip, window)
+						width = if wx > 0 then wx else rect.width,
+						height = if wy > 0 then wy else rect.height,
+					})
 				elseif read(child, "ClipsDescendants") == true or isA(child, "CanvasGroup") then
-					innerClip = intersect(clip, rect)
+					innerClip = Audit.intersect(clip, rect)
 				end
-				visit(child, rootIndex, world, element.index, visible, innerClip, innerScroll, childOpacity)
+				visit(child, rootIndex, world, idx, visible, innerClip, innerScroll, childOpacity)
 			elseif parent ~= nil and isA(child, "UIPadding") then
 				local owner = elements[parent]
 				owner.padding = {
@@ -351,13 +294,14 @@ local function collect(options: Options?): Audit.Dump
 					bottom = offsetOf(styled(child, "PaddingBottom"), owner.rect.height),
 				}
 			elseif parent ~= nil and isA(child, "UIListLayout") then
-				local owner = elements[parent]
-				local direction = enumName(read(child, "FillDirection"))
-				local extent = if direction == "Horizontal" then owner.rect.width else owner.rect.height
+				local owner, dir = elements[parent], enumName(read(child, "FillDirection"))
 				owner.layout = {
 					kind = "list",
-					padding = offsetOf(styled(child, "Padding"), extent),
-					direction = direction,
+					padding = offsetOf(
+						styled(child, "Padding"),
+						if dir == "Horizontal" then owner.rect.width else owner.rect.height
+					),
+					direction = dir,
 				}
 			elseif parent ~= nil and isA(child, "UIGridLayout") then
 				local owner = elements[parent]
@@ -373,22 +317,18 @@ local function collect(options: Options?): Audit.Dump
 	end
 
 	for _, root in roots do
-		local world = not isA(root, "ScreenGui")
-		local index = #dumpRoots + 1
-		local enabled = read(root, "Enabled") ~= false
-		local ignoreGuiInset = read(root, "IgnoreGuiInset")
-		local rect = rectOf(root, world)
-		local opacity = 1
-		local ancestor: unknown = root
+		local world, idx, enabled, ignore =
+			not isA(root, "ScreenGui"), #dumpRoots + 1, read(root, "Enabled") ~= false, read(root, "IgnoreGuiInset")
+		local opacity, ancestor: unknown = 1, root
 		while ancestor ~= nil do
 			if isA(ancestor, "CanvasGroup") then
-				opacity *= 1 - math.clamp(numberOf(styled(ancestor, "GroupTransparency"), 0), 0, 1)
+				opacity *= 1 - clamp01(styled(ancestor, "GroupTransparency"), 0)
 			end
 			ancestor = read(ancestor, "Parent")
 		end
-		table.insert(dumpRoots, {
+		dumpRoots[idx] = {
 			opacity = opacity,
-			index = index,
+			index = idx,
 			class = textOf(read(root, "ClassName")) or "LayerCollector",
 			path = fullName(root),
 			enabled = enabled,
@@ -396,44 +336,53 @@ local function collect(options: Options?): Audit.Dump
 			world = world,
 			zIndexBehavior = enumName(read(root, "ZIndexBehavior")),
 			screenInsets = enumName(read(root, "ScreenInsets")),
-			ignoreGuiInset = if type(ignoreGuiInset) == "boolean" then ignoreGuiInset else nil,
-			rect = rect,
-		})
+			ignoreGuiInset = if type(ignore) == "boolean" then ignore else nil,
+			rect = rectOf(root, world),
+		}
 		instances += 1
-		visit(root, index, world, nil, enabled, nil, nil, opacity)
+		visit(root, idx, world, nil, enabled, nil, nil, opacity)
 	end
 
 	for _, entry in pending do
-		for _, direction in DIRECTIONS do
-			local target = read(entry.instance, "NextSelection" .. direction)
+		for _, dir in DIRECTIONS do
+			local target = read(entry.instance, "NextSelection" .. dir)
 			if target ~= nil then
-				table.insert(entry.element.next, {
-					direction = string.lower(direction),
-					index = indexOf[target],
-					path = fullName(target),
-				})
+				table.insert(
+					entry.element.next,
+					{ direction = string.lower(dir), index = indexOf[target], path = fullName(target) }
+				)
 			end
 		end
 	end
 
-	local failures: { Audit.Failure } = {}
-	local attributes: { string } = given.failureAttributes or {}
-	for _, name in attributes do
-		for _, root in roots do
-			local _, descendants = call(root, "GetDescendants")
-			local scanned: { unknown } = { root }
-			if type(descendants) == "table" then
-				for _, descendant in descendants do
-					table.insert(scanned, descendant)
+	local failures: { Audit.Failure }? = nil
+	if given.failureAttributes ~= nil then
+		local list: { Audit.Failure } = {}
+		local attrs = given.failureAttributes
+		if #attrs > 0 then
+			local byRoot: { { unknown } } = {}
+			for i, root in roots do
+				local scanned: { unknown } = { root }
+				local _, desc = call(root, "GetDescendants")
+				if type(desc) == "table" then
+					for _, d in desc do
+						table.insert(scanned, d)
+					end
 				end
+				byRoot[i] = scanned
 			end
-			for _, instance in scanned do
-				local ok, value = call(instance, "GetAttribute", name)
-				if ok and value ~= nil then
-					table.insert(failures, { path = fullName(instance), attribute = name, message = tostring(value) })
+			for _, name in attrs do
+				for _, scanned in byRoot do
+					for _, inst in scanned do
+						local ok, val = call(inst, "GetAttribute", name)
+						if ok and val ~= nil then
+							table.insert(list, { path = fullName(inst), attribute = name, message = tostring(val) })
+						end
+					end
 				end
 			end
 		end
+		failures = list
 	end
 	local selectedObject = read(guiService, "SelectedObject")
 	return {
@@ -459,10 +408,8 @@ local function collect(options: Options?): Audit.Dump
 		selected = if selectedObject ~= nil then indexOf[selectedObject] else nil,
 		instances = instances,
 		truncated = truncated,
-		failures = if given.failureAttributes ~= nil then failures else nil,
+		failures = failures,
 	}
 end
 
-return {
-	collect = collect,
-}
+return { collect = collect }

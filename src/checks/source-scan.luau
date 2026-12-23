@@ -5,12 +5,10 @@ export type Host = {
 	kind: (path: string) -> string,
 	children: (path: string) -> { string },
 }
-
 export type Reconciled<Hit, Entry> = { hits: { Hit }, stale: { Entry } }
 
 local function normalize(text: string, limit: number): string
-	local trimmed = string.match(text, "^%s*(.-)%s*$") or ""
-	local collapsed = string.gsub(trimmed, "%s+", " ")
+	local collapsed = string.gsub(string.match(text, "^%s*(.-)%s*$") or "", "%s+", " ")
 	return if #collapsed <= limit then collapsed else string.sub(collapsed, 1, limit)
 end
 
@@ -29,17 +27,14 @@ local function collect(roots: { string }, host: Host, pattern: string): { string
 		local kind = host.kind(path)
 		if kind == "file" then
 			if string.match(path, pattern) ~= nil then
-				table.insert(files, path)
+				files[#files + 1] = path
 			end
-			return
-		end
-		if kind ~= "dir" then
-			return
-		end
-		local names = table.clone(host.children(path))
-		table.sort(names)
-		for _, name in names do
-			walk(path .. "/" .. name)
+		elseif kind == "dir" then
+			local names = table.clone(host.children(path))
+			table.sort(names)
+			for _, name in names do
+				walk(path .. "/" .. name)
+			end
 		end
 	end
 	for _, root in roots do
@@ -63,25 +58,20 @@ local function reconcile<Hit, Entry>(
 	local open: { Hit } = {}
 	local matched: { [string]: boolean } = {}
 	for _, hit in hits do
-		local identity = hitKey(hit)
-		if allowed[identity] then
-			matched[identity] = true
+		local id = hitKey(hit)
+		if allowed[id] then
+			matched[id] = true
 		else
-			table.insert(open, hit)
+			open[#open + 1] = hit
 		end
 	end
 	local stale: { Entry } = {}
 	for _, entry in entries do
 		if not matched[entryKey(entry)] then
-			table.insert(stale, entry)
+			stale[#stale + 1] = entry
 		end
 	end
 	return { hits = open, stale = stale }
 end
 
-return {
-	normalize = normalize,
-	inRoots = inRoots,
-	collect = collect,
-	reconcile = reconcile,
-}
+return { normalize = normalize, inRoots = inRoots, collect = collect, reconcile = reconcile }

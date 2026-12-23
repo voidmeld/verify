@@ -2,8 +2,8 @@
 --!nolint DeprecatedApi
 
 local Roblox = require "../../src/roblox"
-local Input = Roblox.inputHost
-local Multi = Roblox.multiplayer
+local Input, Multi = Roblox.inputHost, Roblox.multiplayer
+
 type Object = { WaitForChild: (Object, string) -> unknown, GetAttribute: (Object, string) -> unknown }
 type Gui = { IgnoreGuiInset: boolean, Parent: unknown, Destroy: (Gui) -> () }
 type Button = Roblox.InputGuiTarget & {
@@ -29,23 +29,17 @@ type Globals = {
 	UDim2: { fromOffset: (number, number) -> unknown },
 	task: { wait: (number?) -> (), spawn: (() -> ()) -> () },
 }
+
 return function()
-	local globals: Globals = getfenv(0)
-	local storage = globals.game:GetService "ReplicatedStorage"
-	local remote = storage:WaitForChild "VerifyActors"
-	local counter = storage:WaitForChild "Counter"
-	local click = storage:WaitForChild "Click"
-	local input = Input.native()
-	assert(input, "supported virtual input unavailable")
-	local gui = globals.Instance.new "ScreenGui"
-	gui.IgnoreGuiInset = true
-	local players = globals.game:GetService "Players"
-	gui.Parent = players.LocalPlayer:WaitForChild "PlayerGui"
-	local button = globals.Instance.new "TextButton"
-	button.Size = globals.UDim2.fromOffset(240, 100)
-	button.Position = globals.UDim2.fromOffset(200, 200)
-	button.Text = "Advance shared state"
-	button.Parent = gui
+	local g: Globals = getfenv(0)
+	local storage = g.game:GetService "ReplicatedStorage"
+	local remote, counter, click =
+		storage:WaitForChild "VerifyActors", storage:WaitForChild "Counter", storage:WaitForChild "Click"
+	local input = assert(Input.native(), "supported virtual input unavailable")
+	local gui, button = g.Instance.new "ScreenGui", g.Instance.new "TextButton"
+	gui.IgnoreGuiInset, gui.Parent = true, g.game:GetService("Players").LocalPlayer:WaitForChild "PlayerGui"
+	button.Size, button.Position, button.Text, button.Parent =
+		g.UDim2.fromOffset(240, 100), g.UDim2.fromOffset(200, 200), "Advance shared state", gui
 	button.Activated:Connect(function()
 		click:FireServer(nil)
 	end)
@@ -61,7 +55,7 @@ return function()
 		end,
 	}
 	while not remote:GetAttribute "Armed" do
-		globals.task.wait()
+		g.task.wait()
 	end
 	local runId = storage:GetAttribute "VerifyRun"
 	assert(type(runId) == "string")
@@ -71,23 +65,21 @@ return function()
 		registry = registry,
 		capabilities = { "action:input.pointer", "query:counter", "query:button" },
 		now = os.clock,
-		spawn = globals.task.spawn,
+		spawn = g.task.spawn,
 		close = function()
 			input.close()
 			gui:Destroy()
 		end,
 		capture = function(name)
 			local id: string? = nil
-			local capture = globals.game:GetService "CaptureService"
-			capture:CaptureScreenshot(function(value)
+			g.game:GetService("CaptureService"):CaptureScreenshot(function(value)
 				id = value
 			end)
 			local deadline = os.clock() + 8
 			repeat
-				globals.task.wait()
+				g.task.wait()
 			until id ~= nil or os.clock() > deadline
-			assert(id, "capture callback timed out")
-			return { { name = name, reference = id, mediaType = "image/png" } }
+			return { { name = name, reference = assert(id, "capture callback timed out"), mediaType = "image/png" } }
 		end,
 	}
 end

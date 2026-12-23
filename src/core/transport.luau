@@ -1,16 +1,7 @@
 --!strict
-
 local Shape = require "./shape"
 
-export type Record = {
-	payload: string,
-	ordinal: number,
-	chunkIndex: number?,
-	chunkCount: number?,
-}
-
-local DEFAULT_MAX_PAYLOAD_BYTES = 700
-
+export type Record = { payload: string, ordinal: number, chunkIndex: number?, chunkCount: number? }
 export type Segment = {
 	index: number,
 	count: number,
@@ -20,42 +11,47 @@ export type Segment = {
 	payload: string,
 }
 
-local fingerprint = Shape.fingerprint
+local DEFAULT_MAX_PAYLOAD_BYTES = 700
+local fingerprint, ensure = Shape.fingerprint, Shape.ensure
 
-local function checkedTag(tag: string): string
-	if tag == "" then
-		error("transport tag must not be empty", 3)
+local function checkedTag(tag: string)
+	ensure(tag ~= "", "transport tag must not be empty", 3)
+	ensure(string.find(tag, "|", 1, true) == nil, "transport tag must not contain the field separator", 3)
+end
+
+local function joinSeen(seen: { [number]: string }, count: number, kind: string): (string?, string?)
+	local pieces: { string } = {}
+	for i = 1, count do
+		local piece = seen[i]
+		if piece == nil then
+			return nil, ("%s %d of %d is missing"):format(kind, i, count)
+		end
+		pieces[i] = piece
 	end
-	if string.find(tag, "|", 1, true) ~= nil then
-		error("transport tag must not contain the field separator", 3)
-	end
-	return tag
+	return table.concat(pieces), nil
 end
 
 local function frame(tag: string, payload: string, maxPayloadBytes: number?): { string }
 	checkedTag(tag)
-	local limit = if maxPayloadBytes ~= nil then maxPayloadBytes else DEFAULT_MAX_PAYLOAD_BYTES
-	if limit <= 0 or limit % 1 ~= 0 then
-		error("transport chunk size must be a positive integer", 2)
-	end
+	local limit = Shape.positiveInteger(maxPayloadBytes, DEFAULT_MAX_PAYLOAD_BYTES, "transport chunk size")
 	if #payload <= limit then
 		return { tag .. "|" .. payload }
 	end
-	local count = math.ceil(#payload / limit)
-	local lines: { string } = {}
-	for index = 1, count do
-		local first = (index - 1) * limit + 1
-		local last = math.min(index * limit, #payload)
-		table.insert(lines, ("%s|chunk|%d/%d|%s"):format(tag, index, count, string.sub(payload, first, last)))
+	local count, lines: { string } = math.ceil(#payload / limit), {}
+	for i = 1, count do
+		lines[i] = ("%s|chunk|%d/%d|%s"):format(
+			tag,
+			i,
+			count,
+			string.sub(payload, (i - 1) * limit + 1, math.min(i * limit, #payload))
+		)
 	end
 	return lines
 end
 
 local function extract(bytes: string, tag: string): { Record }
 	checkedTag(tag)
-	local prefix = tag .. "|"
-	local records: { Record } = {}
-	local ordinal = 0
+	local prefix, records: { Record }, ordinal = tag .. "|", {}, 0
 	for line in string.gmatch(string.gsub(bytes, "\r\n", "\n") .. "\n", "(.-)\n") do
 		ordinal += 1
 		local start = string.find(line, prefix, 1, true)
@@ -63,17 +59,10 @@ local function extract(bytes: string, tag: string): { Record }
 			continue
 		end
 		local body = string.sub(line, start + #prefix)
-		local chunkIndex, chunkCount, rest = string.match(body, "^chunk|(%d+)/(%d+)|(.*)$")
-		if chunkIndex ~= nil then
-			table.insert(records, {
-				payload = assert(rest),
-				ordinal = ordinal,
-				chunkIndex = tonumber(chunkIndex),
-				chunkCount = tonumber(chunkCount),
-			})
-		else
-			table.insert(records, { payload = body, ordinal = ordinal })
-		end
+		local ci, cc, rest = string.match(body, "^chunk|(%d+)/(%d+)|(.*)$")
+		records[#records + 1] = if ci ~= nil
+			then { payload = assert(rest), ordinal = ordinal, chunkIndex = tonumber(ci), chunkCount = tonumber(cc) }
+			else { payload = body, ordinal = ordinal }
 	end
 	return records
 end
@@ -82,66 +71,52 @@ local function reassemble(records: { Record }): (string?, string?)
 	if #records == 0 then
 		return nil, "no tagged record was emitted"
 	end
-	local whole: { Record } = {}
-	local chunks: { Record } = {}
-	for _, record in records do
-		if record.chunkIndex ~= nil then
-			table.insert(chunks, record)
+	local whole: { Record }, chunks: { Record } = {}, {}
+	for _, r in records do
+		if r.chunkIndex ~= nil then
+			chunks[#chunks + 1] = r
 		else
-			table.insert(whole, record)
+			whole[#whole + 1] = r
 		end
 	end
 	if #whole > 0 and #chunks > 0 then
 		return nil, ("mixed framing: %d whole record(s) and %d chunk(s) carry the same tag"):format(#whole, #chunks)
-	end
-	if #whole > 1 then
+	elseif #whole > 1 then
 		return nil,
 			("%d whole records carry the same tag; lines %d and %d"):format(#whole, whole[1].ordinal, whole[2].ordinal)
-	end
-	if #whole == 1 then
+	elseif #whole == 1 then
 		return whole[1].payload, nil
 	end
-
 	local count = assert(chunks[1].chunkCount)
-	local seen: { [number]: Record } = {}
-	for _, chunk in chunks do
-		if chunk.chunkCount ~= count then
+	local seen: { [number]: string }, ord: { [number]: number } = {}, {}
+	for _, c in chunks do
+		if c.chunkCount ~= count then
 			return nil,
 				("chunk counts disagree: line %d claims %d, line %d claims %d"):format(
 					chunks[1].ordinal,
 					count,
-					chunk.ordinal,
-					assert(chunk.chunkCount)
+					c.ordinal,
+					assert(c.chunkCount)
 				)
 		end
-		local index = assert(chunk.chunkIndex)
-		if index < 1 or index > count then
-			return nil, ("chunk %d/%d on line %d is out of range"):format(index, count, chunk.ordinal)
-		end
-		local existing = seen[index]
-		if existing ~= nil then
-			if existing.payload ~= chunk.payload then
+		local i = assert(c.chunkIndex)
+		if i < 1 or i > count then
+			return nil, ("chunk %d/%d on line %d is out of range"):format(i, count, c.ordinal)
+		elseif seen[i] ~= nil then
+			if seen[i] ~= c.payload then
 				return nil,
 					("chunk %d/%d appears twice with different bytes, on lines %d and %d"):format(
-						index,
+						i,
 						count,
-						existing.ordinal,
-						chunk.ordinal
+						ord[i],
+						c.ordinal
 					)
 			end
-			continue
+		else
+			seen[i], ord[i] = c.payload, c.ordinal
 		end
-		seen[index] = chunk
 	end
-	local pieces: { string } = {}
-	for index = 1, count do
-		local chunk = seen[index]
-		if chunk == nil then
-			return nil, ("chunk %d of %d is missing"):format(index, count)
-		end
-		table.insert(pieces, chunk.payload)
-	end
-	return table.concat(pieces), nil
+	return joinSeen(seen, count, "chunk")
 end
 
 local function receipt(bytes: string, tag: string): (string?, string?)
@@ -149,59 +124,48 @@ local function receipt(bytes: string, tag: string): (string?, string?)
 end
 
 local function segment(payload: string, maxBytes: number): { Segment }
-	if maxBytes <= 0 or maxBytes % 1 ~= 0 then
-		error("segment size must be a positive integer", 2)
-	end
-	local totalDigest = fingerprint(payload)
-	local totalBytes = #payload
+	Shape.positiveInteger(maxBytes, 0, "segment size")
+	local totalDigest, totalBytes = fingerprint(payload), #payload
 	if totalBytes == 0 then
 		return {
 			{ index = 1, count = 1, digest = fingerprint "", totalDigest = totalDigest, totalBytes = 0, payload = "" },
 		}
 	end
-	local count = math.ceil(totalBytes / maxBytes)
-	local segments: { Segment } = {}
-	for index = 1, count do
-		local first = (index - 1) * maxBytes + 1
-		local last = math.min(index * maxBytes, totalBytes)
-		local piece = string.sub(payload, first, last)
-		table.insert(segments, {
-			index = index,
+	local count, segments: { Segment } = math.ceil(totalBytes / maxBytes), {}
+	for i = 1, count do
+		local piece = string.sub(payload, (i - 1) * maxBytes + 1, math.min(i * maxBytes, totalBytes))
+		segments[i] = {
+			index = i,
 			count = count,
 			digest = fingerprint(piece),
 			totalDigest = totalDigest,
 			totalBytes = totalBytes,
 			payload = piece,
-		})
+		}
 	end
 	return segments
 end
 
 local function readSegment(raw: unknown): Segment?
-	if type(raw) ~= "table" then
-		return nil
-	end
-	if getmetatable(raw) ~= nil then
-		return nil
-	end
-	local fields = Shape.record(raw, "segment")
+	local f = Shape.plainRecord(raw)
 	if
-		type(fields.index) ~= "number"
-		or type(fields.count) ~= "number"
-		or type(fields.digest) ~= "string"
-		or type(fields.totalDigest) ~= "string"
-		or type(fields.totalBytes) ~= "number"
-		or type(fields.payload) ~= "string"
+		f == nil
+		or type(f.index) ~= "number"
+		or type(f.count) ~= "number"
+		or type(f.digest) ~= "string"
+		or type(f.totalDigest) ~= "string"
+		or type(f.totalBytes) ~= "number"
+		or type(f.payload) ~= "string"
 	then
 		return nil
 	end
 	return {
-		index = fields.index,
-		count = fields.count,
-		digest = fields.digest,
-		totalDigest = fields.totalDigest,
-		totalBytes = fields.totalBytes,
-		payload = fields.payload,
+		index = f.index,
+		count = f.count,
+		digest = f.digest,
+		totalDigest = f.totalDigest,
+		totalBytes = f.totalBytes,
+		payload = f.payload,
 	}
 end
 
@@ -209,69 +173,40 @@ local function reassembleSegments(segments: { unknown }): (string?, string?)
 	if #segments == 0 then
 		return nil, "no segment was supplied"
 	end
-	local first = segments[1]
-	if type(first) ~= "table" then
+	local first = readSegment(segments[1])
+	if first == nil then
 		return nil, "a segment is malformed"
 	end
-	if getmetatable(first) ~= nil then
-		return nil, "a segment is malformed"
-	end
-	local firstFields = Shape.record(first, "segment")
-	if type(firstFields.count) ~= "number" then
-		return nil, "a segment is malformed"
-	end
-	local count = firstFields.count
-	local totalDigest = firstFields.totalDigest
-	local totalBytes = firstFields.totalBytes
-
-	local seen: { [number]: Segment } = {}
-	for _, raw in segments do
-		local piece = readSegment(raw)
-		if piece == nil then
+	local count, totalDigest, totalBytes = first.count, first.totalDigest, first.totalBytes
+	local seen: { [number]: string } = {}
+	for i, raw in segments do
+		local p = if i == 1 then first else readSegment(raw)
+		if p == nil then
 			return nil, "a segment is malformed"
-		end
-		if piece.count ~= count then
-			return nil, ("segments disagree about the total count: %d and %d"):format(count, piece.count)
-		end
-		if piece.totalDigest ~= totalDigest then
+		elseif p.count ~= count then
+			return nil, ("segments disagree about the total count: %d and %d"):format(count, p.count)
+		elseif p.totalDigest ~= totalDigest then
 			return nil, "segments disagree about the whole payload's digest"
-		end
-		if piece.totalBytes ~= totalBytes then
+		elseif p.totalBytes ~= totalBytes then
 			return nil, "segments disagree about the whole payload's length"
-		end
-		if piece.index < 1 or piece.index > count then
-			return nil, ("segment %d/%d is out of range"):format(piece.index, count)
-		end
-		if fingerprint(piece.payload) ~= piece.digest then
-			return nil, ("segment %d/%d failed its own digest check"):format(piece.index, count)
-		end
-		local existing = seen[piece.index]
-		if existing ~= nil then
-			if existing.payload ~= piece.payload then
-				return nil, ("segment %d/%d appears twice with different bytes"):format(piece.index, count)
+		elseif p.index < 1 or p.index > count then
+			return nil, ("segment %d/%d is out of range"):format(p.index, count)
+		elseif fingerprint(p.payload) ~= p.digest then
+			return nil, ("segment %d/%d failed its own digest check"):format(p.index, count)
+		elseif seen[p.index] ~= nil then
+			if seen[p.index] ~= p.payload then
+				return nil, ("segment %d/%d appears twice with different bytes"):format(p.index, count)
 			end
-			continue
+		else
+			seen[p.index] = p.payload
 		end
-		seen[piece.index] = piece
 	end
-
-	local pieces: { string } = {}
-	for index = 1, count do
-		local piece = seen[index]
-		if piece == nil then
-			return nil, ("segment %d of %d is missing"):format(index, count)
-		end
-		table.insert(pieces, piece.payload)
-	end
-	local whole = table.concat(pieces)
-	if #whole ~= totalBytes then
-		return nil,
-			("reassembled %d bytes but the segments claimed %d: truncated"):format(
-				#whole,
-				if type(totalBytes) == "number" then totalBytes else 0
-			)
-	end
-	if fingerprint(whole) ~= totalDigest then
+	local whole, err = joinSeen(seen, count, "segment")
+	if whole == nil then
+		return nil, err
+	elseif #whole ~= totalBytes then
+		return nil, ("reassembled %d bytes but the segments claimed %d: truncated"):format(#whole, totalBytes)
+	elseif fingerprint(whole) ~= totalDigest then
 		return nil, "reassembled payload failed its whole-payload digest check"
 	end
 	return whole, nil

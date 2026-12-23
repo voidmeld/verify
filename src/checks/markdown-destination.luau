@@ -1,5 +1,7 @@
 --!strict
+
 local fs = require "@std/fs"
+
 local function dirname(path: string): string
 	return string.match(path, "^(.*)/[^/]*$") or ""
 end
@@ -11,28 +13,22 @@ local function normalize(path: string): string
 			if #parts == 0 then
 				error("relative link escapes the repository: " .. path)
 			end
-			table.remove(parts)
+			parts[#parts] = nil
 		elseif part ~= "." and part ~= "" then
-			table.insert(parts, part)
+			parts[#parts + 1] = part
 		end
 	end
 	return table.concat(parts, "/")
 end
 
-local function decodeFragment(fragment: string): string
-	return (
-		string.gsub(fragment, "%%(%x%x)", function(hex: string): string
-			return string.char(assert(tonumber(hex, 16)))
-		end)
-	)
-end
-
 local function slug(text: string): string
-	text = string.lower(text)
-	text = string.gsub(text, "<[^>]*>", "")
-	text = string.gsub(text, "[`*_~]", "")
-	text = string.gsub(text, "[^%w%s%-_]", "")
-	return (string.gsub(text, "%s", "-"))
+	return (
+		string.gsub(
+			string.gsub(string.gsub(string.gsub(string.lower(text), "<[^>]*>", ""), "[`*_~]", ""), "[^%w%s%-_]", ""),
+			"%s",
+			"-"
+		)
+	)
 end
 
 local function anchors(path: string, cache: { [string]: { [string]: boolean } }): { [string]: boolean }
@@ -48,8 +44,7 @@ local function anchors(path: string, cache: { [string]: { [string]: boolean } })
 		elseif not fenced then
 			local heading = string.match(line, "^%s*#+%s+(.+)%s*$")
 			if heading ~= nil then
-				heading = string.gsub(heading, "%s+#+%s*$", "")
-				local base = slug(heading)
+				local base = slug((string.gsub(heading, "%s+#+%s*$", "")))
 				local count = used[base] or 0
 				used[base] = count + 1
 				found[if count == 0 then base else base .. "-" .. tostring(count)] = true
@@ -72,11 +67,11 @@ local function checkDestination(
 		return nil
 	end
 	local filePart, fragment = string.match(target, "^([^#]*)#?(.*)$")
-	filePart = filePart or ""
-	fragment = fragment or ""
+	filePart, fragment = filePart or "", fragment or ""
 	local destination = source
 	if filePart ~= "" then
-		destination = normalize((if dirname(source) == "" then "" else dirname(source) .. "/") .. (assert(filePart)))
+		local dir = dirname(source)
+		destination = normalize((if dir == "" then "" else dir .. "/") .. assert(filePart))
 		if available(destination) and fs.exists(destination) and fs.type(destination) == "dir" then
 			if fragment == "" then
 				return nil
@@ -84,14 +79,16 @@ local function checkDestination(
 			destination ..= "/README.md"
 		end
 		if not available(destination) or not fs.exists(destination) or fs.type(destination) ~= "file" then
-			error(("%s links to missing path %q"):format(source, assert(target)))
+			error(("%s links to missing path %q"):format(source, target))
 		end
 	end
 	if fragment ~= "" then
 		if not string.match(destination, "%.md$") then
-			error(("%s links to an anchor in non-Markdown file %q"):format(source, assert(target)))
+			error(("%s links to an anchor in non-Markdown file %q"):format(source, target))
 		end
-		local wanted = string.lower(decodeFragment(assert(fragment)))
+		local wanted = string.lower((string.gsub(assert(fragment), "%%(%x%x)", function(hex: string): string
+			return string.char(assert(tonumber(hex, 16)))
+		end)))
 		if not anchors(destination, cache)[wanted] then
 			error(("%s links to missing anchor %q in %s"):format(source, assert(fragment), destination))
 		end

@@ -3,6 +3,7 @@
 local PlaceRuntime = require "./place-runtime"
 local Paths = require "../core/path"
 local Shape = require "../core/shape"
+
 type Instance = PlaceRuntime.Instance
 export type Engine = PlaceRuntime.Engine
 type Runtime = PlaceRuntime.Runtime
@@ -14,59 +15,24 @@ type ProjectNode = {
 	["$attributes"]: { [string]: unknown }?,
 }
 type Project = { globIgnorePaths: { string }?, emitLegacyScripts: boolean?, tree: ProjectNode }
-
 export type Host<B = unknown, C = PlaceRuntime.Chunk> = PlaceRuntime.Host<B, C>
 export type Cache<B = unknown, C = PlaceRuntime.Chunk> = PlaceRuntime.Cache<B, C>
 export type Mounted = PlaceRuntime.Mounted
-
 export type Files = {
 	read exists: (path: string) -> boolean,
 	read fileType: (path: string) -> string,
 	read listDirectory: (path: string) -> { { name: string, type: string } },
 }
-
-export type Opaque = {
-	attribute: string?,
-	fill: ((engine: PlaceRuntime.Engine, object: Instance, path: string) -> ())?,
-}
-
-export type TreeDeps<B = unknown> = {
-	cache: Cache<B>,
-	host: Host<B>,
-	files: Files,
-	opaque: Opaque?,
-}
-
+export type Opaque =
+	{ attribute: string?, fill: ((engine: PlaceRuntime.Engine, object: Instance, path: string) -> ())? }
+export type TreeDeps<B = unknown> = { cache: Cache<B>, host: Host<B>, files: Files, opaque: Opaque? }
 export type Viewport = { x: number, y: number }
-
-export type Subject = {
-	name: string,
-	userId: number,
-	jobId: string,
-}
-
-export type Identity = {
-	universeId: number,
-	placeId: number,
-	placeVersion: number,
-}
-
+export type Subject = { name: string, userId: number, jobId: string }
+export type Identity = { universeId: number, placeId: number, placeVersion: number }
 export type Stage = "server" | "player" | "client" | "viewport" | "character" | "settled"
-
-export type View = {
-	engine: Engine,
-	runtime: Runtime,
-	player: Instance?,
-	playerGui: Instance?,
-}
-
+export type View = { engine: Engine, runtime: Runtime, player: Instance?, playerGui: Instance? }
 export type Observer = (stage: Stage, view: View) -> ()
-
-export type Attributes = {
-	character: string?,
-	workspace: string?,
-}
-
+export type Attributes = { character: string?, workspace: string? }
 export type Config = {
 	projectPath: string,
 	identity: Identity,
@@ -82,14 +48,7 @@ export type Config = {
 	stabilize: ((line: string) -> string)?,
 	observe: Observer?,
 }
-
-export type Deps<B = unknown> = {
-	newEngine: () -> Engine,
-	cache: Cache<B>,
-	host: Host<B>,
-	files: Files,
-}
-
+export type Deps<B = unknown> = { newEngine: () -> Engine, cache: Cache<B>, host: Host<B>, files: Files }
 export type Report = {
 	engine: Engine,
 	runtime: Runtime,
@@ -106,44 +65,44 @@ export type Report = {
 	step: () -> (),
 }
 
-local IMPLICIT_CLASS_NAME = "Folder"
 local FRAME_SECONDS = 1 / 60
 local DEFAULT_FRAME_BUDGET = 240
 local COMMIT_PATTERN = string.rep("%x", 40)
 local COMMIT_TOKEN = "<commit>"
+local INIT_CLASSES: { [string]: string } = {
+	["init.luau"] = "ModuleScript",
+	["init.client.luau"] = "LocalScript",
+	["init.server.luau"] = "Script",
+}
+local CHAT_CONFIGS = {
+	"ChatWindowConfiguration",
+	"ChatInputBarConfiguration",
+	"BubbleChatConfiguration",
+	"ChannelTabsConfiguration",
+}
 
 local function stabilizeCommit(line: string): string
 	return (string.gsub(line, COMMIT_PATTERN, COMMIT_TOKEN))
 end
 
 local function globToPattern(glob: string): string
-	local pattern = "^"
-	local index = 1
+	local out, index = { "^" }, 1
 	while index <= #glob do
 		local char = string.sub(glob, index, index)
-		if char == "*" then
-			if string.sub(glob, index + 1, index + 1) == "*" then
-				pattern ..= ".*"
-				index += 2
-				if string.sub(glob, index, index) == "/" then
-					index += 1
-				end
-			else
-				pattern ..= "[^/]*"
-				index += 1
-			end
-		elseif char == "?" then
-			pattern ..= "[^/]"
-			index += 1
-		elseif string.match(char, "[%^%$%(%)%%%.%[%]%+%-]") ~= nil then
-			pattern ..= "%" .. char
-			index += 1
+		if char == "*" and string.sub(glob, index + 1, index + 1) == "*" then
+			out[#out + 1] = ".*"
+			index += if string.sub(glob, index + 2, index + 2) == "/" then 3 else 2
 		else
-			pattern ..= char
+			out[#out + 1] = if char == "*"
+				then "[^/]*"
+				elseif char == "?" then "[^/]"
+				elseif string.match(char, "[%^%$%(%)%%%.%[%]%+%-]") ~= nil then "%" .. char
+				else char
 			index += 1
 		end
 	end
-	return pattern .. "$"
+	out[#out + 1] = "$"
+	return table.concat(out)
 end
 
 local function ignored(path: string, patterns: { string }): boolean
@@ -165,10 +124,7 @@ local function scriptClass(fileName: string): (string?, string?)
 		return "Script", server
 	end
 	local module = string.match(fileName, "^(.+)%.luau$")
-	if module ~= nil then
-		return "ModuleScript", module
-	end
-	return nil, nil
+	return if module ~= nil then "ModuleScript" else nil, module
 end
 
 local function projectField(value: unknown, key: unknown): unknown
@@ -190,8 +146,7 @@ local function projectNode(value: unknown): ProjectNode
 	for key, item in fields do
 		node[key] = item
 	end
-	node["$path"] = path
-	node["$className"] = className
+	node["$path"], node["$className"] = path, className
 	if fields["$properties"] ~= nil then
 		node["$properties"] = Shape.record(fields["$properties"], "project properties")
 	end
@@ -203,8 +158,7 @@ end
 
 local function decodeProject(value: unknown): Project
 	local fields = Shape.record(value, "project")
-	local ignorePaths = fields.globIgnorePaths
-	local paths: { string }? = nil
+	local ignorePaths, paths: { string }? = fields.globIgnorePaths, nil
 	if ignorePaths ~= nil then
 		assert(type(ignorePaths) == "table", "project ignores must be an array")
 		paths = {}
@@ -219,11 +173,9 @@ local function decodeProject(value: unknown): Project
 end
 
 local function numbers(value: unknown, count: number): { number }
-	assert(type(value) == "table", "invalid project datatype component count")
-	local entries = value
-	assert(#entries == count, "invalid project datatype component count")
+	assert(type(value) == "table" and #value == count, "invalid project datatype component count")
 	local result: { number } = {}
-	for index, component in entries do
+	for index, component in value do
 		assert(type(index) == "number" and type(component) == "number", "project datatype requires numeric components")
 		result[index] = component
 	end
@@ -236,8 +188,7 @@ local function projectValue(engine: PlaceRuntime.Engine, declared: string?, valu
 		local family = engine.datatypes.Enum[category]
 		if type(value) == "string" then
 			return family[value]
-		end
-		if type(value) == "table" then
+		elseif type(value) == "table" then
 			local ordinal = Shape.record(value, "project enum").Enum
 			for _, item in family:GetEnumItems() do
 				if item.Value == ordinal then
@@ -281,9 +232,8 @@ local function projectValue(engine: PlaceRuntime.Engine, declared: string?, valu
 		end
 		assert(type(encoded) == "table", "project CFrame requires position and orientation")
 		local frame = Shape.record(encoded, "project CFrame")
-		local rows = frame.orientation
-		local p = numbers(frame.position, 3)
-		assert(type(frame.orientation) == "table" and #frame.orientation == 3, "project CFrame requires three rows")
+		local rows, p = frame.orientation, numbers(frame.position, 3)
+		assert(type(rows) == "table" and #rows == 3, "project CFrame requires three rows")
 		local x, y, z =
 			numbers(projectField(rows, 1), 3), numbers(projectField(rows, 2), 3), numbers(projectField(rows, 3), 3)
 		return engine.datatypes.CFrame.new(p[1], p[2], p[3], x[1], x[2], x[3], y[1], y[2], y[3], z[1], z[2], z[3])
@@ -291,29 +241,39 @@ local function projectValue(engine: PlaceRuntime.Engine, declared: string?, valu
 	return encoded
 end
 
+local function named(engine: Engine, className: string, name: string, parent: Instance): Instance
+	local object = engine.newInstance(className, true)
+	engine.environment.poke(object, "Name", name)
+	object.Parent = parent
+	return object
+end
+
 local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, deps: TreeDeps<B>): Mounted
-	local cache = deps.cache
-	local files = deps.files
-	local opaque = deps.opaque
+	local cache, files, opaque = deps.cache, deps.files, deps.opaque
 	local project = decodeProject(deps.host.decodeJson(deps.host.readFile(projectPath)))
 	local patterns: { string } = {}
-	local ignorePaths: { string } = project.globIgnorePaths or {}
-	for _, glob in ignorePaths do
+	for _, glob in project.globIgnorePaths or {} do
 		patterns[#patterns + 1] = globToPattern(glob)
 	end
-
 	local scripts: { Instance } = {}
 	local sources: { [Instance]: string } = {}
+	local baseDir = Paths.parent(projectPath)
+
 	local function configure(object: Instance, node: ProjectNode)
-		local properties = node["$properties"]
+		local properties, attributes = node["$properties"], node["$attributes"]
 		if properties ~= nil then
 			for key, value in properties do
-				if type(key) == "string" and engine.surface.memberKind(object.ClassName, key) == "property" then
-					local declared = engine.surface.memberType(object.ClassName, key)
-					engine.environment.poke(object, key, projectValue(engine, declared, value))
+				if type(key) ~= "string" then
+					continue
+				end
+				if engine.surface.memberKind(object.ClassName, key) == "property" then
+					engine.environment.poke(
+						object,
+						key,
+						projectValue(engine, engine.surface.memberType(object.ClassName, key), value)
+					)
 				elseif
-					type(key) == "string"
-					and type(value) == "string"
+					type(value) == "string"
 					and engine.surface.memberKind(object.ClassName, key .. "Content") == "property"
 					and engine.surface.memberType(object.ClassName, key .. "Content") == "Content"
 				then
@@ -321,17 +281,11 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 				end
 			end
 		end
-		local attributes = node["$attributes"]
 		if attributes ~= nil then
 			for key, value in attributes do
 				object:SetAttribute(key, value)
 			end
 		end
-	end
-
-	local function attach(object: Instance, parent: Instance, name: string)
-		engine.environment.poke(object, "Name", name)
-		object.Parent = parent
 	end
 
 	local function makeScript(className: string, name: string, path: string, parent: Instance): Instance
@@ -344,7 +298,8 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 				engine.datatypes.Enum.RunContext[if className == "LocalScript" then "Client" else "Server"]
 			)
 		end
-		attach(object, parent, name)
+		engine.environment.poke(object, "Name", name)
+		object.Parent = parent
 		sources[object] = path
 		cache.read(path)
 		if className ~= "ModuleScript" then
@@ -354,73 +309,47 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 	end
 
 	local function mountPath(path: string, name: string, parent: Instance, explicit: boolean?): Instance?
-		if explicit ~= true and ignored(path, patterns) then
-			return nil
-		end
-		if not files.exists(path) then
+		if explicit ~= true and ignored(path, patterns) or not files.exists(path) then
 			return nil
 		end
 		if files.fileType(path) == "file" then
 			local className = scriptClass(string.match(path, "([^/]+)$") or "")
-			if className == nil then
-				return nil
-			end
-			return makeScript(className, name, path, parent)
+			return if className then makeScript(className, name, path, parent) else nil
 		end
 		local entries = files.listDirectory(path)
 		local container: Instance? = nil
 		for _, entry in entries do
-			if entry.type ~= "file" then
-				continue
-			end
-			if entry.name == "init.luau" then
-				container = makeScript("ModuleScript", name, path .. "/init.luau", parent)
-			elseif entry.name == "init.client.luau" then
-				container = makeScript("LocalScript", name, path .. "/init.client.luau", parent)
-			elseif entry.name == "init.server.luau" then
-				container = makeScript("Script", name, path .. "/init.server.luau", parent)
+			local initClass = if entry.type == "file" then INIT_CLASSES[entry.name] else nil
+			if initClass then
+				container = makeScript(initClass, name, path .. "/" .. entry.name, parent)
 			end
 		end
-		if container == nil then
-			local folder = engine.newInstance("Folder", true)
-			attach(folder, parent, name)
-			container = folder
-		end
-		local directory = container or error "missing mount container"
+		local directory = container or named(engine, "Folder", name, parent)
 		for _, entry in entries do
 			local childPath = path .. "/" .. entry.name
 			if entry.type == "dir" then
 				mountPath(childPath, entry.name, directory)
-				continue
+			elseif string.match(entry.name, "^init%.") == nil then
+				local resolved, base = scriptClass(entry.name)
+				if resolved and not ignored(childPath, patterns) then
+					makeScript(resolved, base or "", childPath, directory)
+				end
 			end
-			if string.match(entry.name, "^init%.") ~= nil then
-				continue
-			end
-			local resolved, base = scriptClass(entry.name)
-			if resolved == nil then
-				continue
-			end
-			if ignored(childPath, patterns) then
-				continue
-			end
-			makeScript(resolved, base or "", childPath, directory)
 		end
-		return container
+		return directory
 	end
 
 	local function mountNode(node: ProjectNode, name: string, parent: Instance?): Instance
 		local object: Instance
-		local className = node["$className"]
-		local path = node["$path"]
+		local className, path = node["$className"], node["$path"]
 		if path then
-			path = Paths.collapse(Paths.join(Paths.parent(projectPath), Paths.normalize(path)))
+			path = Paths.collapse(Paths.join(baseDir, Paths.normalize(path)))
 		end
 		if parent == nil then
 			object = engine.game
 		elseif path ~= nil then
 			if string.match(path, "%.rbx[m]?[x]?$") ~= nil then
-				object = engine.newInstance("Model", true)
-				attach(object, parent, name)
+				object = named(engine, "Model", name, parent)
 				if opaque ~= nil then
 					if opaque.attribute ~= nil then
 						object:SetAttribute(opaque.attribute, path)
@@ -430,63 +359,33 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 					end
 				end
 			else
-				local mounted = mountPath(path, name, parent, true)
-				if mounted ~= nil then
-					object = mounted
-				else
-					object = engine.newInstance(className or IMPLICIT_CLASS_NAME, true)
-					attach(object, parent, name)
-				end
+				object = mountPath(path, name, parent, true) or named(engine, className or "Folder", name, parent)
 			end
-		elseif className ~= nil then
-			if engine.surface.services[className] == true and parent == engine.game then
-				object = engine.service(className)
-			else
-				object = engine.newInstance(className, true)
-				attach(object, parent, name)
-			end
+		elseif parent == engine.game then
+			object = engine.service(className or name)
 		else
-			object = engine.newInstance("Folder", true)
-			attach(object, parent, name)
+			object = named(engine, className or "Folder", name, parent)
 		end
 		configure(object, node)
 		for key, value in node do
-			if type(key) ~= "string" or string.sub(key, 1, 1) == "$" then
-				continue
+			if type(key) == "string" and string.sub(key, 1, 1) ~= "$" then
+				mountNode(projectNode(value), key, object)
 			end
-			mountNode(projectNode(value), key, object)
 		end
 		return object
 	end
 
-	configure(engine.game, project.tree)
-	for name, value in project.tree do
-		if type(name) ~= "string" or string.sub(name, 1, 1) == "$" then
-			continue
-		end
-		local node = projectNode(value)
-		local service = engine.service(if node["$className"] ~= nil then node["$className"] else name)
-		configure(service, node)
-		for key, value in node do
-			if type(key) ~= "string" or string.sub(key, 1, 1) == "$" then
-				continue
-			end
-			mountNode(projectNode(value), key, service)
-		end
-	end
-
+	mountNode(project.tree, "", nil)
 	return { root = engine.game, scripts = scripts, sources = sources }
 end
 
 local function scriptsUnder(container: Instance, context: string, legacy: boolean, out: { Instance })
 	for _, child in container:GetChildren() do
-		local mode = if child.ClassName == "Script"
-			then tostring(child.RunContext):match "([^%.]+)$" or "Legacy"
-			else "Legacy"
-		local selected = if child.ClassName == "LocalScript"
+		local class = child.ClassName
+		local mode = if class == "Script" then tostring(child.RunContext):match "([^%.]+)$" or "Legacy" else "Legacy"
+		local selected = if class == "LocalScript"
 			then legacy and context == "Client"
-			elseif child.ClassName == "Script" then mode == context
-				or (legacy and context == "Server" and mode == "Legacy")
+			elseif class == "Script" then mode == context or (legacy and context == "Server" and mode == "Legacy")
 			else false
 		if selected and child.Disabled ~= true and child.Enabled ~= false then
 			out[#out + 1] = child
@@ -495,55 +394,24 @@ local function scriptsUnder(container: Instance, context: string, legacy: boolea
 	end
 end
 
-local function named(engine: Engine, className: string, name: string, parent: Instance): Instance
-	local object = engine.newInstance(className, true)
-	engine.environment.poke(object, "Name", name)
-	object.Parent = parent
-	return object
-end
-
 local function mountCharacterInput(engine: Engine, player: Instance)
-	local contexts = named(engine, "Folder", "InputContexts", player)
-	local character = named(engine, "InputContext", "CharacterContext", contexts)
+	local character =
+		named(engine, "InputContext", "CharacterContext", named(engine, "Folder", "InputContexts", player))
 	named(engine, "InputAction", "MoveAction", character)
 	named(engine, "InputAction", "JumpAction", character)
 end
 
 local function mountTextChat(engine: Engine)
 	local textChat = engine.service "TextChatService"
-	if textChat:FindFirstChild "ChatWindowConfiguration" == nil then
-		named(engine, "ChatWindowConfiguration", "ChatWindowConfiguration", textChat)
-	end
-	if textChat:FindFirstChild "ChatInputBarConfiguration" == nil then
-		named(engine, "ChatInputBarConfiguration", "ChatInputBarConfiguration", textChat)
-	end
-	if textChat:FindFirstChild "BubbleChatConfiguration" == nil then
-		named(engine, "BubbleChatConfiguration", "BubbleChatConfiguration", textChat)
-	end
-	if textChat:FindFirstChild "ChannelTabsConfiguration" == nil then
-		named(engine, "ChannelTabsConfiguration", "ChannelTabsConfiguration", textChat)
+	for _, name in CHAT_CONFIGS do
+		if textChat:FindFirstChild(name) == nil then
+			named(engine, name, name, textChat)
+		end
 	end
 	local channels = textChat:FindFirstChild "TextChannels" or named(engine, "Folder", "TextChannels", textChat)
 	if channels:FindFirstChild "RBXGeneral" == nil then
 		named(engine, "TextChannel", "RBXGeneral", channels)
 	end
-end
-
-local function makeCharacter(engine: Engine, name: string): Instance
-	local character = engine.newInstance("Model", true)
-	engine.environment.poke(character, "Name", name)
-	local root = engine.newInstance("Part", true)
-	engine.environment.poke(root, "Name", "HumanoidRootPart")
-	root.Parent = character
-	local head = engine.newInstance("Part", true)
-	engine.environment.poke(head, "Name", "Head")
-	head.Parent = character
-	local humanoid = engine.newInstance("Humanoid", true)
-	humanoid.Parent = character
-	local animator = engine.newInstance("Animator", true)
-	animator.Parent = humanoid
-	engine.environment.poke(character, "PrimaryPart", root)
-	return character
 end
 
 local function run<B>(config: Config, deps: Deps<B>): Report
@@ -558,64 +426,41 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 		"final viewport height must be positive and finite"
 	)
 	local engine = deps.newEngine()
-	local mounted = buildTree(engine, config.projectPath, {
-		cache = deps.cache,
-		host = deps.host,
-		files = deps.files,
-		opaque = config.opaque,
-	})
-	local runtime = PlaceRuntime.create(engine, mounted, {
-		aliases = config.aliases,
-		cache = deps.cache,
-		host = deps.host,
-	})
-	local watcher = config.observe
-	local identified: Instance? = nil
-	local identifiedGui: Instance? = nil
+	local env = engine.environment
+	local mounted = buildTree(
+		engine,
+		config.projectPath,
+		{ cache = deps.cache, host = deps.host, files = deps.files, opaque = config.opaque }
+	)
+	local runtime =
+		PlaceRuntime.create(engine, mounted, { aliases = config.aliases, cache = deps.cache, host = deps.host })
+	local watcher, identified: Instance?, identifiedGui: Instance? = config.observe, nil, nil
 	local function reachedStage(stage: Stage)
-		if watcher == nil then
-			return
+		if watcher ~= nil then
+			watcher(stage, { engine = engine, runtime = runtime, player = identified, playerGui = identifiedGui })
 		end
-		watcher(stage, {
-			engine = engine,
-			runtime = runtime,
-			player = identified,
-			playerGui = identifiedGui,
-		})
 	end
 
-	engine.environment.poke(engine.game, "GameId", config.identity.universeId)
-	engine.environment.poke(engine.game, "PlaceId", config.identity.placeId)
-	engine.environment.poke(engine.game, "JobId", config.subject.jobId)
-	engine.environment.poke(engine.game, "PlaceVersion", config.identity.placeVersion)
+	env.poke(engine.game, "GameId", config.identity.universeId)
+	env.poke(engine.game, "PlaceId", config.identity.placeId)
+	env.poke(engine.game, "JobId", config.subject.jobId)
+	env.poke(engine.game, "PlaceVersion", config.identity.placeVersion)
 
-	local players = engine.service "Players"
-	local workspace = engine.service "Workspace"
-	local replicatedFirst = engine.service "ReplicatedFirst"
-	local serverScriptService = engine.service "ServerScriptService"
-	local starterPlayer = engine.service "StarterPlayer"
+	local players, workspace = engine.service "Players", engine.service "Workspace"
+	local replicatedFirst, starterPlayer = engine.service "ReplicatedFirst", engine.service "StarterPlayer"
 
 	local camera = engine.newInstance("Camera", true)
 	if config.engineProvidedInput then
-		engine.environment.poke(camera, "CameraType", engine.datatypes.Enum.CameraType.Custom)
+		env.poke(camera, "CameraType", engine.datatypes.Enum.CameraType.Custom)
 	end
-	engine.environment.poke(camera, "Name", "Camera")
-	engine.environment.poke(
-		camera,
-		"ViewportSize",
-		engine.datatypes.Vector2.new(config.firstViewport.x, config.firstViewport.y)
-	)
+	env.poke(camera, "Name", "Camera")
+	env.poke(camera, "ViewportSize", engine.datatypes.Vector2.new(config.firstViewport.x, config.firstViewport.y))
 	camera.Parent = workspace
-	engine.environment.poke(workspace, "CurrentCamera", camera)
+	env.poke(workspace, "CurrentCamera", camera)
+	env.poke(workspace, "Terrain", named(engine, "Terrain", "Terrain", workspace))
 
-	local terrain = engine.newInstance("Terrain", true)
-	engine.environment.poke(terrain, "Name", "Terrain")
-	terrain.Parent = workspace
-	engine.environment.poke(workspace, "Terrain", terrain)
-
-	local serverNames: { string } = {}
-	local serverScripts: { Instance } = {}
-	scriptsUnder(serverScriptService, "Server", true, serverScripts)
+	local serverNames: { string }, serverScripts: { Instance } = {}, {}
+	scriptsUnder(engine.service "ServerScriptService", "Server", true, serverScripts)
 	scriptsUnder(workspace, "Server", true, serverScripts)
 	scriptsUnder(engine.service "ReplicatedStorage", "Server", false, serverScripts)
 	scriptsUnder(replicatedFirst, "Server", false, serverScripts)
@@ -630,46 +475,36 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 	reachedStage "server"
 
 	local player = engine.newInstance("Player", true)
-	engine.environment.poke(player, "Name", config.subject.name)
-	engine.environment.poke(player, "UserId", config.subject.userId)
-	engine.environment.poke(player, "DisplayName", config.subject.name)
-	local playerGui = engine.newInstance("PlayerGui", true)
-	engine.environment.poke(playerGui, "Name", "PlayerGui")
-	playerGui.Parent = player
+	env.poke(player, "Name", config.subject.name)
+	env.poke(player, "UserId", config.subject.userId)
+	env.poke(player, "DisplayName", config.subject.name)
+	local playerGui = named(engine, "PlayerGui", "PlayerGui", player)
 	local seenRoots: { [string]: boolean } = {}
 	playerGui.ChildAdded:Connect(function(child: Instance)
 		seenRoots[tostring(child.Name)] = true
 	end)
-	local playerScripts = engine.newInstance("PlayerScripts", true)
-	engine.environment.poke(playerScripts, "Name", "PlayerScripts")
-	playerScripts.Parent = player
-	local backpack = engine.newInstance("Backpack", true)
-	engine.environment.poke(backpack, "Name", "Backpack")
-	backpack.Parent = player
-	engine.environment.poke(players, "LocalPlayer", player)
+	local playerScripts = named(engine, "PlayerScripts", "PlayerScripts", player)
+	named(engine, "Backpack", "Backpack", player)
+	env.poke(players, "LocalPlayer", player)
 	runtime.localPlayer = player
 	if config.engineProvidedInput then
 		mountCharacterInput(engine, player)
 	end
 	mountTextChat(engine)
 	player.Parent = players
-	engine.environment.fire(players, "PlayerAdded", player)
-
+	env.fire(players, "PlayerAdded", player)
 	for _ = 1, 2 do
 		runtime.step(frameSeconds)
 	end
-	identified = player
-	identifiedGui = playerGui
+	identified, identifiedGui = player, playerGui
 	reachedStage "player"
 
-	local clientNames: { string } = {}
-	local firstScripts: { Instance } = {}
+	local clientNames: { string }, firstScripts: { Instance } = {}, {}
 	scriptsUnder(replicatedFirst, "Client", true, firstScripts)
 	for _, entry in firstScripts do
 		clientNames[#clientNames + 1] = entry:GetFullName()
 		runtime.runScript(entry, "client")
 	end
-
 	local starterScripts = starterPlayer:FindFirstChild "StarterPlayerScripts"
 	if starterScripts ~= nil then
 		for _, child in starterScripts:GetChildren() do
@@ -684,35 +519,35 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 		clientNames[#clientNames + 1] = entry:GetFullName()
 		runtime.runScript(entry, "client")
 	end
-
 	runtime.step(frameSeconds)
 	reachedStage "client"
 
-	engine.environment.poke(
-		camera,
-		"ViewportSize",
-		engine.datatypes.Vector2.new(config.finalViewport.x, config.finalViewport.y)
-	)
-
+	env.poke(camera, "ViewportSize", engine.datatypes.Vector2.new(config.finalViewport.x, config.finalViewport.y))
 	runtime.step(frameSeconds)
 	reachedStage "viewport"
 
 	local loadedCharacter = player.Character
 	if loadedCharacter == nil then
-		local made = makeCharacter(engine, tostring(player.Name))
+		local made = engine.newInstance("Model", true)
+		env.poke(made, "Name", tostring(player.Name))
+		local root = named(engine, "Part", "HumanoidRootPart", made)
+		named(engine, "Part", "Head", made)
+		local humanoid = engine.newInstance("Humanoid", true)
+		humanoid.Parent = made
+		engine.newInstance("Animator", true).Parent = humanoid
+		env.poke(made, "PrimaryPart", root)
 		made.Parent = workspace
-		engine.environment.poke(player, "Character", made)
-		engine.environment.fire(player, "CharacterAdded", made)
+		env.poke(player, "Character", made)
+		env.fire(player, "CharacterAdded", made)
 		loadedCharacter = made
 	end
-	local character = engine.environment.assertInstance(loadedCharacter)
+	local character = env.assertInstance(loadedCharacter)
 	if config.engineProvidedInput then
 		local humanoid = character:FindFirstChildOfClass "Humanoid"
 		if humanoid ~= nil then
-			engine.environment.poke(camera, "CameraSubject", humanoid)
+			env.poke(camera, "CameraSubject", humanoid)
 		end
 	end
-
 	runtime.step(frameSeconds)
 	reachedStage "character"
 
@@ -725,32 +560,31 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 			workspace:SetAttribute(attributes.workspace, true)
 		end
 	end
-
-	local budget = config.frames or DEFAULT_FRAME_BUDGET
-	for _ = 1, budget do
+	for _ = 1, config.frames or DEFAULT_FRAME_BUDGET do
 		runtime.step(frameSeconds)
 	end
-
 	reachedStage "settled"
 
-	local roots: { string } = {}
+	local roots: { string }, mountedRoots: { string } = {}, {}
 	for _, child in playerGui:GetChildren() do
-		roots[#roots + 1] = tostring(child.Name)
-		seenRoots[tostring(child.Name)] = true
+		local childName = tostring(child.Name)
+		roots[#roots + 1] = childName
+		seenRoots[childName] = true
 	end
 	table.sort(roots)
-	local mountedRoots: { string } = {}
 	for name in seenRoots do
 		mountedRoots[#mountedRoots + 1] = name
 	end
 	table.sort(mountedRoots)
 
-	local stabilize = config.stabilize or stabilizeCommit
-	local lines: { string } = {}
+	local stabilize, lines: { string } = config.stabilize or stabilizeCommit, {}
 	for _, entry in engine.diagnostics do
 		if entry.kind == "error" or entry.kind == "warn" then
-			local head = string.match(entry.text, "^([^\n]*)") or entry.text
-			lines[#lines + 1] = entry.kind .. " " .. entry.source .. ": " .. stabilize(head)
+			lines[#lines + 1] = entry.kind
+				.. " "
+				.. entry.source
+				.. ": "
+				.. stabilize(string.match(entry.text, "^([^\n]*)") or entry.text)
 		end
 	end
 

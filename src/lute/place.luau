@@ -2,12 +2,12 @@
 
 local fs = require "@std/fs"
 local json = require "@std/json"
-
 local Paths = require "../core/path"
 local Xml = require "../codec/xml"
 local Bridge = require "./place-bridge"
 local Detached = require "./studio-detached"
 local Logs = require "./studio-logs"
+local rewrite = require "./rewrite-imports"
 
 export type BundleOptions = {
 	roots: { string },
@@ -25,9 +25,29 @@ export type Options = BundleOptions & {
 	request: string?,
 	bridges: { Client: string?, Server: string? }?,
 }
+type Addition = { path: { string }, item: string, unique: string? }
+
+local XML_ESC = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" }
+local CLIENT_PATH = { "StarterPlayer", "StarterPlayerScripts" }
+local SERVER_PATH = { "ServerScriptService" }
+
 local function normalize(path: string): string
 	return Paths.collapse(path, "module path escapes its root")
 end
+local function xml(value: string): string
+	return (value:gsub('[&<>"]', XML_ESC))
+end
+local function logical(path: string): string
+	return (normalize(path):gsub("^/", ""):gsub("%.luau$", ""):gsub("/init$", ""))
+end
+local function scriptItem(class: string, name: string, source: string): string
+	return ('<Item class="%s"><Properties><string name="Name">%s</string><ProtectedString name="Source">%s</ProtectedString></Properties></Item>'):format(
+		class,
+		xml(name),
+		xml(source)
+	)
+end
+
 local function filesUnder(path: string, files: { [string]: string })
 	for _, entry in fs.listDirectory(path) do
 		local child = path .. "/" .. entry.name
@@ -39,34 +59,13 @@ local function filesUnder(path: string, files: { [string]: string })
 	end
 end
 
-local function xml(value: string): string
-	return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
-end
-local function logical(path: string): string
-	return (normalize(path):gsub("^/", ""):gsub("%.luau$", ""):gsub("/init$", ""))
-end
-local function reference(file: string, target: string): string
-	local own = file:gsub("%.luau$", "")
-	if own == "init" then
-		own = ""
-	elseif own:sub(-5) == "/init" then
-		own = own:sub(1, -6)
-	end
-	if target:sub(1, 6) == "@self/" then
-		return (if own == "" then "." else own) .. "/" .. target:sub(7)
-	end
-	return (own:match "^(.*)/[^/]+$" or ".") .. "/" .. target
-end
 local function readLuaurcAliases(directory: string): { [string]: string }
 	local path = Paths.join(directory, ".luaurc")
 	if not fs.exists(path) then
 		return {}
 	end
 	local ok, decoded = pcall(json.deserialize, fs.readFileToString(path))
-	if not ok then
-		return {}
-	end
-	local root = json.asObject(decoded)
+	local root = if ok then json.asObject(decoded) else nil
 	local aliases = if root ~= nil then json.asObject(root.aliases) else nil
 	if aliases == nil then
 		return {}
@@ -79,13 +78,12 @@ local function readLuaurcAliases(directory: string): { [string]: string }
 	end
 	return resolved
 end
+
 local function aliasesFor(directory: string, cache: { [string]: { [string]: string } }): { [string]: string }
-	local cached = cache[directory]
-	if cached ~= nil then
-		return cached
+	if cache[directory] ~= nil then
+		return cache[directory]
 	end
-	local merged: { [string]: string } = {}
-	local visited: { [string]: boolean } = {}
+	local merged: { [string]: string }, visited: { [string]: boolean } = {}, {}
 	local current = if directory == "" then "." else directory
 	while not visited[current] do
 		visited[current] = true
@@ -106,28 +104,7 @@ local function aliasesFor(directory: string, cache: { [string]: { [string]: stri
 	cache[directory] = merged
 	return merged
 end
-local function resolveAlias(
-	file: string,
-	target: string,
-	explicit: { [string]: string }?,
-	cache: { [string]: { [string]: string } }
-): string?
-	local name, rest = target:match "^@([%w_%-]+)/(.*)$"
-	if name == nil then
-		name = target:match "^@([%w_%-]+)$"
-	end
-	if name == nil or name == "self" then
-		return nil
-	end
-	local base = if explicit ~= nil then explicit[name] else nil
-	if base == nil then
-		base = aliasesFor(Paths.parent(file), cache)[name]
-	end
-	if base == nil then
-		return nil
-	end
-	return normalize(if rest ~= nil and rest ~= "" then Paths.join(base, rest) else base)
-end
+
 local function resolveTarget(
 	file: string,
 	target: string,
@@ -135,43 +112,44 @@ local function resolveTarget(
 	cache: { [string]: { [string]: string } }
 ): string
 	if target:sub(1, 1) == "." or target:sub(1, 6) == "@self/" then
-		return normalize(reference(file, target))
+		local own = file:gsub("%.luau$", "")
+		own = if own == "init" then "" elseif own:sub(-5) == "/init" then own:sub(1, -6) else own
+		local ref = if target:sub(1, 6) == "@self/"
+			then (if own == "" then "." else own) .. "/" .. target:sub(7)
+			else (own:match "^(.*)/[^/]+$" or ".") .. "/" .. target
+		return normalize(ref)
 	end
-	local aliased = resolveAlias(file, target, explicit, cache)
-	assert(aliased ~= nil, "external module is unavailable: " .. target)
-	return aliased
-end
-local rewrite = require "./rewrite-imports"
-local function moduleExpression(path: string, rootName: string?): string
-	local expression = 'game:GetService("ReplicatedStorage"):WaitForChild('
-		.. string.format("%q", rootName or "VerifyModules")
-		.. ")"
-	for part in logical(path):gmatch "[^/]+" do
-		expression ..= ":WaitForChild(" .. string.format("%q", part) .. ")"
+	local name, rest = target:match "^@([%w_%-]+)/(.*)$"
+	if name == nil then
+		name = target:match "^@([%w_%-]+)$"
 	end
-	return expression
+	local base = if name and name ~= "self"
+		then ((if explicit then explicit[name] else nil) or aliasesFor(Paths.parent(file), cache)[name])
+		else nil
+	assert(base ~= nil, "external module is unavailable: " .. target)
+	return normalize(if rest and rest ~= "" then Paths.join(base, rest) else base)
 end
 
-type Addition = { path: { string }, item: string, unique: string? }
+local function moduleExpression(path: string, rootName: string?): string
+	local parts = {
+		'game:GetService("ReplicatedStorage"):WaitForChild(' .. string.format("%q", rootName or "VerifyModules") .. ")",
+	}
+	for part in logical(path):gmatch "[^/]+" do
+		parts[#parts + 1] = ":WaitForChild(" .. string.format("%q", part) .. ")"
+	end
+	return table.concat(parts)
+end
 
 local function nameOf(item: Xml.Element): string?
-	local properties = Xml.first(item, "Properties")
-	if properties ~= nil then
-		for _, property in properties.children do
-			if property.attributes.name == "Name" then
-				return property.text
+	local props = Xml.first(item, "Properties")
+	if props ~= nil then
+		for _, prop in props.children do
+			if prop.attributes.name == "Name" then
+				return prop.text
 			end
 		end
 	end
 	return nil
-end
-
-local function wrap(classes: { string }, from: number, item: string): string
-	local text = item
-	for index = #classes, from, -1 do
-		text = '<Item class="' .. classes[index] .. '">' .. text .. "</Item>"
-	end
-	return text
 end
 
 local function merge(base: string, additions: { Addition }): string
@@ -182,27 +160,24 @@ local function merge(base: string, additions: { Addition }): string
 	local root = Xml.parse(base)
 	assert(root.tag == "roblox", "base place is not an XML place")
 	type Group = { path: { string }, items: { string }, names: { [string]: boolean } }
-	local paths: { [string]: Group } = {}
-	local groups: { Group } = {}
+	local paths: { [string]: Group }, groups: { Group } = {}, {}
 	for _, addition in additions do
 		local key = table.concat(addition.path, "/")
 		local group = paths[key]
 		if group == nil then
 			group = { path = addition.path, items = {}, names = {} }
 			paths[key] = group
-			table.insert(groups, group)
+			groups[#groups + 1] = group
 		end
 		if addition.unique then
 			assert(not group.names[addition.unique], "duplicate place addition: " .. addition.unique)
 			group.names[addition.unique] = true
 		end
-		table.insert(group.items, addition.item)
+		group.items[#group.items + 1] = addition.item
 	end
-	local offsets: { number } = {}
-	local inserts: { [number]: { string } } = {}
+	local offsets: { number }, inserts: { [number]: { string } } = {}, {}
 	for _, group in groups do
-		local parent = root
-		local depth = 1
+		local parent, depth = root, 1
 		while depth <= #group.path do
 			local found: Xml.Element? = nil
 			for _, child in Xml.children(parent, "Item") do
@@ -231,19 +206,23 @@ local function merge(base: string, additions: { Addition }): string
 		if items == nil then
 			items = {}
 			inserts[at] = items
-			table.insert(offsets, at)
+			offsets[#offsets + 1] = at
 		end
-		table.insert(items, wrap(group.path, depth, table.concat(group.items)))
+		local wrapped = table.concat(group.items)
+		for i = #group.path, depth, -1 do
+			wrapped = '<Item class="' .. group.path[i] .. '">' .. wrapped .. "</Item>"
+		end
+		items[#items + 1] = wrapped
 	end
 	table.sort(offsets)
-	local pieces: { string } = {}
+	local pieces: { string } = table.create<<string>>(#offsets * 2 + 1)
 	local cursor = 1
 	for _, at in offsets do
-		table.insert(pieces, base:sub(cursor, at - 1))
-		table.insert(pieces, table.concat(inserts[at]))
+		pieces[#pieces + 1] = base:sub(cursor, at - 1)
+		pieces[#pieces + 1] = table.concat(inserts[at])
 		cursor = at
 	end
-	table.insert(pieces, base:sub(cursor))
+	pieces[#pieces + 1] = base:sub(cursor)
 	return table.concat(pieces)
 end
 
@@ -259,15 +238,13 @@ local function moduleTree(options: BundleOptions): string
 	for path in verbatim do
 		mounted[logical(path)] = true
 	end
-	local modules: { string } = options.modules or {}
-	for _, file in modules do
+	for _, file in options.modules or {} do
 		files[normalize(file)] = fs.readFileToString(file)
 	end
 	local aliasCache: { [string]: { [string]: string } } = {}
-	local explicitAliases = options.aliases
 	local pending: { string } = {}
 	for file in files do
-		table.insert(pending, file)
+		pending[#pending + 1] = file
 	end
 	local sources: { [string]: string } = {}
 	local index = 1
@@ -277,12 +254,12 @@ local function moduleTree(options: BundleOptions): string
 		local name = logical(file)
 		assert(sources[name] == nil, "duplicate module mount: " .. file)
 		sources[name] = rewrite(files[file], function(import)
-			local target = resolveTarget(file, import, explicitAliases, aliasCache)
+			local target = resolveTarget(file, import, options.aliases, aliasCache)
 			if mounted[logical(target)] then
 				return "require(" .. moduleExpression(target, rootName) .. ")"
 			end
 			local resolved: string? = nil
-			local candidates: { string } = if target:sub(-5) == ".luau"
+			local candidates = if target:sub(-5) == ".luau"
 				then { target }
 				else { target .. ".luau", target .. "/init.luau" }
 			for _, candidate in candidates do
@@ -294,7 +271,7 @@ local function moduleTree(options: BundleOptions): string
 			assert(resolved ~= nil, "unresolved fixture module " .. target)
 			if files[resolved] == nil then
 				files[resolved] = fs.readFileToString(resolved)
-				table.insert(pending, resolved)
+				pending[#pending + 1] = resolved
 			end
 			return "require(" .. moduleExpression(resolved, rootName) .. ")"
 		end)
@@ -307,7 +284,7 @@ local function moduleTree(options: BundleOptions): string
 		local parent = name:match "^(.*)/[^/]+$" or ""
 		ensure(parent)
 		children[name] = {}
-		table.insert(children[parent], name)
+		children[parent][#children[parent] + 1] = name
 	end
 	for file in files do
 		ensure(logical(file))
@@ -330,14 +307,14 @@ local function moduleTree(options: BundleOptions): string
 				.. "</string>",
 		}
 		if source then
-			table.insert(pieces, '<ProtectedString name="Source">' .. xml(source) .. "</ProtectedString>")
+			pieces[#pieces + 1] = '<ProtectedString name="Source">' .. xml(source) .. "</ProtectedString>"
 		end
-		table.insert(pieces, "</Properties>")
+		pieces[#pieces + 1] = "</Properties>"
 		table.sort(children[name])
 		for _, child in children[name] do
-			table.insert(pieces, node(child))
+			pieces[#pieces + 1] = node(child)
 		end
-		table.insert(pieces, "</Item>")
+		pieces[#pieces + 1] = "</Item>"
 		return table.concat(pieces)
 	end
 	return node ""
@@ -348,7 +325,6 @@ local function bundle(options: BundleOptions): string
 end
 
 local function build(options: Options)
-	local path, clientSource = options.output, options.clientSource
 	local rootName = options.rootName or "VerifyModules"
 	local verbatim = table.clone(options.verbatim or {})
 	if options.request ~= nil then
@@ -362,89 +338,46 @@ local function build(options: Options)
 		rootName = rootName,
 		aliases = options.aliases,
 	}
-	local clientItem = if clientSource
-		then '<Item class="LocalScript"><Properties><string name="Name">VerifyClient</string><ProtectedString name="Source">'
-			.. xml(clientSource)
-			.. "</ProtectedString></Properties></Item>"
-		else nil
-	local serverItem = if options.serverSource
-		then '<Item class="Script"><Properties><string name="Name">VerifyServer</string><ProtectedString name="Source">'
-			.. xml(options.serverSource)
-			.. "</ProtectedString></Properties></Item>"
-		else nil
-	local collector = '<Properties><string name="Name">VerifyEngineLogCollector</string><ProtectedString name="Source">'
-		.. xml(Logs.source)
-		.. "</ProtectedString></Properties></Item>"
-	local clientCollector = if options.logCollectors then '<Item class="LocalScript">' .. collector else nil
-	local serverCollector = if options.logCollectors then '<Item class="Script">' .. collector else nil
-	local runner = '<Properties><string name="Name">VerifyRunner</string><ProtectedString name="Source">'
-		.. xml(Detached.runnerSource(rootName))
-		.. "</ProtectedString></Properties></Item>"
-	local clientRunner = if options.request ~= nil then '<Item class="LocalScript">' .. runner else nil
-	local serverRunner = if options.request ~= nil then '<Item class="Script">' .. runner else nil
 	local bridges: { Client: string?, Server: string? } = options.bridges or {}
-	local function bridge(class: string, module: string?): string?
-		return if module ~= nil
-			then '<Item class="'
-				.. class
-				.. '"><Properties><string name="Name">'
-				.. Bridge.PREFIX
-				.. '</string><ProtectedString name="Source">'
-				.. xml(Bridge.scriptSource(moduleExpression(module, rootName)))
-				.. "</ProtectedString></Properties></Item>"
-			else nil
-	end
-	local clientBridge = bridge("LocalScript", bridges.Client)
-	local serverBridge = bridge("Script", bridges.Server)
+	local runnerSrc = if options.request ~= nil then Detached.runnerSource(rootName) else nil
+	local clientItem = if options.clientSource
+		then scriptItem("LocalScript", "VerifyClient", options.clientSource)
+		else nil
+	local serverItem = if options.serverSource then scriptItem("Script", "VerifyServer", options.serverSource) else nil
+	local clientCollector = if options.logCollectors
+		then scriptItem("LocalScript", "VerifyEngineLogCollector", Logs.source)
+		else nil
+	local serverCollector = if options.logCollectors
+		then scriptItem("Script", "VerifyEngineLogCollector", Logs.source)
+		else nil
+	local clientRunner = if runnerSrc then scriptItem("LocalScript", "VerifyRunner", runnerSrc) else nil
+	local serverRunner = if runnerSrc then scriptItem("Script", "VerifyRunner", runnerSrc) else nil
+	local clientBridge = if bridges.Client
+		then scriptItem("LocalScript", Bridge.PREFIX, Bridge.scriptSource(moduleExpression(bridges.Client, rootName)))
+		else nil
+	local serverBridge = if bridges.Server
+		then scriptItem("Script", Bridge.PREFIX, Bridge.scriptSource(moduleExpression(bridges.Server, rootName)))
+		else nil
 	if options.basePlace ~= nil then
-		local additions: { Addition } = {
-			{ path = { "ReplicatedStorage" }, item = tree, unique = rootName },
-		}
-		if clientItem then
-			table.insert(additions, {
-				path = { "StarterPlayer", "StarterPlayerScripts" },
-				item = clientItem,
-				unique = "VerifyClient",
-			})
+		local additions: { Addition } = { { path = { "ReplicatedStorage" }, item = tree, unique = rootName } }
+		local function add(path: { string }, item: string?, unique: string)
+			if item then
+				additions[#additions + 1] = { path = path, item = item, unique = unique }
+			end
 		end
-		if serverItem then
-			table.insert(additions, { path = { "ServerScriptService" }, item = serverItem, unique = "VerifyServer" })
-		end
-		if clientCollector and serverCollector then
-			table.insert(additions, {
-				path = { "StarterPlayer", "StarterPlayerScripts" },
-				item = clientCollector,
-				unique = "VerifyEngineLogCollector",
-			})
-			table.insert(additions, {
-				path = { "ServerScriptService" },
-				item = serverCollector,
-				unique = "VerifyEngineLogCollector",
-			})
-		end
-		if clientRunner and serverRunner then
-			table.insert(additions, {
-				path = { "StarterPlayer", "StarterPlayerScripts" },
-				item = clientRunner,
-				unique = "VerifyRunner",
-			})
-			table.insert(additions, { path = { "ServerScriptService" }, item = serverRunner, unique = "VerifyRunner" })
-		end
-		if clientBridge then
-			table.insert(additions, {
-				path = { "StarterPlayer", "StarterPlayerScripts" },
-				item = clientBridge,
-				unique = Bridge.PREFIX,
-			})
-		end
-		if serverBridge then
-			table.insert(additions, { path = { "ServerScriptService" }, item = serverBridge, unique = Bridge.PREFIX })
-		end
-		fs.writeStringToFile(path, merge(fs.readFileToString(options.basePlace), additions))
+		add(CLIENT_PATH, clientItem, "VerifyClient")
+		add(SERVER_PATH, serverItem, "VerifyServer")
+		add(CLIENT_PATH, clientCollector, "VerifyEngineLogCollector")
+		add(SERVER_PATH, serverCollector, "VerifyEngineLogCollector")
+		add(CLIENT_PATH, clientRunner, "VerifyRunner")
+		add(SERVER_PATH, serverRunner, "VerifyRunner")
+		add(CLIENT_PATH, clientBridge, Bridge.PREFIX)
+		add(SERVER_PATH, serverBridge, Bridge.PREFIX)
+		fs.writeStringToFile(options.output, merge(fs.readFileToString(options.basePlace), additions))
 		return
 	end
 	fs.writeStringToFile(
-		path,
+		options.output,
 		'<roblox version="4"><Item class="ReplicatedStorage">'
 			.. tree
 			.. "</Item>"

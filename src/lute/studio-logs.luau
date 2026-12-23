@@ -1,56 +1,15 @@
 --!strict
 
 local source = [==[
-local RS = game:GetService('ReplicatedStorage')
-local server = game:GetService('RunService'):IsServer()
-local name = if server then 'VerifyEngineLogsServer' else 'VerifyEngineLogsClient'
+local RS=game:GetService('ReplicatedStorage') local srv=game:GetService('RunService'):IsServer() local name=if srv then 'VerifyEngineLogsServer' else 'VerifyEngineLogsClient'
 if RS:FindFirstChild(name) then return 'logging' end
-local logs = game:GetService('LogService')
-local rows = {}
-local function receive(message, kind)
-    kind = tostring(kind)
-    if kind ~= 'Enum.MessageType.MessageError' and kind ~= 'Enum.MessageType.MessageWarning' then return end
-    local source, line = string.match(message, '^(.-):(%d+):')
-    local logger = string.match(message, '^%[Roblox%]%[([^%]]+)%]')
-    if logger then source, line = logger, nil end
-    local root = source and string.match(source, '^([^%.:/]+)')
-    if root == 'CorePackages' or root == 'CoreGui' or root == 'ScriptContext' or root == 'Script Context' then return end
-    table.insert(rows, {message = message, kind = kind, source = source, line = tonumber(line), actor = if server then 'server' else 'client'})
-end
-for _, entry in logs:GetLogHistory() do receive(entry.message, entry.messageType) end
+local logs,rows=game:GetService('LogService'),{}
+local function receive(m,k) k=tostring(k) if k~='Enum.MessageType.MessageError' and k~='Enum.MessageType.MessageWarning' then return end local s,l=string.match(m,'^(.-):(%d+):') local lg=string.match(m,'^%[Roblox%]%[([^%]]+)%]') if lg then s,l=lg,nil end local r=s and string.match(s,'^([^%.:/]+)') if r=='CorePackages' or r=='CoreGui' or r=='ScriptContext' or r=='Script Context' then return end table.insert(rows,{message=m,kind=k,source=s,line=tonumber(l),actor=if srv then 'server' else 'client'}) end
+for _,e in logs:GetLogHistory() do receive(e.message,e.messageType) end
 logs.MessageOut:Connect(receive)
-local function drain()
-    task.wait()
-    local out = rows
-    rows = {}
-    return out
-end
-local localDrain = Instance.new('BindableFunction')
-localDrain.Name = name
-localDrain.Parent = RS
-if server then
-    local remote = Instance.new('RemoteFunction')
-    remote.Name = 'VerifyEngineLogs'
-    remote.Parent = RS
-    local function collect()
-        local out = drain()
-        for _, player in game:GetService('Players'):GetPlayers() do
-            local values = remote:InvokeClient(player)
-            for _, row in values do
-                row.actor = 'client-' .. player.UserId
-                table.insert(out, row)
-            end
-        end
-        return out
-    end
-    localDrain.OnInvoke = collect
-    remote.OnServerInvoke = function() return collect() end
-else
-    local remote = RS:WaitForChild('VerifyEngineLogs', 10)
-    assert(remote, 'server log collector is unavailable')
-    remote.OnClientInvoke = drain
-    localDrain.OnInvoke = function() return remote:InvokeServer() end
-end
+local function drain() task.wait() local out=rows rows={} return out end
+local ld=Instance.new('BindableFunction') ld.Name=name ld.Parent=RS
+if srv then local rm=Instance.new('RemoteFunction') rm.Name='VerifyEngineLogs' rm.Parent=RS local function collect() local out=drain() for _,p in game:GetService('Players'):GetPlayers() do for _,row in rm:InvokeClient(p) do row.actor='client-'..p.UserId table.insert(out,row) end end return out end ld.OnInvoke=collect rm.OnServerInvoke=function() return collect() end else local rm=RS:WaitForChild('VerifyEngineLogs',10) assert(rm,'server log collector is unavailable') rm.OnClientInvoke=drain ld.OnInvoke=function() return rm:InvokeServer() end end
 return 'logging'
 ]==]
 

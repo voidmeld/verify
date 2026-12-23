@@ -14,24 +14,11 @@ export type Origin = Types.Origin
 export type CaseResult = Types.CaseResult
 export type Report = Types.Report
 export type Expectation<T = unknown> = Matchers.Expectation<T>
-
-export type InvocationResult = {
-	outcome: "returned" | "failed" | "timed_out" | "cancelled",
-	error: unknown?,
-}
+export type InvocationResult = { outcome: "returned" | "failed" | "timed_out" | "cancelled", error: unknown? }
 export type Invoker = (phase: Types.InvocationPhase, run: () -> ()) -> InvocationResult
-
-export type StepOptions = {
-	actor: string?,
-	run: () -> (),
-}
-
-export type Disposable<T = unknown> = {
-	dispose: ((self: T) -> ())?,
-	destroy: ((self: T) -> ())?,
-}
+export type StepOptions = { actor: string?, run: () -> () }
+export type Disposable<T = unknown> = { dispose: ((self: T) -> ())?, destroy: ((self: T) -> ())? }
 export type Resource<T = unknown> = (() -> ()) | (T & { dispose: (T) -> () }) | (T & { destroy: (T) -> () })
-
 export type Context = {
 	id: string,
 	unsupported: (self: Context, requirement: string) -> never,
@@ -55,7 +42,6 @@ export type Context = {
 	judge: (self: Context, actor: string, checkpoint: string, criterion: string) -> (),
 	measure: (self: Context, actor: string, name: string, input: Performance.Input, limits: Performance.Limits) -> (),
 	remainingSeconds: (self: Context) -> number,
-
 	expect: <T>(self: Context, value: T?) -> Expectation<T>,
 	defer: (self: Context, cleanup: () -> ()) -> (),
 	own: <T>(self: Context, resource: Resource<T>) -> (),
@@ -64,7 +50,6 @@ export type Context = {
 	artifact: (self: Context, name: string, reference: string, mediaType: string?) -> (),
 	attach: (self: Context, name: string, mediaType: string, text: string) -> (),
 }
-
 export type CaseRun = (context: Context) -> ()
 export type CaseOptions = {
 	timeoutSeconds: number?,
@@ -75,7 +60,6 @@ export type CaseOptions = {
 	tags: { string }?,
 	limitations: { string }?,
 }
-
 export type SelectionPredicate = Types.SelectionPredicate
 export type Selection = {
 	ids: { string }?,
@@ -88,7 +72,6 @@ export type Selection = {
 	shard: { index: number, count: number }?,
 	account: boolean?,
 }
-
 export type RunOptions = {
 	bind: ((context: Context) -> Operations.Host)?,
 	cancelled: (() -> boolean)?,
@@ -100,7 +83,6 @@ export type RunOptions = {
 	progress: Progress.Progress?,
 	attachments: Attachment.Limits?,
 }
-
 export type Harness = {
 	suite: (self: Harness, name: string, register: () -> ()) -> (),
 	case: (self: Harness, name: string, definition: CaseRun | CaseOptions) -> (),
@@ -109,7 +91,6 @@ export type Harness = {
 	afterEach: (self: Harness, run: CaseRun) -> (),
 	run: (self: Harness, options: RunOptions) -> Report,
 }
-
 export type SyntheticOptions = {
 	executor: string,
 	environment: { [string]: string }?,
@@ -124,7 +105,6 @@ export type SyntheticOptions = {
 	missingCapabilities: { string }?,
 	limitations: { string }?,
 }
-
 export type CaseEntry = {
 	timeoutSeconds: number?,
 	cleanupTimeoutSeconds: number?,
@@ -137,7 +117,6 @@ export type CaseEntry = {
 	limitations: { string },
 	skipReason: string?,
 }
-
 export type Suite = {
 	name: string,
 	parent: Suite?,
@@ -149,7 +128,7 @@ export type Suite = {
 
 local function checkedName(kind: string, name: string): string
 	if name == "" then
-		error(("%s name must not be empty"):format(kind), 3)
+		error(kind .. " name must not be empty", 3)
 	end
 	return name
 end
@@ -158,8 +137,12 @@ local function ancestors(suite: Suite): { Suite }
 	local values: { Suite } = {}
 	local current: Suite? = suite
 	while current ~= nil do
-		table.insert(values, 1, current)
+		values[#values + 1] = current
 		current = current.parent
+	end
+	local count = #values
+	for index = 1, math.floor(count / 2) do
+		values[index], values[count - index + 1] = values[count - index + 1], values[index]
 	end
 	return values
 end
@@ -168,12 +151,10 @@ local function suitePath(chain: { Suite }): { string }
 	local path: { string } = {}
 	for _, suite in chain do
 		if suite.name ~= "" then
-			table.insert(path, suite.name)
+			path[#path + 1] = suite.name
 		end
 	end
 	return path
 end
 
-local micros = Shape.micros
-
-return { checkedName = checkedName, ancestors = ancestors, suitePath = suitePath, micros = micros }
+return { checkedName = checkedName, ancestors = ancestors, suitePath = suitePath, micros = Shape.micros }

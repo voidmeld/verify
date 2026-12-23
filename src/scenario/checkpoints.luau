@@ -12,10 +12,7 @@ export type Fields = {
 	read FAILURE_ATTRIBUTE: string?,
 	read HOLD_ATTRIBUTE: string?,
 }
-export type Attributes = {
-	read get: (name: string) -> unknown,
-	read set: (name: string, value: unknown) -> (),
-}
+export type Attributes = { read get: (name: string) -> unknown, read set: (name: string, value: unknown) -> () }
 export type Holder<T> = {
 	read GetAttribute: (self: T, name: string) -> unknown,
 	read SetAttribute: (self: T, name: string, value: unknown) -> ...unknown,
@@ -41,25 +38,20 @@ export type Emitter = {
 	close: () -> (),
 }
 
-local RUNNING = "running"
-local FAILURE = "VerifyCheckpointFailure"
-local HOLD = "VerifyCheckpointHold"
 local FIELDS: Fields = table.freeze {
 	STATE_ATTRIBUTE = "VerifyCheckpointState",
 	HELD_STATE = "held",
-	RUNNING_STATE = RUNNING,
+	RUNNING_STATE = "running",
 	CHECKPOINT_ATTRIBUTE = "VerifyCheckpoint",
 	LAST_CHECKPOINT_ATTRIBUTE = "VerifyCheckpointReleased",
 	ACK_ATTRIBUTE = "VerifyCheckpointAck",
-	FAILURE_ATTRIBUTE = FAILURE,
-	HOLD_ATTRIBUTE = HOLD,
+	FAILURE_ATTRIBUTE = "VerifyCheckpointFailure",
+	HOLD_ATTRIBUTE = "VerifyCheckpointHold",
 }
-local DEFAULT_TIMEOUT_SECONDS = 30
-local DEFAULT_POLL_SECONDS = 0.05
 
-local function bounded(value: number, label: string): number
-	assert(value > 0 and value < math.huge, label .. " must be positive and finite")
-	return value
+local function bounded(v: number, label: string): number
+	assert(v > 0 and v < math.huge, label .. " must be positive and finite")
+	return v
 end
 
 local function attributesOf<T>(holder: T & Holder<T>): Attributes
@@ -74,29 +66,25 @@ local function attributesOf<T>(holder: T & Holder<T>): Attributes
 end
 
 local function new(options: Options): Emitter
-	local fields = options.fields or FIELDS
-	local attributes, clock = options.attributes, options.clock
-	local running = fields.RUNNING_STATE or RUNNING
-	local failureAttribute = fields.FAILURE_ATTRIBUTE or FAILURE
-	local holdAttribute = fields.HOLD_ATTRIBUTE or HOLD
-	local defaultTimeout = bounded(options.timeoutSeconds or DEFAULT_TIMEOUT_SECONDS, "checkpoint timeout")
-	local pollSeconds = bounded(options.pollSeconds or DEFAULT_POLL_SECONDS, "checkpoint poll interval")
+	local fields, attributes, clock = options.fields or FIELDS, options.attributes, options.clock
+	local running = fields.RUNNING_STATE or "running"
+	local failureAttr = fields.FAILURE_ATTRIBUTE or "VerifyCheckpointFailure"
+	local holdAttr = fields.HOLD_ATTRIBUTE or "VerifyCheckpointHold"
+	local defaultTimeout = bounded(options.timeoutSeconds or 30, "checkpoint timeout")
+	local pollSeconds = bounded(options.pollSeconds or 0.05, "checkpoint poll interval")
 	assert(fields.HELD_STATE ~= running, "held and running states must differ")
 	local seen: { [string]: boolean } = {}
 	local releases: { Release } = {}
-	local current: string? = nil
-	local closed = false
-	local heldAt: number? = nil
-	local heldSeconds = 0
-	for _, name in { fields.CHECKPOINT_ATTRIBUTE, fields.LAST_CHECKPOINT_ATTRIBUTE, failureAttribute } do
+	local current: string?, closed, heldAt: number?, heldSeconds = nil, false, nil, 0
+	for _, name in { fields.CHECKPOINT_ATTRIBUTE, fields.LAST_CHECKPOINT_ATTRIBUTE, failureAttr } do
 		if attributes.get(name) ~= nil then
 			attributes.set(name, nil)
 		end
 	end
 	local holds = 0
-	while attributes.get(holdAttribute .. holds + 1) ~= nil do
+	while attributes.get(holdAttr .. holds + 1) ~= nil do
 		holds += 1
-		attributes.set(holdAttribute .. holds, nil)
+		attributes.set(holdAttr .. holds, nil)
 	end
 	holds = 0
 
@@ -108,8 +96,8 @@ local function new(options: Options): Emitter
 			if options.onHold then
 				options.onHold(name)
 			end
-			attributes.set(holdAttribute .. holds + 1, name)
 			holds += 1
+			attributes.set(holdAttr .. holds, name)
 			attributes.set(fields.CHECKPOINT_ATTRIBUTE, name)
 			attributes.set(fields.STATE_ATTRIBUTE, fields.HELD_STATE)
 			local deadline = clock.now() + timeout
@@ -117,8 +105,7 @@ local function new(options: Options): Emitter
 				if attributes.get(fields.ACK_ATTRIBUTE) == name then
 					outcome = "acknowledged"
 					return
-				end
-				if closed then
+				elseif closed then
 					outcome = "closed"
 					return
 				end
@@ -131,7 +118,7 @@ local function new(options: Options): Emitter
 		end)
 		current = nil
 		if not ok then
-			pcall(attributes.set, failureAttribute, ("the hold at %s failed: %s"):format(name, tostring(failure)))
+			pcall(attributes.set, failureAttr, ("the hold at %s failed: %s"):format(name, tostring(failure)))
 		end
 		local released, releaseFailure: unknown = pcall(function()
 			attributes.set(fields.LAST_CHECKPOINT_ATTRIBUTE, name)
@@ -143,11 +130,10 @@ local function new(options: Options): Emitter
 					.. (if released then "" else "\ncheckpoint release failed: " .. tostring(releaseFailure)),
 				0
 			)
-		end
-		if not released then
+		elseif not released then
 			error(releaseFailure, 0)
 		end
-		table.insert(releases, { name = name, outcome = outcome })
+		releases[#releases + 1] = { name = name, outcome = outcome }
 		if options.onRelease then
 			options.onRelease(name, outcome)
 		end
@@ -158,14 +144,12 @@ local function new(options: Options): Emitter
 		assert(name ~= "", "a checkpoint needs a name")
 		assert(current == nil, "checkpoint " .. tostring(current) .. " is still held")
 		assert(not seen[name], "checkpoint " .. name .. " was already held in this run")
+		seen[name] = true
 		if closed then
-			seen[name] = true
-			local skipped: Release = { name = name, outcome = "closed" }
-			table.insert(releases, skipped)
+			releases[#releases + 1] = { name = name, outcome = "closed" }
 			return "closed"
 		end
 		local timeout = bounded(timeoutSeconds or defaultTimeout, "checkpoint timeout")
-		seen[name] = true
 		local outer = heldAt
 		local began = outer or clock.now()
 		heldAt = began
@@ -187,16 +171,16 @@ local function new(options: Options): Emitter
 		end,
 		released = function(): { Release }
 			local copy: { Release } = {}
-			for _, release in releases do
-				table.insert(copy, table.clone(release))
+			for i, r in releases do
+				copy[i] = table.clone(r)
 			end
 			return copy
 		end,
 		unacknowledged = function(): { string }
 			local names: { string } = {}
-			for _, release in releases do
-				if release.outcome ~= "acknowledged" then
-					table.insert(names, release.name)
+			for _, r in releases do
+				if r.outcome ~= "acknowledged" then
+					names[#names + 1] = r.name
 				end
 			end
 			return names

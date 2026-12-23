@@ -17,7 +17,7 @@ return function(execute: Run?, present: ((string) -> boolean)?)
 	local files: { string } = {}
 	for file in listed.stdout:gmatch "[^%z]+" do
 		if exists(file) then
-			table.insert(files, file)
+			files[#files + 1] = file
 		end
 	end
 	assert(#files > 0, "No maintained Luau files found")

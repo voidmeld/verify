@@ -3,7 +3,6 @@
 local process = require "@std/process"
 local system = require "@std/system"
 local fs = require "@std/fs"
-
 local Runtime = require "./runtime"
 
 export type Files = {
@@ -14,46 +13,40 @@ export type Files = {
 
 local namespaceSequence = 0
 
-local function create(fs: Runtime.Fs): Files
+local function create(fsApi: Runtime.Fs): Files
 	local function present(path: string): boolean
-		local asked, answer: unknown = pcall(fs.exists, path)
+		local asked, answer: unknown = pcall(fsApi.exists, path)
 		return asked and answer == true
 	end
-
 	local function ensureDirectory(path: string)
 		if present(path) then
 			return
 		end
-		local thrown: unknown = nil
-		local index = 1
-		local drive = string.match(path, "^%a:[/\\]") ~= nil
+		local thrown: unknown, index, drive = nil, 1, string.match(path, "^%a:[/\\]") ~= nil
 		while true do
-			local separator = if drive then string.find(path, "[/\\]", index) else string.find(path, "/", index, true)
-			local prefix = if separator ~= nil then string.sub(path, 1, separator - 1) else path
-			if prefix ~= "" then
-				if not present(prefix) then
-					local made, reason: unknown = pcall(fs.createDirectory, prefix)
-					if not made then
-						thrown = reason
-					end
+			local sep = if drive then string.find(path, "[/\\]", index) else string.find(path, "/", index, true)
+			local prefix = if sep ~= nil then string.sub(path, 1, sep - 1) else path
+			if prefix ~= "" and not present(prefix) then
+				local made, reason: unknown = pcall(fsApi.createDirectory, prefix)
+				if not made then
+					thrown = reason
 				end
 			end
-			if separator == nil then
+			if sep == nil then
 				break
 			end
-			index = separator + 1
+			index = sep + 1
 		end
 		if not present(path) then
 			error(("the directory %s could not be created: %s"):format(path, tostring(thrown)), 0)
 		end
 	end
-
 	local function claimDirectory(base: string): string
 		ensureDirectory(base)
 		for _ = 1, 1024 do
 			namespaceSequence += 1
 			local candidate = ("%s/run-%d-%d"):format(base, os.time(), namespaceSequence)
-			local made, reason: unknown = pcall(fs.createDirectory, candidate)
+			local made, reason: unknown = pcall(fsApi.createDirectory, candidate)
 			if made then
 				return candidate
 			end
@@ -63,15 +56,12 @@ local function create(fs: Runtime.Fs): Files
 		end
 		error("cannot claim an isolated worker directory under " .. base, 0)
 	end
-
-	local function removeIfPresent(path: string)
-		pcall(fs.remove, path)
-	end
-
 	return {
 		ensureDirectory = ensureDirectory,
 		claimDirectory = claimDirectory,
-		removeIfPresent = removeIfPresent,
+		removeIfPresent = function(path: string)
+			pcall(fsApi.remove, path)
+		end,
 	}
 end
 
@@ -89,19 +79,17 @@ local function absolute(path: string): string
 end
 
 local function hasScheme(reference: string): boolean
-	if system.win32 and string.match(reference, "^%a:[/\\]") ~= nil then
-		return false
-	end
-	return string.match(reference, "^%a[%w+.-]*:") ~= nil
+	return not (system.win32 and string.match(reference, "^%a:[/\\]") ~= nil)
+		and string.match(reference, "^%a[%w+.-]*:") ~= nil
 end
 
 local function temporary(name: string): string
 	assert(name ~= "" and string.find(name, "[/\\]") == nil, "a temporary directory needs a plain name")
-	local directory = tostring(system.tmpdir())
+	local dir = tostring(system.tmpdir())
 	if system.win32 then
-		directory = directory:gsub("\\", "/")
+		dir = dir:gsub("\\", "/")
 	end
-	return directory:gsub("/+$", "") .. "/" .. name
+	return dir:gsub("/+$", "") .. "/" .. name
 end
 
 local function readArtifact(reference: string): string

@@ -149,8 +149,10 @@ local function create(options: Options?): Environment
 	local computedFor = model.computedFor
 	local writableComputed = model.writableComputed
 	local defaultOf = model.defaultOf
-	local defaultsOf = model.defaultsOf
+	local sharedDefaults = model.sharedDefaults
 	local defaultValueOf = model.defaultValueOf
+	local readProp = Types.readProp
+	local writeProp = Types.writeProp
 
 	type Observer = {
 		callback: (event: Event) -> (),
@@ -247,8 +249,6 @@ local function create(options: Options?): Environment
 
 	local mutations, published = 0, 0
 	local publishing = false
-	local layoutStamps: { [Instance]: number } = {}
-	setmetatable(layoutStamps, { __mode = "ks" })
 	local layoutEpoch = 0
 
 	local function touch()
@@ -258,34 +258,39 @@ local function create(options: Options?): Environment
 	local function stampUp(object: Instance?)
 		local at = object
 		while at ~= nil do
-			if layoutStamps[at] == mutations then
+			local state = stateOf(at)
+			if state.layoutStamp == mutations then
 				return
 			end
-			layoutStamps[at] = mutations
-			local state = stateOf(at)
-			at = if state then state.parent else nil
+			state.layoutStamp = mutations
+			at = state.parent
 		end
 	end
 
 	local function stampDown(object: Instance)
+		local state = stateOf(object)
+		if state.children == nil or #state.children == 0 then
+			state.layoutStamp = mutations
+			stampUp(state.parent)
+			return
+		end
 		local pending: { Instance } = { object }
 		while #pending > 0 do
 			local at = pending[#pending]
 			pending[#pending] = nil
-			layoutStamps[at] = mutations
-			local state = stateOf(at)
-			if state then
-				for _, child in state.children do
+			local atState = stateOf(at)
+			atState.layoutStamp = mutations
+			if atState.children ~= nil then
+				for _, child in atState.children do
 					table.insert(pending, child)
 				end
 			end
 		end
-		local state = stateOf(object)
-		stampUp(if state then state.parent else nil)
+		stampUp(state.parent)
 	end
 
 	local function valueOf(state: State, key: string): unknown
-		local value = state.values[key]
+		local value = readProp(state, key)
 		if value == nil and state.withheld ~= nil and state.withheld[key] ~= nil then
 			error(state.withheld[key], 0)
 		end
@@ -296,27 +301,66 @@ local function create(options: Options?): Environment
 		return objectStates[value] ~= nil
 	end
 
+	local function hotShift(key: string): number?
+		if key == "Changed" then
+			return 0
+		elseif key == "AncestryChanged" then
+			return 10
+		elseif key == "prop:Parent" then
+			return 20
+		end
+		return nil
+	end
+
 	local function signalFor(state: State, key: string): Signal
-		local existing = state.signals[key]
+		local signalsTable: { [string]: Signal } = state.signals or {}
+		local existing = signalsTable[key]
 		if existing == nil then
-			existing = newSignal(state.signalFires[key])
-			state.signals[key] = existing
-			state.signalFires[key] = nil
+			local initial: number? = nil
+			local shift = hotShift(key)
+			if shift ~= nil and state.hotFires ~= nil then
+				local count = bit32.extract(state.hotFires, shift, 10)
+				if count > 0 then
+					initial = count
+					state.hotFires = bit32.replace(state.hotFires, 0, shift, 10)
+				end
+			end
+			local fires = state.signalFires
+			if fires ~= nil and fires[key] ~= nil then
+				initial = (initial or 0) + fires[key]
+				fires[key] = nil
+			end
+			local created = newSignal(initial)
+			state.signals = signalsTable
+			signalsTable[key] = created
+			return created
 		end
 		return existing
 	end
 
 	local function fireSignal(state: State, key: string, ...: unknown)
-		local signal = state.signals[key]
+		local signalsTable = state.signals
+		local signal = if signalsTable ~= nil then signalsTable[key] else nil
 		if signal ~= nil then
 			signal:Fire(...)
 		else
-			state.signalFires[key] = (state.signalFires[key] or 0) + 1
+			local shift = hotShift(key)
+			if shift ~= nil then
+				local packed = state.hotFires or 0
+				local count = bit32.extract(packed, shift, 10)
+				if count < 1023 then
+					state.hotFires = bit32.replace(packed, count + 1, shift, 10)
+					return
+				end
+			end
+			local fires: { [string]: number } = state.signalFires or {}
+			state.signalFires = fires
+			fires[key] = (fires[key] or 0) + 1
 		end
 	end
 
 	function describe(state: State): string
-		return ("%s %q"):format(state.className, tostring(state.values.Name))
+		return ("%s %q"):format(state.className, tostring(readProp(state, "Name")))
 	end
 
 	local function memberError(state: State, key: string): never
@@ -333,7 +377,7 @@ local function create(options: Options?): Environment
 		end
 		fireSignal(state, "prop:" .. property)
 		if property == "Value" then
-			fireSignal(state, "Changed", state.values.Value)
+			fireSignal(state, "Changed", readProp(state, "Value"))
 		end
 	end
 
@@ -379,7 +423,7 @@ local function create(options: Options?): Environment
 			mutated(object, "property", property)
 		end
 		if inputActions then
-			inputActions.changed(object, property, next(state.children) ~= nil)
+			inputActions.changed(object, property, state.children ~= nil and next(state.children) ~= nil)
 		end
 		announce(state, property)
 		local dependents = if settings.computedDependents then settings.computedDependents[property] else nil
@@ -395,10 +439,10 @@ local function create(options: Options?): Environment
 	local function placed(state: State, key: string, value: unknown): FrameTypes.CFrameValue?
 		if key == "CFrame" and Names.of(value) == "CFrame" and state.class.properties.Position ~= nil then
 			return FrameTypes.expect(value, 1)
-		elseif Names.of(value) ~= "Vector3" or Names.of(state.values.CFrame) ~= "CFrame" then
+		elseif Names.of(value) ~= "Vector3" or Names.of(readProp(state, "CFrame")) ~= "CFrame" then
 			return nil
 		end
-		local current = FrameTypes.expect(state.values.CFrame, 1)
+		local current = FrameTypes.expect(readProp(state, "CFrame"), 1)
 		local given = VectorTypes.expect3(value, 1)
 		if key == "Position" then
 			return current.Rotation + given
@@ -417,8 +461,8 @@ local function create(options: Options?): Environment
 		if frame == nil then
 			return nil
 		end
-		local values, class = state.values, state.class.properties
-		if values.CFrame == frame then
+		local class = state.class.properties
+		if readProp(state, "CFrame") == frame then
 			return {}
 		end
 		local turned: { [string]: unknown } = { CFrame = frame, Position = frame.Position }
@@ -428,8 +472,8 @@ local function create(options: Options?): Environment
 		end
 		local changes: { string } = {}
 		for _, name in if part then PART_POSE else ATTACHMENT_POSE do
-			if class[name] ~= nil and (part or name == key or values[name] ~= turned[name]) then
-				values[name] = turned[name]
+			if class[name] ~= nil and (part or name == key or readProp(state, name) ~= turned[name]) then
+				writeProp(state, name, turned[name])
 				table.insert(changes, name)
 			end
 		end
@@ -441,7 +485,7 @@ local function create(options: Options?): Environment
 			local basis = AttachmentFakes.basis(object)
 			local localFrame = if key == "WorldCFrame"
 				then basis:Inverse() * FrameTypes.expect(value, 1)
-				else FrameTypes.expect(state.values.CFrame, 1)
+				else FrameTypes.expect(readProp(state, "CFrame"), 1)
 			if key == "WorldPosition" then
 				localFrame = localFrame.Rotation + basis:PointToObjectSpace(VectorTypes.expect3(value, 1))
 			end
@@ -450,7 +494,7 @@ local function create(options: Options?): Environment
 			return
 		end
 		local selecting = key == "SelectedObject" and state.className == "GuiService"
-		local previous = if selecting then state.values[key] else nil
+		local previous = if selecting then readProp(state, key) else nil
 		local posed = pose(state, key, value)
 		if posed then
 			for _, name in posed do
@@ -460,35 +504,35 @@ local function create(options: Options?): Environment
 		end
 		local coupled: string? = nil
 		if key == "IgnoreGuiInset" and type(value) == "boolean" and isA(state.className, "ScreenGui") then
-			local insets = EnumTypes.itemValue(state.values.ScreenInsets)
+			local insets = EnumTypes.itemValue(readProp(state, "ScreenInsets"))
 			local family = if insets then insets.EnumType else nil
 			local replacement = if family
 				then family:FromName(if value then "DeviceSafeInsets" else "CoreUISafeInsets")
 				else nil
 			if replacement and replacement ~= insets then
-				state.values.ScreenInsets = replacement
+				writeProp(state, "ScreenInsets", replacement)
 				coupled = "ScreenInsets"
 			end
 		end
-		state.values[key] = value
+		writeProp(state, key, value)
 		if state.withheld ~= nil then
 			state.withheld[key] = nil
 		end
 		changed(object, state, key)
 		if state.class.properties.TextScaled ~= nil and state.class.properties.TextWrapped ~= nil then
-			if key == "TextScaled" and value == true and state.values.TextWrapped ~= true then
+			if key == "TextScaled" and value == true and readProp(state, "TextWrapped") ~= true then
 				assign(object, state, "TextWrapped", true)
-			elseif key == "TextWrapped" and value == false and state.values.TextScaled == true then
+			elseif key == "TextWrapped" and value == false and readProp(state, "TextScaled") == true then
 				assign(object, state, "TextScaled", false)
 			end
 		end
 		if selecting then
 			local old = findState(previous)
-			if old ~= nil and not old.destroyed and old.values.Selectable ~= false then
+			if old ~= nil and not old.destroyed and readProp(old, "Selectable") ~= false then
 				fireSignal(old, "SelectionLost")
 			end
 			local selected = findState(value)
-			if selected ~= nil and not selected.destroyed and selected.values.Selectable ~= false then
+			if selected ~= nil and not selected.destroyed and readProp(selected, "Selectable") ~= false then
 				fireSignal(selected, "SelectionGained")
 			end
 		end
@@ -501,8 +545,11 @@ local function create(options: Options?): Environment
 		local objects: { Instance } = {}
 		local function visit(current: Instance)
 			table.insert(objects, current)
-			for _, child in stateOf(current).children do
-				visit(child)
+			local kids = stateOf(current).children
+			if kids ~= nil then
+				for _, child in kids do
+					visit(child)
+				end
 			end
 		end
 		visit(object)
@@ -512,8 +559,11 @@ local function create(options: Options?): Environment
 	local function upward(object: Instance): { Instance }
 		local objects: { Instance } = {}
 		local function visit(current: Instance)
-			for _, child in stateOf(current).children do
-				visit(child)
+			local kids = stateOf(current).children
+			if kids ~= nil then
+				for _, child in kids do
+					visit(child)
+				end
 			end
 			table.insert(objects, current)
 		end
@@ -536,7 +586,8 @@ local function create(options: Options?): Environment
 		if previous == parent then
 			return
 		end
-		local objects = subtree(object)
+		local hasKids = state.children ~= nil and #state.children > 0
+		local objects: { Instance } = if hasKids then subtree(object) else { object }
 		local leaving = ancestors(previous)
 		local joining = ancestors(parent)
 		while #leaving > 0 and #joining > 0 and leaving[#leaving] == joining[#joining] do
@@ -553,25 +604,41 @@ local function create(options: Options?): Environment
 		end
 		if previous ~= nil then
 			local siblings = stateOf(previous).children
-			local index = table.find(siblings, object)
-			if index ~= nil then
-				table.remove(siblings, index)
+			if siblings ~= nil then
+				local index = table.find(siblings, object)
+				if index ~= nil then
+					table.remove(siblings, index)
+				end
 			end
 		end
 		state.parent = parent
 		if parent ~= nil then
-			table.insert(stateOf(parent).children, object)
+			local parentState = stateOf(parent)
+			local kids: { Instance } = parentState.children or {}
+			parentState.children = kids
+			table.insert(kids, object)
 		end
 		for _, descendant in objects do
 			local descendantState = stateOf(descendant)
 			descendantState.removing = false
-			for _, ancestor in leaving do
-				descendantState.ancestryOrders[ancestor] = nil
+			if previous ~= nil and descendant == object then
+				descendantState.parentOrder = nil
+			end
+			if descendantState.ancestryOrders ~= nil then
+				for _, ancestor in leaving do
+					descendantState.ancestryOrders[ancestor] = nil
+				end
 			end
 			if #joining > 0 then
 				ancestryOrder += 1
-				for _, ancestor in joining do
-					descendantState.ancestryOrders[ancestor] = ancestryOrder
+				if #joining == 1 and descendant == object and joining[1] == parent then
+					descendantState.parentOrder = ancestryOrder
+				else
+					local orders: { [Instance]: number } = descendantState.ancestryOrders or {}
+					descendantState.ancestryOrders = orders
+					for _, ancestor in joining do
+						orders[ancestor] = ancestryOrder
+					end
 				end
 			end
 		end
@@ -591,8 +658,12 @@ local function create(options: Options?): Environment
 		if parent ~= nil then
 			fireSignal(stateOf(parent), "ChildAdded", object)
 		end
-		for _, descendant in upward(object) do
-			fireSignal(stateOf(descendant), "AncestryChanged", object, parent)
+		if hasKids then
+			for _, descendant in upward(object) do
+				fireSignal(stateOf(descendant), "AncestryChanged", object, parent)
+			end
+		else
+			fireSignal(state, "AncestryChanged", object, parent)
 		end
 		changed(object, state, "Parent")
 	end
@@ -644,16 +715,20 @@ local function create(options: Options?): Environment
 			mutated(object, "destroy", "")
 		end
 		move(object, state, nil)
-		for _, child in table.clone(state.children) do
-			destroy(child, stateOf(child))
+		if state.children ~= nil then
+			for _, child in table.clone(state.children) do
+				destroy(child, stateOf(child))
+			end
 		end
 		state.destroyed = true
 		alive -= 1
 		if inputActions then
 			inputActions.released(object)
 		end
-		for _, signal in state.signals do
-			signal:DisconnectAll()
+		if state.signals ~= nil then
+			for _, signal in state.signals do
+				signal:DisconnectAll()
+			end
 		end
 	end
 
@@ -673,7 +748,7 @@ local function create(options: Options?): Environment
 		end
 		if found == nil then
 			return function(_self: Object, ...: unknown): ...unknown
-				local override = state.doubles[key]
+				local override = if state.doubles ~= nil then state.doubles[key] else nil
 				local handler = if override then Vm.value(override.handler) else nil
 				if type(handler) == "function" then
 					return handler(object, ...)
@@ -743,7 +818,7 @@ local function create(options: Options?): Environment
 	local function readMember(object: Instance, key: string): unknown
 		local state = stateOf(object)
 		local plain = plainReads[state.className]
-		if plain ~= nil and plain[key] and state.doubles[key] == nil then
+		if plain ~= nil and plain[key] and (state.doubles == nil or state.doubles[key] == nil) then
 			return valueOf(state, key)
 		end
 		if key == "ClassName" or key == "Parent" and state.class.instance then
@@ -757,7 +832,7 @@ local function create(options: Options?): Environment
 		local cached = if bound ~= nil then bound[key] else nil
 		if
 			cached ~= nil
-			and state.doubles[key] == nil
+			and (state.doubles == nil or state.doubles[key] == nil)
 			and (
 				class.methods[key] ~= nil
 				or (class.properties[key] == nil and computedFor(state.className, key) == nil)
@@ -782,7 +857,7 @@ local function create(options: Options?): Environment
 		end
 		if
 			class.properties[key] ~= nil
-			and state.doubles[key] == nil
+			and (state.doubles == nil or state.doubles[key] == nil)
 			and not class.events[key]
 			and class.methods[key] == nil
 			and computedFor(state.className, key) == nil
@@ -797,7 +872,7 @@ local function create(options: Options?): Environment
 			end
 			return valueOf(state, key)
 		end
-		local override = state.doubles[key]
+		local override = if state.doubles ~= nil then state.doubles[key] else nil
 		if override and override.handler ~= nil then
 			if override.bound then
 				return override.bound
@@ -852,12 +927,14 @@ local function create(options: Options?): Environment
 			end
 			return valueOf(state, key)
 		end
-		if state.class.properties[key] ~= nil or state.extras[key] then
+		if state.class.properties[key] ~= nil or (state.extras ~= nil and state.extras[key]) then
 			return valueOf(state, key)
 		end
-		for _, child in state.children do
-			if stateOf(child).values.Name == key then
-				return child
+		if state.children ~= nil then
+			for _, child in state.children do
+				if readProp(stateOf(child), "Name") == key then
+					return child
+				end
 			end
 		end
 		if settings.undeclaredReads == "nil" then
@@ -878,11 +955,14 @@ local function create(options: Options?): Environment
 		end
 		local access = state.class.access[key]
 		if access == "callback" then
-			local former = state.doubles[key]
+			local doubles = state.doubles
+			local former = if doubles ~= nil then doubles[key] else nil
 			if former and former.release then
 				former.release()
 			end
-			state.doubles[key] = nil
+			if doubles ~= nil then
+				doubles[key] = nil
+			end
 			if value ~= nil then
 				local context = scheduler.context()
 				local entry: Types.Override =
@@ -891,7 +971,13 @@ local function create(options: Options?): Environment
 					entry.context = nil
 					entry.handler = Vm.value(callbackGone)
 				end)
-				state.doubles[key] = entry
+				if doubles == nil then
+					local created: { [string]: Types.Override } = {}
+					state.doubles = created
+					doubles = created
+				end
+				assert(doubles ~= nil)
+				doubles[key] = entry
 			end
 			return
 		elseif access == "read" or access == "none" then
@@ -917,7 +1003,14 @@ local function create(options: Options?): Environment
 				and not isEvent
 				and key ~= "ClassName"
 			then
-				state.doubles[key] = { handler = Vm.value(value), previous = nil, active = true }
+				local doubles = state.doubles
+				if doubles == nil then
+					local created: { [string]: Types.Override } = {}
+					state.doubles = created
+					doubles = created
+				end
+				assert(doubles ~= nil)
+				doubles[key] = { handler = Vm.value(value), previous = nil, active = true }
 				return
 			end
 			if settings.undeclaredWrites ~= true or isEvent or key == "ClassName" or type(value) == "function" then
@@ -936,24 +1029,40 @@ local function create(options: Options?): Environment
 		if key == "WorldPivot" and isA(state.className, "Model") then
 			state.worldPivotSet = true
 		end
-		if state.values[key] == value then
+		if readProp(state, key) == value then
 			return
 		end
 		if not declared then
-			state.extras[key] = true
+			local extras = state.extras
+			if extras == nil then
+				local created: { [string]: boolean } = {}
+				state.extras = created
+				extras = created
+			end
+			assert(extras ~= nil)
+			extras[key] = true
 		end
 		assign(object, state, key, value)
 	end
 
+	local objectToString = function(object: Instance): string
+		local state = stateOf(object)
+		local name = readProp(state, "Name")
+		return if type(name) == "string" then name else state.className
+	end
+	local writeOp = operation(writeMember)
+	local instanceMetatable = {
+		__index = readMember,
+		__newindex = writeOp,
+		__tostring = objectToString,
+	}
 	local objectMetatable = {
 		__index = readMember,
-		__newindex = operation(writeMember),
-		__tostring = function(object: Instance): string
-			local state = stateOf(object)
-			local name = state.values.Name
-			return if type(name) == "string" then name else state.className
-		end,
+		__newindex = writeOp,
+		__tostring = objectToString,
 	}
+	Names.registerMeta(instanceMetatable, "Instance")
+	Names.registerMeta(objectMetatable, "Object")
 
 	local minted: unknown
 	local mint: { Instance } = setmetatable({}, {
@@ -975,26 +1084,26 @@ local function create(options: Options?): Environment
 		if (not class.creatable or not class.instance) and not isRoot and engineOwned ~= true then
 			error(("Unable to create an Instance of type %q"):format(className), 3)
 		end
-		local values: { [string]: unknown } = defaultsOf(className, class)
+		local cached = sharedDefaults(className, class)
+		local values: { [string]: unknown }? = nil
+		if #cached.fresh > 0 then
+			local freshValues: { [string]: unknown } = {}
+			for _, key in cached.fresh do
+				freshValues[key] = defaultOf(className, class, key)
+			end
+			values = freshValues
+		end
 		local storage: Storage = {}
-		minted = setmetatable(storage, objectMetatable)
+		minted = setmetatable(storage, if class.instance then instanceMetatable else objectMetatable)
 		local object = mint[1]
 		minted = nil
-		Names.register(object, if class.instance then "Instance" else "Object")
 		local state: State = {
 			owner = stateKey,
 			object = object,
 			className = className,
 			class = class,
+			classDefaults = cached.values,
 			values = values,
-			children = {},
-			ancestryOrders = {},
-			attributes = {},
-			tags = {},
-			signals = {},
-			signalFires = {},
-			extras = {},
-			doubles = {},
 			destroyed = false,
 			destroying = false,
 			removing = false,
@@ -1007,27 +1116,30 @@ local function create(options: Options?): Environment
 		if not isRoot then
 			alive += 1
 		end
-		local current = if #createHooks > 1 then table.clone(createHooks) else createHooks
-		for index = 1, #current do
-			local entry = current[index]
-			if entry.connected then
-				entry.callback(object)
+		if #createHooks > 0 then
+			local current = if #createHooks > 1 then table.clone(createHooks) else createHooks
+			for index = 1, #current do
+				local entry = current[index]
+				if entry.connected then
+					entry.callback(object)
+				end
 			end
 		end
-		local initial: { [unknown]: unknown } = props or {}
-		for key, value in initial do
-			if type(key) == "string" and key ~= "Parent" then
-				object[key] = value
+		if props ~= nil then
+			for key, value in props do
+				if type(key) == "string" and key ~= "Parent" then
+					object[key] = value
+				end
 			end
-		end
-		for index = 1, #initial do
-			local child = initial[index]
-			if isObject(child) then
-				assertInstance(child).Parent = object
+			for index = 1, #props do
+				local child = props[index]
+				if isObject(child) then
+					assertInstance(child).Parent = object
+				end
 			end
-		end
-		if props ~= nil and props.Parent ~= nil then
-			object.Parent = instanceOf(props.Parent)
+			if props.Parent ~= nil then
+				object.Parent = instanceOf(props.Parent)
+			end
 		end
 		return object
 	end
@@ -1111,7 +1223,7 @@ local function create(options: Options?): Environment
 	end
 	environment.hasFake = function(object: Instance, member: string): boolean
 		local state = stateOf(object)
-		return doubleHandler(state.doubles[member]) ~= nil
+		return (state.doubles ~= nil and doubleHandler(state.doubles[member]) ~= nil)
 			or (state.defaults ~= nil and state.defaults[member] ~= nil)
 			or classFake(state, member)
 	end
@@ -1147,11 +1259,18 @@ local function create(options: Options?): Environment
 			end
 			local previous = state.defaults
 			local added = methods
-			if previous or next(state.doubles) or next(state.extras) then
+			if
+				previous
+				or (state.doubles ~= nil and next(state.doubles) ~= nil)
+				or (state.extras ~= nil and next(state.extras) ~= nil)
+			then
 				added = {}
 				for member, method in methods do
-					if not (previous and previous[member]) and not state.doubles[member] then
-						assert(not state.extras[member], "a property cannot be a method double")
+					if not (previous and previous[member]) and not (state.doubles ~= nil and state.doubles[member]) then
+						assert(
+							not (state.extras ~= nil and state.extras[member]),
+							"a property cannot be a method double"
+						)
 						added[member] = method
 					end
 				end
@@ -1205,17 +1324,22 @@ local function create(options: Options?): Environment
 		return newObject(className, props, false, true)
 	end
 	environment.releaseObject = function(object: Object)
-		assert(metatableOf(object) == objectMetatable, "object must belong to this environment")
+		local mt = metatableOf(object)
+		assert(mt == objectMetatable or mt == instanceMetatable, "object must belong to this environment")
 		local state = stateOf(object)
 		if state.class.instance then
 			destroy(state.object, state)
 		elseif not state.destroyed then
 			state.destroyed = true
 			alive -= 1
-			for _, signal in state.signals do
-				signal:DisconnectAll()
+			if state.signals ~= nil then
+				for _, signal in state.signals do
+					signal:DisconnectAll()
+				end
 			end
-			table.clear(state.doubles)
+			if state.doubles ~= nil then
+				table.clear(state.doubles)
+			end
 		end
 	end
 	environment.connect = signals.connect
@@ -1233,7 +1357,8 @@ local function create(options: Options?): Environment
 	end
 	environment.now = scheduler.clock
 	environment.childrenOf = function(object: Instance): { Instance }
-		return table.clone(stateOf(object).children)
+		local kids = stateOf(object).children
+		return if kids ~= nil then table.clone(kids) else {}
 	end
 	environment.parentOf = function(object: Instance): Instance?
 		return stateOf(object).parent
@@ -1242,16 +1367,21 @@ local function create(options: Options?): Environment
 		return isA(stateOf(object).className, className)
 	end
 	environment.nameOf = function(object: Instance): string
-		local name = stateOf(object).values.Name
-		return if type(name) == "string" then name else stateOf(object).className
+		local state = stateOf(object)
+		local name = readProp(state, "Name")
+		return if type(name) == "string" then name else state.className
 	end
 	environment.hasTag = function(object: Instance, tag: string): boolean
-		return stateOf(object).tags[tag] == true
+		local tags = stateOf(object).tags
+		return tags ~= nil and tags[tag] == true
 	end
 	environment.childWhichIsA = function(object: Instance, className: string): Instance?
-		for _, child in stateOf(object).children do
-			if isA(stateOf(child).className, className) then
-				return child
+		local kids = stateOf(object).children
+		if kids ~= nil then
+			for _, child in kids do
+				if isA(stateOf(child).className, className) then
+					return child
+				end
 			end
 		end
 		return nil
@@ -1261,17 +1391,25 @@ local function create(options: Options?): Environment
 		if state.class.properties[property] == nil then
 			memberError(state, property)
 		end
-		return state.values[property] ~= defaultValueOf(state.className, state.class, property)
+		return readProp(state, property) ~= defaultValueOf(state.className, state.class, property)
 	end
 	environment.descendantOrderOf = function(ancestor: Instance, object: Instance): number?
-		return stateOf(object).ancestryOrders[ancestor]
+		local state = stateOf(object)
+		if state.parent == ancestor and state.parentOrder ~= nil then
+			return state.parentOrder
+		end
+		local orders = state.ancestryOrders
+		return if orders ~= nil then orders[ancestor] else nil
 	end
 	environment.propertyOf = function(object: Object, key: string): unknown
 		local state = stateOf(object)
-		return if state.class.access[key] == "callback" then doubleHandler(state.doubles[key]) else valueOf(state, key)
+		return if state.class.access[key] == "callback"
+			then doubleHandler(if state.doubles ~= nil then state.doubles[key] else nil)
+			else valueOf(state, key)
 	end
 	environment.callbackContext = function(object: Object, key: string): unknown
-		local entry = stateOf(object).doubles[key]
+		local doubles = stateOf(object).doubles
+		local entry = if doubles ~= nil then doubles[key] else nil
 		return if entry then entry.context else nil
 	end
 	environment.defaultPropertyOf = function(object: Instance, key: string): unknown
@@ -1288,22 +1426,32 @@ local function create(options: Options?): Environment
 	end
 	environment.tagsOf = function(object: Instance): { string }
 		local tags: { string } = {}
-		for tag in stateOf(object).tags do
-			table.insert(tags, tag)
+		local stateTags = stateOf(object).tags
+		if stateTags ~= nil then
+			for tag in stateTags do
+				table.insert(tags, tag)
+			end
+			table.sort(tags)
 		end
-		table.sort(tags)
 		return tags
 	end
 	setTag = function(object: Instance, tag: string, present: boolean)
 		local state = stateOf(object)
 		assert(type(tag) == "string" and type(present) == "boolean", "invalid tag mutation")
-		if (state.tags[tag] == true) == present then
+		if (state.tags ~= nil and state.tags[tag] == true) == present then
 			return
 		end
 		touch()
 		if present then
-			state.tags[tag] = true
-		else
+			local stateTags = state.tags
+			if stateTags == nil then
+				local created: { [string]: boolean } = {}
+				state.tags = created
+				stateTags = created
+			end
+			assert(stateTags ~= nil)
+			stateTags[tag] = true
+		elseif state.tags ~= nil then
 			state.tags[tag] = nil
 		end
 		stampDown(object)
@@ -1314,7 +1462,8 @@ local function create(options: Options?): Environment
 	end
 	environment.setTag = setTag
 	environment.attributeOf = function(object: Instance, name: string): unknown
-		return stateOf(object).attributes[name]
+		local attrs = stateOf(object).attributes
+		return if attrs ~= nil then attrs[name] else nil
 	end
 	environment.isAlive = function(object: Object): boolean
 		return not stateOf(object).destroyed
@@ -1344,11 +1493,18 @@ local function create(options: Options?): Environment
 		if key == "WorldPivot" and isA(state.className, "Model") then
 			state.worldPivotSet = true
 		end
-		if state.values[key] == value then
+		if readProp(state, key) == value then
 			return
 		end
 		if not declared then
-			state.extras[key] = true
+			local extras = state.extras
+			if extras == nil then
+				local created: { [string]: boolean } = {}
+				state.extras = created
+				extras = created
+			end
+			assert(extras ~= nil)
+			extras[key] = true
 		end
 		assign(object, state, key, value)
 	end)
@@ -1376,13 +1532,14 @@ local function create(options: Options?): Environment
 			return
 		end
 		withheld[key] = reason
-		state.withheld, state.values[key] = withheld, nil
+		state.withheld = withheld
+		writeProp(state, key, nil)
 		publishing = true
 		changed(object, state, key)
 	end
 	environment.touch = touch
 	environment.layoutStamp = function(object: Instance): number
-		return layoutStamps[object] or 0
+		return stateOf(object).layoutStamp or 0
 	end
 	environment.layoutEpoch = function(): number
 		return layoutEpoch
@@ -1416,12 +1573,14 @@ local function create(options: Options?): Environment
 			or state.class.events[name] == true
 			or name == "ClassName"
 			or name == "Parent"
-			or state.extras[name]
+			or (state.extras ~= nil and state.extras[name])
 		then
 			error(("%s of %s is a property or event and cannot be a method double"):format(name, describe(state)), 2)
 		end
-		local entry: Types.Override = { handler = Vm.value(handler), previous = state.doubles[name], active = true }
-		state.doubles[name] = entry
+		local doubles: { [string]: Types.Override } = state.doubles or {}
+		state.doubles = doubles
+		local entry: Types.Override = { handler = Vm.value(handler), previous = doubles[name], active = true }
+		doubles[name] = entry
 		return function()
 			if not entry.active then
 				return
@@ -1429,12 +1588,16 @@ local function create(options: Options?): Environment
 			entry.active = false
 			entry.handler = nil
 			entry.bound = nil
-			if state.doubles[name] == entry then
+			if doubles[name] == entry then
 				local previous = entry.previous
 				while previous ~= nil and not previous.active do
 					previous = previous.previous
 				end
-				state.doubles[name] = previous
+				if previous ~= nil then
+					doubles[name] = previous
+				else
+					doubles[name] = nil
+				end
 				entry.previous = nil
 			end
 		end
@@ -1443,20 +1606,32 @@ local function create(options: Options?): Environment
 		local function walk(current: Instance): Snapshot
 			local state = stateOf(current)
 			local properties: { [string]: unknown } = {}
-			for key, value in state.values do
+			for key in state.classDefaults do
 				if key ~= "Name" then
-					properties[key] = value
+					local value = readProp(state, key)
+					if value ~= nil then
+						properties[key] = value
+					end
+				end
+			end
+			if state.values ~= nil then
+				for key, raw in state.values do
+					if key ~= "Name" and raw ~= Types.NIL_OVERRIDE then
+						properties[key] = raw
+					end
 				end
 			end
 			local children: { Snapshot } = {}
-			for _, child in state.children do
-				table.insert(children, walk(child))
+			if state.children ~= nil then
+				for _, child in state.children do
+					table.insert(children, walk(child))
+				end
 			end
 			return {
 				className = state.className,
-				name = state.values.Name,
+				name = readProp(state, "Name"),
 				properties = properties,
-				attributes = table.clone(state.attributes),
+				attributes = if state.attributes ~= nil then table.clone(state.attributes) else {},
 				children = children,
 			}
 		end
@@ -1560,9 +1735,12 @@ local function create(options: Options?): Environment
 	environment.factsOf = function(object: Instance): Types.Facts
 		local state = stateOf(object)
 		local properties: { [string]: unknown } = {}
-		for key, value in state.values do
-			if value ~= defaultValueOf(state.className, state.class, key) then
-				properties[key] = value
+		if state.values ~= nil then
+			for key, raw in state.values do
+				local value = if raw == Types.NIL_OVERRIDE then nil else raw
+				if value ~= defaultValueOf(state.className, state.class, key) then
+					properties[key] = value
+				end
 			end
 		end
 		local concealed: { [string]: Types.Restore } = {}
@@ -1575,30 +1753,36 @@ local function create(options: Options?): Environment
 		return {
 			className = state.className,
 			properties = properties,
-			attributes = table.clone(state.attributes),
+			attributes = if state.attributes ~= nil then table.clone(state.attributes) else {},
 			tags = environment.tagsOf(object),
 			hidden = concealed,
 			worldPivotSet = state.worldPivotSet,
 		}
 	end
 	environment.replaceAttributes = function(object: Instance, attributes: { [string]: unknown })
-		stateOf(object).attributes = table.clone(attributes)
+		stateOf(object).attributes = if next(attributes) ~= nil then table.clone(attributes) else nil
 		stampDown(object)
 	end
 	environment.adopt = function(facts: Types.Facts): Instance
 		local object = newObject(facts.className, nil, false, true)
 		local state = stateOf(object)
 		for key, value in facts.properties do
-			state.values[key] = value
+			writeProp(state, key, value)
 			if state.class.properties[key] == nil then
-				state.extras[key] = true
+				local extras: { [string]: boolean } = state.extras or {}
+				state.extras = extras
+				extras[key] = true
 			end
 		end
-		for name, value in facts.attributes do
-			state.attributes[name] = value
+		if next(facts.attributes) ~= nil then
+			state.attributes = table.clone(facts.attributes)
 		end
-		for _, tag in facts.tags do
-			state.tags[tag] = true
+		if #facts.tags > 0 then
+			local stateTags: { [string]: boolean } = {}
+			for _, tag in facts.tags do
+				stateTags[tag] = true
+			end
+			state.tags = stateTags
 		end
 		state.worldPivotSet = facts.worldPivotSet
 		return object
@@ -1664,8 +1848,11 @@ local function create(options: Options?): Environment
 	end
 	environment.connectionsOfInstance = function(object: Instance): number
 		local total = 0
-		for _, signal in stateOf(object).signals do
-			total += meters[signal].connections()
+		local signalsTable = stateOf(object).signals
+		if signalsTable ~= nil then
+			for _, signal in signalsTable do
+				total += meters[signal].connections()
+			end
 		end
 		return total
 	end
@@ -1712,7 +1899,7 @@ local function read(value: unknown, key: unknown): unknown
 		assert(type(key) == "string", "simulated Object members require a name")
 		return state.object[key]
 	end
-	if type(value) == "userdata" then
+	if Names.of(value) ~= nil then
 		return Names.fields(value)[key]
 	end
 	assert(type(value) == "table", "expected a table or simulated datatype")

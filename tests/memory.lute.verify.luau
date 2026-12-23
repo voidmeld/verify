@@ -401,7 +401,7 @@ describe("engine registry capacity", function()
 			teardown = function(_values: { Datatypes.UDim2Value }) end,
 			iterations = 1,
 		}, { cycles = 8 })
-		expect(result.mountedKb > 8192):toBeTrueWith(`mounted {result.mountedKb}`)
+		expect(result.mountedKb > 2048):toBeTrueWith(`mounted {result.mountedKb}`)
 		expect(result.teardownRetainedKb < 128):toBeTrueWith(`teardown {result.teardownRetainedKb}`)
 	end)
 

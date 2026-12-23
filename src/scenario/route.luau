@@ -31,34 +31,27 @@ local function define<P>(waypoints: { Waypoint<P> }): Route<P>
 	local index: { [string]: number } = {}
 	local checkpoints: { [string]: string } = {}
 	local copied: { Waypoint<P> } = {}
-	for position, waypoint in waypoints do
-		local name = waypoint.name
-		assert(type(name) == "string" and name ~= "", ("waypoint %d needs a name"):format(position))
+	for pos, wp in waypoints do
+		local name = wp.name
+		assert(type(name) == "string" and name ~= "", ("waypoint %d needs a name"):format(pos))
 		assert(index[name] == nil, "waypoint " .. name .. " is defined twice")
-		index[name] = position
-		local checkpoint = waypoint.checkpoint
-		if checkpoint ~= nil then
-			assert(checkpoint ~= "", "waypoint " .. name .. " has an empty checkpoint")
+		index[name] = pos
+		local cp = wp.checkpoint
+		if cp ~= nil then
+			assert(cp ~= "", "waypoint " .. name .. " has an empty checkpoint")
 			assert(
-				checkpoints[checkpoint] == nil,
-				("checkpoint %s belongs to both %s and %s"):format(checkpoint, tostring(checkpoints[checkpoint]), name)
+				checkpoints[cp] == nil,
+				("checkpoint %s belongs to both %s and %s"):format(cp, tostring(checkpoints[cp]), name)
 			)
-			checkpoints[checkpoint] = name
+			checkpoints[cp] = name
 		end
-		table.insert(copied, table.freeze { name = name, point = waypoint.point, checkpoint = checkpoint })
+		copied[pos] = table.freeze { name = name, point = wp.point, checkpoint = cp }
 	end
 	return table.freeze { waypoints = table.freeze(copied), index = table.freeze(index) }
 end
 
 local function position<P>(route: Route<P>, name: string?, fallback: number): number
-	if name == nil then
-		return fallback
-	end
-	local found = route.index[name]
-	if found == nil then
-		error("unknown waypoint " .. name, 0)
-	end
-	return found
+	return if name == nil then fallback else route.index[name] or error("unknown waypoint " .. name, 0)
 end
 
 local function slice<P>(route: Route<P>, from: string?, to: string?): { Waypoint<P> }
@@ -71,35 +64,29 @@ local function run<P>(route: Route<P>, options: Options<P>): Result
 	local legs: { Leg } = {}
 	local unacknowledged: { string } = {}
 	local offset = position(route, options.from, 1) - 1
-	for step, waypoint in slice(route, options.from, options.to) do
-		local distance, reason = options.leg(waypoint, offset + step)
+	for step, wp in slice(route, options.from, options.to) do
+		local distance, reason = options.leg(wp, offset + step)
 		local leg: Leg = {
-			name = waypoint.name,
+			name = wp.name,
 			index = offset + step,
 			distance = distance,
 			reason = reason,
 			arrived = ARRIVED[reason] == true,
-			checkpoint = waypoint.checkpoint,
+			checkpoint = wp.checkpoint,
 		}
-		table.insert(legs, leg)
-		local checkpoint = waypoint.checkpoint
-		if leg.arrived and checkpoint ~= nil and options.checkpoint ~= nil then
-			leg.held = options.checkpoint(checkpoint, waypoint)
+		legs[#legs + 1] = leg
+		local cp = wp.checkpoint
+		if leg.arrived and cp ~= nil and options.checkpoint ~= nil then
+			leg.held = options.checkpoint(cp, wp)
 			if leg.held ~= ACKNOWLEDGED then
-				table.insert(unacknowledged, checkpoint)
+				unacknowledged[#unacknowledged + 1] = cp
 			end
 		end
 		if options.onLeg then
 			options.onLeg(leg)
 		end
 		if not leg.arrived then
-			return {
-				ok = false,
-				legs = legs,
-				unacknowledged = unacknowledged,
-				stoppedAt = waypoint.name,
-				reason = reason,
-			}
+			return { ok = false, legs = legs, unacknowledged = unacknowledged, stoppedAt = wp.name, reason = reason }
 		end
 	end
 	return { ok = true, legs = legs, unacknowledged = unacknowledged }

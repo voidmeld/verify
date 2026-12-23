@@ -1,39 +1,31 @@
 --!strict
-
-local function opaque(value: unknown)
-	assert(type(value) ~= "function" and type(value) ~= "table", "expected an opaque VM value")
-	return value
+local function opaque(v: unknown)
+	assert(type(v) ~= "function" and type(v) ~= "table", "expected an opaque VM value")
+	return v
 end
-
 export type Value = typeof(opaque(nil)) | { [unknown]: Value } | ((...unknown) -> ...Value)
-
 local held: unknown
 local slot: { Value } = setmetatable({}, {
 	__index = function(): unknown
 		return held
 	end,
 })
-
 local function value(item: unknown): Value
 	held = item
-	local result = slot[1]
+	local res = slot[1]
 	held = nil
-	return result
+	return res
 end
-
-local function invoke(value: Value, ...: unknown): ...Value
-	assert(type(value) == "function", "expected a VM function")
-	return value(...)
+local function invoke(v: Value, ...: unknown): ...Value
+	assert(type(v) == "function", "expected a VM function")
+	return v(...)
 end
-
-local function read(value: Value, key: unknown): Value
-	assert(type(value) == "table", "expected a VM table")
-	return value[key]
+local function read(v: Value, k: unknown): Value
+	assert(type(v) == "table", "expected a VM table")
+	return v[k]
 end
-
-local function write(value: Value, key: unknown, item: Value)
-	assert(type(value) == "table", "expected a VM table")
-	value[key] = item
+local function write(v: Value, k: unknown, item: Value)
+	assert(type(v) == "table", "expected a VM table")
+	v[k] = item
 end
-
 return { invoke = invoke, read = read, value = value, write = write }

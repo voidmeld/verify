@@ -7,64 +7,37 @@ local Files = require "./files"
 
 export type Meta = { mediaType: string, sha256: string, size: number }
 export type Sink = (caseId: string, name: string, text: string, meta: Meta) -> (string?, string?)
-
-export type Options = {
-	directory: string,
-	sink: Sink?,
-	limits: Attachment.Limits?,
-	supported: boolean?,
-	host: string?,
-}
-
-local absolute = Files.absolute
-
-local function safeSegment(value: string): string
-	return string.sub(string.gsub(value, "[^%w._-]", "_"), 1, 80)
-end
+export type Options = { directory: string, sink: Sink?, limits: Attachment.Limits?, supported: boolean?, host: string? }
 
 local function directorySink(directory: string): Sink
-	local root = absolute(directory) .. "/attachments"
+	local root = Files.absolute(directory) .. "/attachments"
 	return function(caseId: string, name: string, text: string, meta: Meta): (string?, string?)
-		local path = root .. "/" .. safeSegment(caseId) .. "/" .. name
+		local path = root .. "/" .. string.sub((string.gsub(caseId, "[^%w._-]", "_")), 1, 80) .. "/" .. name
 		local ok, failure = pcall(function()
-			local parent = string.match(path, "^(.*)/[^/]+$")
-			assert(parent ~= nil)
-			Files.ensureDirectory(parent)
+			Files.ensureDirectory(assert(string.match(path, "^(.*)/[^/]+$")))
 			assert(#text == meta.size, "attachment size does not match its content")
 			Files.writeArtifact(path, text)
 		end)
-		if not ok then
-			return nil, tostring(failure)
-		end
-		return path, nil
+		return if ok then path else nil, if ok then nil else tostring(failure)
 	end
 end
 
 local function materialize(report: Core.Report, options: Options): (Core.Report, { string })
-	local limits = Attachment.resolve(options.limits)
-	local sink = options.sink or directorySink(options.directory)
-	local copy = Core.decode(report)
-	local issues: { string } = {}
-	local total = 0
+	local limits, sink = Attachment.resolve(options.limits), options.sink or directorySink(options.directory)
+	local copy, issues: { string }, total = Core.decode(report), {}, 0
 	for _, result in copy.results do
-		local kept: { Core.Artifact } = {}
-		local names: { [string]: boolean } = {}
-		local count = 0
+		local kept: { Core.Artifact }, names: { [string]: boolean }, count = {}, {}, 0
 		for _, artifact in result.artifacts do
 			local text = artifact.content
 			if text == nil then
-				table.insert(kept, artifact)
+				kept[#kept + 1] = artifact
 				continue
 			end
-			local function refuse(reason: string)
-				table.insert(issues, ("%s: %s"):format(result.id, reason))
-			end
 			if options.supported == false then
-				refuse(
-					("attachment %q is unsupported on host %s and was not delivered"):format(
-						artifact.name,
-						options.host or "unknown"
-					)
+				issues[#issues + 1] = ("%s: attachment %q is unsupported on host %s and was not delivered"):format(
+					result.id,
+					artifact.name,
+					options.host or "unknown"
 				)
 				continue
 			end
@@ -77,30 +50,29 @@ local function materialize(report: Core.Report, options: Options): (Core.Report,
 				{ count = count, total = total, names = names }
 			)
 			if problem ~= nil then
-				refuse(problem)
+				issues[#issues + 1] = result.id .. ": " .. problem
 				continue
 			end
 			local meta: Meta = { mediaType = mediaType, sha256 = sha256(text), size = #text }
 			local ok, reference, reason = pcall(sink, result.id, artifact.name, text, meta)
 			if not ok or reference == nil then
-				refuse(
-					("attachment %q was not stored: %s"):format(
-						artifact.name,
-						tostring(if ok then reason else reference)
-					)
+				issues[#issues + 1] = ("%s: attachment %q was not stored: %s"):format(
+					result.id,
+					artifact.name,
+					tostring(if ok then reason else reference)
 				)
 				continue
 			end
 			names[artifact.name] = true
 			count += 1
 			total += #text
-			table.insert(kept, {
+			kept[#kept + 1] = {
 				name = artifact.name,
 				reference = reference,
 				mediaType = mediaType,
 				sha256 = meta.sha256,
 				size = meta.size,
-			})
+			}
 		end
 		result.artifacts = kept
 	end

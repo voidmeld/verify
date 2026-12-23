@@ -48,38 +48,35 @@ local UDimKind = Names.behavior("UDim", { quoted = true })
 local UDim2Kind = Names.behavior "UDim2"
 local RectKind = Names.behavior("Rect", { quoted = true })
 
-local udims: { [unknown]: UDimValue } = {}
-local udim2s: { [unknown]: UDim2Value } = {}
-Names.weak(udims)
-Names.weak(udim2s)
-
 local function udim(scale: number, offset: number): UDimValue
-	local made: UDimValue = Names.make(UDimKind, { Scale = f32(scale), Offset = Float.int32(offset) })
-	udims[made] = made
-	return made
+	return Names.make(UDimKind, { f32(scale), Float.int32(offset) })
 end
 
-local XS, XO, YS, YO = {}, {}, {}, {}
-
 local function fieldParts(fields: Names.Fields): (number, number, number, number)
-	local xs, xo, ys, yo = fields[XS], fields[XO], fields[YS], fields[YO]
+	local xs, xo, ys, yo = fields[1], fields[2], fields[3], fields[4]
 	assert(type(xs) == "number" and type(xo) == "number" and type(ys) == "number" and type(yo) == "number")
 	return xs, xo, ys, yo
 end
 
-local function parts(value: UDim2Value): (number, number, number, number)
+local function parts(value: unknown): (number, number, number, number)
 	return fieldParts(Names.fields(value))
 end
 
-local function compose(xs: number, xo: number, ys: number, yo: number): UDim2Value
-	local made: UDim2Value =
-		Names.make(UDim2Kind, { [XS] = f32(xs), [XO] = Float.int32(xo), [YS] = f32(ys), [YO] = Float.int32(yo) })
-	udim2s[made] = made
-	return made
+local function udimParts(value: unknown): (number, number)
+	local fields = Names.fields(value)
+	local s, o = fields[1], fields[2]
+	assert(type(s) == "number" and type(o) == "number")
+	return s, o
 end
 
-local function udim2(x: UDimValue, y: UDimValue): UDim2Value
-	return compose(x.Scale, x.Offset, y.Scale, y.Offset)
+local function compose(xs: number, xo: number, ys: number, yo: number): UDim2Value
+	return Names.make(UDim2Kind, { f32(xs), Float.int32(xo), f32(ys), Float.int32(yo) })
+end
+
+local function udim2(x: unknown, y: unknown): UDim2Value
+	local xs, xo = udimParts(x)
+	local ys, yo = udimParts(y)
+	return compose(xs, xo, ys, yo)
 end
 
 local function expect(value: unknown, kind: Names.Behavior, owner: string, position: number)
@@ -92,22 +89,38 @@ local function scale(value: number): string
 	return Float.general(value, 9)
 end
 
+UDimKind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+	if key == "Scale" then
+		return fields[1]
+	elseif key == "Offset" then
+		return fields[2]
+	end
+	return Names.missing(UDimKind, key)
+end
 UDimKind.meta.__add = function(a: UDimValue, b: UDimValue): UDimValue
 	expect(b, UDimKind, "UDim", 2)
-	return udim(a.Scale + b.Scale, a.Offset + b.Offset)
+	local as, ao = udimParts(a)
+	local bs, bo = udimParts(b)
+	return udim(as + bs, ao + bo)
 end
 UDimKind.meta.__sub = function(a: UDimValue, b: UDimValue): UDimValue
 	expect(b, UDimKind, "UDim", 2)
-	return udim(a.Scale - b.Scale, a.Offset - b.Offset)
+	local as, ao = udimParts(a)
+	local bs, bo = udimParts(b)
+	return udim(as - bs, ao - bo)
 end
 UDimKind.meta.__unm = function(a: UDimValue): UDimValue
-	return udim(-a.Scale, -a.Offset)
+	local s, o = udimParts(a)
+	return udim(-s, -o)
 end
 UDimKind.meta.__eq = function(a: UDimValue, b: UDimValue): boolean
-	return a.Scale == b.Scale and a.Offset == b.Offset
+	local as, ao = udimParts(a)
+	local bs, bo = udimParts(b)
+	return as == bs and ao == bo
 end
 UDimKind.meta.__tostring = function(a: UDimValue): string
-	return scale(a.Scale) .. ", " .. string.format("%d", a.Offset)
+	local s, o = udimParts(a)
+	return scale(s) .. ", " .. string.format("%d", o)
 end
 
 local function lerpOffset(a: number, b: number, t: number): number
@@ -119,7 +132,7 @@ local udim2Methods: { [unknown]: unknown } = {
 		expect(goal, UDim2Kind, "UDim2", 1)
 		local t = f32(alpha)
 		local xs, xo, ys, yo = parts(self)
-		local txs, txo, tys, tyo = parts(udim2s[goal])
+		local txs, txo, tys, tyo = parts(goal)
 		return compose(
 			xs + f32(f32(txs - xs) * t),
 			lerpOffset(xo, txo, t),
@@ -129,20 +142,17 @@ local udim2Methods: { [unknown]: unknown } = {
 	end,
 }
 
-UDim2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
+UDim2Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+	if key == "X" or key == "Width" then
+		local xs, xo = fieldParts(fields)
+		return udim(xs, xo)
+	elseif key == "Y" or key == "Height" then
+		local _, _, ys, yo = fieldParts(fields)
+		return udim(ys, yo)
+	end
 	local method = udim2Methods[key]
 	if method ~= nil then
 		return method
-	elseif key == "X" or key == "Width" then
-		local xs, xo = fieldParts(fields)
-		local made = rawget(fields, "X") or udim(xs, xo)
-		rawset(fields, "X", made)
-		return made
-	elseif key == "Y" or key == "Height" then
-		local _, _, ys, yo = fieldParts(fields)
-		local made = rawget(fields, "Y") or udim(ys, yo)
-		rawset(fields, "Y", made)
-		return made
 	end
 	return Names.invalid(key, "UDim2")
 end
@@ -193,14 +203,20 @@ local UDim = {
 	end,
 }
 
-local function newUDim2(...: unknown): UDim2Value
-	local first, second = ...
+local function newUDim2(first: unknown?, second: unknown?, third: unknown?, fourth: unknown?): UDim2Value
+	if
+		type(first) == "number"
+		and type(second) == "number"
+		and type(third) == "number"
+		and type(fourth) == "number"
+	then
+		return compose(first, second, third, fourth)
+	end
 	if Names.is(first, UDimKind) or Names.is(second, UDimKind) then
 		expect(first, UDimKind, "UDim", 1)
 		expect(second, UDimKind, "UDim", 2)
-		return udim2(udims[first], udims[second])
+		return udim2(first, second)
 	end
-	local _, _, third, fourth = ...
 	return compose(Float.coerce(first, 1), Float.coerce(second, 2), Float.coerce(third, 3), Float.coerce(fourth, 4))
 end
 

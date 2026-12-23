@@ -1,5 +1,4 @@
 --!strict
-
 local Environment = require "./environment"
 local Names = require "./datatypes/names"
 local Vm = require "./value"
@@ -38,14 +37,6 @@ local TRANSFERABLE: { [string]: number } = {
 	Vector3 = 16,
 	Vector3int16 = 12,
 }
-
-local references: { [unknown]: Instance } = {}
-setmetatable(references, { __mode = "ks" })
-
-local function unsupported(message: string): never
-	error("unsupported_remote_argument: " .. message, 0)
-end
-
 local KEY_NAMES: { [string]: string } = {
 	BrickColor = "int",
 	CFrame = "CoordinateFrame",
@@ -62,7 +53,18 @@ local KEY_NAMES: { [string]: string } = {
 	Vector3 = "Vector3",
 	Vector3int16 = "Vector3int16",
 }
+local references: { [unknown]: Instance } = {}
+setmetatable(references, { __mode = "ks" })
 
+local function unsupported(message: string): never
+	error("unsupported_remote_argument: " .. message, 0)
+end
+local function cloneBuffer(value: buffer): (buffer, number)
+	local size = buffer.len(value)
+	local copied = buffer.create(size)
+	buffer.copy(copied, 0, value, 0, size)
+	return copied, size
+end
 local function keyText(key: unknown): string
 	if Environment.isInstance(key) then
 		return ("<Instance> (%s)"):format(tostring(Environment.assertInstance(key).Name))
@@ -71,47 +73,37 @@ local function keyText(key: unknown): string
 	if kind == "boolean" or kind == "thread" then
 		error("Invalid table key type used", 0)
 	end
-	local name = KEY_NAMES[kind]
-	if name == nil then
-		unsupported(("a %s as a table key has no modelled text"):format(kind))
-	end
+	local name = KEY_NAMES[kind] or unsupported(("a %s as a table key has no modelled text"):format(kind))
 	return ("<%s> (%s)"):format(name, tostring(key))
 end
 
 local function pack(...: unknown): Packed
-	local packed: Packed = { items = {}, count = select("#", ...), least = 0, most = 0 }
-	local path: { [unknown]: boolean } = {}
+	local packed: Packed, path: { [unknown]: boolean } =
+		{ items = {}, count = select("#", ...), least = 0, most = 0 }, {}
 	local function charge(least: number, most: number)
-		packed.least += least
-		packed.most += most
+		packed.least, packed.most = packed.least + least, packed.most + most
 	end
 	local function copy(value: unknown): unknown
 		if value == nil or type(value) == "function" then
 			charge(0, 1)
 			return nil
-		end
-		if Environment.isInstance(value) then
-			local reference = table.freeze {}
-			references[reference] = Environment.assertInstance(value)
+		elseif Environment.isInstance(value) then
+			local ref = table.freeze {}
+			references[ref] = Environment.assertInstance(value)
 			charge(1, 20)
-			return reference
+			return ref
 		end
 		local kind = Names.kind(value)
 		if kind == "string" then
 			assert(type(value) == "string")
 			charge(#value, #value + 6)
 			return value
-		elseif kind == "number" then
-			charge(1, 9)
-			return value
-		elseif kind == "boolean" then
-			charge(1, 2)
+		elseif kind == "number" or kind == "boolean" then
+			charge(1, if kind == "number" then 9 else 2)
 			return value
 		elseif kind == "buffer" then
 			assert(type(value) == "buffer")
-			local size = buffer.len(value)
-			local copied = buffer.create(size)
-			buffer.copy(copied, 0, value, 0, size)
+			local copied, size = cloneBuffer(value)
 			charge(size, size + 6)
 			return copied
 		elseif kind == "table" then
@@ -122,13 +114,9 @@ local function pack(...: unknown): Packed
 			end
 			path[value] = true
 			charge(1, 6)
-			local result: { [unknown]: unknown } = {}
-			local length, total, named = rawlen(source), 0, false
+			local result: { [unknown]: unknown }, length, total, named = {}, rawlen(source), 0, false
 			for key in next, source do
-				total += 1
-				if type(key) ~= "number" then
-					named = true
-				end
+				total, named = total + 1, named or type(key) ~= "number"
 			end
 			if named then
 				for key, item in next, source do
@@ -157,10 +145,7 @@ local function pack(...: unknown): Packed
 			path[value] = nil
 			return result
 		end
-		local size = TRANSFERABLE[kind]
-		if size == nil then
-			unsupported(("a %s cannot cross a remote"):format(kind))
-		end
+		local size = TRANSFERABLE[kind] or unsupported(("a %s cannot cross a remote"):format(kind))
 		if kind == "Content" and Names.fields(value).Object ~= nil then
 			unsupported "Content backed by an object"
 		end
@@ -175,33 +160,29 @@ end
 
 local function unpack(packed: Packed, resolve: Resolve): ...unknown
 	local function copy(value: unknown): unknown
-		local reference = references[value]
-		if reference ~= nil then
-			return resolve(reference)
-		end
-		if type(value) == "buffer" then
-			local size = buffer.len(value)
-			local copied = buffer.create(size)
-			buffer.copy(copied, 0, value, 0, size)
-			return copied
+		local ref = references[value]
+		if ref ~= nil then
+			return resolve(ref)
+		elseif type(value) == "buffer" then
+			return (cloneBuffer(value))
 		end
 		local source = Vm.value(value)
-		if type(source) == "table" then
-			local length = rawlen(source)
-			if length > 0 then
-				local list: { unknown } = table.create(length)
-				for index = 1, length do
-					list[index] = copy(source[index])
-				end
-				return list
-			end
-			local result: { [unknown]: unknown } = {}
-			for key, item in next, source do
-				result[key] = copy(item)
-			end
-			return result
+		if type(source) ~= "table" then
+			return value
 		end
-		return value
+		local length = rawlen(source)
+		if length > 0 then
+			local list: { unknown } = table.create(length)
+			for index = 1, length do
+				list[index] = copy(source[index])
+			end
+			return list
+		end
+		local result: { [unknown]: unknown } = {}
+		for key, item in next, source do
+			result[key] = copy(item)
+		end
+		return result
 	end
 	local results: { [number]: unknown } = {}
 	for index = 1, packed.count do
@@ -213,8 +194,7 @@ end
 local function deliverable(packed: Packed): boolean
 	if packed.least > UNRELIABLE_LIMIT then
 		return false
-	end
-	if packed.most > UNRELIABLE_LIMIT then
+	elseif packed.most > UNRELIABLE_LIMIT then
 		unsupported(
 			("an unreliable payload of between %d and %d bytes; the engine drops payloads above %d bytes and the exact size is not modelled"):format(
 				packed.least,

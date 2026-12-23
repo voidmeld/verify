@@ -5,22 +5,15 @@ local path = require "@std/path"
 local syntax = require "@std/syntax"
 local parser = require "@std/syntax/parser"
 local visitor = require "@std/syntax/visitor"
+local LintFinding = require "../lint-finding"
 
-local ERROR: "error" = "error"
+local NAME = "source_directives"
 
-type Finding = { lintname: string, location: syntax.Span, message: string, sourcepath: path.Path?, severity: "error" }
-
-local function inspect(source: string, file: path.Path?): { Finding }
+local function inspect(source: string, file: path.Path?): { LintFinding.Finding }
 	local parsed = parser.parse(source)
-	local findings: { Finding } = {}
+	local findings: { LintFinding.Finding } = {}
 	local function report(location: syntax.Span, message: string)
-		table.insert(findings, {
-			lintname = "source_directives",
-			location = location,
-			message = message,
-			sourcepath = file,
-			severity = ERROR,
-		})
+		findings[#findings + 1] = LintFinding.make(NAME, location, message, "error", file)
 	end
 	if not source:match "^%-%-!strict%s" and source ~= "--!strict" then
 		report(parsed.root.location, "Start maintained Luau with --!strict.")
@@ -57,11 +50,8 @@ local function inspect(source: string, file: path.Path?): { Finding }
 	return findings
 end
 
-local function lint(_root: syntax.CstStatBlock, file: path.Path?): { Finding }
-	if file == nil then
-		return {}
-	end
-	return inspect(fs.readFileToString(tostring(file)), file)
+local function lint(_root: syntax.CstStatBlock, file: path.Path?): { LintFinding.Finding }
+	return if file == nil then {} else inspect(fs.readFileToString(tostring(file)), file)
 end
 
-return table.freeze { name = "source_directives", lint = lint, inspect = inspect }
+return table.freeze { name = NAME, lint = lint, inspect = inspect }

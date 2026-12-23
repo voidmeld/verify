@@ -2,7 +2,6 @@
 
 local fs = require "@std/fs"
 local process = require "@std/process"
-
 local Core = require "../src/core"
 local Files = require "../src/lute/files"
 local Lute = require "../src/lute"
@@ -36,8 +35,8 @@ local result = Lute.platform.run {
 }
 print(Core.format(result.report))
 assert(result.report.passed == 1 and result.report.total == 1, "the Studio run failed; see " .. result.directory)
-local native = Rows.parse(fs.readFileToString(result.report.results[1].artifacts[1].reference))
-local same, different, measured = Rows.compare(simulated, native)
+local same, different, measured =
+	Rows.compare(simulated, Rows.parse(fs.readFileToString(result.report.results[1].artifacts[1].reference)))
 for _, line in measured do
 	print("  not modelled, " .. line)
 end

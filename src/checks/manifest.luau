@@ -16,29 +16,24 @@ local function check(config: Config): { string }
 	if config.write then
 		local lines = { "--!strict", "", "return table.freeze {" }
 		for _, source in found do
-			table.insert(lines, ("\t%q,"):format(source))
+			lines[#lines + 1] = ("\t%q,"):format(source)
 		end
-		table.insert(lines, "}")
-		table.insert(lines, "")
+		lines[#lines + 1] = "}\n"
 		fs.writeStringToFile(config.path, table.concat(lines, "\n"))
 		if config.format ~= nil then
 			config.format(config.path)
 		end
 		return {}
 	end
-	assert(config.entries ~= nil, "manifest check needs loaded entries")
-	local entries = config.entries
+	local entries = assert(config.entries, "manifest check needs loaded entries")
 	local findings: { string } = {}
 	for index = 1, math.max(#found, #entries) do
 		if found[index] ~= entries[index] then
-			table.insert(
-				findings,
-				("%s: entry %d is %s; discovery requires %s"):format(
-					config.path,
-					index,
-					tostring(entries[index]),
-					tostring(found[index])
-				)
+			findings[#findings + 1] = ("%s: entry %d is %s; discovery requires %s"):format(
+				config.path,
+				index,
+				tostring(entries[index]),
+				tostring(found[index])
 			)
 		end
 	end

@@ -4,206 +4,182 @@ local Core = require "../core"
 local Provenance = require "../core/provenance"
 local Gate = require "../gate"
 local Wire = require "./wire"
-
 local Types = require "../core/types"
 
-local function text(value: unknown): string
-	assert(type(value) == "string", "gate field must be a string")
-	return value
-end
+local VERDICTS: { "release" | "deferred" | "selected" | "failed" } = { "release", "deferred", "selected", "failed" }
+local KINDS: { "command" | "tests" | "build" | "native" | "benchmark" } =
+	{ "command", "tests", "build", "native", "benchmark" }
+local STATUSES: { "passed" | "failed" | "timed_out" | "unsupported" | "deferred" | "blocked" | "not_run" | "not_selected" } =
+	{ "passed", "failed", "timed_out", "unsupported", "deferred", "blocked", "not_run", "not_selected" }
+local OUTCOMES: { "returned" | "faulted" | "timed_out" | "cancelled" } =
+	{ "returned", "faulted", "timed_out", "cancelled" }
+local SEVERITIES: { "failure" | "limitation" } = { "failure", "limitation" }
+local BATCHINGS: { "count" | "weighted" } = { "count", "weighted" }
 
-local function number(value: unknown): number
-	assert(type(value) == "number", "gate field must be a number")
-	return value
+local function str(v: unknown): string
+	assert(type(v) == "string", "gate field must be a string")
+	return v
 end
-
-local function boolean(value: unknown): boolean
-	assert(type(value) == "boolean", "gate field must be a boolean")
-	return value
+local function num(v: unknown): number
+	assert(type(v) == "number", "gate field must be a number")
+	return v
 end
-
-local function optionalText(value: unknown): string?
-	return if value == nil then nil else text(value)
+local function bool(v: unknown): boolean
+	assert(type(v) == "boolean", "gate field must be a boolean")
+	return v
 end
-
-local function optionalNumber(value: unknown): number?
-	return if value == nil then nil else number(value)
+local function optStr(v: unknown): string?
+	return if v == nil then nil else str(v)
 end
-
-local function strings(value: unknown): { string }
-	local result: { string } = {}
-	for _, item in Wire.array(value) do
-		table.insert(result, text(item))
+local function optNum(v: unknown): number?
+	return if v == nil then nil else num(v)
+end
+local function strings(v: unknown): { string }
+	local arr = Wire.array(v)
+	local result: { string } = table.create<<string>>(#arr)
+	for i, item in arr do
+		result[i] = str(item)
+	end
+	return result
+end
+local function choice<T>(v: unknown, options: { T }): T
+	for _, option in options do
+		if v == option then
+			return option
+		end
+	end
+	error("unknown gate field value: " .. tostring(v), 2)
+end
+local function mapRecords<T>(v: unknown, fn: ({ [string]: unknown }) -> T): { T }
+	local arr = Wire.array(v)
+	local result: { T } = table.create(#arr)
+	for i, item in arr do
+		result[i] = fn(Wire.record(item))
 	end
 	return result
 end
 
-local function choice<T>(value: unknown, options: { T }): T
-	for _, option in options do
-		if value == option then
-			return option
-		end
-	end
-	error("unknown gate field value: " .. tostring(value), 2)
-end
-
-local function scope(value: unknown): Gate.Scope
-	local raw = Wire.record(value)
-	return {
-		complete = boolean(raw.complete),
-		label = text(raw.label),
-		ids = strings(raw.ids),
-		tiers = strings(raw.tiers),
-		tags = strings(raw.tags),
-		cases = strings(raw.cases),
-		nameContains = optionalText(raw.nameContains),
-		sources = strings(raw.sources),
-		selected = strings(raw.selected),
-		notSelected = strings(raw.notSelected),
-		skippedByTier = strings(raw.skippedByTier),
-		deselected = strings(raw.deselected),
-	}
-end
-
-local function acceptance(value: unknown): Gate.Acceptance
-	local raw = Wire.record(value)
-	return {
-		verdict = choice(raw.verdict, { "release", "deferred", "selected", "failed" }),
-		releasable = boolean(raw.releasable),
-		complete = boolean(raw.complete),
-		reasons = strings(raw.reasons),
-		passed = strings(raw.passed),
-		failed = strings(raw.failed),
-		deferred = strings(raw.deferred),
-		reused = strings(raw.reused),
-		notSelected = strings(raw.notSelected),
-		skippedByTier = strings(raw.skippedByTier),
-		deselected = strings(raw.deselected),
-	}
-end
-
-local function producer(value: unknown): Gate.Record
-	local raw = Wire.record(value)
+local function producer(raw: { [string]: unknown }): Gate.Record
 	local log = if raw.log ~= nil then Wire.record(raw.log) else nil
 	return {
-		id = text(raw.id),
-		kind = choice(raw.kind, { "command", "tests", "build", "native", "benchmark" }),
-		tier = optionalText(raw.tier),
-		why = optionalText(raw.why),
-		status = choice(
-			raw.status,
-			{ "passed", "failed", "timed_out", "unsupported", "deferred", "blocked", "not_run", "not_selected" }
-		),
-		selected = boolean(raw.selected),
-		pulledByDependency = boolean(raw.pulledByDependency),
-		exitcode = optionalNumber(raw.exitcode),
-		timedOut = boolean(raw.timedOut),
-		durationMicros = number(raw.durationMicros),
-		detail = optionalText(raw.detail),
+		id = str(raw.id),
+		kind = choice(raw.kind, KINDS),
+		tier = optStr(raw.tier),
+		why = optStr(raw.why),
+		status = choice(raw.status, STATUSES),
+		selected = bool(raw.selected),
+		pulledByDependency = bool(raw.pulledByDependency),
+		exitcode = optNum(raw.exitcode),
+		timedOut = bool(raw.timedOut),
+		durationMicros = num(raw.durationMicros),
+		detail = optStr(raw.detail),
 		log = if log == nil
 			then nil
 			else {
-				stdout = text(log.stdout),
-				stderr = text(log.stderr),
-				bytes = number(log.bytes),
-				truncated = boolean(log.truncated),
-				reference = optionalText(log.reference),
+				stdout = str(log.stdout),
+				stderr = str(log.stderr),
+				bytes = num(log.bytes),
+				truncated = bool(log.truncated),
+				reference = optStr(log.reference),
 			},
-		reportAccounted = boolean(raw.reportAccounted),
+		reportAccounted = bool(raw.reportAccounted),
 		caseIds = strings(raw.caseIds),
 		deselected = strings(raw.deselected),
-		reused = boolean(raw.reused),
-		reuseReference = optionalText(raw.reuseReference),
-		deferral = optionalText(raw.deferral),
-		blockedBy = optionalText(raw.blockedBy),
-	}
-end
-
-local function execution(value: unknown): Core.ExecutionReport
-	local raw = Wire.record(value)
-	local provenance = Wire.record(raw.provenance)
-	local batches: { Types.BatchRecord } = {}
-	for _, value in Wire.array(raw.batches) do
-		local item = Wire.record(value)
-		local entry: Types.BatchRecord = {
-			id = text(item.id),
-			index = number(item.index),
-			units = strings(item.units),
-			dispatched = boolean(item.dispatched),
-			attempts = number(item.attempts),
-			outcome = if item.outcome == nil
-				then nil
-				else choice(item.outcome, { "returned", "faulted", "timed_out", "cancelled" }),
-			reason = optionalText(item.reason),
-		}
-		table.insert(batches, entry)
-	end
-	local attempts: { Types.AttemptRecord } = {}
-	for _, value in Wire.array(raw.attempts) do
-		local item = Wire.record(value)
-		local entry: Types.AttemptRecord = {
-			batchId = text(item.batchId),
-			batchIndex = number(item.batchIndex),
-			attempt = number(item.attempt),
-			status = choice(item.status, { "returned", "faulted", "timed_out", "cancelled" }),
-			detail = optionalText(item.detail),
-			produced = boolean(item.produced),
-			verdictDigest = optionalText(item.verdictDigest),
-			durationMicros = number(item.durationMicros),
-			adopted = boolean(item.adopted),
-		}
-		table.insert(attempts, entry)
-	end
-	local facts: { Types.Fact } = {}
-	for _, value in Wire.array(raw.facts) do
-		local item = Wire.record(value)
-		local entry: Types.Fact = {
-			code = text(item.code),
-			subject = text(item.subject),
-			detail = text(item.detail),
-			severity = choice(item.severity, { "failure", "limitation" }),
-		}
-		table.insert(facts, entry)
-	end
-	return {
-		schemaVersion = number(raw.schemaVersion),
-		capabilities = strings(raw.capabilities),
-		batches = batches,
-		attempts = attempts,
-		facts = facts,
-		report = Core.decode(raw.report),
-		provenance = {
-			planId = text(provenance.planId),
-			planSchemaVersion = number(provenance.planSchemaVersion),
-			planDigest = text(provenance.planDigest),
-			unitCount = number(provenance.unitCount),
-			planUnitCount = number(provenance.planUnitCount),
-			complete = boolean(provenance.complete),
-			host = text(provenance.host),
-			batchCount = number(provenance.batchCount),
-			parallelism = number(provenance.parallelism),
-			batching = choice(provenance.batching, { "count", "weighted" }),
-		},
+		reused = bool(raw.reused),
+		reuseReference = optStr(raw.reuseReference),
+		deferral = optStr(raw.deferral),
+		blockedBy = optStr(raw.blockedBy),
 	}
 end
 
 local function decode(value: unknown): Gate.Outcome
 	local raw = Wire.record(value)
 	assert(raw.schemaVersion == Gate.SCHEMA_VERSION, "unsupported gate outcome schema")
-	local producers: { Gate.Record } = {}
-	for _, value in Wire.array(raw.producers) do
-		table.insert(producers, producer(value))
-	end
+	local sc, acc, exec = Wire.record(raw.scope), Wire.record(raw.acceptance), Wire.record(raw.execution)
+	local prov = Wire.record(exec.provenance)
 	return {
 		schemaVersion = Gate.SCHEMA_VERSION,
-		gate = text(raw.gate),
-		digest = text(raw.digest),
-		runId = text(raw.runId),
+		gate = str(raw.gate),
+		digest = str(raw.digest),
+		runId = str(raw.runId),
 		build = if raw.build == nil then nil else Provenance.copyBuild(raw.build, "gate build"),
-		scope = scope(raw.scope),
-		execution = execution(raw.execution),
-		producers = producers,
-		acceptance = acceptance(raw.acceptance),
+		scope = {
+			complete = bool(sc.complete),
+			label = str(sc.label),
+			ids = strings(sc.ids),
+			tiers = strings(sc.tiers),
+			tags = strings(sc.tags),
+			cases = strings(sc.cases),
+			nameContains = optStr(sc.nameContains),
+			sources = strings(sc.sources),
+			selected = strings(sc.selected),
+			notSelected = strings(sc.notSelected),
+			skippedByTier = strings(sc.skippedByTier),
+			deselected = strings(sc.deselected),
+		},
+		execution = {
+			schemaVersion = num(exec.schemaVersion),
+			capabilities = strings(exec.capabilities),
+			batches = mapRecords(exec.batches, function(item): Types.BatchRecord
+				return {
+					id = str(item.id),
+					index = num(item.index),
+					units = strings(item.units),
+					dispatched = bool(item.dispatched),
+					attempts = num(item.attempts),
+					outcome = if item.outcome == nil then nil else choice(item.outcome, OUTCOMES),
+					reason = optStr(item.reason),
+				}
+			end),
+			attempts = mapRecords(exec.attempts, function(item): Types.AttemptRecord
+				return {
+					batchId = str(item.batchId),
+					batchIndex = num(item.batchIndex),
+					attempt = num(item.attempt),
+					status = choice(item.status, OUTCOMES),
+					detail = optStr(item.detail),
+					produced = bool(item.produced),
+					verdictDigest = optStr(item.verdictDigest),
+					durationMicros = num(item.durationMicros),
+					adopted = bool(item.adopted),
+				}
+			end),
+			facts = mapRecords(exec.facts, function(item): Types.Fact
+				return {
+					code = str(item.code),
+					subject = str(item.subject),
+					detail = str(item.detail),
+					severity = choice(item.severity, SEVERITIES),
+				}
+			end),
+			report = Core.decode(exec.report),
+			provenance = {
+				planId = str(prov.planId),
+				planSchemaVersion = num(prov.planSchemaVersion),
+				planDigest = str(prov.planDigest),
+				unitCount = num(prov.unitCount),
+				planUnitCount = num(prov.planUnitCount),
+				complete = bool(prov.complete),
+				host = str(prov.host),
+				batchCount = num(prov.batchCount),
+				parallelism = num(prov.parallelism),
+				batching = choice(prov.batching, BATCHINGS),
+			},
+		},
+		producers = mapRecords(raw.producers, producer),
+		acceptance = {
+			verdict = choice(acc.verdict, VERDICTS),
+			releasable = bool(acc.releasable),
+			complete = bool(acc.complete),
+			reasons = strings(acc.reasons),
+			passed = strings(acc.passed),
+			failed = strings(acc.failed),
+			deferred = strings(acc.deferred),
+			reused = strings(acc.reused),
+			notSelected = strings(acc.notSelected),
+			skippedByTier = strings(acc.skippedByTier),
+			deselected = strings(acc.deselected),
+		},
 	}
 end
 

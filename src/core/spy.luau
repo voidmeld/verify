@@ -1,13 +1,7 @@
 --!strict
-
-export type Call = {
-	args: { unknown },
-	returnValue: unknown,
-}
-
+export type Call = { args: { unknown }, returnValue: unknown }
 export type Spy<A... = ...unknown> = {
 	fn: (A...) -> ...unknown,
-
 	calls: { Call },
 	callCount: () -> number,
 	called: () -> boolean,
@@ -17,23 +11,17 @@ export type Spy<A... = ...unknown> = {
 	returnValue: (value: unknown) -> (),
 	implementation: (f: (A...) -> ...unknown) -> (),
 }
-
 local function arguments<A...>(...: A...): { unknown }
-	local result: { unknown } = {}
-	for index = 1, select("#", ...) do
-		local value: unknown = select(index, ...)
-		result[index] = value
+	local out: { unknown } = {}
+	for i = 1, select("#", ...) do
+		local v: unknown = select(i, ...)
+		out[i] = v
 	end
-	return result
+	return out
 end
-
-local function on<A...>(implementation: ((A...) -> ...unknown)?): Spy<A...>
-	local calls: { Call } = {}
-	local recordArguments = arguments
-
-	local current: (A...) -> ...unknown = implementation or function(...: A...) end
-
-	local spy: Spy<A...> = {
+local function on<A...>(impl: ((A...) -> ...unknown)?): Spy<A...>
+	local calls: { Call }, current: (A...) -> ...unknown = {}, impl or function(...: A...) end
+	return {
 		calls = calls,
 		callCount = function()
 			return #calls
@@ -50,24 +38,19 @@ local function on<A...>(implementation: ((A...) -> ...unknown)?): Spy<A...>
 		reset = function()
 			table.clear(calls)
 		end,
-		returnValue = function(value: unknown)
+		returnValue = function(v: unknown)
 			current = function(...: A...)
-				return value
+				return v
 			end
 		end,
 		implementation = function(f: (A...) -> ...unknown)
 			current = f
 		end,
 		fn = function(...: A...): ...unknown
-			local returned = { current(...) }
-			table.insert(calls, { args = recordArguments(...), returnValue = returned[1] })
-			return table.unpack(returned)
+			local ret = { current(...) }
+			calls[#calls + 1] = { args = arguments(...), returnValue = ret[1] }
+			return table.unpack(ret)
 		end,
 	}
-
-	return spy
 end
-
-return {
-	on = on,
-}
+return { on = on }

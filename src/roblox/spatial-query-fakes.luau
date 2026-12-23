@@ -1,5 +1,4 @@
 --!strict
-
 local D = require "./datatypes"
 local Frames = require "./datatypes/cframe"
 local Vectors = require "./datatypes/vector"
@@ -11,394 +10,284 @@ local Terrain = require "./terrain-fakes"
 local Index = require "./spatial-query-index"
 local Hidden = require "./hidden-state"
 
-type Instance = Environment.Instance
-type Vector = D.Vector3Value
+type Inst = Environment.Instance
+type Vec = D.Vector3Value
 type Frame = D.CFrameValue
 type Shape = Geometry.Shape
 type Filter = D.RaycastParamsValue | D.OverlapParamsValue
-type Result = { Instance: Instance, Position: Vector, Normal: Vector, Distance: number, Material: unknown }
-local resultKind = Names.behavior "RaycastResult"
-local results: { [unknown]: Result } = {}
-Names.weak(results)
-local V = D.Vector3
-
+type Result = { Instance: Inst, Position: Vec, Normal: Vec, Distance: number, Material: unknown }
 type Rules = { groups: { [string]: boolean }, masks: { [string]: { [string]: boolean } } }
-local attachRules = Hidden.registry<<Rules>>("collision groups", function(rules: Rules): Rules
+
+local resultKind, results: { [unknown]: Result }, V = Names.behavior "RaycastResult", {}, D.Vector3
+Names.weak(results)
+local DEF_RAY, DEF_OVL, COLL_CLASSES = D.RaycastParams.new(), D.OverlapParams.new(), { "PhysicsService", "WorldRoot" }
+local attachRules = Hidden.registry<<Rules>>("collision groups", function(r: Rules): Rules
 	local masks: { [string]: { [string]: boolean } } = {}
-	for name, mask in rules.masks do
-		masks[name] = table.clone(mask)
+	for k, m in r.masks do
+		masks[k] = table.clone(m)
 	end
-	return { groups = table.clone(rules.groups), masks = masks }
+	return { groups = table.clone(r.groups), masks = masks }
 end)
-
-local function finite(value: number)
-	assert(value == value and math.abs(value) < math.huge, "query values must be finite")
+local function vec(v: Vec): Vec
+	assert(D.typeName(v) == "Vector3", "query requires Vector3")
+	assert((v.X * 0 + v.Y * 0 + v.Z * 0) == 0, "query values must be finite")
+	return v
 end
-
-local function vector(value: Vector): Vector
-	assert(D.typeName(value) == "Vector3", "query requires Vector3")
-	finite(value.X)
-	finite(value.Y)
-	finite(value.Z)
-	return value
-end
-
-local function frame(value: Frame): Frame
-	assert(D.typeName(value) == "CFrame", "query requires CFrame")
-	for _, n in { value:GetComponents() } do
-		finite(n)
-	end
-	local x, y, z = value.RightVector, value.UpVector, value.ZVector
+local function frm(v: Frame): Frame
+	assert(D.typeName(v) == "CFrame", "query requires CFrame")
+	local a, b, c, d, e, f, g, h, i, j, k, l = v:GetComponents()
 	assert(
-		math.abs(x.Magnitude - 1) < 0.0001
-			and math.abs(y.Magnitude - 1) < 0.0001
-			and math.abs(z.Magnitude - 1) < 0.0001
-			and math.abs(x:Dot(y)) < 0.0001
-			and (x:Cross(y) - z).Magnitude < 0.0001,
+		(a * 0 + b * 0 + c * 0 + d * 0 + e * 0 + f * 0 + g * 0 + h * 0 + i * 0 + j * 0 + k * 0 + l * 0) == 0,
+		"query values must be finite"
+	)
+	local x, y, z = v.RightVector, v.UpVector, v.ZVector
+	assert(
+		math.abs(x.Magnitude - 1) < 1e-4
+			and math.abs(y.Magnitude - 1) < 1e-4
+			and math.abs(z.Magnitude - 1) < 1e-4
+			and math.abs(x:Dot(y)) < 1e-4
+			and (x:Cross(y) - z).Magnitude < 1e-4,
 		"unsupported: query requires an orthonormal CFrame"
 	)
-	return value
+	return v
+end
+local function box(cf: Frame, sz: Vec): Shape
+	vec(sz)
+	assert(sz.X > 0 and sz.Y > 0 and sz.Z > 0, "query size must be positive")
+	return { frame = frm(cf), half = sz / 2 }
+end
+local function ball(pos: Vec, r: number): Shape
+	vec(pos)
+	assert(r * 0 == 0, "query values must be finite")
+	assert(r >= 0, "query radius must be nonnegative")
+	return { frame = D.CFrame.new(pos), half = V.one * r, radius = r }
+end
+local function owningWorld(p: Inst): Inst?
+	local par = p.Parent
+	while par do
+		if par:IsA "WorldRoot" then
+			return par
+		end
+		par = par.Parent
+	end
+	return nil
 end
 
-local function box(cf: Frame, size: Vector): Shape
-	vector(size)
-	assert(size.X > 0 and size.Y > 0 and size.Z > 0, "query size must be positive")
-	return { frame = frame(cf), half = size / 2 }
-end
-
-local function ball(position: Vector, radius: number): Shape
-	vector(position)
-	finite(radius)
-	assert(radius >= 0, "query radius must be nonnegative")
-	return { frame = D.CFrame.new(position), half = V.one * radius, radius = radius }
-end
-
-local function attach(environment: Environment.Environment, selectOverride: ((Index.Select) -> Index.Select)?)
-	local terrain = Terrain.attach(environment)
-	local function listed(part: Instance, filter: { unknown }): boolean
-		for _, candidate in filter do
-			assert(Names.kind(candidate) == "Instance", "query filters require Instances")
-			local object = environment.assertInstance(candidate)
-			if part == object or part:IsDescendantOf(object) then
+local function attach(env: Environment.Environment, selectOverride: ((Index.Select) -> Index.Select)?)
+	local terrain, worlds, P = Terrain.attach(env), attachRules(env), env.propertyOf
+	local function worldOf(o: Inst): Inst
+		return if o:IsA "PhysicsService" or o:IsA "Workspace" then env.root else o
+	end
+	local function rules(o: Inst): Rules
+		local w = worldOf(o)
+		local r = worlds[w] or { groups = { Default = true }, masks = {} }
+		worlds[w] = r
+		return r
+	end
+	local function collidable(o: Inst, a: string, b: string): boolean
+		local r = rules(o)
+		return not (r.groups[a] and r.groups[b] and r.masks[a] and r.masks[a][b] == false)
+	end
+	local function register(o: Inst, n: string)
+		assert(type(n) == "string" and #n > 0, "collision group name must be nonempty")
+		rules(o).groups[n] = true
+		env.hiddenChanged(worldOf(o), "collision groups")
+	end
+	local function isReg(o: Inst, n: string): boolean
+		return rules(o).groups[n] == true
+	end
+	local function setColl(o: Inst, a: string, b: string, on: boolean)
+		local r = rules(o)
+		assert(r.groups[a] and r.groups[b], "collision groups must be registered")
+		assert(type(on) == "boolean", "collision status must be boolean")
+		r.masks[a], r.masks[b] = r.masks[a] or {}, r.masks[b] or {}
+		r.masks[a][b], r.masks[b][a] = on, on
+		env.hiddenChanged(worldOf(o), "collision groups")
+	end
+	local function unreg(o: Inst, n: string)
+		local r = rules(o)
+		assert(n ~= "Default", "cannot unregister Default")
+		r.groups[n], r.masks[n] = nil, nil
+		for _, m in r.masks do
+			m[n] = nil
+		end
+		env.hiddenChanged(worldOf(o), "collision groups")
+	end
+	for _, c in COLL_CLASSES do
+		env.fake(c .. ".RegisterCollisionGroup", register)
+		env.fake(c .. ".IsCollisionGroupRegistered", isReg)
+		env.fake(c .. ".CollisionGroupSetCollidable", setColl)
+		env.fake(c .. ".CollisionGroupsAreCollidable", collidable)
+		env.fake(c .. ".UnregisterCollisionGroup", unreg)
+	end
+	local function listed(p: Inst, flt: { unknown }): boolean
+		for _, cand in flt do
+			assert(Names.kind(cand) == "Instance", "query filters require Instances")
+			local obj = env.assertInstance(cand)
+			if p == obj or p:IsDescendantOf(obj) then
 				return true
 			end
 		end
 		return false
 	end
-
-	local worlds = attachRules(environment)
-	local function worldOf(owner: Instance): Instance
-		return if owner:IsA "PhysicsService" or owner:IsA "Workspace" then environment.root else owner
-	end
-	local function rules(owner: Instance): Rules
-		local world = worldOf(owner)
-		if not worlds[world] then
-			worlds[world] = { groups = { Default = true }, masks = {} }
+	local function shape(p: Inst, bnd: boolean): Shape
+		assert(env.isAlive(p) and (p:IsA "BasePart" or p:IsA "Terrain"), "query requires a live BasePart")
+		local cf, sz = P(p, "CFrame"), P(p, "Size")
+		if p:IsA "Terrain" then
+			assert(cf ~= nil and sz ~= nil, "unsupported_content: Terrain requires authored CFrame and Size bounds")
 		end
-		return worlds[world]
-	end
-	local function collidable(owner: Instance, a: string, b: string): boolean
-		local groups, masks = rules(owner).groups, rules(owner).masks
-		return not (groups[a] and groups[b] and masks[a] and masks[a][b] == false)
-	end
-	local function register(owner: Instance, name: string)
-		assert(type(name) == "string" and #name > 0, "collision group name must be nonempty")
-		local groups = rules(owner).groups
-		groups[name] = true
-		environment.hiddenChanged(worldOf(owner), "collision groups")
-	end
-	local function setCollidable(owner: Instance, a: string, b: string, enabled: boolean)
-		local groups, masks = rules(owner).groups, rules(owner).masks
-		assert(groups[a] and groups[b], "collision groups must be registered")
-		assert(type(enabled) == "boolean", "collision status must be boolean")
-		masks[a], masks[b] = masks[a] or {}, masks[b] or {}
-		masks[a][b], masks[b][a] = enabled, enabled
-		environment.hiddenChanged(worldOf(owner), "collision groups")
-	end
-	for _, class in { "PhysicsService", "WorldRoot" } do
-		environment.fake(class .. ".RegisterCollisionGroup", register)
-		environment.fake(class .. ".IsCollisionGroupRegistered", function(owner: Instance, name: string): boolean
-			return rules(owner).groups[name] == true
-		end)
-		environment.fake(class .. ".CollisionGroupSetCollidable", setCollidable)
-		environment.fake(
-			class .. ".CollisionGroupsAreCollidable",
-			function(owner: Instance, a: string, b: string): boolean
-				return collidable(owner, a, b)
-			end
-		)
-		environment.fake(class .. ".UnregisterCollisionGroup", function(owner: Instance, name: string)
-			local groups, masks = rules(owner).groups, rules(owner).masks
-			assert(name ~= "Default", "cannot unregister Default")
-			groups[name], masks[name] = nil, nil
-			for _, mask in masks do
-				mask[name] = nil
-			end
-			environment.hiddenChanged(worldOf(owner), "collision groups")
-		end)
-	end
-	local function shape(part: Instance, bounds: boolean): Shape
-		assert(
-			environment.isAlive(part) and (part:IsA "BasePart" or part:IsA "Terrain"),
-			"query requires a live BasePart"
-		)
-		if part:IsA "Terrain" then
-			assert(
-				environment.propertyOf(part, "CFrame") ~= nil and environment.propertyOf(part, "Size") ~= nil,
-				"unsupported_content: Terrain requires authored CFrame and Size bounds"
-			)
-		end
-		local result = box(
-			Frames.expect(environment.propertyOf(part, "CFrame"), 1),
-			Vectors.expect3(environment.propertyOf(part, "Size"), 1)
-		)
-		if not bounds and part.ClassName == "Part" then
-			local kind = Enums.itemValue(environment.propertyOf(part, "Shape")).Name
-			assert(kind == "Block" or kind == "Ball" or kind == "Cylinder", "unsupported_content: Part shape " .. kind)
-			if kind == "Ball" then
+		local res = box(Frames.expect(cf, 1), Vectors.expect3(sz, 1))
+		if not bnd and p.ClassName == "Part" then
+			local k = Enums.itemValue(P(p, "Shape")).Name
+			assert(k == "Block" or k == "Ball" or k == "Cylinder", "unsupported_content: Part shape " .. k)
+			if k == "Ball" then
 				assert(
-					result.half.X == result.half.Y and result.half.Y == result.half.Z,
+					res.half.X == res.half.Y and res.half.Y == res.half.Z,
 					"unsupported_content: nonuniform Ball collision geometry"
 				)
-				result.radius = result.half.X
+				res.radius = res.half.X
 			end
-		elseif not bounds then
+		elseif not bnd then
 			assert(
-				part:IsA "MeshPart"
-					or part:IsA "Terrain"
-					or part:IsA "PartOperation"
-					or part:IsA "Seat"
-					or part:IsA "SpawnLocation"
-					or part.ClassName == "TrussPart",
-				"unsupported_content: collision geometry for " .. part.ClassName
+				p:IsA "MeshPart"
+					or p:IsA "Terrain"
+					or p:IsA "PartOperation"
+					or p:IsA "Seat"
+					or p:IsA "SpawnLocation"
+					or p.ClassName == "TrussPart",
+				"unsupported_content: collision geometry for " .. p.ClassName
 			)
 		end
-		return result
+		return res
 	end
-	local function owningWorld(part: Instance): Instance?
-		local parent = part.Parent
-		while parent do
-			if parent:IsA "WorldRoot" then
-				return parent
-			end
-			parent = parent.Parent
-		end
-		return nil
-	end
-	local select = Index.attach(environment, function(part: Instance): Shape
-		return shape(part, false)
+	local select = Index.attach(env, function(p: Inst): Shape
+		return shape(p, false)
 	end, owningWorld)
-	if selectOverride then
-		select = selectOverride(select)
-	end
-	local function candidates(
-		world: Instance,
-		params: Filter,
-		skip: Instance?,
-		source: Shape,
-		direction: Vector
-	): { Instance }
-		local found = {}
-		for _, part in select(world, source, direction) do
-			if part == skip or not (part:IsA "BasePart" or part:IsA "Terrain") or owningWorld(part) ~= world then
-				continue
-			end
-			local legacy = listed(part, params.FilterDescendantsInstances)
-			if
-				(params.FilterType.Name == "Include" and not legacy) or (params.FilterType.Name == "Exclude" and legacy)
-			then
-				continue
-			end
-			if params.IncludeInstances ~= nil and not listed(part, params.IncludeInstances) then
-				continue
-			end
-			if params.ExcludeInstances ~= nil and listed(part, params.ExcludeInstances) then
-				continue
-			end
-			if not params.BruteForceAllSlow then
-				local terrain = part:IsA "Terrain"
-				local canCollide = terrain or environment.propertyOf(part, "CanCollide") == true
-				if
-					if params.RespectCanCollide
-						then not canCollide
-						else not canCollide and environment.propertyOf(part, "CanQuery") ~= true
-				then
-					continue
-				end
-				local group = if terrain then "Default" else environment.propertyOf(part, "CollisionGroup")
-				assert(type(group) == "string", "query collision group must be a string")
-				if not collidable(world, params.CollisionGroup, group) then
-					continue
-				end
-			end
-			table.insert(found, part)
+	select = if selectOverride then selectOverride(select) else select
+	local function matches(w: Inst, pr: Filter, skip: Inst?, p: Inst): boolean
+		if p == skip or not (p:IsA "BasePart" or p:IsA "Terrain") or owningWorld(p) ~= w then
+			return false
 		end
-		return found
+		local leg, ft = listed(p, pr.FilterDescendantsInstances), pr.FilterType.Name
+		if (ft == "Include" and not leg) or (ft == "Exclude" and leg) then
+			return false
+		end
+		if
+			(pr.IncludeInstances and not listed(p, pr.IncludeInstances))
+			or (pr.ExcludeInstances and listed(p, pr.ExcludeInstances))
+		then
+			return false
+		end
+		if pr.BruteForceAllSlow then
+			return true
+		end
+		local isT = p:IsA "Terrain"
+		local cc = isT or P(p, "CanCollide") == true
+		if if pr.RespectCanCollide then not cc else not cc and P(p, "CanQuery") ~= true then
+			return false
+		end
+		local grp = if isT then "Default" else P(p, "CollisionGroup")
+		assert(type(grp) == "string", "query collision group must be a string")
+		return collidable(w, pr.CollisionGroup, grp)
 	end
-	local function cast(
-		world: Instance,
-		source: Shape,
-		direction: Vector,
-		supplied: D.RaycastParamsValue?,
-		skip: Instance?,
-		isRay: boolean
-	): Result?
-		vector(direction)
-		local params = supplied or D.RaycastParams.new()
-		assert(D.typeName(params) == "RaycastParams", "cast requires RaycastParams")
+	local function cast(w: Inst, src: Shape, dir: Vec, sup: D.RaycastParamsValue?, skip: Inst?, isRay: boolean): Result?
+		vec(dir)
+		local pr, len = sup or DEF_RAY, dir.Magnitude
+		assert(D.typeName(pr) == "RaycastParams", "cast requires RaycastParams")
+		assert(pr.Margin == 0 and pr.SizeGradient == 0, "unsupported: cast Margin and SizeGradient must be zero")
+		assert(len <= (if isRay then 15000 else 1024), "cast direction exceeds maximum distance")
 		assert(
-			params.Margin == 0 and params.SizeGradient == 0,
-			"unsupported: cast Margin and SizeGradient must be zero"
+			isRay or (src.half.X <= 256 and src.half.Y <= 256 and src.half.Z <= 256),
+			"cast shape exceeds maximum size 512"
 		)
-		local length = direction.Magnitude
-		assert(length <= (if isRay then 15000 else 1024), "cast direction exceeds maximum distance")
-		if not isRay then
-			assert(
-				source.half.X <= 256 and source.half.Y <= 256 and source.half.Z <= 256,
-				"cast shape exceeds maximum size 512"
-			)
-		end
-		local nearest: Result? = nil
-		for _, part in candidates(world, params, skip, source, direction) do
-			local t: number?, normal: Vector?, position: Vector?, hitMaterial: unknown
-			if part:IsA "Terrain" and terrain.authored(part) then
+		local bp: Inst?, bd, bpos: Vec?, bnorm: Vec?, bmat: unknown = nil, math.huge, nil, nil, nil
+		for _, p in select(w, src, dir) do
+			if not matches(w, pr, skip, p) then
+				continue
+			end
+			local t: number?, n: Vec?, pos: Vec?, mat: unknown
+			if p:IsA "Terrain" and terrain.authored(p) then
 				assert(isRay, "unsupported_content: authored terrain supports rays only")
-				if length > 0 then
-					local hit = terrain.ray(part, source.frame.Position, direction, params.IgnoreWater)
-					if hit then
-						t, normal = hit.t, hit.normal
-						position, hitMaterial = source.frame.Position + direction * hit.t, hit.material
-					end
+				local hit = if len > 0 then terrain.ray(p, src.frame.Position, dir, pr.IgnoreWater) else nil
+				if hit then
+					t, n, pos, mat = hit.t, hit.normal, src.frame.Position + dir * hit.t, hit.material
 				end
 			else
-				if part:IsA "Terrain" then
-					assert(
-						environment.propertyOf(part, "Material") ~= nil,
-						"unsupported_content: Terrain requires a uniform authored Material"
-					)
-					if
-						params.IgnoreWater
-						and Enums.itemValue(environment.propertyOf(part, "Material")).Name == "Water"
-					then
+				mat = P(p, "Material")
+				if p:IsA "Terrain" then
+					assert(mat ~= nil, "unsupported_content: Terrain requires a uniform authored Material")
+					if pr.IgnoreWater and Enums.itemValue(mat).Name == "Water" then
 						continue
 					end
 				end
-				local target = shape(part, false)
-				if length == 0 then
+				local tgt = shape(p, false)
+				if len == 0 then
 					continue
 				end
-				if isRay then
-					t, normal, position = Geometry.ray(source, direction, target)
-				else
-					t, normal, position = Geometry.cast(source, direction, target)
-				end
-				hitMaterial = environment.propertyOf(part, "Material")
+				t, n, pos = (if isRay then Geometry.ray else Geometry.cast)(src, dir, tgt)
 			end
-			if t ~= nil and (nearest == nil or t * length < nearest.Distance) then
-				nearest = Names.make(resultKind, {
-					Instance = part,
-					Position = assert(position),
-					Normal = assert(normal),
-					Distance = t * length,
-					Material = hitMaterial,
-				})
-				results[nearest] = nearest
+			if t ~= nil and t * len < bd then
+				bp, bd, bpos, bnorm, bmat = p, t * len, pos, n, mat
 			end
 		end
-		return nearest
+		if bp == nil then
+			return nil
+		end
+		local res = Names.make(
+			resultKind,
+			{ Instance = bp, Position = assert(bpos), Normal = assert(bnorm), Distance = bd, Material = bmat }
+		)
+		results[res] = res
+		return res
 	end
-	local function overlap(
-		world: Instance,
-		source: Shape,
-		supplied: D.OverlapParamsValue?,
-		skip: Instance?,
-		bounds: boolean
-	): { Instance }
-		local params = supplied or D.OverlapParams.new()
-		assert(D.typeName(params) == "OverlapParams", "overlap requires OverlapParams")
-		assert(params.MaxParts >= 0, "MaxParts must be nonnegative")
-		assert(params.Tolerance == 0, "unsupported: nonzero overlap Tolerance")
-		local found = {}
-		for _, part in candidates(world, params, skip, source, V.zero) do
-			if part:IsA "Terrain" then
-				continue
-			end
-			if Geometry.overlaps(source, shape(part, bounds)) then
-				table.insert(found, part)
+	local function overlap(w: Inst, src: Shape, sup: D.OverlapParamsValue?, skip: Inst?, bnd: boolean): { Inst }
+		local pr = sup or DEF_OVL
+		assert(D.typeName(pr) == "OverlapParams", "overlap requires OverlapParams")
+		assert(pr.MaxParts >= 0, "MaxParts must be nonnegative")
+		assert(pr.Tolerance == 0, "unsupported: nonzero overlap Tolerance")
+		local out: { Inst } = {}
+		for _, p in select(w, src, V.zero) do
+			if matches(w, pr, skip, p) and not p:IsA "Terrain" and Geometry.overlaps(src, shape(p, bnd)) then
+				out[#out + 1] = p
 			end
 		end
-		if params.MaxParts > 0 then
-			while #found > params.MaxParts do
-				table.remove(found)
-			end
+		while pr.MaxParts > 0 and #out > pr.MaxParts do
+			table.remove(out)
 		end
-		return found
+		return out
 	end
-	environment.fake(
-		"WorldRoot.Raycast",
-		function(world: Instance, origin: Vector, direction: Vector, params: D.RaycastParamsValue?): Result?
-			return cast(world, ball(origin, 0), direction, params, nil, true)
-		end
-	)
-	environment.fake(
-		"WorldRoot.Blockcast",
-		function(world: Instance, cf: Frame, size: Vector, direction: Vector, params: D.RaycastParamsValue?): Result?
-			return cast(world, box(cf, size), direction, params, nil, false)
-		end
-	)
-	environment.fake(
-		"WorldRoot.Spherecast",
-		function(
-			world: Instance,
-			origin: Vector,
-			radius: number,
-			direction: Vector,
-			params: D.RaycastParamsValue?
-		): Result?
-			assert(radius > 0, "Spherecast radius must be positive")
-			return cast(world, ball(origin, radius), direction, params, nil, false)
-		end
-	)
-	environment.fake(
+	env.fake("WorldRoot.Raycast", function(w: Inst, o: Vec, d: Vec, p: D.RaycastParamsValue?): Result?
+		return cast(w, ball(o, 0), d, p, nil, true)
+	end)
+	env.fake("WorldRoot.Blockcast", function(w: Inst, cf: Frame, sz: Vec, d: Vec, p: D.RaycastParamsValue?): Result?
+		return cast(w, box(cf, sz), d, p, nil, false)
+	end)
+	env.fake("WorldRoot.Spherecast", function(w: Inst, o: Vec, r: number, d: Vec, p: D.RaycastParamsValue?): Result?
+		assert(r > 0, "Spherecast radius must be positive")
+		return cast(w, ball(o, r), d, p, nil, false)
+	end)
+	env.fake(
 		"WorldRoot.Shapecast",
-		function(
-			world: Instance,
-			part: Instance,
-			direction: Vector,
-			params: D.RaycastParamsValue?,
-			frameOverride: Frame?,
-			sizeOverride: Vector?
-		): Result?
-			assert(frameOverride == nil and sizeOverride == nil, "unsupported: Shapecast overrides")
-			assert(not part:IsA "Terrain", "unsupported_content: Shapecast cannot cast Terrain")
-			return cast(world, shape(part, false), direction, params, part, false)
+		function(w: Inst, pt: Inst, d: Vec, p: D.RaycastParamsValue?, fo: Frame?, so: Vec?): Result?
+			assert(fo == nil and so == nil, "unsupported: Shapecast overrides")
+			assert(not pt:IsA "Terrain", "unsupported_content: Shapecast cannot cast Terrain")
+			return cast(w, shape(pt, false), d, p, pt, false)
 		end
 	)
-	environment.fake(
-		"WorldRoot.GetPartBoundsInBox",
-		function(world: Instance, cf: Frame, size: Vector, params: D.OverlapParamsValue?): { Instance }
-			return overlap(world, box(cf, size), params, nil, true)
-		end
-	)
-	environment.fake(
-		"WorldRoot.GetPartBoundsInRadius",
-		function(world: Instance, origin: Vector, radius: number, params: D.OverlapParamsValue?): { Instance }
-			return overlap(world, ball(origin, radius), params, nil, true)
-		end
-	)
-	environment.fake(
-		"WorldRoot.GetPartsInPart",
-		function(world: Instance, part: Instance, params: D.OverlapParamsValue?): { Instance }
-			assert(owningWorld(part) == world, "GetPartsInPart source must be in the same WorldRoot")
-			return overlap(world, shape(part, false), params, part, false)
-		end
-	)
+	env.fake("WorldRoot.GetPartBoundsInBox", function(w: Inst, cf: Frame, sz: Vec, p: D.OverlapParamsValue?): { Inst }
+		return overlap(w, box(cf, sz), p, nil, true)
+	end)
+	env.fake("WorldRoot.GetPartBoundsInRadius", function(w: Inst, o: Vec, r: number, p: D.OverlapParamsValue?): { Inst }
+		return overlap(w, ball(o, r), p, nil, true)
+	end)
+	env.fake("WorldRoot.GetPartsInPart", function(w: Inst, pt: Inst, p: D.OverlapParamsValue?): { Inst }
+		assert(owningWorld(pt) == w, "GetPartsInPart source must be in the same WorldRoot")
+		return overlap(w, shape(pt, false), p, pt, false)
+	end)
 end
 
-local function expectResult(value: unknown): Result
-	local result = results[value]
-	assert(result ~= nil, "expected a simulated RaycastResult")
-	return result
+local function expectResult(v: unknown): Result
+	return assert(results[v], "expected a simulated RaycastResult")
 end
 
 return { attach = attach, expectResult = expectResult }

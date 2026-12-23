@@ -1,11 +1,11 @@
 --!strict
 
 local fs = require "@std/fs"
-local process = require "@std/process"
 local task = require "@std/task"
-local Attach = require "./studio-attach"
-local Device = require "./studio-device"
 local Files = require "./files"
+local Attach = require "./studio-attach"
+local Common = require "./studio-common"
+local Device = require "./studio-device"
 local Install = require "./studio-install"
 local Processes = require "./studio-processes"
 local Reply = require "./studio-reply"
@@ -25,9 +25,7 @@ export type Options = {
 	start: ((place: string, name: string, deadline: number) -> number)?,
 	processes: Processes.Deps?,
 }
-
 export type Closed = { session: Attach.Cleanup, terminated: { number }, survivors: { number } }
-
 export type Launched = {
 	session: Attach.Session,
 	directory: string,
@@ -37,27 +35,19 @@ export type Launched = {
 	close: () -> Closed,
 }
 
-local LIST = "list_roblox_studios"
-
-local function allow(_request: Attach.Request): Attach.Authorization
+local function allow(_: Attach.Request): Attach.Authorization
 	return { ok = true }
 end
 
 local function listed(transport: Attach.Transport, deadline: number): ({ Attach.StudioInfo }?, string?)
-	local exchange = transport.call(LIST, "{}", deadline)
-	if exchange.status ~= "answered" then
-		return nil, exchange.detail or exchange.status
+	local ex = transport.call("list_roblox_studios", "{}", deadline)
+	if ex.status ~= "answered" or ex.detail ~= nil then
+		return nil, ex.detail or ex.status
 	end
-	if exchange.detail ~= nil then
-		return nil, exchange.detail
-	end
-	local parsed, value = pcall(function(): { Attach.StudioInfo }
-		return Attach.discovered(Reply.texts(exchange.result))
+	local ok, val = pcall(function(): { Attach.StudioInfo }
+		return Attach.discovered(Reply.texts(ex.result))
 	end)
-	if not parsed then
-		return nil, tostring(value)
-	end
-	return value, nil
+	return if ok then val else nil, if ok then nil else tostring(val)
 end
 
 local function open(
@@ -67,71 +57,59 @@ local function open(
 	name: string,
 	deadline: number
 ): (Launched?, string?)
-	local transport: Attach.Transport
-	local supplied = options.transport
-	if supplied ~= nil then
-		transport = supplied
-	else
-		local executable = options.mcpExecutable
-		assert(executable ~= nil)
-		transport = Attach.transport(executable, directory .. "/mcp")
-	end
-	local before = Processes.snapshot(options.processes)
-	local pid: number? = nil
-
+	local transport = options.transport or Attach.transport(assert(options.mcpExecutable), directory .. "/mcp")
+	local before, pid: number? = Processes.snapshot(options.processes), nil
 	local function abandon(detail: string): (Launched?, string?)
 		pcall(transport.close)
-		local cleanup = Processes.reap(before, { root = pid, markers = { name } }, options.processes)
-		if #cleanup.survivors > 0 then
-			detail ..= ("; Studio processes survived cleanup and need a manual kill: %s"):format(
-				table.concat(cleanup.survivors, ",")
-			)
-		end
-		return nil, detail
+		local reaped = Processes.reap(before, { root = pid, markers = { name } }, options.processes)
+		return nil, detail .. Common.survivorNotice(reaped.survivors)
 	end
-
 	local previous, problem = listed(transport, deadline)
 	if previous == nil then
 		return abandon("the Studio MCP server did not list the open Studios: " .. tostring(problem))
 	end
 	local known: { [string]: boolean } = {}
-	for _, studio in previous do
-		known[studio.id] = true
+	for _, s in previous do
+		known[s.id] = true
 	end
 	local started, value = pcall(function(): number
-		if options.start ~= nil then
-			return options.start(place, name, deadline)
-		end
-		local executable = options.studioExecutable
-		assert(executable ~= nil)
-		return Processes.start(executable, place, name, deadline, directory .. "/studio.log")
+		return if options.start ~= nil
+			then options.start(place, name, deadline)
+			else Processes.start(
+				assert(options.studioExecutable),
+				place,
+				name,
+				deadline,
+				directory .. "/studio.log"
+			)
 	end)
 	if not started then
 		return abandon("Studio did not start: " .. tostring(value))
 	end
 	pid = value
-	local selected: Attach.StudioInfo? = nil
-	local last = "no listing arrived"
+	local selected: Attach.StudioInfo?, last = nil, "no listing arrived"
 	while selected == nil and os.clock() < deadline do
 		local studios, failure = listed(transport, deadline)
 		if studios == nil then
 			last = tostring(failure)
 		else
 			local matches: { Attach.StudioInfo } = {}
-			for _, studio in studios do
-				if not known[studio.id] and studio.name == name then
-					table.insert(matches, studio)
+			for _, s in studios do
+				if not known[s.id] and s.name == name then
+					table.insert(matches, s)
 				end
 			end
 			if #matches > 1 then
 				return abandon "several new Studios opened the launched place; refusing to choose one"
 			end
 			selected = matches[1]
-			local names: { string } = {}
-			for _, studio in studios do
-				table.insert(names, ("%s (%s)"):format(studio.name, if known[studio.id] then "open before" else "new"))
+			if selected == nil then
+				local names: { string } = {}
+				for _, s in studios do
+					table.insert(names, ("%s (%s)"):format(s.name, if known[s.id] then "open before" else "new"))
+				end
+				last = ("the list held %d Studio(s): %s"):format(#studios, table.concat(names, ", "))
 			end
-			last = ("the list held %d Studio(s): %s"):format(#studios, table.concat(names, ", "))
 		end
 		if selected == nil then
 			task.wait(0.5)
@@ -142,7 +120,7 @@ local function open(
 	end
 	local session, refusal = Attach.attach {
 		authorize = options.authorize or allow,
-		studioId = (selected).id,
+		studioId = selected.id,
 		transport = transport,
 		mode = "edit",
 		callSeconds = options.callSeconds,
@@ -150,16 +128,12 @@ local function open(
 		cleanupSeconds = options.cleanupSeconds,
 	}
 	if session == nil then
-		local why = refusal
-		assert(why ~= nil)
+		local why = assert(refusal)
 		return abandon(("attach %s: %s"):format(why.kind, why.detail))
 	end
-	local opened = session
-	local owner = pid
-	assert(owner ~= nil)
-	local closed: Closed? = nil
+	local owner, closed: Closed? = assert(pid), nil
 	return {
-		session = opened,
+		session = session,
 		directory = directory,
 		place = place,
 		name = name,
@@ -168,11 +142,11 @@ local function open(
 			if closed ~= nil then
 				return closed
 			end
-			local cleanup = opened.close()
+			local cleanup = session.close()
 			local reaped = Processes.reap(before, { root = owner, markers = { name } }, options.processes)
-			local result: Closed = { session = cleanup, terminated = reaped.terminated, survivors = reaped.survivors }
-			closed = result
-			return result
+			local res: Closed = { session = cleanup, terminated = reaped.terminated, survivors = reaped.survivors }
+			closed = res
+			return res
 		end,
 	},
 		nil
@@ -188,47 +162,39 @@ end
 local function launch(options: Options): (Launched?, string?)
 	if type(options) ~= "table" or type(options.place) ~= "string" or options.place == "" then
 		return nil, "launch requires the path of a Roblox place"
-	end
-	if not fs.exists(options.place) then
+	elseif not fs.exists(options.place) then
 		return nil, "no place exists at " .. options.place
-	end
-	if options.device ~= nil and not Device.valid(options.device) then
+	elseif options.device ~= nil and not Device.valid(options.device) then
 		return nil, Device.INVALID
 	end
 	local source = fs.readFileToString(options.place)
-	local format = extension(source)
-	if format == nil then
+	local fmt = extension(source)
+	if fmt == nil then
 		return nil, "launch requires a Roblox XML or binary place"
 	end
-	local studioExecutable = options.studioExecutable
-	local mcpExecutable = options.mcpExecutable
-	if (options.start == nil and studioExecutable == nil) or (options.transport == nil and mcpExecutable == nil) then
+	local studioExe, mcpExe = options.studioExecutable, options.mcpExecutable
+	if (options.start == nil and studioExe == nil) or (options.transport == nil and mcpExe == nil) then
 		local installed, missing = Install.locate()
 		if installed == nil then
 			return nil, "Roblox Studio was not found: " .. tostring(missing)
 		end
-		studioExecutable = studioExecutable or installed.studio
-		mcpExecutable = mcpExecutable or installed.mcp
+		studioExe, mcpExe = studioExe or installed.studio, mcpExe or installed.mcp
 	end
 	local launchSeconds = options.launchSeconds or 180
-	if not (launchSeconds > 0 and launchSeconds < math.huge) then
+	if not Common.positiveFinite(launchSeconds) then
 		return nil, "the launch deadline must be finite and positive"
 	end
-	local directory = Files.claimDirectory(options.directory or Files.temporary "verify-studio-launch")
-	local leaf = string.match(directory, "[^/\\]+$") or "run"
-	local name = ("Verify-%d-%s%s"):format(process.pid(), leaf, format)
-	local place = directory .. "/" .. name
+	local dir = Files.claimDirectory(options.directory or Files.temporary "verify-studio-launch")
+	local name = Common.placeName(dir, fmt)
+	local place = dir .. "/" .. name
 	fs.writeStringToFile(place, source)
-	local deadline = os.clock() + launchSeconds
 	local settings = table.clone(options)
-	settings.studioExecutable = studioExecutable
-	settings.mcpExecutable = mcpExecutable
-	local launched, failure = open(settings, directory, place, name, deadline)
-	local device = options.device
-	if launched == nil or device == nil then
+	settings.studioExecutable, settings.mcpExecutable = studioExe, mcpExe
+	local launched, failure = open(settings, dir, place, name, os.clock() + launchSeconds)
+	if launched == nil or options.device == nil then
 		return launched, failure
 	end
-	local applied, problem = pcall(Device.apply, launched.session, device)
+	local applied, problem = pcall(Device.apply, launched.session, options.device)
 	if not applied then
 		launched.close()
 		return nil, tostring(problem)

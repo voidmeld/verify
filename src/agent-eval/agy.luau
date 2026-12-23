@@ -1,119 +1,33 @@
 --!strict
 
-local Shape = require "../core/shape"
-
+local Adapters = require "./adapters"
 local Paths = require "../core/path"
 local Schema = require "./schema"
 local Services = require "./services"
 local Transcript = require "./transcript"
 
-export type Request = {
-	workspace: string,
-	instructions: string?,
-	allowedTools: { string }?,
-	disallowedTools: { string }?,
-	model: string?,
-	options: { [string]: unknown },
-}
+export type Request = Adapters.Request
 
-local RESULT_LIMIT = 4000
 local DEFAULT_AGENT = "verify-eval"
-
-local ESCAPES: { [string]: string } = {
-	['"'] = '\\"',
-	["\\"] = "\\\\",
-	["\b"] = "\\b",
-	["\t"] = "\\t",
-	["\n"] = "\\n",
-	["\f"] = "\\f",
-	["\r"] = "\\r",
+local field, textOf, nonneg, finiteOf, items = Schema.field, Schema.textOf, Schema.nonneg, Schema.finiteOf, Schema.items
+local TOOL_RULES: { { rule: string, allow: boolean, names: { string } } } = {
+	{ rule = "command(*)", allow = true, names = { "run_command" } },
+	{
+		rule = "write_file(*)",
+		allow = true,
+		names = { "write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content" },
+	},
+	{
+		rule = "read_file(*)",
+		allow = true,
+		names = { "read_file", "view_file", "list_dir", "grep_search", "find_by_name" },
+	},
+	{ rule = "read_url(*)", allow = false, names = { "read_url_content", "search_web" } },
+	{ rule = "execute_url(*)", allow = false, names = { "open_browser_url", "browser_subagent" } },
 }
-
-local function jsonString(text: string): string
-	local escaped = string.gsub(text, '[%c"\\]', function(character: string): string
-		return ESCAPES[character] or ("\\u%04X"):format(string.byte(character))
-	end)
-	return '"' .. escaped .. '"'
-end
-
 local function userMessage(prompt: string): string
-	return ('{"event":"user","message":{"content":%s}}\n'):format(jsonString(prompt))
+	return ('{"event":"user","message":{"content":%s}}\n'):format(Adapters.quote(prompt))
 end
-
-local checkedString = Shape.checkedString
-
-local checkedNumber = Shape.checkedNumber
-
-local function field(value: unknown, key: string): unknown
-	if type(value) ~= "table" then
-		return nil
-	end
-	for name, item in value do
-		if name == key then
-			if type(item) == "userdata" then
-				return nil
-			end
-			return item
-		end
-	end
-	return nil
-end
-
-local function textOf(value: unknown): string?
-	return if type(value) == "string" then value else nil
-end
-
-local function count(value: unknown): number
-	if type(value) == "number" and Schema.finite(value) and value >= 0 then
-		return value
-	end
-	return 0
-end
-
-local function list(value: unknown): { unknown }
-	if type(value) ~= "table" then
-		return {}
-	end
-	local result: { unknown } = {}
-	for _, item in value do
-		table.insert(result, item)
-	end
-	return result
-end
-
-local function mcpServerNames(text: string, decode: (text: string) -> unknown): ({ string }, { [string]: unknown })
-	local label = "MCP configuration"
-	local document = Schema.record(decode(text), label)
-	local servers = Schema.record(document.mcpServers, label .. ".mcpServers")
-	local names: { string } = {}
-	local normalized: { [string]: unknown } = {}
-	for _, name in Schema.sortedKeys(servers) do
-		local server = Schema.record(servers[name], ("%s.mcpServers.%s"):format(label, name))
-		if string.match(name, "^[%w_%-]+$") == nil then
-			Schema.fail(label, ("the server name %q is not a bare configuration key"):format(name))
-		end
-		local command = Schema.optionalText(server.command, name .. ".command")
-		local url = Schema.optionalText(server.url, name .. ".url")
-		if command ~= nil then
-			local entry: { [string]: unknown } = { command = command }
-			local args = Schema.optionalTexts(server.args, name .. ".args")
-			if args ~= nil then
-				entry.args = args
-			end
-			if server.env ~= nil then
-				entry.env = Schema.dictionary(server.env, name .. ".env")
-			end
-			normalized[name] = entry
-		elseif url ~= nil then
-			normalized[name] = { url = url }
-		else
-			Schema.fail(label, ("the server %s has neither command nor url"):format(name))
-		end
-		table.insert(names, name)
-	end
-	return names, normalized
-end
-
 local function hasTool(tools: { string }, names: { string }): boolean
 	for _, name in names do
 		if table.find(tools, name) ~= nil then
@@ -122,33 +36,6 @@ local function hasTool(tools: { string }, names: { string }): boolean
 	end
 	return false
 end
-
-local function agentMarkdown(agentName: string, tools: { string }, instructions: string?): string
-	local lines: { string } = {
-		"---",
-		"name: " .. agentName,
-		"description: Evaluation agent",
-	}
-	if #tools == 0 then
-		table.insert(lines, "tools: []")
-	else
-		table.insert(lines, "tools:")
-		for _, tool in tools do
-			table.insert(lines, "  - " .. tool)
-		end
-	end
-	table.insert(lines, "mainAgent: true")
-	table.insert(lines, "subagent: false")
-	if not hasTool(tools, { "run_command" }) then
-		table.insert(lines, "commandExecutionPolicy: off")
-	end
-	table.insert(lines, "---")
-	if instructions ~= nil and instructions ~= "" then
-		table.insert(lines, instructions)
-	end
-	return table.concat(lines, "\n") .. "\n"
-end
-
 local function prepare(
 	request: Request,
 	mcp: string?,
@@ -156,9 +43,8 @@ local function prepare(
 	encode: (value: unknown) -> string,
 	decode: (text: string) -> unknown
 ): { string }
-	local label = "agent options"
-	local options = request.options
-	Schema.only(options, label, {
+	local label, opts = "agent options", request.options
+	Schema.only(opts, label, {
 		"command",
 		"effort",
 		"agent",
@@ -169,344 +55,222 @@ local function prepare(
 		"settings",
 		"arguments",
 	})
-	if request.disallowedTools ~= nil and #request.disallowedTools > 0 then
-		Schema.fail(label, "the agy adapter restricts tools via allowedTools or options.tools; remove disallowedTools")
+	Schema.expect(
+		request.disallowedTools == nil or #request.disallowedTools == 0,
+		label,
+		"the agy adapter restricts tools via allowedTools or options.tools; remove disallowedTools"
+	)
+	local agentName = Schema.optionalText(opts.agent, label .. ".agent") or DEFAULT_AGENT
+	Schema.expect(
+		string.match(agentName, "^[%w_%-]+$") ~= nil,
+		label .. ".agent",
+		("the agent name %q must contain only letters, digits, - or _"):format(agentName)
+	)
+	local tools: { string } = Schema.optionalTexts(opts.tools, label .. ".tools") or request.allowedTools or {}
+	local md: { string } =
+		{ "---", "name: " .. agentName, "description: Evaluation agent", if #tools == 0 then "tools: []" else "tools:" }
+	for _, tool in tools do
+		table.insert(md, "  - " .. tool)
 	end
-	local agentName = Schema.optionalText(options.agent, label .. ".agent") or DEFAULT_AGENT
-	if string.match(agentName, "^[%w_%-]+$") == nil then
-		Schema.fail(
-			label .. ".agent",
-			("the agent name %q must contain only letters, digits, - or _"):format(agentName)
-		)
+	Adapters.pushAll(md, { "mainAgent: true", "subagent: false" })
+	if not hasTool(tools, { "run_command" }) then
+		table.insert(md, "commandExecutionPolicy: off")
 	end
-	local tools: { string } = Schema.optionalTexts(options.tools, label .. ".tools") or request.allowedTools or {}
+	table.insert(md, "---")
+	if request.instructions ~= nil and request.instructions ~= "" then
+		table.insert(md, request.instructions)
+	end
 	local agentsDir = Paths.join(request.workspace, ".agents/agents/" .. agentName)
 	files.makeDirectory(agentsDir)
-	files.write(Paths.join(agentsDir, "agent.md"), agentMarkdown(agentName, tools, request.instructions))
-
-	local serverNames: { string } = {}
+	files.write(Paths.join(agentsDir, "agent.md"), table.concat(md, "\n") .. "\n")
+	local allow: { string }, deny: { string } = {}, {}
 	if mcp ~= nil then
-		local normalized: { [string]: unknown }
-		serverNames, normalized = mcpServerNames(mcp, decode)
+		local normalized: { [string]: unknown } = {}
+		for _, s in Adapters.parseMcp(mcp, decode, "") do
+			table.insert(allow, ("mcp(%s/*)"):format(s.name))
+			normalized[s.name] = if s.command ~= nil
+				then { command = s.command, args = s.args, env = s.env }
+				else { url = s.url }
+		end
 		files.makeDirectory(Paths.join(request.workspace, ".agents"))
 		files.write(Paths.join(request.workspace, ".agents/mcp_config.json"), encode { mcpServers = normalized })
 	end
-
-	local allow: { string } = {}
-	local deny: { string } = {}
-	for _, server in serverNames do
-		table.insert(allow, ("mcp(%s/*)"):format(server))
-	end
-	if #serverNames == 0 then
+	if #allow == 0 then
 		table.insert(deny, "mcp(*)")
 	end
-	if hasTool(tools, { "run_command" }) then
-		table.insert(allow, "command(*)")
-	else
-		table.insert(deny, "command(*)")
+	for _, e in TOOL_RULES do
+		local present = hasTool(tools, e.names)
+		if present and e.allow then
+			table.insert(allow, e.rule)
+		elseif not present then
+			table.insert(deny, e.rule)
+		end
 	end
-	if
-		hasTool(
-			tools,
-			{ "write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content" }
-		)
-	then
-		table.insert(allow, "write_file(*)")
-	else
-		table.insert(deny, "write_file(*)")
-	end
-	if hasTool(tools, { "read_file", "view_file", "list_dir", "grep_search", "find_by_name" }) then
-		table.insert(allow, "read_file(*)")
-	else
-		table.insert(deny, "read_file(*)")
-	end
-	if not hasTool(tools, { "read_url_content", "search_web" }) then
-		table.insert(deny, "read_url(*)")
-	end
-	if not hasTool(tools, { "open_browser_url", "browser_subagent" }) then
-		table.insert(deny, "execute_url(*)")
-	end
-
 	local settings: { [string]: unknown } = {
 		toolPermission = "always-proceed",
 		allowNonWorkspaceAccess = false,
-		permissions = {
-			allow = allow,
-			deny = deny,
-		},
+		permissions = { allow = allow, deny = deny },
 	}
-	if options.settings ~= nil then
-		for key, value in Schema.record(options.settings, label .. ".settings") do
-			settings[key] = value
+	if opts.settings ~= nil then
+		for k, v in Schema.record(opts.settings, label .. ".settings") do
+			settings[k] = v
 		end
 	end
 	local settingsPath = Paths.join(request.workspace, ".agy-eval-settings.json")
 	files.write(settingsPath, encode(settings))
-
-	local argv: { string } = table.clone(Schema.optionalTexts(options.command, label .. ".command") or { "agy" })
-	for _, word in { "--input-format", "stream-json", "--output-format", "stream-json" } do
-		table.insert(argv, word)
-	end
-	if request.model ~= nil then
-		table.insert(argv, "--model")
-		table.insert(argv, request.model)
-	end
-	local effort = Schema.optionalText(options.effort, label .. ".effort")
-	if effort ~= nil then
-		table.insert(argv, "--effort")
-		table.insert(argv, effort)
-	end
-	table.insert(argv, "--agent")
-	table.insert(argv, agentName)
-	table.insert(argv, "--settings")
-	table.insert(argv, settingsPath)
-	if Schema.flag(options.disableSlashCommands, label .. ".disableSlashCommands", true) then
+	local argv: { string } = table.clone(Schema.optionalTexts(opts.command, label .. ".command") or { "agy" })
+	Adapters.pushAll(argv, { "--input-format", "stream-json", "--output-format", "stream-json" })
+	Adapters.pushFlag(argv, "--model", request.model)
+	Adapters.pushFlag(argv, "--effort", Schema.optionalText(opts.effort, label .. ".effort"))
+	Adapters.pushFlag(argv, "--agent", agentName)
+	Adapters.pushFlag(argv, "--settings", settingsPath)
+	if Schema.flag(opts.disableSlashCommands, label .. ".disableSlashCommands", true) then
 		table.insert(argv, "--disable-slash-commands")
 	end
-	local printTimeout = Schema.optionalText(options.printTimeout, label .. ".printTimeout")
-	if printTimeout ~= nil then
-		table.insert(argv, "--print-timeout")
-		table.insert(argv, printTimeout)
-	end
-	local extra: { string } = Schema.optionalTexts(options.arguments, label .. ".arguments") or {}
-	for _, word in extra do
-		table.insert(argv, word)
-	end
+	Adapters.pushFlag(argv, "--print-timeout", Schema.optionalText(opts.printTimeout, label .. ".printTimeout"))
+	Adapters.pushAll(argv, Schema.optionalTexts(opts.arguments, label .. ".arguments"))
 	return argv
 end
-
-local function agyUsage(value: unknown): Transcript.Usage?
-	if type(value) ~= "table" then
-		return nil
-	end
-	return {
-		input = count(field(value, "input_tokens")),
-		cacheCreation = 0,
-		cacheRead = count(field(value, "cache_read_tokens")),
-		output = count(field(value, "output_tokens")),
-	}
+local function agyUsage(v: unknown): Transcript.Usage?
+	return if type(v) == "table"
+		then {
+			input = nonneg(field(v, "input_tokens")),
+			cacheCreation = 0,
+			cacheRead = nonneg(field(v, "cache_read_tokens")),
+			output = nonneg(field(v, "output_tokens")),
+		}
+		else nil
 end
-
-local function addUsage(into: Transcript.Usage, value: Transcript.Usage)
-	into.input += value.input
-	into.cacheCreation += value.cacheCreation
-	into.cacheRead += value.cacheRead
-	into.output += value.output
-end
-
-local function canonicalToolName(update: unknown): string
-	local info = field(update, "tool_info")
-	local name = textOf(field(update, "tool_name")) or textOf(field(info, "name")) or "unknown"
-	if name == "call_mcp_tool" then
-		local params = field(info, "parameters")
-		local server = textOf(field(params, "ServerName")) or textOf(field(params, "server_name")) or "?"
-		local tool = textOf(field(params, "ToolName")) or textOf(field(params, "tool_name")) or "?"
-		return ("mcp__%s__%s"):format(server, tool)
-	end
-	return name
-end
-
-local function parse(lines: { Services.Line }, decode: (text: string) -> unknown): Transcript.Transcript
-	local transcript = Transcript.parseClaudeStream({}, function(): unknown
-		return nil
-	end)
-	local stepUsage: { [number]: Transcript.Usage } = {}
-	local stepOrder: { number } = {}
-	local toolCounted: { [number]: boolean } = {}
-	local toolErrored: { [number]: boolean } = {}
-	local toolStarted: { [number]: number? } = {}
-	local intervals: { { number } } = {}
-	local responseChunks: { [number]: { string } } = {}
-	local responseDone: { [number]: boolean } = {}
-	local responseStarted: { [number]: number? } = {}
-	local lastResponseAt: number? = nil
-	local initAt: number? = nil
-	local timed = true
-	local resultUsage: Transcript.Usage? = nil
-	local lastStepText: string? = nil
-
-	for _, line in lines do
-		if string.match(line.text, "^%s*$") ~= nil then
-			continue
-		end
-		local parsed, event = pcall(decode, line.text)
-		if not parsed or type(event) ~= "table" then
-			transcript.malformed += 1
-			continue
-		end
-		transcript.events += 1
-		if line.at == nil then
-			timed = false
-		end
-		local at = line.at
-		local kind = textOf(field(event, "event"))
-		if kind == "init" then
-			local init = field(event, "init")
-			transcript.session = textOf(field(event, "conversation_id")) or transcript.session
-			transcript.model = textOf(field(init, "model")) or transcript.model
-			for _, tool in list(field(init, "tools")) do
-				if type(tool) == "string" then
-					table.insert(transcript.tools, tool)
-				end
+local function parse(
+	lines: { Services.Line },
+	decode: (text: string) -> unknown,
+	onEvent: ((event: unknown) -> ())?
+): Transcript.Transcript
+	local stepUsage: { [number]: Transcript.Usage }, stepOrder: { number } = {}, {}
+	local toolCounted: { [number]: boolean }, toolErrored: { [number]: boolean }, responseDone: { [number]: boolean } =
+		{}, {}, {}
+	local toolStarted: { [number]: number? }, responseStarted: { [number]: number? } = {}, {}
+	local responseChunks: { [number]: { string } }, intervals: { { number } } = {}, {}
+	local lastResponseAt: number?, initAt: number?, resultUsage: Transcript.Usage?, lastStepText: string? =
+		nil, nil, nil, nil
+	local transcript, timed = Transcript.stream(
+		lines,
+		decode,
+		function(t: Transcript.Transcript, event: unknown, at: number?)
+			if onEvent ~= nil then
+				onEvent(event)
 			end
-			if at ~= nil and initAt == nil then
-				initAt = at
-				transcript.startupSeconds = at
-			end
-		elseif kind == "step_update" then
-			local update = field(event, "step_update")
-			transcript.session = textOf(field(update, "conversation_id")) or transcript.session
-			local rawIndex = field(update, "step_index")
-			local stepIndex = if type(rawIndex) == "number" and Schema.finite(rawIndex)
-				then rawIndex
-				else transcript.events
-			local state = textOf(field(update, "state"))
-			local stepType = textOf(field(update, "step_type"))
-			local usage = agyUsage(field(update, "usage"))
-			if usage ~= nil then
-				local known = stepUsage[stepIndex]
-				if known == nil then
-					stepUsage[stepIndex] = usage
-					table.insert(stepOrder, stepIndex)
-				else
-					known.input = math.max(known.input, usage.input)
-					known.cacheRead = math.max(known.cacheRead, usage.cacheRead)
-					known.output = math.max(known.output, usage.output)
+			local kind = textOf(field(event, "event"))
+			if kind == "init" then
+				local init = field(event, "init")
+				t.session, t.model =
+					textOf(field(event, "conversation_id")) or t.session, textOf(field(init, "model")) or t.model
+				Transcript.addStrings(t.tools, field(init, "tools"))
+				if at ~= nil and initAt == nil then
+					initAt, t.startupSeconds = at, at
 				end
-			end
-			if stepType == "tool" then
-				if not toolCounted[stepIndex] then
-					toolCounted[stepIndex] = true
-					local name = canonicalToolName(update)
-					transcript.toolCalls += 1
-					transcript.toolNames[name] = (transcript.toolNames[name] or 0) + 1
-					toolStarted[stepIndex] = at
-				end
-				if state == "DONE" or state == "ERROR" then
-					local info = field(update, "tool_info")
-					local hasError = state == "ERROR" or field(info, "error") ~= nil
-					if hasError and not toolErrored[stepIndex] then
-						toolErrored[stepIndex] = true
-						transcript.toolErrors += 1
-					end
-					if at ~= nil then
-						local from = toolStarted[stepIndex]
-						local duration = field(update, "duration_seconds")
-						if from ~= nil and from < at then
-							table.insert(intervals, { from, at })
-						elseif type(duration) == "number" and Schema.finite(duration) and duration >= 0 then
-							table.insert(intervals, { math.max(0, at - duration), at })
-						elseif from ~= nil then
-							table.insert(intervals, { from, at })
+			elseif kind == "step_update" then
+				local u = field(event, "step_update")
+				t.session = textOf(field(u, "conversation_id")) or t.session
+				local idx, state, stepType =
+					finiteOf(field(u, "step_index")) or t.events,
+					textOf(field(u, "state")),
+					textOf(field(u, "step_type"))
+				Transcript.mergeMaxUsage(stepUsage, stepOrder, idx, agyUsage(field(u, "usage")))
+				if stepType == "tool" then
+					local info = field(u, "tool_info")
+					if not toolCounted[idx] then
+						toolCounted[idx], toolStarted[idx] = true, at
+						local name = textOf(field(u, "tool_name")) or textOf(field(info, "name")) or "unknown"
+						if name == "call_mcp_tool" then
+							local p = field(info, "parameters")
+							name = ("mcp__%s__%s"):format(
+								textOf(field(p, "ServerName")) or textOf(field(p, "server_name")) or "?",
+								textOf(field(p, "ToolName")) or textOf(field(p, "tool_name")) or "?"
+							)
 						end
+						Transcript.recordTool(t, name)
 					end
-				end
-			elseif stepType == "agent_response" then
-				if responseStarted[stepIndex] == nil then
-					responseStarted[stepIndex] = at
-				end
-				local delta = textOf(field(update, "text_delta"))
-				if delta ~= nil and delta ~= "" then
-					local chunks = responseChunks[stepIndex]
-					if chunks == nil then
-						chunks = {}
-						responseChunks[stepIndex] = chunks
-					end
-					table.insert(chunks, delta)
-				end
-				if state == "DONE" and not responseDone[stepIndex] then
-					responseDone[stepIndex] = true
-					transcript.messages += 1
-					local chunks = responseChunks[stepIndex]
-					if chunks ~= nil then
-						local combined = table.concat(chunks)
-						if string.match(combined, "%S") ~= nil then
-							lastStepText = combined
-							transcript.result = string.sub(combined, 1, RESULT_LIMIT)
+					if state == "DONE" or state == "ERROR" then
+						if (state == "ERROR" or field(info, "error") ~= nil) and not toolErrored[idx] then
+							toolErrored[idx], t.toolErrors = true, t.toolErrors + 1
 						end
-					end
-					local duration = field(update, "duration_seconds")
-					if at ~= nil then
-						if type(duration) == "number" and Schema.finite(duration) and duration >= 0 then
-							table.insert(transcript.turnLatencies, duration)
-						else
-							local started = responseStarted[stepIndex]
-							if started ~= nil and at >= started then
-								table.insert(transcript.turnLatencies, at - started)
+						if at ~= nil then
+							local from, dur = toolStarted[idx], finiteOf(field(u, "duration_seconds"))
+							if from ~= nil and from < at then
+								table.insert(intervals, { from, at })
+							elseif dur ~= nil and dur >= 0 then
+								table.insert(intervals, { math.max(0, at - dur), at })
+							elseif from ~= nil then
+								table.insert(intervals, { from, at })
 							end
 						end
-						local base = lastResponseAt or initAt
-						if base ~= nil and at >= base then
-							table.insert(transcript.turnIntervals, at - base)
+					end
+				elseif stepType == "agent_response" then
+					responseStarted[idx] = responseStarted[idx] or at
+					local delta = textOf(field(u, "text_delta"))
+					if delta ~= nil and delta ~= "" then
+						local chunks = responseChunks[idx] or {}
+						responseChunks[idx] = chunks
+						table.insert(chunks, delta)
+					end
+					if state == "DONE" and not responseDone[idx] then
+						responseDone[idx], t.messages = true, t.messages + 1
+						local chunks = responseChunks[idx]
+						if chunks ~= nil then
+							local combined = table.concat(chunks)
+							if string.find(combined, "%S") ~= nil then
+								lastStepText = combined
+								Transcript.setResult(t, combined)
+							end
 						end
-						lastResponseAt = at
+						if at ~= nil then
+							local dur, started, base =
+								finiteOf(field(u, "duration_seconds")), responseStarted[idx], lastResponseAt or initAt
+							if dur ~= nil and dur >= 0 then
+								table.insert(t.turnLatencies, dur)
+							elseif started ~= nil and at >= started then
+								table.insert(t.turnLatencies, at - started)
+							end
+							if base ~= nil and at >= base then
+								table.insert(t.turnIntervals, at - base)
+							end
+							lastResponseAt = at
+						end
 					end
 				end
-			end
-		elseif kind == "result" then
-			local result = field(event, "result")
-			transcript.session = textOf(field(result, "conversation_id")) or transcript.session
-			local rawStatus = textOf(field(result, "status"))
-			if rawStatus == "SUCCESS" then
-				transcript.status = "success"
-				transcript.subtype = "success"
-			elseif rawStatus == "WAITING" or rawStatus == "RUNNING" then
-				transcript.status = "incomplete"
-				transcript.subtype = string.lower(rawStatus)
-			elseif rawStatus ~= nil then
-				transcript.status = "error"
-				transcript.subtype = string.lower(rawStatus)
-			end
-			local duration = field(result, "duration_seconds")
-			if Schema.finite(duration) then
-				transcript.durationSeconds = checkedNumber(duration)
-			end
-			local reported = field(result, "num_turns")
-			if Schema.finite(reported) then
-				transcript.reportedTurns = checkedNumber(reported)
-			end
-			transcript.permissionDenials = #list(field(result, "denied_actions"))
-			local message = textOf(field(result, "error"))
-			local responseText = textOf(field(result, "response"))
-			if message ~= nil and message ~= "" then
-				transcript.result = string.sub(message, 1, RESULT_LIMIT)
-			elseif lastStepText ~= nil then
-				transcript.result = string.sub(checkedString(lastStepText), 1, RESULT_LIMIT)
-			elseif responseText ~= nil and responseText ~= "" then
-				transcript.result = string.sub(responseText, 1, RESULT_LIMIT)
-			end
-			resultUsage = agyUsage(field(result, "usage"))
-		end
-		if at ~= nil then
-			transcript.lastAt = at
-		end
-	end
-
-	if resultUsage ~= nil then
-		transcript.usageSource = "result"
-		addUsage(transcript.usage, resultUsage)
-	elseif #stepOrder > 0 then
-		transcript.usageSource = "messages"
-		for _, index in stepOrder do
-			local usage = stepUsage[index]
-			if usage ~= nil then
-				addUsage(transcript.usage, usage)
+			elseif kind == "result" then
+				local res = field(event, "result")
+				t.session = textOf(field(res, "conversation_id")) or t.session
+				local rawStatus = textOf(field(res, "status"))
+				if rawStatus ~= nil then
+					t.subtype = string.lower(rawStatus)
+					t.status = if rawStatus == "SUCCESS"
+						then "success"
+						elseif rawStatus == "WAITING" or rawStatus == "RUNNING" then "incomplete"
+						else "error"
+				end
+				t.durationSeconds, t.reportedTurns =
+					finiteOf(field(res, "duration_seconds")) or t.durationSeconds,
+					finiteOf(field(res, "num_turns")) or t.reportedTurns
+				t.permissionDenials = #items(field(res, "denied_actions"))
+				local msg, resp = textOf(field(res, "error")), textOf(field(res, "response"))
+				Transcript.setResult(
+					t,
+					if msg ~= nil and msg ~= ""
+						then msg
+						elseif lastStepText ~= nil then lastStepText
+						elseif resp ~= nil and resp ~= "" then resp
+						else nil
+				)
+				resultUsage = agyUsage(field(res, "usage"))
 			end
 		end
-	end
+	)
+	Transcript.applyUsage(transcript, nil, resultUsage, stepOrder, stepUsage)
 	transcript.turns = if transcript.messages > 0 then transcript.messages else (transcript.reportedTurns or 0)
-	if timed and transcript.events > 0 then
-		transcript.toolSeconds = Transcript.union(intervals)
-	else
-		transcript.turnLatencies = {}
-		transcript.turnIntervals = {}
-	end
+	Transcript.finalize(transcript, timed, intervals)
 	return transcript
 end
 
-return {
-	DEFAULT_AGENT = DEFAULT_AGENT,
-	prepare = prepare,
-	userMessage = userMessage,
-	parse = parse,
-}
+return { DEFAULT_AGENT = DEFAULT_AGENT, prepare = prepare, userMessage = userMessage, parse = parse }

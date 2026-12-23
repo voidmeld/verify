@@ -6,6 +6,10 @@ type Instance = Environment.Instance
 type Segment = { className: string?, name: string?, tags: { string }, state: string? }
 export type Branch = { segments: { Segment }, relations: { string }, phantom: string? }
 export type Selector = { Branch }
+type Probe =
+	{ read isA: (Instance, string) -> boolean, parentOf: (Instance) -> Instance?, nameOf: (Instance) -> string }
+
+local STATES: { [string]: boolean } = { Idle = true, Hover = true, Press = true, NonInteractable = true }
 
 local function unsupported(selector: string): never
 	error("unsupported_ui_style: selector " .. selector, 0)
@@ -15,8 +19,7 @@ local function parse(selector: string): Selector
 	local branches: Selector = {}
 	for _, text in string.split(selector, ",") do
 		local source = string.match(text, "^%s*(.-)%s*$") or ""
-		local branch: Branch = { segments = {}, relations = {} }
-		local position = 1
+		local branch: Branch, position = { segments = {}, relations = {} }, 1
 		while position <= #source do
 			local segment: Segment = { tags = {} }
 			local className = string.match(source:sub(position), "^([%a_][%w_]*)")
@@ -28,39 +31,33 @@ local function parse(selector: string): Selector
 				local prefix = source:sub(position, position)
 				if prefix == ":" and source:sub(position + 1, position + 1) ~= ":" then
 					local state = source:sub(position + 1):match "^([%a]+)"
-					if state ~= "Idle" and state ~= "Hover" and state ~= "Press" and state ~= "NonInteractable" then
-						unsupported(selector)
-					end
-					if segment.state ~= nil then
+					if state == nil or not STATES[state] or segment.state ~= nil then
 						unsupported(selector)
 					end
 					segment.state = state
 					position += #assert(state) + 1
-					continue
-				end
-				if prefix ~= "." and prefix ~= "#" then
+				elseif prefix == "." or prefix == "#" then
+					local name = source:sub(position + 1):match "^([%a_][%w_%-]*)"
+					if name == nil then
+						unsupported(selector)
+					end
+					if prefix == "." then
+						table.insert(segment.tags, assert(name))
+					elseif segment.name == nil then
+						segment.name = name
+					else
+						unsupported(selector)
+					end
+					position += #assert(name) + 1
+				else
 					break
 				end
-				local name = source:sub(position + 1):match "^([%a_][%w_%-]*)"
-				if name == nil then
-					unsupported(selector)
-				end
-				assert(name ~= nil)
-				if prefix == "." then
-					table.insert(segment.tags, name)
-				elseif segment.name == nil then
-					segment.name = name
-				else
-					unsupported(selector)
-				end
-				position += #name + 1
 			end
 			if segment.className == nil and segment.name == nil and #segment.tags == 0 then
 				unsupported(selector)
 			end
 			table.insert(branch.segments, segment)
-			local whitespace = source:sub(position):match "^%s*" or ""
-			position += #whitespace
+			position += #(source:sub(position):match "^%s*" or "")
 			if position > #source then
 				break
 			end
@@ -95,26 +92,18 @@ local function nativeHasTag(object: Instance, tag: string): boolean
 	return object:HasTag(tag)
 end
 
-type Probe = {
-	read isA: (Instance, string) -> boolean,
-	parentOf: (Instance) -> Instance?,
-	nameOf: (Instance) -> string,
+local NATIVE: Probe = {
+	isA = function(object: Instance, className: string): boolean
+		return object:IsA(className)
+	end,
+	parentOf = function(object: Instance): Instance?
+		return object.Parent
+	end,
+	nameOf = function(object: Instance): string
+		local name: unknown = object.Name
+		return if type(name) == "string" then name else ""
+	end,
 }
-
-local function nativeIsA(object: Instance, className: string): boolean
-	return object:IsA(className)
-end
-
-local function nativeParent(object: Instance): Instance?
-	return object.Parent
-end
-
-local function nativeName(object: Instance): string
-	local name: unknown = object.Name
-	return if type(name) == "string" then name else ""
-end
-
-local NATIVE: Probe = { isA = nativeIsA, parentOf = nativeParent, nameOf = nativeName }
 
 local function matches(
 	branch: Branch,
@@ -122,29 +111,25 @@ local function matches(
 	hasTag: ((Instance, string) -> boolean)?,
 	probe: Probe?
 ): boolean
-	local tagTest = hasTag or nativeHasTag
-	local view = probe or NATIVE
+	local tagTest, view = hasTag or nativeHasTag, probe or NATIVE
 	local function at(index: number, candidate: Instance): boolean
 		local segment = branch.segments[index]
-		if segment.className and not view.isA(candidate, segment.className) then
-			return false
-		end
-		if segment.name and view.nameOf(candidate) ~= segment.name then
+		if
+			(segment.className and not view.isA(candidate, segment.className))
+			or (segment.name and view.nameOf(candidate) ~= segment.name)
+		then
 			return false
 		end
 		for _, tag in segment.tags do
-			local tagged = tagTest(candidate, tag)
-			if not tagged then
+			if not tagTest(candidate, tag) then
 				return false
 			end
 		end
-		if segment.state then
-			if not candidate:IsA "GuiObject" then
-				return false
-			end
-			if tostring(candidate.GuiState) ~= "Enum.GuiState." .. segment.state then
-				return false
-			end
+		if
+			segment.state
+			and (not candidate:IsA "GuiObject" or tostring(candidate.GuiState) ~= "Enum.GuiState." .. segment.state)
+		then
+			return false
 		end
 		if index == 1 then
 			return true

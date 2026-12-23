@@ -38,8 +38,8 @@ local function whole(value: number, label: string): number
 end
 
 local function resolve(path: string, options: Options): Request
-	local fps, from, seconds = options.fps, options.from, options.seconds
-	local crop, width, height = options.crop, options.width, options.height
+	local fps, from, seconds, crop, width, height =
+		options.fps, options.from, options.seconds, options.crop, options.width, options.height
 	assert((width == nil) == (height == nil), "frames need both a width and a height, or neither")
 	if fps == nil then
 		assert(from == nil and seconds == nil, "frames of a clip need fps")
@@ -134,9 +134,8 @@ local function read(path: string, decoder: Decoder, options: Options?): { Pixels
 end
 
 local function raw(options: RawOptions): Decoder
-	local channels = options.channels
+	local channels, limit = options.channels, options.seconds or 60
 	assert(channels == 3 or channels == 4, "raw frames have 3 or 4 channels")
-	local limit = options.seconds or 60
 	assert(Shape.finite(limit) and limit > 0, "the time limit of a raw decoder must be positive")
 	return function(request: Request): { Pixels.Frame }
 		local directory = Files.claimDirectory(Files.temporary "verify-frames")
@@ -147,8 +146,8 @@ local function raw(options: RawOptions): Decoder
 			if not result.ok then
 				local reason = if result.timedOut
 					then ("did not finish in %g seconds"):format(limit)
-					else ("failed: %s"):format(result.stderr:sub(-600))
-				error(("%s %s"):format(argv[1], reason), 0)
+					else "failed: " .. result.stderr:sub(-600)
+				error(argv[1] .. " " .. reason, 0)
 			end
 			assert(fs.exists(output), argv[1] .. " wrote no frame data for " .. request.path)
 			local bytes = fs.readFileToString(output)
@@ -166,12 +165,12 @@ local function raw(options: RawOptions): Decoder
 			end
 			local frames: { Pixels.Frame } = {}
 			for start = 1, #bytes, size do
-				table.insert(frames, {
+				frames[#frames + 1] = {
 					width = request.width,
 					height = request.height,
 					channels = channels,
 					data = buffer.fromstring(bytes:sub(start, start + size - 1)),
-				})
+				}
 			end
 			return frames
 		end)

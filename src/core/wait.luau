@@ -1,10 +1,5 @@
 --!strict
-
-export type Ops = {
-	read now: () -> number,
-	read sleep: (number) -> ...unknown,
-	read cancelled: (() -> boolean)?,
-}
+export type Ops = { read now: () -> number, read sleep: (number) -> ...unknown, read cancelled: (() -> boolean)? }
 export type Spec = {
 	name: string,
 	deadlineSeconds: number,
@@ -25,8 +20,7 @@ export type Result = {
 
 local function waitUntil(spec: Spec, ops: Ops): Result
 	assert(spec.name ~= "" and spec.deadlineSeconds >= 0 and spec.pollSeconds > 0, "invalid wait bounds")
-	local began, polls = ops.now(), 0
-	local observed: unknown = nil
+	local began, polls, observed: unknown = ops.now(), 0, nil
 	local function finish(reason: Reason, detail: string?): Result
 		return {
 			ok = reason == "satisfied",
@@ -39,37 +33,32 @@ local function waitUntil(spec: Spec, ops: Ops): Result
 		}
 	end
 	local function timeout(): Result
-		local detail = if spec.describe
+		local det = if spec.describe
 			then spec.describe(observed)
-			else if observed == nil then "nothing" else tostring(observed)
+			elseif observed == nil then "nothing"
+			else tostring(observed)
 		return finish(
 			"timeout",
-			("%s: timed out after %.1fs (%d polls); last observed: %s"):format(
-				spec.name,
-				ops.now() - began,
-				polls,
-				detail
-			)
+			("%s: timed out after %.1fs (%d polls); last observed: %s"):format(spec.name, ops.now() - began, polls, det)
 		)
 	end
 	while true do
 		if ops.cancelled and ops.cancelled() then
 			return finish("cancelled", spec.name .. ": cancelled")
 		end
-		local remaining = spec.deadlineSeconds - (ops.now() - began)
-		if remaining <= 0 and polls > 0 then
+		local rem = spec.deadlineSeconds - (ops.now() - began)
+		if rem <= 0 and polls > 0 then
 			return timeout()
 		end
 		polls += 1
-		local called, done, seen, refusal = pcall(spec.probe, math.max(remaining, 0))
-		if not called then
+		local ok, done, seen, refusal = pcall(spec.probe, math.max(rem, 0))
+		if not ok then
 			return finish("probe_threw", spec.name .. ": probe failed: " .. tostring(done))
 		end
 		observed = seen
 		if refusal ~= nil then
 			return finish("refused", spec.name .. ": " .. refusal)
-		end
-		if done then
+		elseif done then
 			return finish("satisfied", nil)
 		end
 		local left = spec.deadlineSeconds - (ops.now() - began)
@@ -79,26 +68,23 @@ local function waitUntil(spec: Spec, ops: Ops): Result
 		ops.sleep(math.min(spec.pollSeconds, left))
 	end
 end
-
-local function awaitValue<T>(predicate: () -> T?, seconds: number, poll: number, ops: Ops, truthy: boolean?): T?
-	local observed: T? = nil
-	local result = waitUntil({
+local function awaitValue<T>(pred: () -> T?, secs: number, poll: number, ops: Ops, truthy: boolean?): T?
+	local obs: T? = nil
+	local res = waitUntil({
 		name = "value",
-		deadlineSeconds = seconds,
+		deadlineSeconds = secs,
 		pollSeconds = poll,
 		probe = function(): (boolean, unknown, string?)
-			local value = predicate()
-			observed = value
-			return if truthy then not not value else value ~= nil, value, nil
+			local v = pred()
+			obs = v
+			return if truthy then not not v else v ~= nil, v, nil
 		end,
 	}, ops)
-	if result.ok then
-		return observed
-	end
-	if result.reason ~= "timeout" and result.reason ~= "cancelled" then
-		error(result.detail, 2)
+	if res.ok then
+		return obs
+	elseif res.reason ~= "timeout" and res.reason ~= "cancelled" then
+		error(res.detail, 2)
 	end
 	return nil
 end
-
 return { waitUntil = waitUntil, awaitValue = awaitValue }

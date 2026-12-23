@@ -1,16 +1,13 @@
 --!strict
 
 local process = require "@std/process"
-
 local Core = require "../src/core"
 local Players = require "../src/simulated-players"
 
 local GOAL = 10
 
 local function relay(players: number): Players.Authority
-	local carried: { [number]: number } = {}
-	local delivered = 0
-	local ticks = 0
+	local carried: { [number]: number }, delivered, ticks = {}, 0, 0
 	return {
 		name = "relay",
 		players = players,
@@ -62,7 +59,7 @@ local run = Players.run {
 			return relay(3)
 		end,
 		run = function(session: Players.Session)
-			local expect = function(value: unknown)
+			local function expect(value: unknown)
 				return session.context:expect(value)
 			end
 			for player = 1, session.players do
@@ -73,12 +70,10 @@ local run = Players.run {
 			session.act(2, { kind = "deliver", amount = 4 })
 			expect(session.view(3).delivered):toBe(8)
 			expect(session.view(3).complete):toBe(false)
-
 			expect(session.lifecycle(3, "disconnect")):toBe(true)
 			session.act(1, { kind = "collect", amount = 1 })
 			expect(session.lifecycle(3, "rejoin")):toBe(true)
 			expect(session.view(3).carried):toBe(0)
-
 			session.act(3, { kind = "collect", amount = 2 })
 			session.act(3, { kind = "deliver", amount = 2 })
 			session.serve { kind = "tick" }

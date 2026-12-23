@@ -14,9 +14,19 @@ export type Measurement = {
 export type DifferenceOptions = { read region: Region?, read stride: number?, read tolerance: number? }
 export type Difference = { samples: number, mean: number, max: number, changed: number, changedFraction: number }
 
-local function linear(channel: number): number
-	local value = channel / 255
-	return if value <= 0.04045 then value / 12.92 else ((value + 0.055) / 1.055) ^ 2.4
+local SRGB: { [number]: number } = {}
+for i = 0, 255 do
+	local v = i / 255
+	SRGB[i] = if v <= 0.04045 then v / 12.92 else ((v + 0.055) / 1.055) ^ 2.4
+end
+
+local function linear(c: number): number
+	local cached = SRGB[c]
+	if cached ~= nil then
+		return cached
+	end
+	local v = c / 255
+	return if v <= 0.04045 then v / 12.92 else ((v + 0.055) / 1.055) ^ 2.4
 end
 
 local function luminance(r: number, g: number, b: number): number
@@ -28,37 +38,35 @@ local function chroma(r: number, g: number, b: number): number
 end
 
 local function saturation(r: number, g: number, b: number): number
-	local high = math.max(r, g, b)
-	return if high <= 0 then 0 else (high - math.min(r, g, b)) / high
+	local hi = math.max(r, g, b)
+	return if hi <= 0 then 0 else (hi - math.min(r, g, b)) / hi
 end
 
-local function contrastRatio(first: number, second: number): number
-	return (math.max(first, second) + 0.05) / (math.min(first, second) + 0.05)
+local function contrastRatio(a: number, b: number): number
+	return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05)
 end
 
-local function whole(value: number, label: string): number
-	assert(value >= 1 and value < math.huge and value % 1 == 0, label .. " must be a positive integer")
-	return value
+local function whole(v: number, label: string): number
+	assert(v >= 1 and v < math.huge and v % 1 == 0, label .. " must be a positive integer")
+	return v
 end
 
 local function reader(frame: Frame): (offset: number) -> (number, number, number)
-	local width, height = whole(frame.width, "frame width"), whole(frame.height, "frame height")
-	local channels = frame.channels
-	assert(channels == 3 or channels == 4, "a frame has 3 or 4 channels per pixel")
-	local data = frame.data
-	local expected = width * height * channels
+	local w, h, ch = whole(frame.width, "frame width"), whole(frame.height, "frame height"), frame.channels
+	assert(ch == 3 or ch == 4, "a frame has 3 or 4 channels per pixel")
+	local data, expected = frame.data, w * h * ch
 	if type(data) == "buffer" then
 		assert(
 			buffer.len(data) == expected,
 			("frame data holds %d bytes, expected %d"):format(buffer.len(data), expected)
 		)
-		return function(offset: number): (number, number, number)
-			return buffer.readu8(data, offset), buffer.readu8(data, offset + 1), buffer.readu8(data, offset + 2)
+		return function(o: number): (number, number, number)
+			return buffer.readu8(data, o), buffer.readu8(data, o + 1), buffer.readu8(data, o + 2)
 		end
 	end
 	assert(#data == expected, ("frame data holds %d values, expected %d"):format(#data, expected))
-	return function(offset: number): (number, number, number)
-		local r, g, b = data[offset + 1], data[offset + 2], data[offset + 3]
+	return function(o: number): (number, number, number)
+		local r, g, b = data[o + 1], data[o + 2], data[o + 3]
 		assert(
 			r >= 0 and r <= 255 and g >= 0 and g <= 255 and b >= 0 and b <= 255,
 			"frame values must lie between 0 and 255"
@@ -67,72 +75,59 @@ local function reader(frame: Frame): (offset: number) -> (number, number, number
 	end
 end
 
-local function bounds(frame: Frame, region: Region?): (number, number, number, number)
-	if region == nil then
-		return 0, 0, frame.width, frame.height
-	end
-	local x, y = region.x, region.y
-	local width, height = whole(region.width, "region width"), whole(region.height, "region height")
-	assert(x >= 0 and y >= 0 and x % 1 == 0 and y % 1 == 0, "the region origin must be a nonnegative integer")
-	assert(x + width <= frame.width and y + height <= frame.height, "the region must lie inside the frame")
-	return x, y, width, height
-end
-
 local function visit(frame: Frame, region: Region?, stride: number?, each: (offset: number) -> ())
 	local step = whole(stride or 1, "pixel stride")
-	local left, top, width, height = bounds(frame, region)
+	local left = if region ~= nil then region.x else 0
+	local top = if region ~= nil then region.y else 0
+	local width = if region ~= nil then whole(region.width, "region width") else frame.width
+	local height = if region ~= nil then whole(region.height, "region height") else frame.height
+	if region ~= nil then
+		assert(
+			left >= 0 and top >= 0 and left % 1 == 0 and top % 1 == 0,
+			"the region origin must be a nonnegative integer"
+		)
+		assert(left + width <= frame.width and top + height <= frame.height, "the region must lie inside the frame")
+	end
+	local fw, fc = frame.width, frame.channels
 	for y = top, top + height - 1, step do
+		local row = y * fw
 		for x = left, left + width - 1, step do
-			each((y * frame.width + x) * frame.channels)
+			each((row + x) * fc)
 		end
 	end
 end
 
-local function percentile(sorted: { number }, fraction: number): number
-	return sorted[math.clamp(math.ceil(#sorted * fraction), 1, #sorted)]
+local function pct(sorted: { number }, f: number): number
+	return sorted[math.clamp(math.ceil(#sorted * f), 1, #sorted)]
 end
 
 local function measure(frame: Frame, options: Options?): Measurement
 	local read = reader(frame)
 	local lumas: { number } = {}
-	local sum, squares = 0, 0
-	local chromaSum, chromaMax, saturationSum, saturationMax = 0, 0, 0, 0
-	local red, green, blue = 0, 0, 0
-	visit(
-		frame,
-		if options then options.region else nil,
-		if options then options.stride else nil,
-		function(offset: number)
-			local r, g, b = read(offset)
-			local luma = luminance(r, g, b)
-			table.insert(lumas, luma)
-			sum += luma
-			squares += luma * luma
-			local spread, depth = chroma(r, g, b), saturation(r, g, b)
-			chromaSum += spread
-			chromaMax = math.max(chromaMax, spread)
-			saturationSum += depth
-			saturationMax = math.max(saturationMax, depth)
-			red += r
-			green += g
-			blue += b
-		end
-	)
-	local count = #lumas
+	local count, sum, sq, cSum, cMax, sSum, sMax, red, green, blue = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	visit(frame, if options then options.region else nil, if options then options.stride else nil, function(o: number)
+		local r, g, b = read(o)
+		local luma = luminance(r, g, b)
+		count += 1
+		lumas[count] = luma
+		sum, sq = sum + luma, sq + luma * luma
+		local hi, lo = math.max(r, g, b), math.min(r, g, b)
+		local sp, dp = (hi - lo) / 255, if hi <= 0 then 0 else (hi - lo) / hi
+		cSum, cMax, sSum, sMax = cSum + sp, math.max(cMax, sp), sSum + dp, math.max(sMax, dp)
+		red, green, blue = red + r, green + g, blue + b
+	end)
 	table.sort(lumas)
-	local mean = sum / count
-	local low, high = lumas[1], lumas[count]
-	local p05, p95 = percentile(lumas, 0.05), percentile(lumas, 0.95)
+	local mean, low, high, p05, p95 = sum / count, lumas[1], lumas[count], pct(lumas, 0.05), pct(lumas, 0.95)
 	return {
 		samples = count,
-		luma = { mean = mean, min = low, max = high, p05 = p05, p50 = percentile(lumas, 0.5), p95 = p95 },
+		luma = { mean = mean, min = low, max = high, p05 = p05, p50 = pct(lumas, 0.5), p95 = p95 },
 		contrast = {
-			rms = math.sqrt(math.max(0, squares / count - mean * mean)),
+			rms = math.sqrt(math.max(0, sq / count - mean * mean)),
 			michelson = if high + low > 0 then (high - low) / (high + low) else 0,
 			ratio = contrastRatio(p95, p05),
 		},
-		chroma = { mean = chromaSum / count, max = chromaMax },
-		saturation = { mean = saturationSum / count, max = saturationMax },
+		chroma = { mean = cSum / count, max = cMax },
+		saturation = { mean = sSum / count, max = sMax },
 		color = { r = red / count / 255, g = green / count / 255, b = blue / count / 255 },
 	}
 end
@@ -143,24 +138,17 @@ local function difference(before: Frame, after: Frame, options: DifferenceOption
 		"compared frames must have the same width and height"
 	)
 	local first, second = reader(before), reader(after)
-	local tolerance = if options and options.tolerance then options.tolerance else 0
-	assert(tolerance >= 0 and tolerance < math.huge, "difference tolerance must be finite and nonnegative")
-	local count, sum, largest, changed = 0, 0, 0, 0
-	local scale = after.channels / before.channels
-	visit(
-		before,
-		if options then options.region else nil,
-		if options then options.stride else nil,
-		function(offset: number)
-			local delta = math.abs(luminance(first(offset)) - luminance(second(offset * scale)))
-			count += 1
-			sum += delta
-			largest = math.max(largest, delta)
-			if delta > tolerance then
-				changed += 1
-			end
+	local tol = if options and options.tolerance then options.tolerance else 0
+	assert(tol >= 0 and tol < math.huge, "difference tolerance must be finite and nonnegative")
+	local count, sum, largest, changed, scale = 0, 0, 0, 0, after.channels / before.channels
+	visit(before, if options then options.region else nil, if options then options.stride else nil, function(o: number)
+		local d = math.abs(luminance(first(o)) - luminance(second(o * scale)))
+		count += 1
+		sum, largest = sum + d, math.max(largest, d)
+		if d > tol then
+			changed += 1
 		end
-	)
+	end)
 	return { samples = count, mean = sum / count, max = largest, changed = changed, changedFraction = changed / count }
 end
 

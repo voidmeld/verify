@@ -2,48 +2,107 @@
 --!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
-local Roblox = require "../src/roblox"
 local NativeMetrics = require "../src/lute/text-metrics"
+local Roblox = require "../src/roblox"
 local Values = require "../src/roblox/ui-values"
 
 local call = Lute.chunk.load "local service, member = ...; return service[member](service, select(3, ...))"
 local xComponent = Lute.chunk.load "local vector = ...; return vector.X"
 
-it("default text measurements use captured native font facts", function(own)
+local function familyUrl(family: string): string
+	return `rbxasset://fonts/families/{family}.json`
+end
+
+local function textService(own: (() -> ()) -> (), font: string?, size: number?, width: number?)
 	local bridge = Lute.fixture.bridge()
 	own(function()
 		bridge.close()
 	end)
 	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", {
-		Font = library.Font.new "rbxasset://fonts/families/BuilderSans.json",
-		Size = 14,
-		Text = "Hello world",
-		Width = 100,
+	local params = bridge.environment.createInstance("GetTextBoundsParams", {
+		Font = library.Font.new(familyUrl(font or "BuilderSans")),
+		Size = size or 14,
+		Width = width or 0,
 	})
-	local service = bridge.placeEngine().service "TextService"
-	expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(library.Vector2.new(60, 14))
+	return bridge, library, params, bridge.placeEngine().service "TextService"
+end
+
+local function layoutFixture(own: (() -> ()) -> (), width: number, height: number, ui: Lute.FixtureOptions?)
+	local roots: { Roblox.Instance } = {}
+	local opts: Lute.FixtureOptions = if ui ~= nil then table.clone(ui) else {}
+	opts.layout = {
+		roots = function()
+			return roots
+		end,
+		viewport = function()
+			return { X = width, Y = height }
+		end,
+	}
+	local bridge = Lute.fixture.bridge(nil, opts)
+	own(function()
+		bridge.close()
+	end)
+	return bridge, roots
+end
+
+it("default, Latin, Japanese, symbol and LegacyArial text measurements use captured native facts", function(own)
+	local _, library, params, service = textService(own, "BuilderSans", 14, 100)
+	params.Text = "Hello world"
+	expect(call(service, "GetTextBoundsAsync", params)):toEqual(library.Vector2.new(60, 14))
 	expect(call(service, "GetTextSize", "Hello world", 14, library.Enum.Font.BuilderSans, library.Vector2.new(100, 0))):toEqual(
 		library.Vector2.new(60, 14)
 	)
-	parameters.Width = 40
-	expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(library.Vector2.new(30, 28))
-	parameters.Text = "Office staff affiliation"
-	parameters.Width = 0
-	local previous = call(service, "GetTextBoundsAsync", parameters)
-	parameters.Size = 28
-	expect(call(service, "GetTextBoundsAsync", parameters) == previous):toBe(false)
+	params.Width = 40
+	expect(call(service, "GetTextBoundsAsync", params)):toEqual(library.Vector2.new(30, 28))
+	params.Text, params.Width = "Office staff affiliation", 0
+	local previous = call(service, "GetTextBoundsAsync", params)
+	params.Size = 28
+	expect(call(service, "GetTextBoundsAsync", params) == previous):toBe(false)
+
+	params.Size = 14
+	for _, row in
+		{
+			{ text = "þṽĥ", width = 0, x = 20, y = 14 },
+			{ text = "þṽĥ", width = 40, x = 20, y = 14 },
+			{ text = "東京", width = 0, x = 20, y = 14 },
+			{ text = "東京", width = 40, x = 20, y = 14 },
+			{ text = "速度制限標識と設定画面", width = 0, x = 112, y = 14 },
+			{ text = "速度制限標識と設定画面", width = 40, x = 40, y = 56 },
+			{ text = "速度制限標識と設定画面", width = 100, x = 91, y = 28 },
+		}
+	do
+		params.Text, params.Width = row.text, row.width
+		expect(call(service, "GetTextBoundsAsync", params)):toEqual(library.Vector2.new(row.x, row.y))
+	end
+
+	params.Font, params.Width = library.Font.new(familyUrl "BuilderSans", library.Enum.FontWeight.Medium), 0
+	for _, sample in { { "◉", 11 }, { "⇧", 10 }, { "≡", 8 }, { "M≡", 18 } } do
+		params.Text = sample[1]
+		expect(call(service, "GetTextBoundsAsync", params)):toEqual(library.Vector2.new(sample[2], 14))
+	end
+
+	params.Font = library.Font.new(familyUrl "LegacyArial")
+	for _, entry in { { "A", 13 }, { " A", 18 }, { "H A", 31 }, { "K2A", 36 } } do
+		params.Text = entry[1]
+		expect(call(service, "GetTextBoundsAsync", params)):toEqual(library.Vector2.new(entry[2], 21))
+	end
+	expect(
+		call(
+			service,
+			"GetTextSize",
+			string.rep("Wrapped text ", 6),
+			14,
+			library.Enum.Font.Legacy,
+			library.Vector2.new(100, 50)
+		)
+	):toEqual(library.Vector2.new(78, 42))
 end)
 
 it("captured control symbols measure across every fixture face and size", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", { Size = 14, Width = 0 })
-	local service = bridge.placeEngine().service "TextService"
+	local _, library, params, service = textService(own)
 	local glyphs = {
 		"·",
 		"×",
@@ -74,130 +133,89 @@ it("captured control symbols measure across every fixture face and size", functi
 		"⌘",
 		"⌫",
 	}
+	local allWeights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" }
 	for _, face in
 		{
-			{ family = "BuilderSans", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" } },
-			{ family = "Fondamento", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" } },
+			{ family = "BuilderSans", weights = allWeights },
+			{ family = "Fondamento", weights = allWeights },
 			{ family = "GothamSSm", weights = { "Medium", "Bold" } },
 			{ family = "Guru", weights = { "Regular" } },
 			{ family = "LegacyArial", weights = { "Regular" } },
-			{ family = "Michroma", weights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" } },
+			{ family = "Michroma", weights = allWeights },
 			{ family = "Nunito", weights = { "Regular", "Medium", "SemiBold", "Bold" } },
 			{ family = "RobotoMono", weights = { "Regular" } },
 			{ family = "SourceSansPro", weights = { "Regular", "SemiBold", "Bold", "Heavy" } },
 		}
 	do
 		for _, weight in face.weights do
-			parameters.Font = library.Font.new(
-				"rbxasset://fonts/families/" .. face.family .. ".json",
-				library.Enum.FontWeight[weight]
-			)
+			params.Font = library.Font.new(familyUrl(face.family), library.Enum.FontWeight[weight])
 			for size = 1, 100 do
-				parameters.Size = size
+				params.Size = size
 				for _, glyph in glyphs do
-					parameters.Text = glyph
-					local width = xComponent(call(service, "GetTextBoundsAsync", parameters))
-					assert(type(width) == "number")
-					expect(width >= 0):toBe(true)
+					params.Text = glyph
+					local width = xComponent(call(service, "GetTextBoundsAsync", params))
+					assert(type(width) == "number" and width >= 0)
 				end
 			end
 		end
 	end
 end)
 
-it("RobotoMono code and inspector text use captured metrics at every fixture size", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", {
-		Font = library.Font.new "rbxasset://fonts/families/RobotoMono.json",
-		Width = 0,
-	})
-	local service = bridge.placeEngine().service "TextService"
+it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping behave accurately", function(own)
+	local _, library, params, service = textService(own, "RobotoMono")
 	for size = 1, 100 do
-		parameters.Size = size
+		params.Size = size
 		for _, text in { "return Color3.fromRGB(13, 153, 255)", "-120.5", "#0D99FF", "0, 3, 0" } do
-			parameters.Text = text
-			local width = xComponent(call(service, "GetTextBoundsAsync", parameters))
-			assert(type(width) == "number")
-			expect(width > 0):toBe(true)
+			params.Text = text
+			local width = xComponent(call(service, "GetTextBoundsAsync", params))
+			assert(type(width) == "number" and width > 0)
 		end
-		parameters.Text = "iiii"
-		local narrow = call(service, "GetTextBoundsAsync", parameters)
-		parameters.Text = "WWWW"
-		expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(narrow)
+		params.Text = "iiii"
+		local narrow = call(service, "GetTextBoundsAsync", params)
+		params.Text = "WWWW"
+		expect(call(service, "GetTextBoundsAsync", params)):toEqual(narrow)
 	end
-	parameters.Text = "Hello world"
+	params.Text = "Hello world"
 	for _, sample in { { 1, 10 }, { 14, 75 }, { 15, 80 }, { 100, 505 } } do
-		parameters.Size = sample[1]
+		params.Size = sample[1]
 		local expected = library.Vector2.new(sample[2], sample[1])
-		expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(expected)
+		expect(call(service, "GetTextBoundsAsync", params)):toEqual(expected)
 		expect(
 			call(
 				service,
 				"GetTextSize",
-				parameters.Text,
+				params.Text,
 				sample[1],
 				library.Enum.Font.RobotoMono,
 				library.Vector2.new(0, 0)
 			)
 		):toEqual(expected)
 	end
-	parameters.Size = 15
+	params.Size = 15
 	for _, text in { utf8.char(0x1F984), "A" .. utf8.char(0x1F984) .. "V" } do
-		parameters.Text = text
+		params.Text = text
 		expect(function()
-			call(service, "GetTextBoundsAsync", parameters)
+			call(service, "GetTextBoundsAsync", params)
 		end):toThrow "unsupported_text_metrics"
 	end
-	parameters.Text = "return 42"
+	params.Text = "return 42"
 	for _, font in
 		{
-			library.Font.new("rbxasset://fonts/families/RobotoMono.json", library.Enum.FontWeight.Bold),
-			library.Font.new(
-				"rbxasset://fonts/families/RobotoMono.json",
-				library.Enum.FontWeight.Regular,
-				library.Enum.FontStyle.Italic
-			),
-			library.Font.new "rbxasset://fonts/families/Unknown.json",
+			library.Font.new(familyUrl "RobotoMono", library.Enum.FontWeight.Bold),
+			library.Font.new(familyUrl "RobotoMono", library.Enum.FontWeight.Regular, library.Enum.FontStyle.Italic),
+			library.Font.new(familyUrl "Unknown"),
 		}
 	do
-		parameters.Font = font
+		params.Font = font
 		expect(function()
-			call(service, "GetTextBoundsAsync", parameters)
+			call(service, "GetTextBoundsAsync", params)
 		end):toThrow "unsupported_text_metrics"
 	end
-end)
 
-it("measures a recorded symbol alone and next to a letter", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", {
-		Size = 14,
-		Width = 0,
-		Font = library.Font.new("rbxasset://fonts/families/BuilderSans.json", library.Enum.FontWeight.Medium),
-	})
-	local service = bridge.placeEngine().service "TextService"
-	for _, sample in { { "◉", 11 }, { "⇧", 10 }, { "≡", 8 } } do
-		parameters.Text = sample[1]
-		expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(library.Vector2.new(sample[2], 14))
-	end
-	parameters.Text = "M≡"
-	expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(library.Vector2.new(18, 14))
-end)
-
-it("symbols that a family lacks take the SourceSansPro width of the requested weight", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", { Width = 0 })
-	local service = bridge.placeEngine().service "TextService"
 	local function measured(family: string, weight: string, text: string, size: number)
-		parameters.Font =
-			library.Font.new("rbxasset://fonts/families/" .. family .. ".json", library.Enum.FontWeight[weight])
-		parameters.Text, parameters.Size = text, size
-		return call(service, "GetTextBoundsAsync", parameters)
+		params.Font, params.Text, params.Size, params.Width =
+			library.Font.new(familyUrl(family), library.Enum.FontWeight[weight]), text, size, 0
+		return call(service, "GetTextBoundsAsync", params)
 	end
 	for _, weight in { "SemiBold", "Bold" } do
 		for _, text in { "→", "■", "▲", "▶", "◆", "◉" } do
@@ -212,80 +230,75 @@ it("symbols that a family lacks take the SourceSansPro width of the requested we
 			end
 		end
 	end
-	expect(measured("Nunito", "Bold", "◉", 4)):toEqual(library.Vector2.new(3, 4))
-	expect(measured("Nunito", "SemiBold", "◉", 11)):toEqual(library.Vector2.new(8, 11))
-	expect(measured("Michroma", "Bold", "→", 55)):toEqual(library.Vector2.new(27, 55))
-	expect(measured("Fondamento", "SemiBold", "→", 61)):toEqual(library.Vector2.new(30, 61))
-	expect(measured("Nunito", "Regular", "◉", 4)):toEqual(library.Vector2.new(4, 4))
-end)
+	local fallbackSamples: { { family: string, weight: string, text: string, size: number, width: number } } = {
+		{ family = "Nunito", weight = "Bold", text = "◉", size = 4, width = 3 },
+		{ family = "Nunito", weight = "SemiBold", text = "◉", size = 11, width = 8 },
+		{ family = "Michroma", weight = "Bold", text = "→", size = 55, width = 27 },
+		{ family = "Fondamento", weight = "SemiBold", text = "→", size = 61, width = 30 },
+		{ family = "Nunito", weight = "Regular", text = "◉", size = 4, width = 4 },
+	}
+	for _, row in fallbackSamples do
+		expect(measured(row.family, row.weight, row.text, row.size)):toEqual(library.Vector2.new(row.width, row.size))
+	end
 
-it("uncaptured Unicode remains unsupported in measured body weights", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", { Size = 14, Width = 0 })
-	local service = bridge.placeEngine().service "TextService"
 	for _, weight in { "Regular", "Medium", "SemiBold" } do
-		parameters.Font =
-			library.Font.new("rbxasset://fonts/families/BuilderSans.json", library.Enum.FontWeight[weight])
-		parameters.Text = "A"
-		local width = xComponent(call(service, "GetTextBoundsAsync", parameters))
-		assert(type(width) == "number")
-		expect(width > 0):toBe(true)
+		local w = xComponent(measured("BuilderSans", weight, "A", 14))
+		assert(type(w) == "number" and w > 0)
 		for _, text in { utf8.char(0x1F984), "A" .. utf8.char(0x1F984) .. "V" } do
-			parameters.Text = text
 			expect(function()
-				call(service, "GetTextBoundsAsync", parameters)
+				measured("BuilderSans", weight, text, 14)
 			end):toThrow "unsupported_text_metrics: character U+1F984"
 		end
 	end
-end)
 
-it("captured Latin and Japanese text preserves service widths and wrapping", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", {
-		Font = library.Font.new "rbxasset://fonts/families/BuilderSans.json",
-		Size = 14,
-	})
-	local service = bridge.placeEngine().service "TextService"
-	for _, row in
-		{
-			{ text = "þṽĥ", width = 0, x = 20, y = 14 },
-			{ text = "þṽĥ", width = 40, x = 20, y = 14 },
-			{ text = "東京", width = 0, x = 20, y = 14 },
-			{ text = "東京", width = 40, x = 20, y = 14 },
-			{ text = "速度制限標識と設定画面", width = 0, x = 112, y = 14 },
-			{ text = "速度制限標識と設定画面", width = 40, x = 40, y = 56 },
-			{ text = "速度制限標識と設定画面", width = 100, x = 91, y = 28 },
-		}
-	do
-		parameters.Text, parameters.Width = row.text, row.width
-		expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(library.Vector2.new(row.x, row.y))
+	for _, scenario in { "unicode", "rich text", "font", "narrow" } do
+		params.Text, params.Width, params.Size, params.RichText = "Hello", 100, 14, false
+		params.Font = library.Font.new(familyUrl "BuilderSans")
+		if scenario == "unicode" then
+			params.Text = "你好"
+		elseif scenario == "rich text" then
+			params.Text, params.RichText = '<font size="20">Hello</font>', true
+		elseif scenario == "font" then
+			params.Font = library.Font.new(familyUrl "Unknown")
+		else
+			params.Width = 1
+			local actual, widest = call(service, "GetTextBoundsAsync", params), 0
+			params.Width = 0
+			for _, cp in utf8.codes "Hello" do
+				params.Text = utf8.char(cp)
+				local w = xComponent(call(service, "GetTextBoundsAsync", params))
+				assert(type(w) == "number")
+				widest = math.max(widest, w)
+			end
+			expect(actual):toEqual(library.Vector2.new(widest, 6 * 14))
+			continue
+		end
+		expect(function()
+			call(service, "GetTextBoundsAsync", params)
+		end):toThrow "unsupported_text_metrics"
 	end
 end)
 
-it("uniform bold rich text uses the captured bold face across measurement operations", function()
+it("handles uniform rich-text bold/heavy weights and missing-family GUI fallback", function()
 	local measure, truncate, height = NativeMetrics.create(), NativeMetrics.truncator(), NativeMetrics.heights()
+	local function mkFont(family: string, weight: string?)
+		return Values.font(
+			Roblox.datatypes.Font.new(
+				familyUrl(family),
+				if weight then Roblox.datatypes.Enum.FontWeight[weight] else nil
+			)
+		)
+	end
+
 	for _, family in { "BuilderSans", "Nunito", "SourceSansPro" } do
-		local parameters: Values.TextParameters = {
-			Font = Values.font(Roblox.datatypes.Font.new(`rbxasset://fonts/families/{family}.json`)),
-			Size = 14,
-			Width = 0,
-			Text = "",
-			RichText = true,
-		}
-		local expected = table.clone(parameters)
-		expected.Font =
-			Values.font(Roblox.datatypes.Font.new(parameters.Font.Family, Roblox.datatypes.Enum.FontWeight.Bold))
-		expected.Text = "Lap record & SAVE"
+		local params: Values.TextParameters =
+			{ Font = mkFont(family), Size = 14, Width = 0, Text = "", RichText = true }
+		local expected = table.clone(params)
+		expected.Font, expected.Text = mkFont(family, "Bold"), "Lap record & SAVE"
 		for _, size in { 7, 14, 18, 28 } do
-			parameters.Size, expected.Size = size, size
+			params.Size, expected.Size = size, size
 			for _, width in { 0, 40, 120 } do
-				parameters.Width, expected.Width = width, width
+				params.Width, expected.Width = width, width
 				for _, text in
 					{
 						"<b>Lap record &amp; SAVE</b>",
@@ -293,47 +306,33 @@ it("uniform bold rich text uses the captured bold face across measurement operat
 						"<u><b>Lap record &amp; <uc>save</uc></b></u>",
 					}
 				do
-					parameters.Text = text
-					expect(measure(parameters)):toEqual(measure(expected))
-					expect(height(parameters, 3, 1.2)):toBe(height(expected, 3, 1.2))
+					params.Text = text
+					expect(measure(params)):toEqual(measure(expected))
+					expect(height(params, 3, 1.2)):toBe(height(expected, 3, 1.2))
 					if width > 0 then
 						for _, mode in { "AtEnd", "SplitWord" } do
-							expect(truncate(parameters, mode, 1, false)):toBe(truncate(expected, mode, 1, false))
+							expect(truncate(params, mode, 1, false)):toBe(truncate(expected, mode, 1, false))
 						end
 					end
 				end
 			end
 		end
-		parameters.Text, parameters.Width = "<b>Lap record</b>", 0
-		expected.Text = "Lap record"
-		expected.Font = Values.font(Roblox.datatypes.Font.new(parameters.Font.Family))
-		expect(measure(parameters) == measure(expected)):toBe(false)
-		parameters.Font =
-			Values.font(Roblox.datatypes.Font.new(parameters.Font.Family, Roblox.datatypes.Enum.FontWeight.Bold))
-		expected.Font = parameters.Font
-		parameters.Text, expected.Text = "<b>Lap</b> record", "Lap record"
-		expect(measure(parameters)):toEqual(measure(expected))
+		params.Text, params.Width, expected.Text, expected.Font = "<b>Lap record</b>", 0, "Lap record", mkFont(family)
+		expect(measure(params) == measure(expected)):toBe(false)
+		params.Font, expected.Font, params.Text, expected.Text =
+			mkFont(family, "Bold"), mkFont(family, "Bold"), "<b>Lap</b> record", "Lap record"
+		expect(measure(params)):toEqual(measure(expected))
 	end
-end)
 
-it("uniform font weights preserve native Heavy selection and nested weight scopes", function()
-	local measure, truncate, height = NativeMetrics.create(), NativeMetrics.truncator(), NativeMetrics.heights()
 	for _, face in { { "BuilderSans", "Bold" }, { "Fondamento", "Regular" }, { "Michroma", "Regular" } } do
-		local family = `rbxasset://fonts/families/{face[1]}.json`
-		local parameters: Values.TextParameters = {
-			Font = Values.font(Roblox.datatypes.Font.new(family)),
-			Size = 14,
-			Width = 0,
-			Text = "",
-			RichText = true,
-		}
-		local expected = table.clone(parameters)
-		expected.Font = Values.font(Roblox.datatypes.Font.new(family, Roblox.datatypes.Enum.FontWeight[face[2]]))
-		expected.Text = "Lap record & SAVE"
+		local params: Values.TextParameters =
+			{ Font = mkFont(face[1]), Size = 14, Width = 0, Text = "", RichText = true }
+		local expected = table.clone(params)
+		expected.Font, expected.Text = mkFont(face[1], face[2]), "Lap record & SAVE"
 		for _, size in { 1, 7, 14, 18, 28, 100 } do
-			parameters.Size, expected.Size = size, size
+			params.Size, expected.Size = size, size
 			for _, width in { 0, 40, 120 } do
-				parameters.Width, expected.Width = width, width
+				params.Width, expected.Width = width, width
 				for _, text in
 					{
 						'<font weight="heavy">Lap record &amp; SAVE</font>',
@@ -341,26 +340,21 @@ it("uniform font weights preserve native Heavy selection and nested weight scope
 						'<font weight="HeAvY"><font color="#ffffff">Lap record</font> &amp; <uc>save</uc></font>',
 					}
 				do
-					parameters.Text = text
-					expect(measure(parameters)):toEqual(measure(expected))
-					expect(height(parameters, 3, 1.2)):toBe(height(expected, 3, 1.2))
+					params.Text = text
+					expect(measure(params)):toEqual(measure(expected))
+					expect(height(params, 3, 1.2)):toBe(height(expected, 3, 1.2))
 					if width > 0 then
-						expect(truncate(parameters, "AtEnd", 1, false)):toBe(truncate(expected, "AtEnd", 1, false))
+						expect(truncate(params, "AtEnd", 1, false)):toBe(truncate(expected, "AtEnd", 1, false))
 					end
 				end
 			end
 		end
-		parameters.Font = Values.font(Roblox.datatypes.Font.new(family, Roblox.datatypes.Enum.FontWeight.Heavy))
-		parameters.Text = expected.Text
-		expect(measure(parameters)):toEqual(measure(expected))
+		params.Font, params.Text = mkFont(face[1], "Heavy"), expected.Text
+		expect(measure(params)):toEqual(measure(expected))
 	end
-	local parameters: Values.TextParameters = {
-		Font = Values.font(Roblox.datatypes.Font.new "rbxasset://fonts/families/BuilderSans.json"),
-		Size = 14,
-		Width = 0,
-		Text = "",
-		RichText = true,
-	}
+
+	local badRich: Values.TextParameters =
+		{ Font = mkFont "BuilderSans", Size = 14, Width = 0, Text = "", RichText = true }
 	for _, text in
 		{
 			'<font weight="heavy" size="20">Lap record</font>',
@@ -368,75 +362,44 @@ it("uniform font weights preserve native Heavy selection and nested weight scope
 			"<i>Lap record</i>",
 		}
 	do
-		parameters.Text = text
+		badRich.Text = text
 		expect(function()
-			measure(parameters)
+			measure(badRich)
 		end):toThrow "unsupported_text_metrics"
 	end
-end)
 
-it("the missing family fails in the service and uses the native GUI fallback at every weight", function()
-	local measure, truncate, height = NativeMetrics.create(), NativeMetrics.truncator(), NativeMetrics.heights()
-	local marked: Values.TextParameters = {
-		Font = Values.font(Roblox.datatypes.Font.new "rbxasset://fonts/families/DoesNotExist.json"),
-		Size = 14,
-		Width = 0,
-		Text = "",
-		RichText = true,
-		Gui = true,
-	}
-	local weights: { [string]: string } = {
+	local marked: Values.TextParameters =
+		{ Font = mkFont "DoesNotExist", Size = 14, Width = 0, Text = "", RichText = true, Gui = true }
+	local markedWeights: { [string]: string } = {
 		['<font weight="heavy">Unknown family text</font>'] = "Heavy",
 		["<font weight='900'>Unknown family text</font>"] = "Heavy",
 		["<b>Unknown family text</b>"] = "Bold",
 	}
-	for text, weight in weights do
+	for text, weight in markedWeights do
 		marked.Text = text
 		local expected = table.clone(marked)
-		expected.Font = Values.font(
-			Roblox.datatypes.Font.new(
-				"rbxasset://fonts/families/SourceSansPro.json",
-				Roblox.datatypes.Enum.FontWeight[weight]
-			)
-		)
-		expected.Text = "Unknown family text"
+		expected.Font, expected.Text = mkFont("SourceSansPro", weight), "Unknown family text"
 		expect(measure(marked)):toEqual(measure(expected))
 	end
 	for _, weight in { "Regular", "Bold", "Heavy" } do
-		local parameters: Values.TextParameters = {
-			Font = Values.font(
-				Roblox.datatypes.Font.new(
-					"rbxasset://fonts/families/DoesNotExist.json",
-					Roblox.datatypes.Enum.FontWeight[weight]
-				)
-			),
-			Size = 14,
-			Width = 0,
-			Text = "Unknown family text",
-		}
+		local params: Values.TextParameters =
+			{ Font = mkFont("DoesNotExist", weight), Size = 14, Width = 0, Text = "Unknown family text" }
 		expect(function()
-			measure(parameters)
+			measure(params)
 		end):toThrow "Temp read failed."
-		parameters.Gui = true
-		local expected = table.clone(parameters)
-		expected.Font = Values.font(
-			Roblox.datatypes.Font.new(
-				"rbxasset://fonts/families/SourceSansPro.json",
-				Roblox.datatypes.Enum.FontWeight[weight]
-			)
-		)
+		params.Gui = true
+		local expected = table.clone(params)
+		expected.Font = mkFont("SourceSansPro", weight)
 		for _, size in { 7, 14, 28 } do
-			parameters.Size, expected.Size = size, size
+			params.Size, expected.Size = size, size
 			for _, width in { 0, 40, 120 } do
-				parameters.Width, expected.Width = width, width
+				params.Width, expected.Width = width, width
 				for _, rich in { false, true } do
-					parameters.RichText, expected.RichText = rich, rich
-					expect(measure(parameters)):toEqual(measure(expected))
-					expect(height(parameters, 3, 1.2)):toBe(height(expected, 3, 1.2))
+					params.RichText, expected.RichText = rich, rich
+					expect(measure(params)):toEqual(measure(expected))
+					expect(height(params, 3, 1.2)):toBe(height(expected, 3, 1.2))
 					if width > 0 then
-						expect(truncate(parameters, "SplitWord", 1, false)):toBe(
-							truncate(expected, "SplitWord", 1, false)
-						)
+						expect(truncate(params, "SplitWord", 1, false)):toBe(truncate(expected, "SplitWord", 1, false))
 					end
 				end
 			end
@@ -444,363 +407,248 @@ it("the missing family fails in the service and uses the native GUI fallback at 
 	end
 end)
 
-it("text measurements refuse unmodeled shaping and split narrow words", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", {
-		Font = library.Font.new "rbxasset://fonts/families/BuilderSans.json",
-		Size = 14,
-		Text = "Hello",
-		Width = 100,
-	})
-	local service = bridge.placeEngine().service "TextService"
-	for _, scenario in { "unicode", "rich text", "font", "narrow" } do
-		parameters.Text, parameters.Width, parameters.RichText = "Hello", 100, false
-		parameters.Font = library.Font.new "rbxasset://fonts/families/BuilderSans.json"
-		if scenario == "unicode" then
-			parameters.Text = "你好"
-		elseif scenario == "rich text" then
-			parameters.Text, parameters.RichText = '<font size="20">Hello</font>', true
-		elseif scenario == "font" then
-			parameters.Font = library.Font.new "rbxasset://fonts/families/Unknown.json"
-		else
-			parameters.Width = 1
-		end
-		if scenario == "narrow" then
-			local actual = call(service, "GetTextBoundsAsync", parameters)
-			parameters.Width = 0
-			local widest = 0
-			for _, codepoint in utf8.codes "Hello" do
-				parameters.Text = utf8.char(codepoint)
-				local measured = call(service, "GetTextBoundsAsync", parameters)
-				local width = xComponent(measured)
-				assert(type(width) == "number")
-				widest = math.max(widest, width)
-			end
-			expect(actual):toEqual(library.Vector2.new(widest, 6 * 14))
-			continue
-		end
-		expect(function()
-			call(service, "GetTextBoundsAsync", parameters)
-		end):toThrow "unsupported_text_metrics"
-	end
-end)
-
-it("names each cut-off text whose shown width is not known", function()
+it("names each cut-off text and invalid input whose shown width is not known", function()
 	local measure, truncate = NativeMetrics.create(), NativeMetrics.truncator()
-	local function parameters(family: string, size: number, text: string, width: number): Values.TextParameters
+	local function makeParams(
+		family: string,
+		size: number,
+		text: string,
+		width: number,
+		rich: boolean?
+	): Values.TextParameters
 		return {
-			Font = Values.font(Roblox.datatypes.Font.new(`rbxasset://fonts/families/{family}.json`)),
+			Font = Values.font(Roblox.datatypes.Font.new(familyUrl(family))),
 			Size = size,
 			Text = text,
 			Width = width,
 			Gui = true,
+			RichText = rich,
 		}
 	end
-	local function refuses(cut: Values.TextParameters, lines: number, wrapped: boolean, message: string)
-		expect(function()
-			truncate(cut, "AtEnd", lines, wrapped)
-		end):toThrow("unsupported_text_metrics: TextTruncate " .. message)
-	end
-	refuses(
-		parameters("BuilderSans", 16, "Automatic transmission mode", 144),
-		1,
-		true,
-		"AtEnd where the last whole word ends near the middle of the line"
-	)
-	local spaced = parameters("BuilderSans", 18, " Go", 12)
-	refuses(spaced, 1, false, "on a line that starts with a space and has no room for it and the ellipsis")
-	spaced.Text, spaced.Width = "  Go", 20
-	refuses(spaced, 1, false, "AtEnd on a line that starts with several spaces where no whole word fits")
-	refuses(
-		parameters("Nunito", 21, "one two\nthree affluent", 23),
-		3,
-		true,
-		"with TextWrapped after an earlier line that also ends without a space"
-	)
-	refuses(
-		parameters("BuilderSans", 16, "% AV Way", 8),
-		2,
-		true,
-		"with TextWrapped where a character wider than the label comes before a space"
-	)
-	refuses(
-		parameters("SourceSansPro", 18, "A ffice office", 19),
-		2,
-		true,
-		"on a line that starts with a ligature wider than its room"
-	)
-	local rich = parameters("BuilderSans", 16, "one\n\ntwo ", 300)
-	rich.RichText = true
-	refuses(rich, 1, false, "with RichText above an empty line that is out of view")
-	local function unmeasured(size: number, text: string, message: string)
-		expect(function()
-			measure(parameters("BuilderSans", size, text, 0))
-		end):toThrow("unsupported_text_metrics: " .. message)
-	end
-	unmeasured(14, string.rep("a", 10923), "a text of 10923 characters; the engine stops after 10922")
-	unmeasured(math.nan, "Ready", "a text size that is not a number")
-	unmeasured(14, "Ready \255", "byte 0xFF at byte 7 is not valid UTF-8")
-end)
-
-it("text measurement providers remain explicit overrides and can be disabled", function(own)
-	local bridge = Lute.fixture.bridge(nil, {
-		ui = {
-			measureBounds = function(): unknown
-				return Roblox.datatypes.Vector2.new(12, 34)
-			end,
-			measureText = false,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
-	local service = bridge.placeEngine().service "TextService"
-	expect(call(service, "GetTextBoundsAsync", {})):toEqual(Roblox.datatypes.Vector2.new(12, 34))
-	expect(function()
-		call(service, "GetTextSize", "Hello", 14, nil, nil)
-	end):toThrow()
-	local disabled = Lute.fixture.bridge(nil, { ui = { measureBounds = false } })
-	own(function()
-		disabled.close()
-	end)
-	expect(function()
-		local service = disabled.placeEngine().service "TextService"
-		call(service, "GetTextBoundsAsync", {})
-	end):toThrow()
-end)
-it("takes the width of cut-off rich text from a truncateBounds provider", function(own)
-	local roots: { Roblox.Instance } = {}
-	local shown: { unknown } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		ui = {
-			truncateBounds = function(parameters, mode, lines, wrapped)
-				table.insert(shown, { parameters.Text, mode, lines, wrapped })
-				return 42
-			end,
-		},
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 100, Y = 100 }
-			end,
-		},
-	})
-	own(bridge.close)
-	local env, font = bridge.environment, "rbxasset://fonts/families/BuilderSans.json"
-	local label = env.createInstance("TextLabel", {
-		FontFace = Roblox.datatypes.Font.new(font),
-		TextSize = 16,
-		Text = "Choose a driver",
-		RichText = true,
-		TextWrapped = true,
-		TextTruncate = Roblox.datatypes.Enum.TextTruncate.AtEnd,
-		Size = Roblox.datatypes.UDim2.fromOffset(60, 20),
-	})
-	table.insert(roots, label)
-	assert(bridge.layout).step()
-	expect(shown):toEqual { { "Choose a driver", "AtEnd", 1, true } }
-	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(42, 16))
-	expect(label.TextFits):toBe(false)
-end)
-
-it("measures fixed text once before publishing the completed layout", function(own)
-	local roots: { Roblox.Instance } = {}
-	local calls = 0
-	local bridge = Lute.fixture.bridge(nil, {
-		ui = {
-			measureBounds = function(parameters)
-				if parameters.Text == "sample" then
-					calls += 1
-				end
-				return Roblox.datatypes.Vector2.new(#parameters.Text, 14)
-			end,
-		},
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 100, Y = 100 }
-			end,
-		},
-	})
-	own(bridge.close)
-	local label = bridge.environment.createInstance(
-		"TextLabel",
-		{ Size = Roblox.datatypes.UDim2.fromOffset(100, 20), Text = "sample" }
-	)
-	table.insert(roots, label)
-	assert(bridge.layout).step()
-	expect(calls):toBe(1)
-	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(6, 14))
-end)
-
-it("retries geometry that a failed publication left pending", function(own)
-	local roots: { Roblox.Instance } = {}
-	local options: Lute.FixtureOptions = {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 100, Y = 100 }
-			end,
-		},
-	}
-	local bridge = Lute.fixture.bridge(nil, options)
-	own(bridge.close)
-	local env = bridge.environment
-	local frame = env.createInstance("Frame", { Size = Roblox.datatypes.UDim2.fromOffset(27, 33) })
-	table.insert(roots, frame)
-	local publish = env.publish
-	env.publish = function(object, key, value)
-		if key == "AbsoluteSize" then
-			error("interrupted publication", 0)
-		end
-		publish(object, key, value)
-	end
-	local layout = assert(bridge.layout)
-	expect(function()
-		layout.step()
-	end):toThrow "interrupted publication"
-	env.publish = publish
-	layout.step()
-	expect(frame.AbsoluteSize):toEqual(Roblox.datatypes.Vector2.new(27, 33))
-end)
-
-it("finds a scaled text size with a bounded number of provider calls", function(own)
-	local roots: { Roblox.Instance } = {}
-	local calls = 0
-	local bridge = Lute.fixture.bridge(nil, {
-		ui = {
-			measureBounds = function(parameters)
-				calls += 1
-				return Roblox.datatypes.Vector2.new(
-					if parameters.Text == "" then 0 else parameters.Size,
-					parameters.Size
-				)
-			end,
-		},
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(bridge.close)
-	local label = bridge.environment.createInstance("TextLabel", {
-		Size = Roblox.datatypes.UDim2.fromOffset(8, 8),
-		Text = "X",
-		TextWrapped = true,
-		TextScaled = true,
-	})
-	table.insert(roots, label)
-	assert(bridge.layout).step()
-	expect(label.TextBounds):toEqual(Roblox.datatypes.Vector2.new(8, 8))
-	expect(calls <= 24):toBe(true)
-end)
-
-it("automatic text shrinks after edits and withholds a label whose text is not modeled", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local env, layout = bridge.environment, assert(bridge.layout)
-	local frame = env.createInstance("Frame", { Size = library.UDim2.fromOffset(100, 100) })
-	table.insert(roots, frame)
-	local label = env.createInstance("TextLabel", {
-		Parent = frame,
-		Size = library.UDim2.fromOffset(100, 0),
-		FontFace = library.Font.new "rbxasset://fonts/families/BuilderSans.json",
-		TextSize = 14,
-		Text = string.rep("Wrapped text ", 6),
-		TextWrapped = true,
-		AutomaticSize = library.Enum.AutomaticSize.Y,
-	})
-	layout.step()
-	expect(label.AbsoluteSize):toEqual(library.Vector2.new(100, 84))
-	label.Text = "Hello"
-	layout.step()
-	expect(label.AbsoluteSize):toEqual(library.Vector2.new(100, 14))
-	expect(label.TextBounds):toEqual(library.Vector2.new(27, 14))
-	label.AutomaticSize = library.Enum.AutomaticSize.None
-	label.Size = library.UDim2.fromOffset(100, 14)
-	label.Text = string.rep("Wrapped text ", 6)
-	layout.step()
-	expect(label.TextBounds):toEqual(library.Vector2.new(76, 14))
-	expect(label.TextFits):toBe(false)
-	label.TextWrapped = false
-	label.Text = "Hello\nworld"
-	layout.step()
-	expect(label.TextBounds):toEqual(library.Vector2.new(29, 28))
-	expect(label.TextFits):toBe(true)
-	label.TextWrapped = true
-	label.AutomaticSize = library.Enum.AutomaticSize.Y
-	label.Text = "Hello"
-	frame.Size = library.UDim2.fromOffset(200, 200)
-	label.Text = "你好"
-	layout.step()
-	expect(frame.AbsoluteSize):toEqual(library.Vector2.new(200, 200))
-	for _, property in { "TextBounds", "TextFits", "AbsoluteSize" } do
-		expect(function()
-			env.propertyOf(label, property)
-		end):toThrow "unsupported_text_metrics"
-	end
-end)
-
-it("Legacy Arial kerns across spaces and keeps its own line height", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local parameters = bridge.environment.createInstance("GetTextBoundsParams", {
-		Font = library.Font.new "rbxasset://fonts/families/LegacyArial.json",
-		Size = 14,
-		Width = 0,
-	})
-	local service = bridge.placeEngine().service "TextService"
-	for _, entry in
+	local cutCases: { { f: string, s: number, t: string, w: number, l: number, wrap: boolean, rich: boolean?, msg: string } } =
 		{
-			{ text = "A", width = 13 },
-			{ text = " A", width = 18 },
-			{ text = "H A", width = 31 },
-			{ text = "K2A", width = 36 },
+			{
+				f = "BuilderSans",
+				s = 16,
+				t = "Automatic transmission mode",
+				w = 144,
+				l = 1,
+				wrap = true,
+				msg = "AtEnd where the last whole word ends near the middle of the line",
+			},
+			{
+				f = "BuilderSans",
+				s = 18,
+				t = " Go",
+				w = 12,
+				l = 1,
+				wrap = false,
+				msg = "on a line that starts with a space and has no room for it and the ellipsis",
+			},
+			{
+				f = "BuilderSans",
+				s = 18,
+				t = "  Go",
+				w = 20,
+				l = 1,
+				wrap = false,
+				msg = "AtEnd on a line that starts with several spaces where no whole word fits",
+			},
+			{
+				f = "Nunito",
+				s = 21,
+				t = "one two\nthree affluent",
+				w = 23,
+				l = 3,
+				wrap = true,
+				msg = "with TextWrapped after an earlier line that also ends without a space",
+			},
+			{
+				f = "BuilderSans",
+				s = 16,
+				t = "% AV Way",
+				w = 8,
+				l = 2,
+				wrap = true,
+				msg = "with TextWrapped where a character wider than the label comes before a space",
+			},
+			{
+				f = "SourceSansPro",
+				s = 18,
+				t = "A ffice office",
+				w = 19,
+				l = 2,
+				wrap = true,
+				msg = "on a line that starts with a ligature wider than its room",
+			},
+			{
+				f = "BuilderSans",
+				s = 16,
+				t = "one\n\ntwo ",
+				w = 300,
+				l = 1,
+				wrap = false,
+				rich = true,
+				msg = "with RichText above an empty line that is out of view",
+			},
+		}
+	for _, c in cutCases do
+		expect(function()
+			truncate(makeParams(c.f, c.s, c.t, c.w, c.rich), "AtEnd", c.l, c.wrap)
+		end):toThrow("unsupported_text_metrics: TextTruncate " .. c.msg)
+	end
+	for _, c in
+		{
+			{ s = 14, t = string.rep("a", 10923), msg = "a text of 10923 characters; the engine stops after 10922" },
+			{ s = math.nan, t = "Ready", msg = "a text size that is not a number" },
+			{ s = 14, t = "Ready \255", msg = "byte 0xFF at byte 7 is not valid UTF-8" },
 		}
 	do
-		parameters.Text = entry.text
-		expect(call(service, "GetTextBoundsAsync", parameters)):toEqual(library.Vector2.new(entry.width, 21))
+		expect(function()
+			measure(makeParams("BuilderSans", c.s, c.t, 0))
+		end):toThrow("unsupported_text_metrics: " .. c.msg)
 	end
-	expect(
-		call(
-			service,
-			"GetTextSize",
-			string.rep("Wrapped text ", 6),
-			14,
-			library.Enum.Font.Legacy,
-			library.Vector2.new(100, 50)
-		)
-	):toEqual(library.Vector2.new(78, 42))
 end)
+
+it(
+	"supports explicit providers, truncation/caching/scaling bounds, publication retry and automatic sizing",
+	function(own)
+		local b1 = Lute.fixture.bridge(nil, {
+			ui = {
+				measureBounds = function(): unknown
+					return Roblox.datatypes.Vector2.new(12, 34)
+				end,
+				measureText = false,
+			},
+		})
+		own(b1.close)
+		local s1 = b1.placeEngine().service "TextService"
+		expect(call(s1, "GetTextBoundsAsync", {})):toEqual(Roblox.datatypes.Vector2.new(12, 34))
+		expect(function()
+			call(s1, "GetTextSize", "Hello", 14, nil, nil)
+		end):toThrow()
+		local b2 = Lute.fixture.bridge(nil, { ui = { measureBounds = false } })
+		own(b2.close)
+		expect(function()
+			call(b2.placeEngine().service "TextService", "GetTextBoundsAsync", {})
+		end):toThrow()
+
+		local shown: { unknown } = {}
+		local tBridge, tRoots = layoutFixture(own, 100, 100, {
+			ui = {
+				truncateBounds = function(p, mode, lines, wrapped)
+					table.insert(shown, { p.Text, mode, lines, wrapped })
+					return 42
+				end,
+			},
+		})
+		local tLabel = tBridge.environment.createInstance("TextLabel", {
+			FontFace = Roblox.datatypes.Font.new(familyUrl "BuilderSans"),
+			TextSize = 16,
+			Text = "Choose a driver",
+			RichText = true,
+			TextWrapped = true,
+			TextTruncate = Roblox.datatypes.Enum.TextTruncate.AtEnd,
+			Size = Roblox.datatypes.UDim2.fromOffset(60, 20),
+		})
+		table.insert(tRoots, tLabel)
+		assert(tBridge.layout).step()
+		expect(shown):toEqual { { "Choose a driver", "AtEnd", 1, true } }
+		assert(tLabel.TextBounds == Roblox.datatypes.Vector2.new(42, 16) and tLabel.TextFits == false)
+
+		local fixedCalls = 0
+		local fBridge, fRoots = layoutFixture(own, 100, 100, {
+			ui = {
+				measureBounds = function(p)
+					if p.Text == "sample" then
+						fixedCalls += 1
+					end
+					return Roblox.datatypes.Vector2.new(#p.Text, 14)
+				end,
+			},
+		})
+		local fLabel = fBridge.environment.createInstance(
+			"TextLabel",
+			{ Size = Roblox.datatypes.UDim2.fromOffset(100, 20), Text = "sample" }
+		)
+		table.insert(fRoots, fLabel)
+		assert(fBridge.layout).step()
+		assert(fixedCalls == 1 and fLabel.TextBounds == Roblox.datatypes.Vector2.new(6, 14))
+
+		local pBridge, pRoots = layoutFixture(own, 100, 100)
+		local pEnv, pLayout = pBridge.environment, assert(pBridge.layout)
+		local pFrame = pEnv.createInstance("Frame", { Size = Roblox.datatypes.UDim2.fromOffset(27, 33) })
+		table.insert(pRoots, pFrame)
+		local publish = pEnv.publish
+		pEnv.publish = function(object, key, value)
+			if key == "AbsoluteSize" then
+				error("interrupted publication", 0)
+			end
+			publish(object, key, value)
+		end
+		expect(function()
+			pLayout.step()
+		end):toThrow "interrupted publication"
+		pEnv.publish = publish
+		pLayout.step()
+		expect(pFrame.AbsoluteSize):toEqual(Roblox.datatypes.Vector2.new(27, 33))
+
+		local scaledCalls = 0
+		local sBridge, sRoots = layoutFixture(own, 800, 600, {
+			ui = {
+				measureBounds = function(p)
+					scaledCalls += 1
+					return Roblox.datatypes.Vector2.new(if p.Text == "" then 0 else p.Size, p.Size)
+				end,
+			},
+		})
+		local sLabel = sBridge.environment.createInstance("TextLabel", {
+			Size = Roblox.datatypes.UDim2.fromOffset(8, 8),
+			Text = "X",
+			TextWrapped = true,
+			TextScaled = true,
+		})
+		table.insert(sRoots, sLabel)
+		assert(sBridge.layout).step()
+		assert(sLabel.TextBounds == Roblox.datatypes.Vector2.new(8, 8) and scaledCalls <= 24)
+
+		local aBridge, aRoots = layoutFixture(own, 800, 600)
+		local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
+		local aEnv, aLayout = aBridge.environment, assert(aBridge.layout)
+		local frame = aEnv.createInstance("Frame", { Size = library.UDim2.fromOffset(100, 100) })
+		table.insert(aRoots, frame)
+		local label = aEnv.createInstance("TextLabel", {
+			Parent = frame,
+			Size = library.UDim2.fromOffset(100, 0),
+			FontFace = library.Font.new(familyUrl "BuilderSans"),
+			TextSize = 14,
+			Text = string.rep("Wrapped text ", 6),
+			TextWrapped = true,
+			AutomaticSize = library.Enum.AutomaticSize.Y,
+		})
+		aLayout.step()
+		expect(label.AbsoluteSize):toEqual(library.Vector2.new(100, 84))
+		label.Text = "Hello"
+		aLayout.step()
+		assert(label.AbsoluteSize == library.Vector2.new(100, 14) and label.TextBounds == library.Vector2.new(27, 14))
+		label.AutomaticSize, label.Size, label.Text =
+			library.Enum.AutomaticSize.None, library.UDim2.fromOffset(100, 14), string.rep("Wrapped text ", 6)
+		aLayout.step()
+		assert(label.TextBounds == library.Vector2.new(76, 14) and label.TextFits == false)
+		label.TextWrapped, label.Text = false, "Hello\nworld"
+		aLayout.step()
+		expect(label.TextBounds):toEqual(library.Vector2.new(29, 28))
+		expect(label.TextFits):toBe(true)
+		label.TextWrapped, label.AutomaticSize, label.Text = true, library.Enum.AutomaticSize.Y, "Hello"
+		frame.Size, label.Text = library.UDim2.fromOffset(200, 200), "你好"
+		aLayout.step()
+		expect(frame.AbsoluteSize):toEqual(library.Vector2.new(200, 200))
+		for _, prop in { "TextBounds", "TextFits", "AbsoluteSize" } do
+			expect(function()
+				aEnv.propertyOf(label, prop)
+			end):toThrow "unsupported_text_metrics"
+		end
+	end
+)
 
 return nil

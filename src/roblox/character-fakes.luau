@@ -1,115 +1,104 @@
 --!strict
-
 local Environment = require "./environment"
 local Types = require "./place-types"
 local Frames = require "./datatypes/cframe"
 local Datatypes = require "./datatypes"
 local Enums = require "./datatypes/enum"
-type Instance = Types.Instance
 
-local DESTROYED_AFTER_SECONDS = 1
+type Inst = Types.Instance
+export type Stages = { equip: (character: Inst) -> (), dress: () -> () }
 
-export type Stages = { equip: (character: Instance) -> (), dress: () -> () }
+local PARTS = { "HumanoidRootPart", "Head" }
+local JOINT_KEYS = { "Part0", "Part1" }
 
-local function retire(environment: Environment.Environment, character: Instance)
-	environment.scheduler.delay(DESTROYED_AFTER_SECONDS, function()
-		if environment.isAlive(character) then
-			character:Destroy()
+local function retire(env: Environment.Environment, char: Inst)
+	env.scheduler.delay(1, function()
+		if env.isAlive(char) then
+			char:Destroy()
 		end
 	end)
 end
 
-local function load(engine: Types.Engine, player: Instance, stages: Stages?): Instance
+local function load(engine: Types.Engine, player: Inst, stages: Stages?): Inst
 	assert(
 		player:IsA "Player" and player.Parent == engine.service "Players",
 		"character loading requires a connected player"
 	)
-	local environment = engine.environment
-	local previous = player.Character
-	local old = if previous ~= nil then environment.assertInstance(previous) else nil
+	local env, prev = engine.environment, player.Character
+	local old = if prev ~= nil then env.assertInstance(prev) else nil
 	if old then
-		environment.fire(player, "CharacterRemoving", old)
-		if environment.isAlive(old) then
+		env.fire(player, "CharacterRemoving", old)
+		if env.isAlive(old) then
 			old.Parent = nil
 		end
 	end
-	local template = engine.service("StarterPlayer"):FindFirstChild "StarterCharacter"
-	local character: Instance
-	if template ~= nil then
-		assert(template:IsA "Model", "StarterCharacter must be a Model")
-		character = assert(template:Clone(), "StarterCharacter must be archivable")
+	local tpl = engine.service("StarterPlayer"):FindFirstChild "StarterCharacter"
+	local char: Inst
+	if tpl ~= nil then
+		assert(tpl:IsA "Model", "StarterCharacter must be a Model")
+		char = assert(tpl:Clone(), "StarterCharacter must be archivable")
 	else
-		character = engine.newInstance "Model"
-		for _, name in { "HumanoidRootPart", "Head" } do
+		char = engine.newInstance "Model"
+		for _, name in PARTS do
 			local part = engine.newInstance "Part"
-			part.Name, part.Parent = name, character
+			part.Name, part.Parent = name, char
 		end
-		local humanoid = engine.newInstance "Humanoid"
-		humanoid.Parent = character
-		local animator = engine.newInstance "Animator"
-		animator.Parent = humanoid
+		local hum = engine.newInstance "Humanoid"
+		hum.Parent, engine.newInstance("Animator").Parent = char, hum
 	end
-	character.Name = player.Name
-	local root = assert(character:FindFirstChild "HumanoidRootPart", "character requires HumanoidRootPart")
+	char.Name = player.Name
+	local root = assert(char:FindFirstChild "HumanoidRootPart", "character requires HumanoidRootPart")
 	assert(root:IsA "BasePart", "character root must be a BasePart")
-	character.PrimaryPart = root
+	char.PrimaryPart = root
 	if stages then
-		stages.equip(character)
+		stages.equip(char)
 	end
-	environment.poke(player, "Character", character)
-	environment.fire(player, "CharacterAdded", character)
-	environment.fire(player, "CharacterAppearanceLoaded", character)
+	env.poke(player, "Character", char)
+	env.fire(player, "CharacterAdded", char)
+	env.fire(player, "CharacterAppearanceLoaded", char)
 	if stages then
 		stages.dress()
 	end
-	character.Parent = engine.service "Workspace"
+	char.Parent = engine.service "Workspace"
 	if old then
-		retire(environment, old)
+		retire(env, old)
 	end
-	local spawn = player.RespawnLocation
-	if spawn ~= nil then
-		local location = environment.assertInstance(spawn)
-		assert(location:IsA "SpawnLocation", "RespawnLocation must be a SpawnLocation")
-		environment.method(character, "PivotTo")(
-			character,
-			Frames.expect(location.CFrame, 2) * engine.datatypes.CFrame.new(0, 3, 0)
-		)
+	if player.RespawnLocation ~= nil then
+		local loc = env.assertInstance(player.RespawnLocation)
+		assert(loc:IsA "SpawnLocation", "RespawnLocation must be a SpawnLocation")
+		env.method(char, "PivotTo")(char, Frames.expect(loc.CFrame, 2) * engine.datatypes.CFrame.new(0, 3, 0))
 	end
-	return character
+	return char
 end
 
-local function replace(engine: Types.Engine, humanoid: Instance, bodyPart: unknown, replacement: Instance): boolean
+local function replace(engine: Types.Engine, hum: Inst, bodyPart: unknown, repl: Inst): boolean
 	assert(Enums.isItem(bodyPart) and Datatypes.enumType(bodyPart) == "BodyPartR15", "body part must be a BodyPartR15")
-	assert(replacement:IsA "BasePart", "replacement must be a BasePart")
-	local name = Enums.itemValue(bodyPart).Name
-	if name == "Unknown" then
+	assert(repl:IsA "BasePart", "replacement must be a BasePart")
+	local name, char = Enums.itemValue(bodyPart).Name, hum.Parent
+	if name == "Unknown" or char == nil or not char:IsA "Model" then
 		return false
 	end
-	local character = humanoid.Parent
-	if character == nil or not character:IsA "Model" then
+	local prev = char:FindFirstChild(name)
+	if prev == nil or not prev:IsA "BasePart" then
 		return false
 	end
-	local previous = character:FindFirstChild(name)
-	if previous == nil or not previous:IsA "BasePart" then
-		return false
-	end
-	assert(replacement.Name == name, "replacement name must match the body part")
-	local environment = engine.environment
-	environment.poke(replacement, "CFrame", previous.CFrame)
-	for _, node in character:GetDescendants() do
+	assert(repl.Name == name, "replacement name must match the body part")
+	local env = engine.environment
+	env.poke(repl, "CFrame", prev.CFrame)
+	for _, node in char:GetDescendants() do
 		if node:IsA "JointInstance" or node:IsA "WeldConstraint" then
-			for _, key in { "Part0", "Part1" } do
-				if environment.propertyOf(node, key) == previous then
-					environment.poke(node, key, replacement)
+			for _, key in JOINT_KEYS do
+				if env.propertyOf(node, key) == prev then
+					env.poke(node, key, repl)
 				end
 			end
 		end
 	end
-	if character.PrimaryPart == previous then
-		character.PrimaryPart = replacement
+	if char.PrimaryPart == prev then
+		char.PrimaryPart = repl
 	end
-	replacement.Parent = character
-	previous:Destroy()
+	repl.Parent = char
+	prev:Destroy()
 	return true
 end
 

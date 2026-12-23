@@ -7,6 +7,8 @@ local Bdd = require "../src/bdd"
 local Verify = require "../src/core"
 local Performance = require "../src/core/performance"
 
+local function noop() end
+
 local function clock()
 	local value = 0
 	return function(): number
@@ -15,58 +17,51 @@ local function clock()
 	end
 end
 
+local function newHarness(source: string?, prefixIds: boolean?): Verify.Harness
+	return Verify.createHarness { now = clock(), source = source, prefixIds = prefixIds }
+end
+
 local function run(harness: Verify.Harness, capabilities: { string }?): Verify.Report
-	return harness:run {
-		executor = "test",
-		capabilities = capabilities or {},
-		environment = { revision = "fixture" },
-	}
+	return harness:run { executor = "test", capabilities = capabilities or {}, environment = { revision = "fixture" } }
+end
+
+local function push(list: { string }, tag: string): (...unknown) -> ()
+	return function()
+		table.insert(list, tag)
+	end
+end
+
+local function failMessage(fn: () -> ()): string
+	local ok, thrown: unknown = pcall(fn)
+	assert(not ok, "expected failure")
+	return tostring(thrown)
 end
 
 describe("verify core", function()
-	it("keeps harness registries isolated", function()
-		local first = Verify.createHarness { now = clock() }
-		local second = Verify.createHarness { now = clock() }
-		first:case("first", function() end)
-		second:case("second", function() end)
-		local firstReport = run(first)
-		local secondReport = run(second)
-		expect(firstReport.total):toEqual(1)
-		expect(firstReport.results[1].name):toEqual "first"
-		expect(secondReport.total):toEqual(1)
-		expect(secondReport.results[1].name):toEqual "second"
-	end)
+	it("isolates registries, orders nested hooks/cleanup and recovers from setup and registration failures", function()
+		local first, second = newHarness(), newHarness()
+		first:case("first", noop)
+		second:case("second", noop)
+		local r1, r2 = run(first), run(second)
+		assert(r1.total == 1 and r1.results[1].name == "first" and r2.total == 1 and r2.results[1].name == "second")
 
-	it("runs nested hooks and cleanup in contractual order", function()
-		local harness = Verify.createHarness { now = clock() }
-		local order: { string } = {}
+		local harness, order: { string } = newHarness(), {}
 		harness:suite("outer", function()
-			harness:beforeEach(function(context)
+			harness:beforeEach(function(ctx)
 				table.insert(order, "outer setup")
-				context:defer(function()
-					table.insert(order, "outer cleanup")
-				end)
+				ctx:defer(push(order, "outer cleanup"))
 			end)
-			harness:afterEach(function()
-				table.insert(order, "outer teardown")
-			end)
+			harness:afterEach(push(order, "outer teardown"))
 			harness:suite("inner", function()
-				harness:beforeEach(function(context)
+				harness:beforeEach(function(ctx)
 					table.insert(order, "inner setup")
-					context:defer(function()
-						table.insert(order, "inner cleanup")
-					end)
+					ctx:defer(push(order, "inner cleanup"))
 				end)
-				harness:afterEach(function()
-					table.insert(order, "inner teardown")
-				end)
-				harness:case("case", function()
-					table.insert(order, "case")
-				end)
+				harness:afterEach(push(order, "inner teardown"))
+				harness:case("case", push(order, "case"))
 			end)
 		end)
-		local report = run(harness)
-		expect(report.failed):toEqual(0)
+		assert(run(harness).failed == 0)
 		expect(order):toEqual {
 			"outer setup",
 			"inner setup",
@@ -76,399 +71,300 @@ describe("verify core", function()
 			"inner cleanup",
 			"outer cleanup",
 		}
-	end)
 
-	it("continues cleanup after failures and retains every failure", function()
-		local harness = Verify.createHarness { now = clock() }
-		local order: { string } = {}
-		harness:case("failure", function(context)
-			context:defer(function()
-				table.insert(order, "oldest")
+		local fHarness, fOrder: { string } = newHarness(), {}
+		fHarness:case("failure", function(ctx)
+			ctx:defer(function()
+				table.insert(fOrder, "oldest")
 				error "oldest failed"
 			end)
-			context:defer(function()
-				table.insert(order, "newest")
+			ctx:defer(function()
+				table.insert(fOrder, "newest")
 				error "newest failed"
 			end)
 			error "case failed"
 		end)
-		local report = run(harness)
-		expect(report.failed):toEqual(1)
-		expect(order):toEqual { "newest", "oldest" }
-		expect(#report.results[1].failures):toEqual(3)
-		expect(report.results[1].failures[1].phase):toEqual "case"
-		expect(report.results[1].failures[1].outcome):toEqual "failed"
-		expect(report.results[1].failures[2].phase):toEqual "cleanup"
-		expect(report.results[1].failures[3].phase):toEqual "cleanup"
-	end)
+		local fRep = run(fHarness)
+		local fails = fRep.results[1].failures
+		assert(
+			fRep.failed == 1
+				and #fails == 3
+				and fails[1].phase == "case"
+				and fails[1].outcome == "failed"
+				and fails[2].phase == "cleanup"
+				and fails[3].phase == "cleanup"
+		)
+		expect(fOrder):toEqual { "newest", "oldest" }
 
-	it("runs teardown and cleanup after setup failure", function()
-		local harness = Verify.createHarness { now = clock() }
-		local order: { string } = {}
-		harness:suite("suite", function()
-			harness:beforeEach(function(context)
-				context:defer(function()
-					table.insert(order, "cleanup")
-				end)
+		local sHarness, sOrder: { string } = newHarness(), {}
+		sHarness:suite("suite", function()
+			sHarness:beforeEach(function(ctx)
+				ctx:defer(push(sOrder, "cleanup"))
 				error "setup failed"
 			end)
-			harness:afterEach(function()
-				table.insert(order, "teardown")
-			end)
-			harness:case("never runs", function()
-				table.insert(order, "case")
-			end)
+			sHarness:afterEach(push(sOrder, "teardown"))
+			sHarness:case("never runs", push(sOrder, "case"))
 		end)
-		local report = run(harness)
-		expect(report.failed):toEqual(1)
-		expect(order):toEqual { "teardown", "cleanup" }
-		expect(report.results[1].failures[1].phase):toEqual "setup"
+		local sRep = run(sHarness)
+		assert(sRep.failed == 1 and sRep.results[1].failures[1].phase == "setup")
+		expect(sOrder):toEqual { "teardown", "cleanup" }
+
+		local bHarness = newHarness()
+		assert(not pcall(function()
+			bHarness:suite("broken", function()
+				error "registration failed"
+			end)
+		end))
+		bHarness:case("root case", noop)
+		expect(run(bHarness).results[1].path):toEqual {}
 	end)
 
-	it("reports missing capabilities as unsupported", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("engine observation", {
+	it("reports capabilities, skips, steps, artifacts, timeouts, cancellations and selection", function()
+		local cap = newHarness()
+		cap:case("engine observation", {
 			requires = { "layout", "engine", "layout" },
 			run = function()
 				error "must not run"
 			end,
 		})
-		local report = run(harness, { "engine" })
-		expect(report.unsupported):toEqual(1)
-		expect(report.failed):toEqual(0)
-		expect(report.results[1].missingCapabilities):toEqual { "layout" }
-	end)
+		local capRep = run(cap, { "engine" })
+		assert(capRep.unsupported == 1 and capRep.failed == 0)
+		expect(capRep.results[1].missingCapabilities):toEqual { "layout" }
 
-	it("distinguishes declared and runtime skips", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:skip("declared", "fixture unavailable")
-		harness:case("runtime", function(context)
-			context:skip "executor declined"
+		local skip = newHarness()
+		skip:skip("declared", "fixture unavailable")
+		skip:case("runtime", function(ctx)
+			ctx:skip "executor declined"
 		end)
-		local report = run(harness)
-		expect(report.skipped):toEqual(2)
-		expect(report.results[1].skipReason):toEqual "fixture unavailable"
-		expect(report.results[2].skipReason):toEqual "executor declined"
-	end)
+		local skipRep = run(skip)
+		assert(
+			skipRep.skipped == 2
+				and skipRep.results[1].skipReason == "fixture unavailable"
+				and skipRep.results[2].skipReason == "executor declined"
+		)
 
-	it("retains steps artifacts limitations and environment", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("receipt", {
+		local rec = newHarness()
+		rec:case("receipt", {
 			limitations = { "one viewport", "one viewport", "no network" },
-			run = function(context)
-				context:step("observe", {
+			run = function(ctx)
+				ctx:step("observe", {
 					actor = "server",
 					run = function()
-						context:expect(4):toBeGreaterThan(3)
+						ctx:expect(4):toBeGreaterThan(3)
 					end,
 				})
-				context:artifact("trace", "build/trace.json", "application/json")
+				ctx:artifact("trace", "build/trace.json", "application/json")
 			end,
 		})
-		local report = run(harness)
-		local result = report.results[1]
-		expect(report.schemaVersion):toEqual(1)
-		expect(report.environment.revision):toEqual "fixture"
-		expect(result.steps[1].status):toEqual "passed"
-		expect(result.steps[1].actor):toEqual "server"
-		expect(result.artifacts[1].reference):toEqual "build/trace.json"
-		expect(result.limitations):toEqual { "no network", "one viewport" }
-	end)
-
-	it("records a failed step as a case failure", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("step", function(context)
-			context:step("break", function()
+		rec:case("step", function(ctx)
+			ctx:step("break", function()
 				error "step broke"
 			end)
 		end)
-		local report = run(harness)
-		expect(report.failed):toEqual(1)
-		expect(report.results[1].steps[1].status):toEqual "failed"
-		expect(report.results[1].steps[1].message):toContain "step broke"
-	end)
+		local recRep = run(rec)
+		local r1, r2 = recRep.results[1], recRep.results[2]
+		assert(recRep.schemaVersion == 1 and recRep.environment.revision == "fixture" and recRep.failed == 1)
+		assert(
+			r1.steps[1].status == "passed"
+				and r1.steps[1].actor == "server"
+				and r1.artifacts[1].reference == "build/trace.json"
+		)
+		expect(r1.limitations):toEqual { "no network", "one viewport" }
+		assert(r2.steps[1].status == "failed")
+		expect(r2.steps[1].message):toContain "step broke"
 
-	it("balances the suite stack when registration fails", function()
-		local harness = Verify.createHarness { now = clock() }
-		local ok = pcall(function()
-			harness:suite("broken", function()
-				error "registration failed"
-			end)
+		local sel = newHarness()
+		sel:suite("inventory", function()
+			sel:case("local", { id = "local", tags = { "fast" }, run = noop })
+			sel:case("engine", { id = "engine", tags = { "fast" }, requires = { "engine" }, run = noop })
 		end)
-		assert(not ok)
-		harness:case("root case", function() end)
-		local report = run(harness)
-		expect(report.results[1].path):toEqual {}
-	end)
-
-	it("selects exact ids suite prefixes tags and capabilities without reordering", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:suite("inventory", function()
-			harness:case("local", { id = "local", tags = { "fast" }, run = function() end })
-			harness:case("engine", {
-				id = "engine",
-				tags = { "fast" },
-				requires = { "engine" },
-				run = function() end,
-			})
-		end)
-		local byId = harness:run {
+		local byId = sel:run { executor = "test", capabilities = { "engine" }, selection = { ids = { "engine" } } }
+		local byShape = sel:run {
 			executor = "test",
 			capabilities = { "engine" },
-			selection = { ids = { "engine" } },
+			selection = { suitePrefixes = { "inventory" }, tags = { "fast" }, capabilities = { "engine" } },
 		}
-		expect(byId.total):toEqual(1)
-		expect(byId.results[1].id):toEqual "engine"
-		local byShape = harness:run {
-			executor = "test",
-			capabilities = { "engine" },
-			selection = {
-				suitePrefixes = { "inventory" },
-				tags = { "fast" },
-				capabilities = { "engine" },
-			},
-		}
-		expect(byShape.total):toEqual(1)
-		expect(byShape.results[1].id):toEqual "engine"
-	end)
+		assert(
+			byId.total == 1
+				and byId.results[1].id == "engine"
+				and byShape.total == 1
+				and byShape.results[1].id == "engine"
+		)
 
-	it("records executor-enforced timeout and still tears down and cleans up", function()
-		local harness = Verify.createHarness { now = clock() }
-		local trace: { string } = {}
-		harness:suite("timeout", function()
-			harness:beforeEach(function(context)
-				context:defer(function()
-					table.insert(trace, "cleanup")
-				end)
+		local tHarness, trace: { string } = newHarness(), {}
+		tHarness:suite("timeout", function()
+			tHarness:beforeEach(function(ctx)
+				ctx:defer(push(trace, "cleanup"))
 			end)
-			harness:afterEach(function()
-				table.insert(trace, "teardown")
-			end)
-			harness:case("case", function()
-				table.insert(trace, "must not run")
-			end)
+			tHarness:afterEach(push(trace, "teardown"))
+			tHarness:case("case", push(trace, "must not run"))
 		end)
-		local report = harness:run {
+		local tRep = tHarness:run {
 			executor = "controlled",
-			invoke = function(phase, callback)
+			invoke = function(phase, cb)
 				if phase == "case" then
 					return { outcome = "timed_out", error = "10ms deadline" }
 				end
-				local ok, message = pcall(function(): unknown
-					callback()
-					return nil
-				end)
-				return if ok then { outcome = "returned" } else { outcome = "failed", error = message }
+				local ok, msg = pcall(cb)
+				return if ok then { outcome = "returned" } else { outcome = "failed", error = msg }
 			end,
 		}
-		expect(report.timedOut):toEqual(1)
-		expect(report.failed):toEqual(0)
+		assert(tRep.timedOut == 1 and tRep.failed == 0 and tRep.results[1].failures[1].outcome == "timed_out")
 		expect(trace):toEqual { "teardown", "cleanup" }
-		expect(report.results[1].failures[1].outcome):toEqual "timed_out"
-	end)
 
-	it("records cancellation separately from failure", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("case", function() end)
-		local report = harness:run {
+		local cHarness = newHarness()
+		cHarness:case("case", noop)
+		local cRep = cHarness:run {
 			executor = "controlled",
 			invoke = function()
 				return { outcome = "cancelled", error = "operator cancelled" }
 			end,
 		}
-		expect(report.cancelled):toEqual(1)
-		expect(report.results[1].status):toEqual "cancelled"
+		assert(cRep.cancelled == 1 and cRep.results[1].status == "cancelled")
 	end)
 
-	it("decodes valid reports and rejects unknown schema majors and count drift", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("case", function() end)
-		local report = run(harness)
-		expect(Verify.decode(report).total):toEqual(1)
+	it("validates decoding, rejects executable/contradictory reports, merges and composes shards", function()
+		local h = newHarness("suites/alpha.verify.luau", false)
+		h:case("one", noop)
+		local seen: { string? } = {}
+		local report = h:run {
+			executor = "worker",
+			environment = {},
+			selection = {
+				predicate = function(subject)
+					table.insert(seen, subject.source)
+					return true
+				end,
+			},
+		}
+		assert(
+			report.results[1].id == "one"
+				and report.results[1].source == "suites/alpha.verify.luau"
+				and Verify.decode(report).total == 1
+		)
+		expect(seen):toEqual { "suites/alpha.verify.luau" }
+		expect(failMessage(function()
+			Verify.createHarness { now = clock(), prefixIds = true }
+		end)):toContain "cannot prefix ids without a source"
+
 		local future = table.clone(report)
 		future.schemaVersion = 2
-		local futureOk = pcall(Verify.decode, future)
-		assert(not futureOk)
 		local drifted = table.clone(report)
 		drifted.passed = 0
-		local driftedOk = pcall(Verify.decode, drifted)
-		assert(not driftedOk)
-	end)
+		local lying = table.clone(report)
+		lying.results = { table.clone(report.results[1]) }
+		lying.results[1].failures = { { phase = "case", outcome = "failed", message = "invented" } }
+		local unnamedSkip = table.clone(report)
+		unnamedSkip.results = { table.clone(report.results[1]) }
+		unnamedSkip.results[1].status, unnamedSkip.passed, unnamedSkip.skipped = "skipped", 0, 1
+		for _, bad in { future, drifted, lying, unnamedSkip } do
+			assert(not pcall(Verify.decode, bad))
+		end
 
-	it("rejects executable report records before reading their fields", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("case", function() end)
-		local report = run(harness)
 		local invoked = false
 		local function reject()
 			invoked = true
 			error "report metamethod must not run"
 		end
 		local executable = setmetatable(table.clone(report), { __index = reject, __iter = reject })
-		expect((pcall(Verify.decode, executable))):toEqual(false)
-		expect(invoked):toEqual(false)
 		local nested = table.clone(report)
-		nested.results = table.clone(report.results)
-		nested.results[1] = setmetatable(table.clone(report.results[1]), { __index = reject, __iter = reject })
-		expect((pcall(Verify.decode, nested))):toEqual(false)
-		expect(invoked):toEqual(false)
-	end)
+		nested.results = { setmetatable(table.clone(report.results[1]), { __index = reject, __iter = reject }) }
+		assert(not pcall(Verify.decode, executable) and not pcall(Verify.decode, nested) and not invoked)
 
-	it("keeps source attribution when it does not compose ids", function()
-		local harness = Verify.createHarness { now = clock(), source = "suites/alpha.verify.luau", prefixIds = false }
-		harness:case("one", function() end)
-		local seen: { string? } = {}
-		local report = harness:run {
-			executor = "worker",
-			environment = {},
-			selection = {
-				predicate = function(subject: Verify.SelectionSubject): boolean
-					table.insert(seen, subject.source)
-					return true
-				end,
-			},
-		}
-		expect(report.results[1].id):toEqual "one"
-		expect(report.results[1].source):toEqual "suites/alpha.verify.luau"
-		expect(seen):toEqual { "suites/alpha.verify.luau" }
-	end)
-
-	it("refuses to prefix ids with a source it was never given", function()
-		local ok, thrown: unknown = pcall(function()
-			Verify.createHarness { now = clock(), prefixIds = true }
-		end)
-		expect(ok):toEqual(false)
-		expect((tostring(thrown))):toContain "cannot prefix ids without a source"
-	end)
-
-	it("merges shard reports while preserving result origins", function()
-		local first = Verify.createHarness { now = clock(), source = "first" }
-		local second = Verify.createHarness { now = clock(), source = "second" }
-		first:case("one", function() end)
-		second:case("two", function() end)
+		local m1, m2 = newHarness "first", newHarness "second"
+		m1:case("one", noop)
+		m2:case("two", noop)
 		local merged = Verify.merge({
-			first:run { executor = "worker", environment = { shard = "1" } },
-			second:run { executor = "worker", environment = { shard = "2" } },
+			m1:run { executor = "worker", environment = { shard = "1" } },
+			m2:run { executor = "worker", environment = { shard = "2" } },
 		}, "aggregate", { run = "fixture" })
-		expect(merged.total):toEqual(2)
-		expect(#merged.sources):toEqual(2)
-		expect(merged.results[1].origin.environment.shard):toEqual "1"
-		expect(merged.results[2].origin.environment.shard):toEqual "2"
-	end)
+		assert(
+			merged.total == 2
+				and #merged.sources == 2
+				and merged.results[1].origin.environment.shard == "1"
+				and merged.results[2].origin.environment.shard == "2"
+		)
 
-	it("collapses identical origins instead of one per source", function()
-		local reports: { Verify.Report } = {}
-		for index = 1, 5 do
-			local harness = Verify.createHarness { now = clock(), source = "source" .. index }
-			harness:case("case", function() end)
-			table.insert(reports, harness:run { executor = "worker", environment = { shard = "1" } })
+		local sameOrigin: { Verify.Report } = {}
+		for i = 1, 5 do
+			local sh = newHarness("source" .. i)
+			sh:case("case", noop)
+			table.insert(sameOrigin, sh:run { executor = "worker", environment = { shard = "1" } })
 		end
-		local merged = Verify.merge(reports, "aggregate", { run = "fixture" })
-		expect(merged.total):toEqual(5)
-		expect(#merged.sources):toEqual(1)
-		expect(merged.sources[1].environment.shard):toEqual "1"
-	end)
+		local collapsed = Verify.merge(sameOrigin, "aggregate", { run = "fixture" })
+		assert(collapsed.total == 5 and #collapsed.sources == 1 and collapsed.sources[1].environment.shard == "1")
 
-	it("composes a crashed shard into a named failure", function()
-		local composed = Verify.compose({
+		local crashed = Verify.compose({
 			{ id = "worker-1", error = "worker exited before writing a report" },
 			{ id = "worker-2" },
 		}, "aggregate", { run = "fixture" })
-		expect(composed.total):toEqual(2)
-		expect(composed.failed):toEqual(2)
-		expect(composed.results[1].id):toEqual "shard:worker-1"
-		expect(composed.results[1].failures[1].phase):toEqual "executor"
-		expect(composed.results[1].failures[1].message):toEqual "worker exited before writing a report"
-		expect(composed.results[2].failures[1].message):toEqual "shard produced no report"
-	end)
+		assert(crashed.total == 2 and crashed.failed == 2 and crashed.results[1].id == "shard:worker-1")
+		assert(
+			crashed.results[1].failures[1].phase == "executor"
+				and crashed.results[1].failures[1].message == "worker exited before writing a report"
+		)
+		expect(crashed.results[2].failures[1].message):toEqual "shard produced no report"
 
-	it("composes an undecodable shard payload into a named failure", function()
-		local harness = Verify.createHarness { now = clock(), source = "good" }
-		harness:case("passes", function() end)
-		local healthy = harness:run { executor = "worker", environment = { shard = "1" } }
-		local drifted = table.clone(healthy)
-		drifted.passed = 99
-		local composed = Verify.compose({
-			{ id = "worker-1", report = healthy },
-			{ id = "worker-2", report = drifted },
+		local badShard = table.clone(report)
+		badShard.passed = 99
+		local mixed = Verify.compose({
+			{ id = "worker-1", report = report },
+			{ id = "worker-2", report = badShard },
 			{ id = "worker-3", report = "truncated" },
 		}, "aggregate", { run = "fixture" })
-		expect(composed.total):toEqual(3)
-		expect(composed.passed):toEqual(1)
-		expect(composed.failed):toEqual(2)
-		expect(composed.results[2].id):toEqual "shard:worker-2"
-		expect(composed.results[2].failures[1].message):toContain "undecodable shard payload"
-		expect(composed.results[3].id):toEqual "shard:worker-3"
-	end)
+		assert(
+			mixed.total == 3
+				and mixed.passed == 1
+				and mixed.failed == 2
+				and mixed.results[2].id == "shard:worker-2"
+				and mixed.results[3].id == "shard:worker-3"
+		)
+		expect(mixed.results[2].failures[1].message):toContain "undecodable shard payload"
 
-	it("keeps a duplicated case id across shards as a named failure", function()
 		local function claim(shard: string): Verify.Report
-			local harness = Verify.createHarness { now = clock(), source = "shared" }
-			harness:case("contested", function() end)
-			return harness:run { executor = "worker", environment = { shard = shard } }
+			local ch = newHarness "shared"
+			ch:case("contested", noop)
+			return ch:run { executor = "worker", environment = { shard = shard } }
 		end
-		local composed = Verify.compose({
-			{ id = "worker-1", report = claim "1" },
-			{ id = "worker-2", report = claim "2" },
-		}, "aggregate", { run = "fixture" })
-		expect(composed.total):toEqual(2)
-		expect(composed.passed):toEqual(1)
-		expect(composed.failed):toEqual(1)
-		expect(composed.results[1].id):toEqual "shared::contested"
-		expect(composed.results[1].origin.environment.shard):toEqual "1"
-		expect(composed.results[2].id):toEqual "shard:worker-2:duplicate:shared::contested"
-		expect(composed.results[2].failures[1].message):toContain 'kept the copy from shard "worker-1"'
-	end)
+		local dup = Verify.compose(
+			{ { id = "worker-1", report = claim "1" }, { id = "worker-2", report = claim "2" } },
+			"aggregate",
+			{ run = "fixture" }
+		)
+		assert(
+			dup.total == 2
+				and dup.passed == 1
+				and dup.failed == 1
+				and dup.results[1].id == "shared::contested"
+				and dup.results[1].origin.environment.shard == "1"
+		)
+		assert(dup.results[2].id == "shard:worker-2:duplicate:shared::contested")
+		expect(dup.results[2].failures[1].message):toContain 'kept the copy from shard "worker-1"'
 
-	it("rejects a self-contradicting foreign envelope", function()
-		local harness = Verify.createHarness { now = clock(), source = "good" }
-		harness:case("passes", function() end)
-		local report = harness:run { executor = "worker" }
-		local lying = table.clone(report)
-		lying.results = { table.clone(report.results[1]) }
-		lying.results[1].failures = { { phase = "case", outcome = "failed", message = "invented" } }
-		assert(not pcall(Verify.decode, lying))
-
-		local unnamedSkip = table.clone(report)
-		unnamedSkip.results = { table.clone(report.results[1]) }
-		unnamedSkip.results[1].status = "skipped"
-		unnamedSkip.passed = 0
-		unnamedSkip.skipped = 1
-		assert(not pcall(Verify.decode, unnamedSkip))
-	end)
-
-	it("names a source-level prerequisite skip without inventing a failure", function()
-		local report = Verify.syntheticReport {
+		local synth = Verify.syntheticReport {
 			executor = "lute",
 			id = "source:engine:load",
 			name = "engine",
 			status = "skipped",
 			skipReason = "requires Roblox DataModel (script/game)",
 		}
-		expect(report.skipped):toEqual(1)
-		expect(report.failed):toEqual(0)
-		expect(#report.results[1].failures):toEqual(0)
-		expect(report.results[1].skipReason):toEqual "requires Roblox DataModel (script/game)"
-		expect(Verify.decode(report).skipped):toEqual(1)
-		local unnamedSkip: Verify.SyntheticOptions = {
-			executor = "lute",
-			id = "source:engine:load",
-			name = "engine",
-			status = "skipped",
-		}
-		assert(not pcall(Verify.syntheticReport, unnamedSkip))
-		local unnamedCapability: Verify.SyntheticOptions = {
-			executor = "lute",
-			id = "source:engine:load",
-			name = "engine",
-			status = "unsupported",
-		}
-		assert(not pcall(Verify.syntheticReport, unnamedCapability))
+		assert(
+			synth.skipped == 1
+				and synth.failed == 0
+				and #synth.results[1].failures == 0
+				and synth.results[1].skipReason == "requires Roblox DataModel (script/game)"
+				and Verify.decode(synth).skipped == 1
+		)
+		local badSkip: Verify.SyntheticOptions =
+			{ executor = "lute", id = "source:engine:load", name = "engine", status = "skipped" }
+		local badUnsup: Verify.SyntheticOptions =
+			{ executor = "lute", id = "source:engine:load", name = "engine", status = "unsupported" }
+		assert(not pcall(Verify.syntheticReport, badSkip) and not pcall(Verify.syntheticReport, badUnsup))
 	end)
 end)
 
-describe("verify matchers", function()
-	it("supports values structures containment and throws", function()
+describe("verify matchers and spy", function()
+	it("supports core matchers, deep equality with metatables/cycles, negation and containment", function()
 		Verify.expect(4):toBe(4)
 		Verify.expect({ a = 1, b = { 2 } }):toEqual { b = { 2 }, a = 1 }
 		Verify.expect("portable verification"):toContain "table"
@@ -485,27 +381,19 @@ describe("verify matchers", function()
 		Verify.expect(0):toBeTruthy()
 		Verify.expect(nil).never:toBeOk()
 		Verify.expect(false).never:toBeTruthy()
-		local function returnsNothing() end
-		Verify.expect(returnsNothing()):toBeNil()
+		Verify.expect(noop()):toBeNil()
 		Verify.expect("value"):toBeOk()
 		Verify.expect(function()
 			error "expected marker"
 		end):toThrow "marker"
-		local ok = pcall(function()
+		assert(not pcall(function()
 			Verify.expect(1).never:toBe(1)
-		end)
-		assert(not ok)
-	end)
+		end))
 
-	it("retains table indexing semantics in deep equality", function()
-		local indexed = setmetatable({}, { __index = { marker = true } })
-		Verify.expect({ marker = true }):toEqual(indexed)
-	end)
+		Verify.expect({ marker = true }):toEqual(setmetatable({}, { __index = { marker = true } }))
 
-	it("compares shared tables by value in both directions and still detects unequal cycles", function()
 		local shared = { value = 3 }
-		local aliased = { shared, shared }
-		local copied = { { value = 3 }, { value = 3 } }
+		local aliased, copied = { shared, shared }, { { value = 3 }, { value = 3 } }
 		Verify.expect(aliased):toEqual(copied)
 		Verify.expect(copied):toEqual(aliased)
 		Verify.expect({ aliased }):toContain(copied)
@@ -517,13 +405,10 @@ describe("verify matchers", function()
 		Verify.expect(left):toEqual(right)
 		right.value = 2
 		Verify.expect(left).never:toEqual(right)
-	end)
 
-	it("keeps negation satisfiable and composable", function()
 		local first, second = Verify.expect(1), Verify.expect(2)
-		local unequal = first.never.toBe
 		second.never:toBe(1)
-		unequal(first.never, 2)
+		first.never.toBe(first.never, 2)
 		first:toBe(1)
 		assert(first.never.never == first and first.never ~= second.never)
 		Verify.expect(nil).never:toBeNear(1, 0.5)
@@ -532,16 +417,13 @@ describe("verify matchers", function()
 		assert(not pcall(function()
 			Verify.expect(1).never.never:toBe(2)
 		end))
-	end)
 
-	it("separates plain containment from pattern matching", function()
-		Verify.expect("processed 42 rows"):toContain(42)
 		local raises = function()
 			error "armor-safe rule rejected"
 		end
+		Verify.expect("processed 42 rows"):toContain(42)
 		Verify.expect(raises):toThrow "armor-safe"
 		Verify.expect(raises):toThrowMatching "armor%-safe"
-
 		assert(not pcall(function()
 			Verify.expect(raises):toThrow "armor%-safe"
 		end))
@@ -549,28 +431,22 @@ describe("verify matchers", function()
 			Verify.expect(raises):toThrowMatching "^armor"
 		end))
 		assert(not pcall(function()
-			Verify.expect(function() end):toThrowMatching "anything"
+			Verify.expect(noop):toThrowMatching "anything"
 		end))
-	end)
 
-	it("separates deep containment from identity containment", function()
-		local member = { id = "warder" }
-		local twin = { id = "warder" }
-		local collection = { member }
-
-		Verify.expect(collection):toContain(twin)
-		Verify.expect(collection):toContainExactly(member)
+		local member, twin = { id = "warder" }, { id = "warder" }
+		local col = { member }
+		Verify.expect(col):toContain(twin)
+		Verify.expect(col):toContainExactly(member)
 		assert(not pcall(function()
-			Verify.expect(collection):toContainExactly(twin)
+			Verify.expect(col):toContainExactly(twin)
 		end))
-
 		local scalars: { unknown } = { 1, "two", true }
 		Verify.expect(scalars):toContain "two"
 		Verify.expect(scalars):toContainExactly "two"
 		assert(not pcall(function()
 			Verify.expect(scalars):toContainExactly "three"
 		end))
-
 		Verify.expect("processed 42 rows"):toContainExactly(42)
 		Verify.expect("processed 42 rows").never:toContainExactly "43"
 		assert(not pcall(function()
@@ -578,318 +454,218 @@ describe("verify matchers", function()
 		end))
 	end)
 
-	it("names the containment rule it applied when it fails", function()
-		local _, deep: unknown = pcall(function()
+	it("formats diagnostic failure messages accurately without host prefixes", function()
+		expect(failMessage(function()
 			Verify.expect({ 1 }):toContain(2)
-		end)
-		expect((tostring(deep))):toContain "deeply equal member"
-		local _, identical: unknown = pcall(function()
+		end)):toContain "deeply equal member"
+		expect(failMessage(function()
 			Verify.expect({ 1 }):toContainExactly(2)
-		end)
-		expect((tostring(identical))):toContain "identical member"
-		local _, substring: unknown = pcall(function()
+		end)):toContain "identical member"
+		expect(failMessage(function()
 			Verify.expect("text"):toContain "absent"
-		end)
-		expect((tostring(substring))):toContain "substring"
-	end)
+		end)):toContain "substring"
 
-	it("names both stored representations when a float32 comparison fails", function()
-		local _, thrown: unknown = pcall(function()
+		local f32 = failMessage(function()
 			Verify.expect(0.550000011920929):toBeFloat32(0.56)
 		end)
-		local message = tostring(thrown)
-		expect(message):toContain "at float32 precision"
-
-		expect(message):toContain "0.55000001192092896"
-		expect(message):toContain "0.56000000238418579"
-		local _, nonNumber: unknown = pcall(function()
+		expect(f32):toContain "at float32 precision"
+		expect(f32):toContain "0.55000001192092896"
+		expect(f32):toContain "0.56000000238418579"
+		expect(failMessage(function()
 			Verify.expect("0.55"):toBeFloat32(0.55)
-		end)
-		expect((tostring(nonNumber))):toContain "at float32 precision"
-	end)
+		end)):toContain "at float32 precision"
+		assert(
+			Verify.float32(0.55) == 0.550000011920929
+				and Verify.float32(0.55) ~= 0.55
+				and Verify.float32(0.25) == 0.25
+				and Verify.float32(Verify.float32(0.55)) == Verify.float32(0.55)
+		)
 
-	it("exposes the float32 narrowing it compares by", function()
-		expect((Verify.float32(0.55))):toEqual(0.550000011920929)
-		expect(Verify.float32(0.55) == 0.55):toEqual(false)
-		expect((Verify.float32(0.25))):toEqual(0.25)
-		expect((Verify.float32(Verify.float32(0.55)))):toEqual(Verify.float32(0.55))
-	end)
-
-	it("reports the distance a tolerance comparison missed by", function()
-		local _, thrown: unknown = pcall(function()
+		local near = failMessage(function()
 			Verify.expect(1.5):toBeNear(1, 0.25)
 		end)
-		local message = tostring(thrown)
-		expect(message):toContain "to be near"
-		expect(message):toContain "off"
-		expect(message):toContain "0.5"
-		local _, nonNumber: unknown = pcall(function()
+		expect(near):toContain "to be near"
+		expect(near):toContain "off"
+		expect(near):toContain "0.5"
+		expect(failMessage(function()
 			Verify.expect(nil):toBeNear(1, 0.25)
-		end)
-		expect((tostring(nonNumber))):toContain "no distance exists"
-	end)
+		end)):toContain "no distance exists"
 
-	it("carries the caught value into a throw failure", function()
-		local _, missed: unknown = pcall(function()
+		expect(failMessage(function()
 			Verify.expect(function()
 				error "armor-safe rule rejected"
 			end):toThrow "shield"
-		end)
-		expect((tostring(missed))):toContain "armor-safe rule rejected"
-		local _, silent: unknown = pcall(function()
-			Verify.expect(function() end):toThrow()
-		end)
-		expect((tostring(silent))):toContain "(no error)"
-		local _, pattern: unknown = pcall(function()
+		end)):toContain "armor-safe rule rejected"
+		expect(failMessage(function()
+			Verify.expect(noop):toThrow()
+		end)):toContain "(no error)"
+		expect(failMessage(function()
 			Verify.expect(function()
 				error "armor-safe rule rejected"
 			end):toThrowMatching "^shield"
-		end)
-		expect((tostring(pattern))):toContain "armor-safe rule rejected"
-	end)
+		end)):toContain "armor-safe rule rejected"
 
-	it("states the detail a true-with expectation was given", function()
 		Verify.expect(true):toBeTrueWith "the warder holds the gate"
-		local _, thrown: unknown = pcall(function()
+		local tw = failMessage(function()
 			Verify.expect(false):toBeTrueWith "the warder holds the gate"
 		end)
-		expect((tostring(thrown))):toContain "the warder holds the gate"
-		expect((tostring(thrown))):toContain "false"
-	end)
+		expect(tw):toContain "the warder holds the gate"
+		expect(tw):toContain "false"
 
-	it("raises a failure with no host position spliced onto the front", function()
-		local _, thrown: unknown = pcall(function()
+		expect(failMessage(function()
 			Verify.expect(1):toBe(2)
-		end)
-		expect((tostring(thrown))):toEqual "expected to be 2\n     actual: 1"
-		local _, throughBdd: unknown = pcall(function()
-			local harness = Verify.createHarness { now = os.clock }
-			Bdd.create(harness).expect(1):toBe(2)
-		end)
-		expect((tostring(throughBdd))):toEqual "expected to be 2\n     actual: 1"
+		end)):toEqual "expected to be 2\n     actual: 1"
+		expect(failMessage(function()
+			Bdd.create(Verify.createHarness { now = os.clock }).expect(1):toBe(2)
+		end)):toEqual "expected to be 2\n     actual: 1"
 	end)
-end)
 
-describe("verify spy", function()
-	it("records reach, arguments and returns", function()
+	it("records spy calls, returns, overrides, resets, errors and independence", function()
 		local spy = Verify.spy(function(left: number, right: number): number
 			return left + right
 		end)
-		expect((spy.called())):toEqual(false)
-		expect((spy.callCount())):toEqual(0)
-		expect((spy.lastArgs())):toEqual(nil)
-		expect((spy.lastReturn())):toEqual(nil)
-		expect((spy.fn(2, 3))):toEqual(5)
-		expect((spy.callCount())):toEqual(1)
-		expect((spy.called())):toEqual(true)
-		expect((spy.lastArgs())):toEqual { 2, 3 }
-		expect((spy.lastReturn())):toEqual(5)
+		assert(not spy.called() and spy.callCount() == 0 and spy.lastArgs() == nil and spy.lastReturn() == nil)
+		assert(spy.fn(2, 3) == 5 and spy.callCount() == 1 and spy.called() and spy.lastReturn() == 5)
+		expect(spy.lastArgs()):toEqual { 2, 3 }
 		spy.fn(10, 1)
-		expect((spy.callCount())):toEqual(2)
+		assert(spy.callCount() == 2 and spy.calls[2].returnValue == 11)
 		expect(spy.calls[1].args):toEqual { 2, 3 }
-		expect(spy.calls[2].returnValue):toEqual(11)
-	end)
 
-	it("stands in for a collaborator with no implementation", function()
-		local spy = Verify.spy()
-		expect((spy.fn("only", "recorded"))):toEqual(nil)
-		expect((spy.callCount())):toEqual(1)
-		expect((spy.lastArgs())):toEqual { "only", "recorded" }
-		expect((spy.lastReturn())):toEqual(nil)
-	end)
+		local empty = Verify.spy()
+		assert(empty.fn("only", "recorded") == nil and empty.callCount() == 1 and empty.lastReturn() == nil)
+		expect(empty.lastArgs()):toEqual { "only", "recorded" }
 
-	it("restates its behavior without losing its record", function()
-		local spy = Verify.spy(function(_value: string?): unknown
+		local dyn = Verify.spy(function(_v: string?): unknown
 			return nil
 		end)
-		spy.returnValue "fixed"
-		expect((spy.fn())):toEqual "fixed"
-		expect(spy.fn "ignored"):toEqual "fixed"
-		spy.implementation(function(value: string?): string
-			assert(value ~= nil)
-			return value .. "!"
+		dyn.returnValue "fixed"
+		assert(dyn.fn() == "fixed" and dyn.fn "ignored" == "fixed")
+		dyn.implementation(function(v: string?): string
+			return assert(v) .. "!"
 		end)
-		expect(spy.fn "loud"):toEqual "loud!"
-		expect((spy.callCount())):toEqual(3)
-	end)
+		assert(dyn.fn "loud" == "loud!" and dyn.callCount() == 3)
 
-	it("clears its record in place, so a held reference stays live", function()
-		local spy = Verify.spy()
-		local held = spy.calls
-		spy.fn "before"
+		local heldSpy = Verify.spy()
+		local held = heldSpy.calls
+		heldSpy.fn "before"
 		expect(#held):toEqual(1)
-		spy.reset()
-		expect((spy.callCount())):toEqual(0)
-		expect((spy.called())):toEqual(false)
-
-		assert(rawequal(held, spy.calls))
-		spy.fn "after"
+		heldSpy.reset()
+		assert(heldSpy.callCount() == 0 and not heldSpy.called() and rawequal(held, heldSpy.calls))
+		heldSpy.fn "after"
 		expect(#held):toEqual(1)
 		expect(held[1].args):toEqual { "after" }
-	end)
 
-	it("passes every return value through, recording the first", function()
-		local spy = Verify.spy(function(): (string, string)
+		local multi = Verify.spy(function(): (string, string)
 			return "first", "second"
 		end)
-		local first, second = spy.fn()
-		expect(first):toEqual "first"
-		expect(second):toEqual "second"
-		expect((spy.lastReturn())):toEqual "first"
-	end)
+		local a, b = multi.fn()
+		assert(a == "first" and b == "second" and multi.lastReturn() == "first")
 
-	it("records nothing for a call that raised", function()
-		local spy = Verify.spy(function()
+		local failing = Verify.spy(function()
 			error "collaborator refused"
 		end)
-		assert(not pcall(spy.fn))
-		expect((spy.callCount())):toEqual(0)
-	end)
+		assert(not pcall(failing.fn) and failing.callCount() == 0)
 
-	it("keeps two spies independent", function()
-		local left = Verify.spy()
-		local right = Verify.spy()
+		local left, right = Verify.spy(), Verify.spy()
 		left.fn "a"
-		expect((left.callCount())):toEqual(1)
-		expect((right.callCount())):toEqual(0)
+		assert(left.callCount() == 1 and right.callCount() == 0)
 	end)
 end)
 
-describe("selection by source and case name", function()
-	local function registered(): Verify.Harness
-		local harness = Verify.createHarness { now = clock(), source = "alpha.luau", prefixIds = false }
-		harness:case("opens the door", function() end)
-		harness:case("closes the window", function() end)
-		return harness
-	end
-
-	it("selects cases by an exact source and by a case-name substring", function()
-		local harness = registered()
-		local byName = harness:run { executor = "test", selection = { nameContains = "door" } }
-		expect(byName.total):toEqual(1)
-		expect(byName.results[1].name):toEqual "opens the door"
-		local bySource = harness:run { executor = "test", selection = { sources = { "alpha.luau" } } }
-		expect(bySource.total):toEqual(2)
-		local both = harness:run {
-			executor = "test",
-			selection = { sources = { "alpha.luau" }, nameContains = "window" },
+describe("selection and report format", function()
+	it("selects by source, case name and shard and rejects invalid shards", function()
+		local h = newHarness("alpha.luau", false)
+		h:case("opens the door", noop)
+		h:case("closes the window", noop)
+		local byName = h:run { executor = "test", selection = { nameContains = "door" } }
+		assert(byName.total == 1 and byName.results[1].name == "opens the door")
+		assert(h:run({ executor = "test", selection = { sources = { "alpha.luau" } } }).total == 2)
+		assert(
+			h:run({ executor = "test", selection = { sources = { "alpha.luau" }, nameContains = "window" } }).total == 1
+		)
+		local emptySelections: { Verify.Selection } = {
+			{ sources = { "beta.luau" } },
+			{ nameContains = "garage" },
+			{ nameContains = "DOOR" },
+			{ nameContains = "the (door" },
 		}
-		expect(both.total):toEqual(1)
-	end)
-
-	it("selects nothing for another source, a missing name or a substring in the wrong case", function()
-		local harness = registered()
-		expect(harness:run({ executor = "test", selection = { sources = { "beta.luau" } } }).total):toEqual(0)
-		expect(harness:run({ executor = "test", selection = { nameContains = "garage" } }).total):toEqual(0)
-		expect(harness:run({ executor = "test", selection = { nameContains = "DOOR" } }).total):toEqual(0)
-		expect(harness:run({ executor = "test", selection = { nameContains = "the (door" } }).total):toEqual(0)
-	end)
-end)
-
-describe("selection by shard", function()
-	local function registered(count: number): Verify.Harness
-		local harness = Verify.createHarness { now = clock(), source = "alpha.luau", prefixIds = false }
-		for index = 1, count do
-			harness:case(`case {index}`, function() end)
+		for _, sel in emptySelections do
+			expect(h:run({ executor = "test", selection = sel }).total):toEqual(0)
 		end
-		return harness
-	end
 
-	it("puts every selected case in exactly one shard", function()
-		local harness = registered(7)
+		local sh = newHarness("alpha.luau", false)
+		for i = 1, 7 do
+			sh:case(`case {i}`, noop)
+		end
 		local seen: { [string]: number } = {}
-		for index = 1, 3 do
-			local report = harness:run { executor = "test", selection = { shard = { index = index, count = 3 } } }
-			for _, result in report.results do
-				seen[result.name] = (seen[result.name] or 0) + 1
+		for i = 1, 3 do
+			for _, res in sh:run({ executor = "test", selection = { shard = { index = i, count = 3 } } }).results do
+				seen[res.name] = (seen[res.name] or 0) + 1
 			end
 		end
-		for index = 1, 7 do
-			expect(seen[`case {index}`]):toEqual(1)
+		for i = 1, 7 do
+			expect(seen[`case {i}`]):toEqual(1)
 		end
-		local narrowed = harness:run {
-			executor = "test",
-			selection = { nameContains = "case 1", shard = { index = 1, count = 2 } },
-		}
-		expect(narrowed.total):toEqual(1)
-	end)
+		expect(
+			sh:run({ executor = "test", selection = { nameContains = "case 1", shard = { index = 1, count = 2 } } }).total
+		):toEqual(1)
 
-	it("rejects invalid shards and accounts for cases another shard runs", function()
-		local harness = registered(2)
+		local small = newHarness("alpha.luau", false)
+		small:case("case 1", noop)
+		small:case("case 2", noop)
 		for _, shard in
 			{ { index = 0, count = 2 }, { index = 3, count = 2 }, { index = 1, count = 0 }, { index = 1.5, count = 2 } }
 		do
 			expect(function()
-				harness:run { executor = "test", selection = { shard = shard } }
+				small:run { executor = "test", selection = { shard = shard } }
 			end):toThrow()
 		end
-		local accounted = harness:run {
-			executor = "test",
-			selection = { shard = { index = 1, count = 2 }, account = true },
-		}
-		expect(accounted.passed):toEqual(1)
-		expect(accounted.skipped):toEqual(1)
-		local runAgain = harness:run { executor = "test" }
-		expect(runAgain.passed):toEqual(2)
+		local acc = small:run { executor = "test", selection = { shard = { index = 1, count = 2 }, account = true } }
+		assert(acc.passed == 1 and acc.skipped == 1 and small:run({ executor = "test" }).passed == 2)
 	end)
-end)
 
-describe("report format", function()
-	it("deeply snapshots extensible measurement inputs and limits", function()
-		local harness = Verify.createHarness { now = clock() }
-		local metadata = { nested = { { value = "before" } } }
-		local limitMetadata = { labels = { "before" } }
-		harness:case("metadata", function(context)
+	it("deeply snapshots measurement metadata and formats measurement lines cleanly", function()
+		local h = newHarness()
+		local metadata, limitMetadata = { nested = { { value = "before" } } }, { labels = { "before" } }
+		h:case("metadata", function(ctx)
 			local input: Performance.Input = {
 				samples = { 1, 2 },
 				unit = "milliseconds",
 				context = { environment = "lab", signal = "load", timing = "observed" },
 				metadata = metadata,
 			}
-			local limits: Performance.Limits = {
-				unit = "milliseconds",
-				minimumSamples = 1,
-				measureOnly = true,
-				metadata = limitMetadata,
-			}
-			context:measure("bench", "metadata", input, limits)
-			metadata.nested[1].value = "after"
-			limitMetadata.labels[1] = "after"
-			input.samples[1] = 999
+			local limits: Performance.Limits =
+				{ unit = "milliseconds", minimumSamples = 1, measureOnly = true, metadata = limitMetadata }
+			ctx:measure("bench", "metadata", input, limits)
+			metadata.nested[1].value, limitMetadata.labels[1], input.samples[1] = "after", "after", 999
 		end)
-		local report = run(harness)
-		expect(report.passed):toBe(1)
-		local measurement = assert(report.results[1].evidence).measurements[1]
-		expect(measurement.input.samples):toEqual { 1, 2 }
-		expect(measurement.input.metadata):toEqual { nested = { { value = "before" } } }
-		expect(measurement.limits.metadata):toEqual { labels = { "before" } }
-		expect(table.isfrozen(measurement.input)):toBe(true)
-		expect(table.isfrozen(measurement.limits)):toBe(true)
-	end)
+		local rep = run(h)
+		local m = assert(rep.results[1].evidence).measurements[1]
+		assert(rep.passed == 1 and table.isfrozen(m.input) and table.isfrozen(m.limits))
+		expect(m.input.samples):toEqual { 1, 2 }
+		expect(m.input.metadata):toEqual { nested = { { value = "before" } } }
+		expect(m.limits.metadata):toEqual { labels = { "before" } }
 
-	it("prints one line per measurement and nothing for a case without one", function()
-		local harness = Verify.createHarness { now = clock() }
-		harness:case("plain", function() end)
-		harness:case("timed", function(context)
-			context:measure("bench", "load", {
+		local fmt = newHarness()
+		fmt:case("plain", noop)
+		fmt:case("timed", function(ctx)
+			ctx:measure("bench", "load", {
 				samples = { 1, 2, 3, 4 },
 				unit = "milliseconds",
 				context = { environment = "lab", signal = "load", timing = "observed" },
 				percentiles = { 75 },
 			}, { unit = "milliseconds", minimumSamples = 1, measureOnly = true })
 		end)
-		local text = Verify.format(run(harness))
+		local text, count = Verify.format(run(fmt)), 0
 		expect(text):toContain "load [milliseconds] n=4 p50=2 p95=4 p75=3 measured"
-		local lines = string.split(text, "\n")
-		local count = 0
-		for _, line in lines do
+		for _, line in string.split(text, "\n") do
 			if string.find(line, "n=", 1, true) ~= nil then
 				count += 1
 			end
 		end
 		expect(count):toEqual(1)
-		local plain = Verify.createHarness { now = clock() }
-		plain:case("plain", function() end)
+		local plain = newHarness()
+		plain:case("plain", noop)
 		expect(Verify.format(run(plain))).never:toContain "n="
 	end)
 end)

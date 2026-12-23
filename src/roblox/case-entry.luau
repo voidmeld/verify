@@ -1,5 +1,4 @@
 --!strict
-
 local Core = require "../core"
 local Logs = require "./engine-logs"
 
@@ -12,6 +11,10 @@ export type Entry = {
 }
 export type Factory = (Host, string?) -> Entry
 
+local function noHost(): unknown
+	error("no operation host is bound", 0)
+end
+
 local function run(
 	factory: Factory,
 	host: Host,
@@ -21,30 +24,19 @@ local function run(
 	logs: Logs.Drain?
 ): Core.Report
 	local entry = factory(host, runId)
-	local options = entry.options
+	local options = if logs ~= nil or progress ~= nil then table.clone(entry.options) else entry.options
 	if logs ~= nil then
-		local drain = logs
-		options = table.clone(options)
-		local bind = options.bind
+		local drain, bind = logs, options.bind
 		options.bind = function(context: Core.Context): Core.CaseHost
 			context:defer(function()
 				Logs.finish(context, drain, if entry.expectedErrors then entry.expectedErrors[context.id] else nil)
 			end)
 			return if bind
 				then bind(context)
-				else {
-					name = "studio-logs",
-					capabilities = {},
-					environment = {},
-					now = entry.now,
-					invoke = function(_request: Core.OperationRequest): unknown
-						error("no operation host is bound", 0)
-					end,
-				}
+				else { name = "studio-logs", capabilities = {}, environment = {}, now = entry.now, invoke = noHost }
 		end
 	end
 	if progress ~= nil then
-		options = table.clone(options)
 		options.progress = progress
 	end
 	return Core.runCases(entry.cases, options, entry.now, ids)

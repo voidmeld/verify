@@ -14,43 +14,37 @@ export type Saved = {
 	case: { [string]: string },
 	run: RunRecord.Record & { read measurements: { [string]: Metrics.Summary } },
 }
-local function text(value: unknown): string?
-	return if type(value) == "string" then value else nil
-end
 
-local function rowsOf(raw: unknown, path: string): { Checks.Row }
-	local rows: { Checks.Row } = {}
-	if type(raw) ~= "table" then
-		return rows
-	end
-	for _, item in raw do
-		local row = Shape.record(item, "a check in " .. path)
-		if type(row.name) ~= "string" or type(row.ok) ~= "boolean" then
-			error("a check in " .. path .. " has no name and verdict", 0)
-		end
-		table.insert(rows, { name = row.name, ok = row.ok, detail = text(row.detail) or "" })
-	end
-	return rows
-end
-
-local function namesOf(raw: unknown, label: string): { string }
-	return if raw == nil then {} else Shape.copyStrings(raw, label)
+local function text(v: unknown): string?
+	return if type(v) == "string" then v else nil
 end
 
 local function read(path: string): Saved
 	local fields = Shape.record(Wire.parse(fs.readFileToString(path)), "the receipt " .. path)
 	local case: { [string]: string } = {}
 	if type(fields.case) == "table" then
-		for name, value in fields.case do
-			case[tostring(name)] = tostring(value)
+		for k, v in fields.case do
+			case[tostring(k)] = tostring(v)
+		end
+	end
+	local rows: { Checks.Row } = {}
+	if type(fields.checks) == "table" then
+		for _, item in fields.checks do
+			local row = Shape.record(item, "a check in " .. path)
+			if type(row.name) ~= "string" or type(row.ok) ~= "boolean" then
+				error("a check in " .. path .. " has no name and verdict", 0)
+			end
+			rows[#rows + 1] = { name = row.name, ok = row.ok, detail = text(row.detail) or "" }
 		end
 	end
 	local run = {
 		status = text(fields.status) or "without a status",
 		ok = fields.ok == true,
-		checks = rowsOf(fields.checks, path),
-		unreported = namesOf(fields.unreported, "unreported in " .. path),
-		unusable = namesOf(fields.unusable, "unusable in " .. path),
+		checks = rows,
+		unreported = if fields.unreported == nil
+			then {}
+			else Shape.copyStrings(fields.unreported, "unreported in " .. path),
+		unusable = if fields.unusable == nil then {} else Shape.copyStrings(fields.unusable, "unusable in " .. path),
 		stage = text(fields.stage),
 		detail = text(fields.detail),
 		measurements = Metrics.decode(fields.measurements or {}),

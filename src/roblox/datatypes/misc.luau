@@ -81,6 +81,22 @@ local function checkItem(value: unknown, family: string, position: number): Enum
 	return Enum.itemValue(value)
 end
 
+TweenInfoKind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
+	if key == "Time" then
+		return fields[1]
+	elseif key == "EasingStyle" then
+		return fields[2]
+	elseif key == "EasingDirection" then
+		return fields[3]
+	elseif key == "RepeatCount" then
+		return fields[4]
+	elseif key == "Reverses" then
+		return fields[5]
+	elseif key == "DelayTime" then
+		return fields[6]
+	end
+	return Names.missing(TweenInfoKind, key)
+end
 TweenInfoKind.meta.__eq = function(a: TweenInfoValue, b: TweenInfoValue): boolean
 	return a.Time == b.Time
 		and a.EasingStyle == b.EasingStyle
@@ -128,9 +144,9 @@ end
 FloatCurveKeyKind.meta.__newindex = function(value: unknown, key: unknown, assigned: unknown)
 	if key == "LeftTangent" or key == "RightTangent" then
 		if type(assigned) == "number" then
-			Names.fields(value)[key] = Float.f32(assigned)
+			rawset(Names.fields(value), key, Float.f32(assigned))
 		elseif assigned == nil then
-			Names.fields(value)[key] = nil
+			rawset(Names.fields(value), key, nil)
 		else
 			Names.argument(3, "number", assigned)
 		end
@@ -180,16 +196,14 @@ local function tweenInfo(enums: Enums): TweenInfoConstructor
 			delayTime: number?
 		): TweenInfoValue
 			return Names.make(TweenInfoKind, {
-				Time = Float.f32(Float.coerce(if time == nil then 1 else time, 1)),
-				EasingStyle = if easingStyle == nil
-					then enums.EasingStyle.Quad
-					else checkItem(easingStyle, "EasingStyle", 2),
-				EasingDirection = if easingDirection == nil
+				Float.f32(Float.coerce(if time == nil then 1 else time, 1)),
+				if easingStyle == nil then enums.EasingStyle.Quad else checkItem(easingStyle, "EasingStyle", 2),
+				if easingDirection == nil
 					then enums.EasingDirection.Out
 					else checkItem(easingDirection, "EasingDirection", 3),
-				RepeatCount = Float.int32(Float.coerce(repeatCount, 4)),
-				Reverses = reverses == true,
-				DelayTime = Float.f32(Float.coerce(delayTime, 6)),
+				Float.int32(Float.coerce(repeatCount, 4)),
+				reverses == true,
+				Float.f32(Float.coerce(delayTime, 6)),
 			})
 		end,
 	}

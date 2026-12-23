@@ -1,5 +1,4 @@
 --!strict
-
 local Types = require "./environment-types"
 local Frames = require "./datatypes/cframe"
 local Vm = require "./value"
@@ -15,14 +14,12 @@ local function basis(object: Types.Instance): Frames.CFrameValue
 		elseif parent:IsA "PVInstance" then
 			local getPivot = parent.GetPivot
 			assert(type(getPivot) == "function", "attachment ancestor requires GetPivot")
-			local value: unknown = Vm.invoke(Vm.value(getPivot), parent)
-			return Frames.expect(value, 1)
+			return Frames.expect(Vm.invoke(Vm.value(getPivot), parent), 1)
 		end
 		parent = parent.Parent
 	end
 	return Frames.CFrame.identity
 end
-
 worldFrame = function(object: Types.Instance): Frames.CFrameValue
 	return basis(object) * Frames.expect(object.CFrame, 1)
 end

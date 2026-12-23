@@ -7,22 +7,10 @@ local Values = require "./metric-values"
 export type Limits = { read [string]: Values.Limit }
 export type Row = { name: string, ok: boolean, detail: string }
 export type Reported = Rows.Reported
-export type Declaration = {
-	read limits: { read [string]: Limits }?,
-	read reported: { read [number]: string }?,
-}
-export type Declared = {
-	read names: { string },
-	read limits: { [string]: Limits },
-	read reported: { [string]: boolean },
-}
-export type Verdict = {
-	ok: boolean,
-	rows: { Row },
-	unreported: { string },
-	failures: { string },
-	problems: { string },
-}
+export type Declaration = { read limits: { read [string]: Limits }?, read reported: { read [number]: string }? }
+export type Declared =
+	{ read names: { string }, read limits: { [string]: Limits }, read reported: { [string]: boolean } }
+export type Verdict = { ok: boolean, rows: { Row }, unreported: { string }, failures: { string }, problems: { string } }
 
 local UNREPORTED = "nothing reported this check"
 
@@ -50,11 +38,7 @@ local function define(declaration: Declaration): Declared
 	end
 	local names = Shape.sortedKeys(seen)
 	assert(#names > 0, "a declaration needs at least one check")
-	return table.freeze {
-		names = table.freeze(names),
-		limits = table.freeze(limits),
-		reported = table.freeze(reported),
-	}
+	return table.freeze { names = table.freeze(names), limits = table.freeze(limits), reported = table.freeze(reported) }
 end
 
 local function judge(declared: Declared, measurements: unknown, rows: { read [number]: Reported }?): Verdict
@@ -62,57 +46,60 @@ local function judge(declared: Declared, measurements: unknown, rows: { read [nu
 	local reported, problems = Rows.parse(rows)
 	local given: { [string]: { Reported } } = {}
 	for _, row in reported do
-		local list = given[row.name] or {}
-		given[row.name] = list
-		table.insert(list, row)
+		local list = given[row.name]
+		if list == nil then
+			list = {}
+			given[row.name] = list
+		end
+		list[#list + 1] = row
 	end
 	local verdict: Verdict =
 		{ ok = #problems == 0, rows = {}, unreported = {}, failures = table.clone(problems), problems = problems }
 	local function conclude(name: string, faults: { string }, note: string)
 		local ok = #faults == 0
-		table.insert(verdict.rows, { name = name, ok = ok, detail = if ok then note else table.concat(faults, "; ") })
+		local detail = if ok then note else table.concat(faults, "; ")
+		verdict.rows[#verdict.rows + 1] = { name = name, ok = ok, detail = detail }
 		if not ok then
 			verdict.ok = false
-			table.insert(verdict.failures, name .. ": " .. table.concat(faults, "; "))
+			verdict.failures[#verdict.failures + 1] = name .. ": " .. detail
 		end
 	end
 	for _, name in declared.names do
 		local faults: { string } = {}
-		local answered = 0
-		local note = ""
+		local answered, note = 0, ""
 		local limits: Limits = declared.limits[name] or {}
 		for _, metric in Shape.sortedKeys(limits) do
 			local summary = summaries[metric]
 			if summary == nil then
 				local broken = table.find(malformed, metric) ~= nil
 				answered += if broken then 1 else 0
-				table.insert(faults, metric .. (if broken then " is not a metric summary" else " was not measured"))
-				continue
-			end
-			answered += 1
-			local ok, reason = Values.judge(metric, summary, limits[metric])
-			if not ok then
-				table.insert(faults, reason or metric .. " failed")
+				faults[#faults + 1] = metric .. (if broken then " is not a metric summary" else " was not measured")
+			else
+				answered += 1
+				local ok, reason = Values.judge(metric, summary, limits[metric])
+				if not ok then
+					faults[#faults + 1] = reason or metric .. " failed"
+				end
 			end
 		end
 		if declared.reported[name] then
 			local list = given[name] or {}
 			answered += #list
 			if #list == 0 then
-				table.insert(faults, UNREPORTED)
+				faults[#faults + 1] = UNREPORTED
 			elseif #list > 1 then
-				table.insert(faults, ("reported %d times"):format(#list))
+				faults[#faults + 1] = ("reported %d times"):format(#list)
 			end
 			for _, row in list do
 				if row.ok ~= true then
-					table.insert(faults, row.detail or "failed without a detail")
+					faults[#faults + 1] = row.detail or "failed without a detail"
 				else
 					note = row.detail or note
 				end
 			end
 		end
 		if answered == 0 then
-			table.insert(verdict.unreported, name)
+			verdict.unreported[#verdict.unreported + 1] = name
 			if not declared.reported[name] then
 				table.insert(faults, 1, UNREPORTED)
 			end
@@ -124,7 +111,7 @@ local function judge(declared: Declared, measurements: unknown, rows: { read [nu
 			local faults = { "a row was reported for a check that does not declare one" }
 			for _, row in given[name] do
 				if row.ok ~= true then
-					table.insert(faults, row.detail or "failed without a detail")
+					faults[#faults + 1] = row.detail or "failed without a detail"
 				end
 			end
 			conclude(name, faults, "")

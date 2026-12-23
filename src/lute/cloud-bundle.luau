@@ -1,4 +1,5 @@
 --!strict
+
 local fs = require "@std/fs"
 local Base64 = require "../codec/base64"
 local Paths = require "../core/path"
@@ -6,6 +7,7 @@ local Place = require "./place"
 local Wire = require "./wire"
 local rewrite = require "./rewrite-imports"
 local Entry = require "./cloud-entry"
+
 local Bundle = {}
 type Record = { [string]: unknown }
 type Map = { [string]: string }
@@ -45,10 +47,16 @@ local function safe(path: string)
 	)
 end
 
-local supplied = [[
+local function stringValue(value: string): Record
+	return { ["$className"] = "StringValue", ["$properties"] = { Value = value } }
+end
+
+local SUPPLIED = [[
 game workspace Workspace script require getfenv setfenv Instance typeof type print warn task wait spawn delay tick time elapsedTime os utf8 debug shared _G UserSettings
 Vector2 Vector3 Vector2int16 Vector3int16 CFrame Ray Region3 RaycastParams Random OverlapParams Color3 BrickColor UDim UDim2 Rect NumberRange NumberSequence NumberSequenceKeypoint ColorSequence ColorSequenceKeypoint Font TweenInfo Content FloatCurveKey Path2DControlPoint Enum
 ]]
+local BUILTINS: Map = { ["@std/tableext"] = "Table", ["@std/task"] = "Task", ["@std/json"] = "Json" }
+local FIXTURE_IMPORTS: Map = { ["@std/fs"] = "Files", ["@std/path"] = "Path", ["@lute/luau"] = "Compiler" }
 
 function Bundle.guard(source: string): string
 	return if source:find "type%s+function%s+" then "_check" else "assert"
@@ -56,14 +64,12 @@ end
 
 function Bundle.factory(source: string): string
 	local bindings = { "return function(_environment, " .. Bundle.guard(source) .. ")" }
-	for name in supplied:gmatch "%S+" do
+	for name in SUPPLIED:gmatch "%S+" do
 		if source:find(name, 1, true) then
-			table.insert(bindings, "local " .. name .. " = _environment." .. name)
+			bindings[#bindings + 1] = "local " .. name .. " = _environment." .. name
 		end
 	end
-	table.insert(bindings, "return function(...)")
-	table.insert(bindings, source)
-	table.insert(bindings, "end end")
+	bindings[#bindings + 1] = "return function(...)\n" .. source .. "\nend end"
 	return table.concat(bindings, "\n")
 end
 
@@ -73,10 +79,7 @@ function Bundle.archive(bytes: string): Record
 	local count = math.ceil(#encoded / width)
 	local archive: Record = { ["$className"] = "Folder", ["$attributes"] = { CloudParts = count } }
 	for i = 1, count do
-		archive[tostring(i)] = {
-			["$className"] = "StringValue",
-			["$properties"] = { Value = encoded:sub((i - 1) * width + 1, i * width) },
-		}
+		archive[tostring(i)] = stringValue(encoded:sub((i - 1) * width + 1, i * width))
 	end
 	return archive
 end
@@ -97,7 +100,7 @@ local function mountProject(project: Project, tree: Record, files: Map, data: Ma
 				local child = path .. "/" .. entry.name
 				mount(child)
 				if modules[child] or directories[child] then
-					table.insert(entries, { name = entry.name, type = entry.type })
+					entries[#entries + 1] = { name = entry.name, type = entry.type }
 				end
 			end
 		elseif path:match "%.luau$" then
@@ -135,52 +138,36 @@ local function mountProject(project: Project, tree: Record, files: Map, data: Ma
 	local documentTree: Record = { ["$className"] = "Folder" }
 	for path, bytes in documents do
 		safe(path)
-		documentTree[path] = {
-			["$className"] = "StringValue",
-			["$properties"] = { Value = if path:match "%.rbxm$" then Base64.encode(bytes) else bytes },
-		}
+		documentTree[path] = stringValue(if path:match "%.rbxm$" then Base64.encode(bytes) else bytes)
 	end
 	tree.Documents = documentTree
-	tree.Project = {
-		["$className"] = "StringValue",
-		["$properties"] = {
-			Value = Wire.encode { modules = modules, directories = directories, writable = project.writable or {} },
-		},
-	}
+	tree.Project =
+		stringValue(Wire.encode { modules = modules, directories = directories, writable = project.writable or {} })
 	if project.expressions then
 		local expressions = { "return {" }
 		for _, body in project.expressions do
-			table.insert(expressions, ("[%q]=(function() %s end)(),"):format(body, Bundle.factory(body)))
+			expressions[#expressions + 1] = ("[%q]=(function() %s end)(),"):format(body, Bundle.factory(body))
 		end
 		files["Expressions.luau"] = table.concat(expressions, "\n") .. "}"
 	end
 end
 
-local builtins: Map = { ["@std/tableext"] = "Table", ["@std/task"] = "Task", ["@std/json"] = "Json" }
-local fixtureImports: Map = { ["@std/fs"] = "Files", ["@std/path"] = "Path", ["@lute/luau"] = "Compiler" }
-
 function Bundle.resolve(options: Options, file: string, target: string): string
 	local override = if options.resolve then options.resolve(file, target) else nil
-	if override then
-		return override
-	end
-	if builtins[target] then
-		return builtins[target]
+	if override or BUILTINS[target] then
+		return override or BUILTINS[target]
 	end
 	local prefix = options.src .. "/lute/"
-	if file:sub(1, #prefix) == prefix and fixtureImports[target] then
-		return fixtureImports[target]
+	if file:sub(1, #prefix) == prefix and FIXTURE_IMPORTS[target] then
+		return FIXTURE_IMPORTS[target]
 	end
 	local own = file:gsub("%.luau$", ""):gsub("/init$", "")
 	local alias, rest = target:match "^@([%w_%-]+)/?(.*)$"
-	local base = Paths.parent(own)
-	if alias then
-		base = if alias == "self"
+	local base = if alias
+		then (if alias == "self"
 			then own
-			else assert(options.aliases[alias], file .. " requires host import " .. target)
-	else
-		assert(target:sub(1, 1) == ".", "expected relative import " .. target)
-	end
+			else assert(options.aliases[alias], file .. " requires host import " .. target))
+		else (assert(target:sub(1, 1) == ".", "expected relative import " .. target) and Paths.parent(own))
 	local stem = Paths.collapse(Paths.join(base, rest or target), "cloud import escapes root")
 	for _, path in { stem .. ".luau", stem .. "/init.luau" } do
 		safe(path)
@@ -194,36 +181,24 @@ function Bundle.resolve(options: Options, file: string, target: string): string
 	error(file .. " missing " .. target)
 end
 
-local function literals(source: string): { string }
-	local targets: { string } = {}
-	rewrite(source, function(target: string)
-		table.insert(targets, target)
-		return ""
-	end)
-	return targets
-end
-
 function Bundle.build(paths: { string }, directory: string, options: Options): string
 	assert(#paths > 0, "empty cloud selection")
 	local src = options.src
 	safe(src)
 	local files: Map = {}
 	local tree: Record = { ["$className"] = "Folder" }
+	local moduleBytes = options.moduleBytes or 1024 * 1024
 	local function emit(id: string, body: string)
-		if #body <= (options.moduleBytes or 1024 * 1024) then
+		if #body <= moduleBytes then
 			files[id .. ".luau"] = body
 		else
-			local file = directory .. "/" .. id .. ".luau"
-			local model = directory .. "/" .. id .. ".rbxm"
+			local file, model = directory .. "/" .. id .. ".luau", directory .. "/" .. id .. ".rbxm"
 			fs.writeStringToFile(file, body)
 			options.model({ ["$className"] = "Folder", Asset = { ["$path"] = file } }, model)
 			tree[id] = Bundle.archive(fs.readFileToString(model))
 		end
 	end
-
-	local services: Flags = {}
-	local ids: Map = {}
-	local data: Map = {}
+	local services: Flags, ids: Map, data: Map = {}, {}, {}
 	local registry = { "return {" }
 	local function add(path: string): string
 		if not path:match "%.luau$" then
@@ -236,16 +211,24 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 		safe(path)
 		local id = "M" .. #registry
 		ids[path] = id
-		table.insert(registry, ("[%q]=%q,"):format(path, id))
+		registry[#registry + 1] = ("[%q]=%q,"):format(path, id)
 		local source = fs.readFileToString(path)
-		local targets: { string } = if options.imports then options.imports(path, source) else literals(source)
+		local targets: { string }
+		if options.imports then
+			targets = options.imports(path, source)
+		else
+			targets = {}
+			rewrite(source, function(target: string)
+				targets[#targets + 1] = target
+				return ""
+			end)
+		end
 		if #targets == 0 then
 			data[path] = id
 		end
-		local edges: { string } = {}
-		for _, target in targets do
-			local child = add(Bundle.resolve(options, path, target))
-			table.insert(edges, ("[%q]=%q,"):format(target, child))
+		local edges: { string } = table.create<<string>>(#targets)
+		for i, target in targets do
+			edges[i] = ("[%q]=%q,"):format(target, add(Bundle.resolve(options, path, target)))
 		end
 		if options.extra then
 			for _, child in options.extra(path, source) do
@@ -280,16 +263,15 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 	if services.Fixture then
 		local snapshot = assert(options.reflection, "supply a reflection snapshot")
 		safe(snapshot)
-		tree.Reflection =
-			{ ["$className"] = "StringValue", ["$properties"] = { Value = fs.readFileToString(snapshot) } }
+		tree.Reflection = stringValue(fs.readFileToString(snapshot))
 	end
 	if options.adapters then
 		files["Adapters.luau"] = options.adapters
 	end
 	files["Registry.luau"] = table.concat(registry, "\n") .. "}"
 	local core, bdd = src .. "/core/init.luau", src .. "/bdd.luau"
-	local function literal(value: string?): string
-		return if value then ("%q"):format(value) else "nil"
+	local function literal(v: string?): string
+		return if v then ("%q"):format(v) else "nil"
 	end
 	files["CloudConfig.luau"] = ("return {src=%q, core=require(%s), bdd=require(%s), reflection=%s, dynamic=%s, seed=%s, slice=%s}"):format(
 		src,
@@ -300,14 +282,11 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 		tostring(options.seed),
 		tostring(options.sliceSeconds or 0.4)
 	)
-	local xml = Place.bundle { roots = {}, modules = { core, bdd }, verbatim = files }
-	local modules = directory .. "/VerifyModules.rbxmx"
-	local entry = directory .. "/Checks.luau"
-	fs.writeStringToFile(modules, xml)
+	local modules, entry, output =
+		directory .. "/VerifyModules.rbxmx", directory .. "/Checks.luau", directory .. "/bundle.rbxm"
+	fs.writeStringToFile(modules, Place.bundle { roots = {}, modules = { core, bdd }, verbatim = files })
 	fs.writeStringToFile(entry, Entry)
-	tree.VerifyModules = { ["$path"] = modules }
-	tree.Checks = { ["$path"] = entry }
-	local output = directory .. "/bundle.rbxm"
+	tree.VerifyModules, tree.Checks = { ["$path"] = modules }, { ["$path"] = entry }
 	options.model(tree, output)
 	local size = fs.metadata(output).size
 	assert(
@@ -316,4 +295,5 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 	)
 	return output
 end
+
 return Bundle

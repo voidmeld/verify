@@ -3,7 +3,6 @@
 export type Rect = { x: number, y: number, width: number, height: number }
 export type Color = { r: number, g: number, b: number }
 export type Insets = { left: number, top: number, right: number, bottom: number }
-
 export type Screen = {
 	width: number,
 	height: number,
@@ -14,7 +13,6 @@ export type Screen = {
 	input: { string },
 	device: string?,
 }
-
 export type Root = {
 	opacity: number?,
 	index: number,
@@ -28,7 +26,6 @@ export type Root = {
 	zIndexBehavior: string?,
 	rect: Rect,
 }
-
 export type Text = {
 	content: string,
 	size: number,
@@ -44,7 +41,6 @@ export type Text = {
 	color: Color,
 	transparency: number,
 }
-
 export type Focus = {
 	selectionImage: "default" | "visible" | "hidden",
 	autoButtonColor: boolean?,
@@ -52,11 +48,8 @@ export type Focus = {
 	pressedImage: boolean,
 	stateStyled: boolean,
 }
-
 export type Link = { direction: string, index: number?, path: string }
-
 export type Layout = { kind: string, padding: number?, direction: string? }
-
 export type Element = {
 	groupTransparency: number?,
 	opacity: number?,
@@ -87,9 +80,7 @@ export type Element = {
 	padding: Insets?,
 	layout: Layout?,
 }
-
 export type Failure = { path: string, attribute: string, message: string }
-
 export type Dump = {
 	schemaVersion: number,
 	screen: Screen,
@@ -103,347 +94,300 @@ export type Dump = {
 
 local SCHEMA_VERSION = 1
 local DIRECTIONS = { "up", "down", "left", "right" }
-
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local DIR_SET: { [string]: boolean } = { up = true, down = true, left = true, right = true }
 
 local function fail(label: string, message: string): never
 	error(("ui dump %s %s"):format(label, message), 0)
 end
-
-local function object(value: unknown, label: string): { [unknown]: unknown }
-	if type(value) ~= "table" then
+local function present(v: unknown): boolean
+	return v ~= nil and type(v) ~= "userdata"
+end
+local function object(v: unknown, label: string): { [unknown]: unknown }
+	if type(v) ~= "table" then
 		return fail(label, "must be an object")
 	end
-	local result: { [unknown]: unknown } = {}
-	for key, item in value do
-		result[key] = item
+	local out: { [unknown]: unknown } = {}
+	for k, item in v do
+		out[k] = item
 	end
-	return result
+	return out
 end
-
-local function present(value: unknown): boolean
-	return value ~= nil and type(value) ~= "userdata"
+local function num(v: unknown, label: string): number
+	return if type(v) == "number"
+			and v == v
+			and math.abs(v) ~= math.huge
+		then v
+		else fail(label, "must be a finite number")
 end
-
-local function number(value: unknown, label: string): number
-	if type(value) ~= "number" or not finite(value) then
-		return fail(label, "must be a finite number")
+local function str(v: unknown, label: string): string
+	return if type(v) == "string" then v else fail(label, "must be a string")
+end
+local function bool(v: unknown, label: string, def: boolean?): boolean
+	if not present(v) and def ~= nil then
+		return def
 	end
-	return value
+	return if type(v) == "boolean" then v else fail(label, "must be a boolean")
 end
-
-local function optionalNumber(value: unknown, label: string): number?
-	if not present(value) then
-		return nil
-	end
-	return number(value, label)
+local function opt<T>(v: unknown, label: string, parse: (unknown, string) -> T): T?
+	return if present(v) then parse(v, label) else nil
 end
-
-local function text(value: unknown, label: string): string
-	if type(value) ~= "string" then
-		return fail(label, "must be a string")
-	end
-	return value
-end
-
-local function optionalText(value: unknown, label: string): string?
-	if not present(value) then
-		return nil
-	end
-	return text(value, label)
-end
-
-local function boolean(value: unknown, label: string, default: boolean?): boolean
-	if not present(value) and default ~= nil then
-		return default
-	end
-	if type(value) ~= "boolean" then
-		return fail(label, "must be a boolean")
-	end
-	return value
-end
-
-local function optionalBoolean(value: unknown, label: string): boolean?
-	if not present(value) then
-		return nil
-	end
-	return boolean(value, label)
-end
-
-local function array(value: unknown, label: string): { unknown }
-	if not present(value) then
+local function array(v: unknown, label: string): { unknown }
+	if not present(v) then
 		return {}
 	end
-	if type(value) ~= "table" then
+	if type(v) ~= "table" then
 		return fail(label, "must be an array")
 	end
-	local items = object(value, label)
-	local result: { unknown } = {}
-	local index = 1
-	while items[index] ~= nil do
-		result[index] = items[index]
-		index += 1
+	local items, out, i = object(v, label), {}, 1
+	while items[i] ~= nil do
+		out[i] = items[i]
+		i += 1
 	end
-	return result
+	return out
 end
-
-local function rect(value: unknown, label: string): Rect
-	local raw = object(value, label)
+local function rect(v: unknown, l: string): Rect
+	local r = object(v, l)
 	return {
-		x = number(raw.x, label .. ".x"),
-		y = number(raw.y, label .. ".y"),
-		width = math.max(0, number(raw.width, label .. ".width")),
-		height = math.max(0, number(raw.height, label .. ".height")),
+		x = num(r.x, l .. ".x"),
+		y = num(r.y, l .. ".y"),
+		width = math.max(0, num(r.width, l .. ".width")),
+		height = math.max(0, num(r.height, l .. ".height")),
+	}
+end
+local function color(v: unknown, l: string): Color
+	local r = object(v, l)
+	return {
+		r = math.clamp(num(r.r, l .. ".r"), 0, 1),
+		g = math.clamp(num(r.g, l .. ".g"), 0, 1),
+		b = math.clamp(num(r.b, l .. ".b"), 0, 1),
+	}
+end
+local function insets(v: unknown, l: string): Insets
+	local r = object(v, l)
+	return {
+		left = num(r.left, l .. ".left"),
+		top = num(r.top, l .. ".top"),
+		right = num(r.right, l .. ".right"),
+		bottom = num(r.bottom, l .. ".bottom"),
 	}
 end
 
-local function optionalRect(value: unknown, label: string): Rect?
-	if not present(value) then
-		return nil
-	end
-	return rect(value, label)
-end
-
-local function color(value: unknown, label: string): Color
-	local raw = object(value, label)
+local function fields(v: unknown, prefix: string)
+	local raw = object(v, prefix)
+	local dot = if prefix == "" then "" else prefix .. "."
 	return {
-		r = math.clamp(number(raw.r, label .. ".r"), 0, 1),
-		g = math.clamp(number(raw.g, label .. ".g"), 0, 1),
-		b = math.clamp(number(raw.b, label .. ".b"), 0, 1),
-	}
-end
-
-local function insets(value: unknown, label: string): Insets
-	local raw = object(value, label)
-	return {
-		left = number(raw.left, label .. ".left"),
-		top = number(raw.top, label .. ".top"),
-		right = number(raw.right, label .. ".right"),
-		bottom = number(raw.bottom, label .. ".bottom"),
+		raw = raw,
+		n = function(k: string): number
+			return num(raw[k], dot .. k)
+		end,
+		on = function(k: string): number?
+			return opt(raw[k], dot .. k, num)
+		end,
+		s = function(k: string): string
+			return str(raw[k], dot .. k)
+		end,
+		os = function(k: string): string?
+			return opt(raw[k], dot .. k, str)
+		end,
+		b = function(k: string, def: boolean?): boolean
+			return bool(raw[k], dot .. k, def)
+		end,
+		ob = function(k: string): boolean?
+			return if present(raw[k]) then bool(raw[k], dot .. k) else nil
+		end,
+		r = function(k: string): Rect
+			return rect(raw[k], dot .. k)
+		end,
+		oRect = function(k: string): Rect?
+			return opt(raw[k], dot .. k, rect)
+		end,
 	}
 end
 
 local function decode(value: unknown): Dump
-	local raw = object(value, "")
-	if raw.schemaVersion ~= SCHEMA_VERSION then
+	local root = fields(value, "")
+	if root.raw.schemaVersion ~= SCHEMA_VERSION then
 		fail("schemaVersion", ("must be %d"):format(SCHEMA_VERSION))
 	end
-	local screenRaw = object(raw.screen, "screen")
+	local sr = fields(root.raw.screen, "screen")
 	local input: { string } = {}
-	for index, item in array(screenRaw.input, "screen.input") do
-		table.insert(input, text(item, ("screen.input[%d]"):format(index)))
+	for i, item in array(sr.raw.input, "screen.input") do
+		input[i] = str(item, ("screen.input[%d]"):format(i))
 	end
 	local screen: Screen = {
-		width = number(screenRaw.width, "screen.width"),
-		height = number(screenRaw.height, "screen.height"),
-		scale = optionalNumber(screenRaw.scale, "screen.scale") or 1,
-		guiInset = if present(screenRaw.guiInset)
-			then insets(screenRaw.guiInset, "screen.guiInset")
+		width = sr.n "width",
+		height = sr.n "height",
+		scale = sr.on "scale" or 1,
+		guiInset = if present(sr.raw.guiInset)
+			then insets(sr.raw.guiInset, "screen.guiInset")
 			else { left = 0, top = 0, right = 0, bottom = 0 },
-		safeArea = optionalRect(screenRaw.safeArea, "screen.safeArea"),
-		topbarSafeArea = optionalRect(screenRaw.topbarSafeArea, "screen.topbarSafeArea"),
+		safeArea = sr.oRect "safeArea",
+		topbarSafeArea = sr.oRect "topbarSafeArea",
 		input = input,
-		device = optionalText(screenRaw.device, "screen.device"),
+		device = sr.os "device",
 	}
 	local roots: { Root } = {}
-	for index, item in array(raw.roots, "roots") do
-		local where = ("roots[%d]"):format(index)
-		local entry = object(item, where)
-		table.insert(roots, {
-			opacity = math.clamp(optionalNumber(entry.opacity, where .. ".opacity") or 1, 0, 1),
-			index = number(entry.index, where .. ".index"),
-			class = text(entry.class, where .. ".class"),
-			path = text(entry.path, where .. ".path"),
-			enabled = boolean(entry.enabled, where .. ".enabled", true),
-			displayOrder = optionalNumber(entry.displayOrder, where .. ".displayOrder") or 0,
-			world = boolean(entry.world, where .. ".world", false),
-			screenInsets = optionalText(entry.screenInsets, where .. ".screenInsets"),
-			ignoreGuiInset = optionalBoolean(entry.ignoreGuiInset, where .. ".ignoreGuiInset"),
-			zIndexBehavior = optionalText(entry.zIndexBehavior, where .. ".zIndexBehavior"),
-			rect = rect(entry.rect, where .. ".rect"),
-		})
+	for i, item in array(root.raw.roots, "roots") do
+		local e = fields(item, ("roots[%d]"):format(i))
+		roots[i] = {
+			opacity = math.clamp(e.on "opacity" or 1, 0, 1),
+			index = e.n "index",
+			class = e.s "class",
+			path = e.s "path",
+			enabled = e.b("enabled", true),
+			displayOrder = e.on "displayOrder" or 0,
+			world = e.b("world", false),
+			screenInsets = e.os "screenInsets",
+			ignoreGuiInset = e.ob "ignoreGuiInset",
+			zIndexBehavior = e.os "zIndexBehavior",
+			rect = e.r "rect",
+		}
 	end
 	local elements: { Element } = {}
-	for index, item in array(raw.elements, "elements") do
-		local where = ("elements[%d]"):format(index)
-		local entry = object(item, where)
-		if entry.index ~= index then
-			fail(where .. ".index", "must equal its position")
+	for i, item in array(root.raw.elements, "elements") do
+		local w = ("elements[%d]"):format(i)
+		local e = fields(item, w)
+		if e.raw.index ~= i then
+			fail(w .. ".index", "must equal its position")
 		end
-		local links: { Link } = {}
-		for linkIndex, link in array(entry.next, where .. ".next") do
-			local linkWhere = ("%s.next[%d]"):format(where, linkIndex)
-			local linkRaw = object(link, linkWhere)
-			local direction = text(linkRaw.direction, linkWhere .. ".direction")
-			if table.find(DIRECTIONS, direction) == nil then
-				fail(linkWhere .. ".direction", "must be up, down, left or right")
+		local links: { Link }, stops: { string } = {}, {}
+		for li, link in array(e.raw.next, w .. ".next") do
+			local lr = fields(link, ("%s.next[%d]"):format(w, li))
+			local dir = lr.s "direction"
+			if not DIR_SET[dir] then
+				fail(("%s.next[%d].direction"):format(w, li), "must be up, down, left or right")
 			end
-			table.insert(links, {
-				direction = direction,
-				index = optionalNumber(linkRaw.index, linkWhere .. ".index"),
-				path = text(linkRaw.path, linkWhere .. ".path"),
-			})
+			links[li] = { direction = dir, index = lr.on "index", path = lr.s "path" }
 		end
-		local stops: { string } = {}
-		for stopIndex, stop in array(entry.stops, where .. ".stops") do
-			table.insert(stops, text(stop, ("%s.stops[%d]"):format(where, stopIndex)))
+		for si, stop in array(e.raw.stops, w .. ".stops") do
+			stops[si] = str(stop, ("%s.stops[%d]"):format(w, si))
 		end
-		local backgroundRaw = object(entry.background, where .. ".background")
+		local bg = fields(e.raw.background, w .. ".background")
 		local textValue: Text? = nil
-		if present(entry.text) then
-			local t = object(entry.text, where .. ".text")
-			local bounds = object(t.bounds, where .. ".text.bounds")
+		if present(e.raw.text) then
+			local t = fields(e.raw.text, w .. ".text")
+			local b = fields(t.raw.bounds, w .. ".text.bounds")
 			textValue = {
-				content = text(t.content, where .. ".text.content"),
-				xAlignment = optionalText(t.xAlignment, where .. ".text.xAlignment"),
-				yAlignment = optionalText(t.yAlignment, where .. ".text.yAlignment"),
-				size = number(t.size, where .. ".text.size"),
-				bounds = {
-					width = number(bounds.width, where .. ".text.bounds.width"),
-					height = number(bounds.height, where .. ".text.bounds.height"),
-				},
-				fits = optionalBoolean(t.fits, where .. ".text.fits"),
-				scaled = boolean(t.scaled, where .. ".text.scaled", false),
-				wrapped = boolean(t.wrapped, where .. ".text.wrapped", false),
-				truncate = optionalText(t.truncate, where .. ".text.truncate"),
-				font = optionalText(t.font, where .. ".text.font"),
-				bold = boolean(t.bold, where .. ".text.bold", false),
-				color = color(t.color, where .. ".text.color"),
-				transparency = math.clamp(optionalNumber(t.transparency, where .. ".text.transparency") or 0, 0, 1),
+				content = t.s "content",
+				xAlignment = t.os "xAlignment",
+				yAlignment = t.os "yAlignment",
+				size = t.n "size",
+				bounds = { width = b.n "width", height = b.n "height" },
+				fits = t.ob "fits",
+				scaled = t.b("scaled", false),
+				wrapped = t.b("wrapped", false),
+				truncate = t.os "truncate",
+				font = t.os "font",
+				bold = t.b("bold", false),
+				color = color(t.raw.color, w .. ".text.color"),
+				transparency = math.clamp(t.on "transparency" or 0, 0, 1),
 			}
 		end
 		local focus: Focus? = nil
-		if present(entry.focus) then
-			local f = object(entry.focus, where .. ".focus")
-			local image = text(f.selectionImage, where .. ".focus.selectionImage")
-			if image ~= "default" and image ~= "visible" and image ~= "hidden" then
-				fail(where .. ".focus.selectionImage", "must be default, visible or hidden")
+		if present(e.raw.focus) then
+			local f = fields(e.raw.focus, w .. ".focus")
+			local img = f.s "selectionImage"
+			if img ~= "default" and img ~= "visible" and img ~= "hidden" then
+				fail(w .. ".focus.selectionImage", "must be default, visible or hidden")
 			end
 			focus = {
-				selectionImage = if image == "default"
-					then "default"
-					elseif image == "visible" then "visible"
-					else "hidden",
-				autoButtonColor = optionalBoolean(f.autoButtonColor, where .. ".focus.autoButtonColor"),
-				hoverImage = boolean(f.hoverImage, where .. ".focus.hoverImage", false),
-				pressedImage = boolean(f.pressedImage, where .. ".focus.pressedImage", false),
-				stateStyled = boolean(f.stateStyled, where .. ".focus.stateStyled", false),
+				selectionImage = if img == "default" then "default" elseif img == "visible" then "visible" else "hidden",
+				autoButtonColor = f.ob "autoButtonColor",
+				hoverImage = f.b("hoverImage", false),
+				pressedImage = f.b("pressedImage", false),
+				stateStyled = f.b("stateStyled", false),
 			}
 		end
 		local layout: Layout? = nil
-		if present(entry.layout) then
-			local l = object(entry.layout, where .. ".layout")
-			layout = {
-				kind = text(l.kind, where .. ".layout.kind"),
-				padding = optionalNumber(l.padding, where .. ".layout.padding"),
-				direction = optionalText(l.direction, where .. ".layout.direction"),
-			}
+		if present(e.raw.layout) then
+			local l = fields(e.raw.layout, w .. ".layout")
+			layout = { kind = l.s "kind", padding = l.on "padding", direction = l.os "direction" }
 		end
-		local imageValue: { transparency: number }? = nil
-		if present(entry.image) then
-			local i = object(entry.image, where .. ".image")
-			imageValue = { transparency = math.clamp(number(i.transparency, where .. ".image.transparency"), 0, 1) }
+		local imageValue: { transparency: number }? = if present(e.raw.image)
+			then { transparency = math.clamp(fields(e.raw.image, w .. ".image").n "transparency", 0, 1) }
+			else nil
+		local parent = e.on "parent"
+		if parent ~= nil and (parent < 1 or parent >= i or parent % 1 ~= 0) then
+			fail(w .. ".parent", "must name an earlier element")
 		end
-		local parent = optionalNumber(entry.parent, where .. ".parent")
-		if parent ~= nil and (parent < 1 or parent >= index or parent % 1 ~= 0) then
-			fail(where .. ".parent", "must name an earlier element")
-		end
-		local root = number(entry.root, where .. ".root")
-		local groupTransparency = optionalNumber(entry.groupTransparency, where .. ".groupTransparency")
-		if groupTransparency ~= nil then
-			if entry.class ~= "CanvasGroup" or groupTransparency < 0 or groupTransparency > 1 then
-				fail(where .. ".groupTransparency", "must be between zero and one on a CanvasGroup")
-			end
+		local rIdx, gt = e.n "root", e.on "groupTransparency"
+		if gt ~= nil and (e.raw.class ~= "CanvasGroup" or gt < 0 or gt > 1) then
+			fail(w .. ".groupTransparency", "must be between zero and one on a CanvasGroup")
 		end
 		local inherited = if parent ~= nil
 			then elements[parent].opacity
-			else if roots[root] ~= nil then roots[root].opacity else 1
-		local opacity = (inherited or 1) * (1 - (groupTransparency or 0))
-		local projected = optionalNumber(entry.opacity, where .. ".opacity")
-		if projected ~= nil and math.abs(projected - opacity) > 1e-6 then
-			fail(where .. ".opacity", "must equal inherited CanvasGroup opacity")
+			elseif roots[rIdx] ~= nil then roots[rIdx].opacity
+			else 1
+		local opacity = (inherited or 1) * (1 - (gt or 0))
+		local proj = e.on "opacity"
+		if proj ~= nil and math.abs(proj - opacity) > 1e-6 then
+			fail(w .. ".opacity", "must equal inherited CanvasGroup opacity")
 		end
-		table.insert(elements, {
-			groupTransparency = groupTransparency,
+		elements[i] = {
+			groupTransparency = gt,
 			opacity = opacity,
-			index = index,
+			index = i,
 			parent = parent,
-			root = root,
-			class = text(entry.class, where .. ".class"),
-			path = text(entry.path, where .. ".path"),
-			rect = rect(entry.rect, where .. ".rect"),
-			rotation = optionalNumber(entry.rotation, where .. ".rotation") or 0,
-			visible = boolean(entry.visible, where .. ".visible", true),
-			clip = optionalRect(entry.clip, where .. ".clip"),
-			scrollClip = optionalRect(entry.scrollClip, where .. ".scrollClip"),
-			zIndex = optionalNumber(entry.zIndex, where .. ".zIndex") or 1,
-			order = optionalNumber(entry.order, where .. ".order") or index,
-			interactive = boolean(entry.interactive, where .. ".interactive", false),
-			selectable = boolean(entry.selectable, where .. ".selectable", false),
-			active = boolean(entry.active, where .. ".active", false),
-			interactable = boolean(entry.interactable, where .. ".interactable", true),
-			guiState = optionalText(entry.guiState, where .. ".guiState"),
+			root = rIdx,
+			class = e.s "class",
+			path = e.s "path",
+			rect = e.r "rect",
+			rotation = e.on "rotation" or 0,
+			visible = e.b("visible", true),
+			clip = e.oRect "clip",
+			scrollClip = e.oRect "scrollClip",
+			zIndex = e.on "zIndex" or 1,
+			order = e.on "order" or i,
+			interactive = e.b("interactive", false),
+			selectable = e.b("selectable", false),
+			active = e.b("active", false),
+			interactable = e.b("interactable", true),
+			guiState = e.os "guiState",
 			next = links,
-			selectionGroup = boolean(entry.selectionGroup, where .. ".selectionGroup", false),
+			selectionGroup = e.b("selectionGroup", false),
 			stops = stops,
 			background = {
-				color = color(backgroundRaw.color, where .. ".background.color"),
-				transparency = math.clamp(
-					number(backgroundRaw.transparency, where .. ".background.transparency"),
-					0,
-					1
-				),
+				color = color(bg.raw.color, w .. ".background.color"),
+				transparency = math.clamp(bg.n "transparency", 0, 1),
 			},
 			image = imageValue,
 			text = textValue,
 			focus = focus,
-			padding = if present(entry.padding) then insets(entry.padding, where .. ".padding") else nil,
+			padding = opt(e.raw.padding, w .. ".padding", insets),
 			layout = layout,
-		})
+		}
 	end
-	local failures: { Failure } = {}
-	if present(raw.failures) then
-		for index, item in array(raw.failures, "failures") do
-			local where = ("failures[%d]"):format(index)
-			local entry = object(item, where)
-			table.insert(failures, {
-				path = text(entry.path, where .. ".path"),
-				attribute = text(entry.attribute, where .. ".attribute"),
-				message = text(entry.message, where .. ".message"),
-			})
+	local failures: { Failure }? = nil
+	if present(root.raw.failures) then
+		local list: { Failure } = {}
+		for i, item in array(root.raw.failures, "failures") do
+			local e = fields(item, ("failures[%d]"):format(i))
+			list[i] = { path = e.s "path", attribute = e.s "attribute", message = e.s "message" }
 		end
+		failures = list
 	end
 	return {
 		schemaVersion = SCHEMA_VERSION,
 		screen = screen,
 		roots = roots,
 		elements = elements,
-		selected = optionalNumber(raw.selected, "selected"),
-		instances = optionalNumber(raw.instances, "instances") or #elements,
-		truncated = boolean(raw.truncated, "truncated", false),
-		failures = if present(raw.failures) then failures else nil,
+		selected = root.on "selected",
+		instances = root.on "instances" or #elements,
+		truncated = root.b("truncated", false),
+		failures = failures,
 	}
 end
 
-local function intersect(left: Rect?, right: Rect?): Rect?
-	if left == nil then
-		return right
+local function intersect(a: Rect?, b: Rect?): Rect?
+	if a == nil then
+		return b
 	end
-	if right == nil then
-		return left
+	if b == nil then
+		return a
 	end
-	local x1 = math.max(left.x, right.x)
-	local y1 = math.max(left.y, right.y)
-	local x2 = math.min(left.x + left.width, right.x + right.width)
-	local y2 = math.min(left.y + left.height, right.y + right.height)
+	local x1, y1 = math.max(a.x, b.x), math.max(a.y, b.y)
+	local x2, y2 = math.min(a.x + a.width, b.x + b.width), math.min(a.y + a.height, b.y + b.height)
 	return { x = x1, y = y1, width = math.max(0, x2 - x1), height = math.max(0, y2 - y1) }
 end
 
-return {
-	SCHEMA_VERSION = SCHEMA_VERSION,
-	DIRECTIONS = DIRECTIONS,
-	decode = decode,
-	intersect = intersect,
-}
+return { SCHEMA_VERSION = SCHEMA_VERSION, DIRECTIONS = DIRECTIONS, decode = decode, intersect = intersect }

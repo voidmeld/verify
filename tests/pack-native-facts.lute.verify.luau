@@ -13,7 +13,7 @@ local NativeMetrics = require "../src/lute/text-metrics"
 local Faces = require "../tools/lib/text-faces"
 local temporary = require "./temporary"
 
-local ARCHIVE = "src/lute/fixtures/text/metrics.json"
+local ARCHIVE = "src/lute/fixtures/text/metrics.bin"
 local DEVICES = "src/roblox/device-facts.luau"
 local READINGS: { [string]: string } = {
 	["labels.json"] = "tests/fixtures/text-label-readings.json",

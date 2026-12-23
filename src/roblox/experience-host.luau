@@ -1,5 +1,4 @@
 --!strict
-
 local Shape = require "../core/shape"
 local Experience = require "../core/operations"
 local Registries = require "./experience-registry"
@@ -52,39 +51,37 @@ export type Options = {
 	capture: ((actor: string, checkpoint: string) -> { Types.Artifact })?,
 	judge: ((Experience.JudgmentRequest) -> Experience.Judgment)?,
 }
-
 type RunService = {
 	IsStudio: (self: RunService) -> boolean,
 	IsRunning: (self: RunService) -> boolean,
 	IsServer: (self: RunService) -> boolean,
 	IsClient: (self: RunService) -> boolean,
 }
-type DataModel = {
-	PlaceId: number,
-	GameId: number,
-	GetService: (self: DataModel, name: string) -> RunService,
-}
+type DataModel = { PlaceId: number, GameId: number, GetService: (self: DataModel, name: string) -> RunService }
 type Globals = { game: DataModel?, version: (() -> string)? }
 
+local fin, P = Shape.finite, "experience-host: "
+local function rec(v: unknown): { [string]: unknown }
+	assert(type(v) == "table", P .. "expected a request or response record")
+	return Shape.record(v, "experience-host record")
+end
 local function nativeEngine(): Engine
-	local globals: Globals = engineGlobals()
-	local dataModel = globals.game
-	local version = globals.version
-	assert(dataModel ~= nil and version ~= nil, "experience-host: Roblox engine is unavailable")
-	local service = dataModel:GetService "RunService"
-	assert(service:IsRunning(), "experience-host: Roblox simulation is not running")
-	local server, client = service:IsServer(), service:IsClient()
-	assert(server ~= client, "experience-host: run in a live Roblox server or client context")
+	local g: Globals = engineGlobals()
+	local dm, ver = g.game, g.version
+	assert(dm ~= nil and ver ~= nil, P .. "Roblox engine is unavailable")
+	local svc = dm:GetService "RunService"
+	assert(svc:IsRunning(), P .. "Roblox simulation is not running")
+	local srv, cli = svc:IsServer(), svc:IsClient()
+	assert(srv ~= cli, P .. "run in a live Roblox server or client context")
 	return {
-		studio = service:IsStudio(),
-		context = if server then "server" else "client",
-		placeId = dataModel.PlaceId,
-		gameId = dataModel.GameId,
-		version = version(),
+		studio = svc:IsStudio(),
+		context = if srv then "server" else "client",
+		placeId = dm.PlaceId,
+		gameId = dm.GameId,
+		version = ver(),
 		now = os.clock,
 	}
 end
-
 local function endpoint<T>(
 	decode: (unknown) -> T,
 	body: (T, Experience.Request) -> unknown,
@@ -92,267 +89,214 @@ local function endpoint<T>(
 ): Endpoint
 	return {
 		requires = requires,
-		run = function(payload: unknown, request: Experience.Request): unknown
-			return body(decode(payload), request)
+		run = function(payload: unknown, req: Experience.Request): unknown
+			return body(decode(payload), req)
 		end,
 	}
 end
-
-local finite = Shape.finite
-
-local function record(value: unknown): { [string]: unknown }
-	assert(type(value) == "table", "experience-host: expected a request or response record")
-	return Shape.record(value, "experience-host record")
-end
-
-local function request(value: unknown): Experience.Request
-	local fields = record(value)
-	assert(fields.kind == "action" or fields.kind == "query", "experience-host: invalid operation kind")
-	assert(type(fields.actor) == "string" and fields.actor ~= "", "experience-host: missing actor")
-	assert(type(fields.name) == "string" and fields.name ~= "", "experience-host: missing operation name")
-	assert(type(fields.deadline) == "number" and finite(fields.deadline), "experience-host: invalid request deadline")
+local function request(v: unknown): Experience.Request
+	local f = rec(v)
+	assert(f.kind == "action" or f.kind == "query", P .. "invalid operation kind")
+	assert(type(f.actor) == "string" and f.actor ~= "", P .. "missing actor")
+	assert(type(f.name) == "string" and f.name ~= "", P .. "missing operation name")
+	assert(type(f.deadline) == "number" and fin(f.deadline), P .. "invalid request deadline")
 	return {
-		kind = if fields.kind == "action" then "action" else "query",
-		actor = fields.actor,
-		name = fields.name,
-		payload = fields.payload,
-		deadline = fields.deadline,
+		kind = if f.kind == "action" then "action" else "query",
+		actor = f.actor,
+		name = f.name,
+		payload = f.payload,
+		deadline = f.deadline,
 	}
 end
-
-local function wireRequest(value: unknown, now: number): Experience.Request
-	local fields = record(value)
+local function wireRequest(v: unknown, now: number): Experience.Request
+	local f = rec(v)
 	assert(
-		type(fields.remainingSeconds) == "number" and finite(fields.remainingSeconds) and fields.remainingSeconds > 0,
-		"experience-host: invalid remaining request budget"
+		type(f.remainingSeconds) == "number" and fin(f.remainingSeconds) and f.remainingSeconds > 0,
+		P .. "invalid remaining request budget"
 	)
 	return request {
-		kind = fields.kind,
-		actor = fields.actor,
-		name = fields.name,
-		payload = fields.payload,
-		deadline = now + fields.remainingSeconds,
+		kind = f.kind,
+		actor = f.actor,
+		name = f.name,
+		payload = f.payload,
+		deadline = now + f.remainingSeconds,
 	}
 end
-
-local function respondRequest(
-	registry: Registry,
-	capabilities: { string },
+local function capSet(caps: { string }): { [string]: true }
+	local out: { [string]: true } = {}
+	for _, c in caps do
+		out[c] = true
+	end
+	return out
+end
+local function respondReq(
+	reg: Registry,
+	avail: { [string]: true },
 	now: () -> number,
 	actor: string,
-	value: unknown,
-	invocation: Experience.Request
+	v: unknown,
+	inv: Experience.Request
 ): Response
-	local fields = record(value)
-	assert(type(fields.id) == "string" and fields.id ~= "", "experience-host: missing request identity")
-	assert(invocation.actor == actor, "experience-host: request reached the wrong actor")
-	local available: { [string]: true } = {}
-	for _, capability in capabilities do
-		available[capability] = true
-	end
-	local ok, result: unknown = pcall(function(): unknown
-		assert(now() < invocation.deadline, "experience-host: request deadline expired")
-		local output = Registries.dispatch(registry, available, invocation)
-		assert(now() < invocation.deadline, "experience-host: request exceeded its deadline")
-		return output
+	local f = rec(v)
+	assert(type(f.id) == "string" and f.id ~= "", P .. "missing request identity")
+	assert(inv.actor == actor, P .. "request reached the wrong actor")
+	local ok, res: unknown = pcall(function(): unknown
+		assert(now() < inv.deadline, P .. "request deadline expired")
+		local out = Registries.dispatch(reg, avail, inv)
+		assert(now() < inv.deadline, P .. "request exceeded its deadline")
+		return out
 	end)
 	return {
-		id = fields.id,
+		id = f.id,
 		actor = actor,
-		kind = invocation.kind,
-		name = invocation.name,
+		kind = inv.kind,
+		name = inv.name,
 		ok = ok,
-		value = if ok then result else nil,
-		error = if ok then nil else tostring(result),
+		value = if ok then res else nil,
+		error = if ok then nil else tostring(res),
 	}
 end
-
-local function respond(
-	registry: Registry,
-	capabilities: { string },
-	now: () -> number,
-	actor: string,
-	value: unknown
-): Response
-	local invocation = wireRequest(record(value).request, now())
-	return respondRequest(registry, capabilities, now, actor, value, invocation)
+local function respond(reg: Registry, caps: { string }, now: () -> number, actor: string, v: unknown): Response
+	return respondReq(reg, capSet(caps), now, actor, v, wireRequest(rec(v).request, now()))
 end
-
 local function remoteTransport(
-	context: Context,
+	ctx: Context,
 	remote: Remote,
 	actors: { [string]: Context },
-	playerFor: ((actor: string) -> unknown)?
+	playerFor: ((string) -> unknown)?
 ): Transport
-	assert(context == "client" or playerFor ~= nil, "experience-host: server routing requires a player resolver")
+	assert(ctx == "client" or playerFor ~= nil, P .. "server routing requires a player resolver")
 	return {
-		exchange = function(envelope: Envelope): unknown
-			if context == "client" then
-				assert(
-					actors[envelope.request.actor] == "server",
-					"experience-host: client transport only routes to the server"
-				)
-				return remote:InvokeServer(envelope)
+		exchange = function(env: Envelope): unknown
+			if ctx == "client" then
+				assert(actors[env.request.actor] == "server", P .. "client transport only routes to the server")
+				return remote:InvokeServer(env)
 			end
-			assert(
-				actors[envelope.request.actor] == "client",
-				"experience-host: server transport only routes to a client"
-			)
-			local resolve = playerFor
-			assert(resolve ~= nil, "experience-host: server routing requires a player resolver")
-			local player = resolve(envelope.request.actor)
-			assert(player ~= nil, "experience-host: target player is unavailable")
-			return remote:InvokeClient(player, envelope)
+			assert(actors[env.request.actor] == "client", P .. "server transport only routes to a client")
+			local player = assert(playerFor, P .. "server routing requires a player resolver")(env.request.actor)
+			assert(player ~= nil, P .. "target player is unavailable")
+			return remote:InvokeClient(player, env)
 		end,
 	}
 end
-
 local function remoteResponder(
-	registry: Registry,
-	capabilities: { string },
+	reg: Registry,
+	caps: { string },
 	now: () -> number,
 	actor: string,
-	authorize: (caller: unknown, invocation: Experience.Request) -> boolean
-): (caller: unknown, envelope: unknown) -> Response
-	return function(caller: unknown, envelope: unknown): Response
-		local invocation = wireRequest(record(envelope).request, now())
-		assert(authorize(caller, invocation), "experience-host: remote caller is unauthorized")
-		return respondRequest(registry, capabilities, now, actor, envelope, invocation)
+	auth: (unknown, Experience.Request) -> boolean
+): (unknown, unknown) -> Response
+	local avail = capSet(caps)
+	return function(caller: unknown, env: unknown): Response
+		local inv = wireRequest(rec(env).request, now())
+		assert(auth(caller, inv), P .. "remote caller is unauthorized")
+		return respondReq(reg, avail, now, actor, env, inv)
 	end
 end
-
-local function create(options: Options): Experience.Host
-	local engine = options.engine
-	assert(engine.context == "server" or engine.context == "client", "experience-host: invalid engine context")
-	assert(type(engine.studio) == "boolean", "experience-host: missing Studio or Player identity")
-	assert(finite(engine.placeId) and engine.placeId >= 0, "experience-host: invalid place identity")
-	assert(finite(engine.gameId) and engine.gameId >= 0, "experience-host: invalid game identity")
-	assert(type(engine.version) == "string" and engine.version ~= "", "experience-host: missing engine version")
-	assert(
-		options.actors[options.actor] == engine.context,
-		"experience-host: local actor does not match engine context"
-	)
-	for actor, context in options.actors do
-		assert(actor ~= "" and (context == "server" or context == "client"), "experience-host: invalid actor context")
+local function create(opts: Options): Experience.Host
+	local eng = opts.engine
+	assert(eng.context == "server" or eng.context == "client", P .. "invalid engine context")
+	assert(type(eng.studio) == "boolean", P .. "missing Studio or Player identity")
+	assert(fin(eng.placeId) and eng.placeId >= 0, P .. "invalid place identity")
+	assert(fin(eng.gameId) and eng.gameId >= 0, P .. "invalid game identity")
+	assert(type(eng.version) == "string" and eng.version ~= "", P .. "missing engine version")
+	assert(opts.actors[opts.actor] == eng.context, P .. "local actor does not match engine context")
+	for a, c in opts.actors do
+		assert(a ~= "" and (c == "server" or c == "client"), P .. "invalid actor context")
 	end
-	assert(type(engine.now) == "function" and finite(engine.now()), "experience-host: invalid engine clock")
-	local limit = options.maxInFlight or 16
-	assert(finite(limit) and limit >= 1 and limit % 1 == 0, "experience-host: invalid in-flight limit")
-	local capabilities = table.clone(options.capabilities or {})
-	table.insert(capabilities, "roblox-" .. engine.context)
-	local hostName = if engine.simulated
-		then "roblox-simulator"
-		elseif engine.studio then "roblox-studio"
-		else "roblox-player"
-	table.insert(capabilities, hostName)
-	if options.capture ~= nil then
-		table.insert(capabilities, "capture")
+	assert(type(eng.now) == "function" and fin(eng.now()), P .. "invalid engine clock")
+	local limit = opts.maxInFlight or 16
+	assert(fin(limit) and limit >= 1 and limit % 1 == 0, P .. "invalid in-flight limit")
+	local caps = table.clone(opts.capabilities or {})
+	local hostName = if eng.simulated then "roblox-simulator" elseif eng.studio then "roblox-studio" else "roblox-player"
+	caps[#caps + 1], caps[#caps + 1] = "roblox-" .. eng.context, hostName
+	if opts.capture ~= nil then
+		caps[#caps + 1] = "capture"
 	end
-	if options.judge ~= nil then
-		table.insert(capabilities, "judgment")
+	if opts.judge ~= nil then
+		caps[#caps + 1] = "judgment"
 	end
-	for _, capability in Registries.capabilities(options.registry) do
-		table.insert(capabilities, capability)
+	for _, c in Registries.capabilities(opts.registry) do
+		caps[#caps + 1] = c
 	end
-	local available: { [string]: true } = {}
-	for _, capability in capabilities do
-		assert(capability ~= "", "experience-host: empty capability")
-		assert(
-			capability ~= "capture" or options.capture ~= nil,
-			"experience-host: capture capability needs a supplied capture"
-		)
-		assert(
-			capability ~= "judgment" or options.judge ~= nil,
-			"experience-host: judgment capability needs a supplied reviewer"
-		)
-		available[capability] = true
+	local avail: { [string]: true } = {}
+	for _, c in caps do
+		assert(c ~= "", P .. "empty capability")
+		assert(c ~= "capture" or opts.capture ~= nil, P .. "capture capability needs a supplied capture")
+		assert(c ~= "judgment" or opts.judge ~= nil, P .. "judgment capability needs a supplied reviewer")
+		avail[c] = true
 	end
-	local closed, sequence, inFlight = false, 0, 0
-	local function actorReady(actor: string)
-		assert(not closed, "experience-host: host is closed")
-		assert(options.actors[actor] ~= nil, "experience-host: unknown actor " .. actor)
+	local closed, seq, inFlight, capFn, judgeFn = false, 0, 0, opts.capture, opts.judge
+	local function ready(actor: string)
+		assert(not closed, P .. "host is closed")
+		assert(opts.actors[actor] ~= nil, P .. "unknown actor " .. actor)
 	end
 	return {
 		name = hostName,
-		capabilities = capabilities,
+		capabilities = caps,
+		now = eng.now,
+		sleep = opts.sleep,
 		environment = {
-			["roblox.context"] = engine.context,
-			["roblox.version"] = engine.version,
-			["roblox.placeId"] = tostring(engine.placeId),
-			["roblox.gameId"] = tostring(engine.gameId),
+			["roblox.context"] = eng.context,
+			["roblox.version"] = eng.version,
+			["roblox.placeId"] = tostring(eng.placeId),
+			["roblox.gameId"] = tostring(eng.gameId),
 		},
-		now = engine.now,
-		sleep = options.sleep,
-		invoke = function(invocation: Experience.Request): unknown
-			actorReady(invocation.actor)
-			invocation = request(invocation)
-			assert(engine.now() < invocation.deadline, "experience-host: request deadline expired")
-			assert(inFlight < limit, "experience-host: in-flight request limit exceeded")
+		invoke = function(inv: Experience.Request): unknown
+			ready(inv.actor)
+			inv = request(inv)
+			assert(eng.now() < inv.deadline, P .. "request deadline expired")
+			assert(inFlight < limit, P .. "in-flight request limit exceeded")
 			inFlight += 1
-			local ok, output: unknown = pcall(function(): unknown
-				if invocation.actor == options.actor then
-					return Registries.dispatch(options.registry, available, invocation)
+			local ok, out: unknown = pcall(function(): unknown
+				if inv.actor == opts.actor then
+					return Registries.dispatch(opts.registry, avail, inv)
 				end
-				local transport = options.transport
-				assert(transport ~= nil, "experience-host: another actor requires a supplied transport")
-				sequence += 1
-				local id = options.actor .. ":" .. tostring(sequence)
-				local fields = record(transport.exchange {
+				local tr = assert(opts.transport, P .. "another actor requires a supplied transport")
+				seq += 1
+				local id = opts.actor .. ":" .. tostring(seq)
+				local f = rec(tr.exchange {
 					id = id,
 					request = {
-						kind = invocation.kind,
-						actor = invocation.actor,
-						name = invocation.name,
-						payload = invocation.payload,
-						remainingSeconds = invocation.deadline - engine.now(),
+						kind = inv.kind,
+						actor = inv.actor,
+						name = inv.name,
+						payload = inv.payload,
+						remainingSeconds = inv.deadline - eng.now(),
 					},
 				})
-				assert(
-					fields.id == id and fields.actor == invocation.actor,
-					"experience-host: response correlation mismatch"
-				)
-				assert(
-					fields.kind == invocation.kind and fields.name == invocation.name,
-					"experience-host: response operation mismatch"
-				)
-				assert(type(fields.ok) == "boolean", "experience-host: invalid response status")
-				assert(
-					fields.ok,
-					if type(fields.error) == "string" then fields.error else "experience-host: remote operation failed"
-				)
-				return fields.value
+				assert(f.id == id and f.actor == inv.actor, P .. "response correlation mismatch")
+				assert(f.kind == inv.kind and f.name == inv.name, P .. "response operation mismatch")
+				assert(type(f.ok) == "boolean", P .. "invalid response status")
+				assert(f.ok, if type(f.error) == "string" then f.error else P .. "remote operation failed")
+				return f.value
 			end)
 			inFlight -= 1
 			if not ok then
-				error(output, 0)
+				error(out, 0)
 			end
-			assert(engine.now() < invocation.deadline, "experience-host: request exceeded its deadline")
-			return output
+			assert(eng.now() < inv.deadline, P .. "request exceeded its deadline")
+			return out
 		end,
-		capture = if options.capture == nil
+		capture = if capFn == nil
 			then nil
-			else function(actor: string, checkpoint: string): { Types.Artifact }
-				actorReady(actor)
-				local capture = options.capture
-				assert(capture ~= nil)
-				return capture(actor, checkpoint)
+			else function(a: string, cp: string): { Types.Artifact }
+				ready(a)
+				return capFn(a, cp)
 			end,
-		judge = if options.judge == nil
+		judge = if judgeFn == nil
 			then nil
-			else function(judgment: Experience.JudgmentRequest): Experience.Judgment
-				actorReady(judgment.actor)
-				local judge = options.judge
-				assert(judge ~= nil)
-				return judge(judgment)
+			else function(j: Experience.JudgmentRequest): Experience.Judgment
+				ready(j.actor)
+				return judgeFn(j)
 			end,
 		close = function()
-			if closed then
-				return
-			end
-			closed = true
-			local transport = options.transport
-			if transport ~= nil and transport.close ~= nil then
-				transport.close()
+			if not closed then
+				closed = true
+				local tr = opts.transport
+				if tr and tr.close then
+					tr.close()
+				end
 			end
 		end,
 	}

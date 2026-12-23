@@ -1,22 +1,10 @@
 --!strict
 
 local Shape = require "./shape"
-
 local Types = require "./types"
 
-export type Request = {
-	kind: "action" | "query",
-	actor: string,
-	name: string,
-	payload: unknown,
-	deadline: number,
-}
-export type JudgmentRequest = {
-	actor: string,
-	checkpoint: string,
-	criterion: string,
-	artifacts: { Types.Artifact },
-}
+export type Request = { kind: "action" | "query", actor: string, name: string, payload: unknown, deadline: number }
+export type JudgmentRequest = { actor: string, checkpoint: string, criterion: string, artifacts: { Types.Artifact } }
 export type Judgment = Types.Judgment
 export type Host = {
 	name: string,
@@ -33,12 +21,8 @@ export type Observation = Types.Observation
 export type Checkpoint = Types.Checkpoint
 export type Review = Types.Review
 export type Measurement = Types.Measurement
-export type Parity = {
-	status: "passed" | "failed" | "unsupported",
-	differences: { string },
-}
+export type Parity = { status: "passed" | "failed" | "unsupported", differences: { string } }
 export type Evidence = Types.Evidence
-
 export type Operation<I, O> = {
 	read kind: "action" | "query",
 	read name: string,
@@ -47,7 +31,7 @@ export type Operation<I, O> = {
 }
 export type Endpoint = { run: (unknown, Request) -> unknown, requires: { string }? }
 
-local checkedNumber = Shape.checkedNumber
+local finite = Shape.finite
 
 local function operation<I, O>(definition: Operation<I, O>): Operation<I, O>
 	assert(definition.name ~= "", "operation needs a name")
@@ -64,41 +48,34 @@ local function bind<I, O>(definition: Operation<I, O>, body: (I, Request) -> O):
 	}
 end
 
-local finite = Shape.finite
-
 local function snapshot(value: unknown, ancestors: { [unknown]: boolean }?): unknown
 	local kind = type(value)
 	if kind == "nil" or kind == "string" or kind == "boolean" then
 		return value
 	elseif kind == "number" then
-		assert(finite(checkedNumber(value)), "observations must be finite")
+		assert(finite(value), "observations must be finite")
 		return value
 	end
 	assert(type(value) == "table", "observations must be portable values")
 	assert(getmetatable(value) == nil, "observations must be plain values")
-	local numeric, named, count, maximum = false, false, 0, 0
-	for key in value do
-		if type(key) == "number" then
-			assert(key >= 1 and key % 1 == 0 and finite(key), "observations require dense arrays")
-			numeric, count, maximum = true, count + 1, math.max(maximum, key)
-		else
-			assert(type(key) == "string", "observations require string keys")
-			named = true
-		end
-	end
-	assert(not (numeric and named) and count == maximum, "observations require a dense array or string map")
 	local seen: { [unknown]: boolean } = ancestors or {}
 	assert(not seen[value], "observations must not contain cycles")
 	seen[value] = true
+	local numeric, named, count, maximum = false, false, 0, 0
 	local copy: { [string | number]: unknown } = {}
 	for key, child in value do
-		assert(type(key) == "string" or type(key) == "number", "observation keys must be strings or numbers")
 		if type(key) == "number" then
-			assert(finite(key), "observation keys must be finite")
+			assert(key >= 1 and key % 1 == 0 and finite(key), "observations require dense arrays")
+			numeric, count, maximum = true, count + 1, math.max(maximum, key)
+			copy[key] = snapshot(child, seen)
+		else
+			assert(type(key) == "string", "observations require string keys")
+			named = true
+			copy[key] = snapshot(child, seen)
 		end
-		copy[key] = snapshot(child, seen)
 	end
 	seen[value] = nil
+	assert(not (numeric and named) and count == maximum, "observations require a dense array or string map")
 	return table.freeze(copy)
 end
 

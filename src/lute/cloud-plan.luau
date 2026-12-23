@@ -1,4 +1,5 @@
 --!strict
+
 local Core = require "../core"
 local Gate = require "../gate"
 local hash = require "./hash"
@@ -10,20 +11,6 @@ export type Proof = { source: string, ids: string, seconds: number, bytes: numbe
 export type Registry = { [string]: Proof }
 export type Group = { id: string, paths: { string }, journey: string?, cases: { string }?, proof: Proof }
 export type Batch = { commit: string, groups: { Group } }
-
-function Plan.source(path: string, journey: string?): string
-	return hash(fs.readFileToString(path) .. (if journey then "\0" .. fs.readFileToString(journey) else ""))
-end
-
-function Plan.signature(report: Core.Report, verdicts: boolean): string
-	local ids: { string } = {}
-	for _, row in report.results do
-		table.insert(ids, Wire.encode { row.source or "", row.id, if verdicts then row.status else "" })
-	end
-	table.sort(ids)
-	return hash(table.concat(ids, "\n"))
-end
-
 export type Journey = { path: string, spec: string, cases: { string }?, fixture: unknown? }
 export type Limits = {
 	seconds: number,
@@ -37,27 +24,33 @@ export type Limits = {
 	windowSeconds: number?,
 	windows: number?,
 }
+type Candidate = { id: string, cost: number, ratio: number }
 
-local function natural(value: number): boolean
-	return value > 0 and value < math.huge and value % 1 == 0
+local function natural(v: number): boolean
+	return v > 0 and v < math.huge and v % 1 == 0
 end
-local function starts(limits: Limits): number
-	return limits.starts or 1
+
+local function windowMetrics(l: Limits): (number, number, number, number)
+	local s, w = l.starts or 1, l.windowSeconds or 0
+	local cap = s * (l.windows or 1)
+	return s, w, cap, cap * l.seconds - s * w
 end
-local function window(limits: Limits): number
-	return limits.windowSeconds or 0
+
+function Plan.source(path: string, journey: string?): string
+	return hash(fs.readFileToString(path) .. (if journey then "\0" .. fs.readFileToString(journey) else ""))
 end
-local function capacity(limits: Limits): number
-	return starts(limits) * (limits.windows or 1)
-end
-local function lastWindow(limits: Limits): number
-	return capacity(limits) - starts(limits)
-end
-local function target(limits: Limits): number
-	return capacity(limits) * limits.seconds - starts(limits) * window(limits)
+
+function Plan.signature(report: Core.Report, verdicts: boolean): string
+	local ids: { string } = table.create<<string>>(#report.results)
+	for i, row in report.results do
+		ids[i] = Wire.encode { row.source or "", row.id, if verdicts then row.status else "" }
+	end
+	table.sort(ids)
+	return hash(table.concat(ids, "\n"))
 end
 
 local function validate(groups: { Group }, commit: string, limits: Limits)
+	local single = limits.singleSeconds or limits.seconds
 	assert(
 		commit ~= "" and natural(limits.bytes) and natural(limits.fixtures) and natural(limits.parallel or 1),
 		"invalid cloud limits"
@@ -66,18 +59,13 @@ local function validate(groups: { Group }, commit: string, limits: Limits)
 		limits.seconds > 0
 			and limits.seconds < math.huge
 			and (limits.overhead or 0) >= 0
-			and (limits.singleSeconds or limits.seconds) >= limits.seconds
-			and (limits.singleSeconds or limits.seconds) < math.huge,
+			and single >= limits.seconds
+			and single < math.huge,
 		"invalid cloud duration"
 	)
 	if limits.windows then
-		assert(
-			natural(limits.windows)
-				and natural(starts(limits))
-				and window(limits) > 0
-				and window(limits) < limits.seconds,
-			"invalid start windows"
-		)
+		local s, w = limits.starts or 1, limits.windowSeconds or 0
+		assert(natural(limits.windows) and natural(s) and w > 0 and w < limits.seconds, "invalid start windows")
 	end
 	local seen: { [string]: boolean } = { commit = true, runtime = true, runner = true, runId = true }
 	for _, group in groups do
@@ -98,6 +86,7 @@ local function validate(groups: { Group }, commit: string, limits: Limits)
 		seen[group.id] = true
 	end
 end
+
 function Plan.read(text: string): Registry
 	local proofs: Registry = {}
 	for line in text:gmatch "[^\n]+" do
@@ -114,20 +103,19 @@ end
 
 function Plan.select(proofs: Registry, producers: { Gate.ProducerDraft }, journeys: { Journey }): { Group }
 	local groups: { Group } = {}
-	for _, producer in producers do
-		local paths = producer.locators
+	for _, p in producers do
+		local paths = p.locators
 		if
-			producer.kind == "tests"
+			p.kind == "tests"
 			and paths
 			and #paths == 1
-			and not producer.cases
-			and #(producer.requires or {}) == 0
-			and #(producer.silent or {}) == 0
+			and not p.cases
+			and #(p.requires or {}) == 0
+			and #(p.silent or {}) == 0
 		then
-			local path = paths[1]
-			local proof = proofs[path]
-			if proof and proof.source == Plan.source(path, nil) then
-				table.insert(groups, { id = producer.id, paths = paths, proof = proof })
+			local proof = proofs[paths[1]]
+			if proof and proof.source == Plan.source(paths[1], nil) then
+				groups[#groups + 1] = { id = p.id, paths = paths, proof = proof }
 			end
 		end
 	end
@@ -139,10 +127,8 @@ function Plan.select(proofs: Registry, producers: { Gate.ProducerDraft }, journe
 			and (not row.cases or #row.cases > 0)
 			and proof.source == Plan.source(row.spec, row.path)
 		then
-			table.insert(
-				groups,
+			groups[#groups + 1] =
 				{ id = hash(row.path), paths = { row.spec }, journey = row.path, cases = row.cases, proof = proof }
-			)
 		end
 	end
 	return groups
@@ -151,24 +137,27 @@ end
 function Plan.coalesce(groups: { Group }): ({ Group }, { [string]: { Group } })
 	local specs: { [string]: string } = {}
 	local seen: { [string]: boolean } = {}
-	for _, group in groups do
-		assert(not seen[group.id], "duplicate group id")
-		seen[group.id] = true
-		if not group.journey then
-			assert(not specs[group.paths[1]], "duplicate whole spec")
-			specs[group.paths[1]] = group.id
+	for _, g in groups do
+		assert(not seen[g.id], "duplicate group id")
+		seen[g.id] = true
+		if not g.journey then
+			assert(not specs[g.paths[1]], "duplicate whole spec")
+			specs[g.paths[1]] = g.id
 		end
 	end
 	local pending: { Group } = {}
 	local covered: { [string]: { Group } } = {}
-	for _, group in groups do
-		local owner = group.journey and specs[group.paths[1]]
+	for _, g in groups do
+		local owner = g.journey and specs[g.paths[1]]
 		if owner then
-			local selectors = covered[owner] or {}
-			table.insert(selectors, group)
-			covered[owner] = selectors
+			local list = covered[owner]
+			if not list then
+				list = {}
+				covered[owner] = list
+			end
+			list[#list + 1] = g
 		else
-			table.insert(pending, group)
+			pending[#pending + 1] = g
 		end
 	end
 	return pending, covered
@@ -184,6 +173,7 @@ function Plan.selector(report: Core.Report, group: Group): Core.Report?
 	selected.capabilities = report.capabilities
 	selected.sources = report.sources
 	local byId: { [string]: Core.CaseResult } = {}
+	local results = selected.results
 	for _, row in report.results do
 		if row.source ~= spec or row.id:sub(1, #prefix) ~= prefix or row.status ~= "passed" then
 			return nil
@@ -196,27 +186,30 @@ function Plan.selector(report: Core.Report, group: Group): Core.Report?
 		end
 		byId[result.id] = result
 		if not group.cases then
-			table.insert(selected.results, result)
+			results[#results + 1] = result
 		end
 	end
-	for _, id in group.cases or {} do
-		if not byId[id] then
-			return nil
+	if group.cases then
+		for _, id in group.cases do
+			local row = byId[id]
+			if not row then
+				return nil
+			end
+			results[#results + 1] = row
 		end
-		table.insert(selected.results, byId[id])
 	end
-	for _, row in selected.results do
+	for _, row in results do
 		selected.durationMicros += row.durationMicros
 	end
-	selected.total = #selected.results
+	selected.total = #results
 	selected.passed = selected.total
 	return if selected.total > 0 and Plan.signature(selected, false) == group.proof.ids then selected else nil
 end
 
-local function estimate(groups: { Group }, limits: Limits): number
+local function estimate(groups: { Group }, overhead: number): number
 	local total = 0
 	for _, group in groups do
-		total += group.proof.seconds + (limits.overhead or 0)
+		total += group.proof.seconds + overhead
 	end
 	return total
 end
@@ -226,27 +219,23 @@ local function pack(groups: { Group }, commit: string, limits: Limits, taper: bo
 	table.sort(ordered, function(a: Group, b: Group)
 		return if a.proof.seconds == b.proof.seconds then a.id < b.id else a.proof.seconds > b.proof.seconds
 	end)
+	local overhead = limits.overhead or 0
+	local single = limits.singleSeconds or limits.seconds
+	local s, w, cap = windowMetrics(limits)
+	local lastWin = cap - s
+	local parallel = if estimate(groups, overhead) <= (limits.serialSeconds or 0) then 1 else limits.parallel or 1
 	local batches: { Batch } = {}
 	local seconds: { number } = {}
 	local bytes: { number } = {}
-	local fixtures = limits.fixtures
-	local secondsNeeded = estimate(groups, limits)
-	local parallel = if secondsNeeded <= (limits.serialSeconds or 0) then 1 else limits.parallel or 1
 	for _, group in ordered do
 		local at = #batches + 1
-		local duration = group.proof.seconds + (limits.overhead or 0)
-		local size = group.proof.bytes
-		assert(
-			duration <= (limits.singleSeconds or limits.seconds) and size <= limits.bytes,
-			"oversize cloud group " .. group.id
-		)
+		local duration, size = group.proof.seconds + overhead, group.proof.bytes
+		assert(duration <= single and size <= limits.bytes, "oversize cloud group " .. group.id)
 		if #batches >= parallel then
 			for index, batch in batches do
-				local limit = if taper and index > lastWindow(limits)
-					then limits.seconds - window(limits)
-					else limits.seconds
+				local limit = if taper and index > lastWin then limits.seconds - w else limits.seconds
 				if
-					#batch.groups < fixtures
+					#batch.groups < limits.fixtures
 					and seconds[index] + duration <= limit
 					and bytes[index] + size <= limits.bytes
 					and (
@@ -262,7 +251,8 @@ local function pack(groups: { Group }, commit: string, limits: Limits, taper: bo
 			batches[at] = { commit = commit, groups = {} }
 			seconds[at], bytes[at] = 0, 0
 		end
-		table.insert(batches[at].groups, group)
+		local list = batches[at].groups
+		list[#list + 1] = group
 		seconds[at] += duration
 		bytes[at] += size
 	end
@@ -271,16 +261,22 @@ end
 
 function Plan.pack(groups: { Group }, commit: string, limits: Limits): { Batch }
 	validate(groups, commit, limits)
-	local total = estimate(groups, limits)
-	local taper = limits.windows ~= nil and total > lastWindow(limits) * limits.seconds and total <= target(limits)
+	local s, _, cap, tgt = windowMetrics(limits)
+	local total = estimate(groups, limits.overhead or 0)
+	local taper = limits.windows ~= nil and total > (cap - s) * limits.seconds and total <= tgt
 	local batches = pack(groups, commit, limits, taper)
-	if taper and #batches > capacity(limits) then
-		return pack(groups, commit, limits, false)
-	end
-	return batches
+	return if taper and #batches > cap then pack(groups, commit, limits, false) else batches
 end
 
-type Candidate = { id: string, cost: number, ratio: number }
+local function without(list: { Group }, excluded: { [string]: boolean }): { Group }
+	local out: { Group } = {}
+	for _, g in list do
+		if not excluded[g.id] then
+			out[#out + 1] = g
+		end
+	end
+	return out
+end
 
 function Plan.balance(
 	groups: { Group },
@@ -291,19 +287,24 @@ function Plan.balance(
 ): { Group }
 	assert(limits.windows and slots >= 0 and budgetSeconds >= 0, "expected a window and local budget")
 	local pending, covered = Plan.coalesce(groups)
+	local s, w, cap, tgt = windowMetrics(limits)
+	local overhead = limits.overhead or 0
 	local tasks = #Plan.pack(pending, "estimate", limits)
-	if tasks < capacity(limits) or (tasks == capacity(limits) and estimate(pending, limits) <= target(limits)) then
+	if tasks < cap or (tasks == cap and estimate(pending, overhead) <= tgt) then
 		return groups
 	end
 	local candidates: { Candidate } = {}
 	for _, group in pending do
-		local localTime = seconds[group.paths[1]]
-		if group.journey or covered[group.id] or not localTime or localTime <= 0 then
-			continue
-		end
-		local cost = localTime
-		if group.proof.seconds > 0 and cost <= group.proof.seconds + window(limits) then
-			table.insert(candidates, { id = group.id, cost = cost, ratio = group.proof.seconds / cost })
+		local cost = seconds[group.paths[1]]
+		if
+			not group.journey
+			and not covered[group.id]
+			and cost
+			and cost > 0
+			and group.proof.seconds > 0
+			and cost <= group.proof.seconds + w
+		then
+			candidates[#candidates + 1] = { id = group.id, cost = cost, ratio = group.proof.seconds / cost }
 		end
 	end
 	table.sort(candidates, function(a: Candidate, b: Candidate)
@@ -312,29 +313,19 @@ function Plan.balance(
 	local budget = slots * budgetSeconds
 	local excluded: { [string]: boolean } = {}
 	local best = groups
-	local windows = math.ceil(tasks / starts(limits))
+	local windows = math.ceil(tasks / s)
 	for _, item in candidates do
 		if item.cost > budget then
 			continue
 		end
 		budget -= item.cost
 		excluded[item.id] = true
-		local rest: { Group } = {}
-		for _, group in pending do
-			if not excluded[group.id] then
-				table.insert(rest, group)
-			end
-		end
-		local needed = math.ceil(#Plan.pack(rest, "estimate", limits) / starts(limits))
-		local fits = needed * starts(limits) <= capacity(limits) and estimate(rest, limits) <= target(limits)
+		local rest = without(pending, excluded)
+		local needed = math.ceil(#Plan.pack(rest, "estimate", limits) / s)
+		local fits = needed * s <= cap and estimate(rest, overhead) <= tgt
 		if needed < windows or fits then
 			windows = needed
-			best = {}
-			for _, group in groups do
-				if not excluded[group.id] then
-					table.insert(best, group)
-				end
-			end
+			best = without(groups, excluded)
 			if fits then
 				break
 			end
@@ -358,7 +349,7 @@ function Plan.split(report: Core.Report, count: number): { Core.Report }
 		local part = assert(parts[index], "foreign cloud group")
 		local row = table.clone(result)
 		row.id = assert(id)
-		table.insert(part.results, row)
+		part.results[#part.results + 1] = row
 		part.total += 1
 		part.durationMicros += row.durationMicros
 		if row.status == "passed" then

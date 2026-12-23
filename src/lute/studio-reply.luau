@@ -5,10 +5,10 @@ local Base64 = require "../codec/base64"
 local Media = require "../codec/image"
 local Core = require "../core"
 local Channel = require "../roblox/report-channel"
+local Common = require "./studio-common"
 local Wire = require "./wire"
 
 export type Image = { reference: string, mediaType: string }
-
 export type Video = {
 	reference: string,
 	mediaType: string,
@@ -32,19 +32,16 @@ end
 
 local function find(value: unknown, runId: string): Core.Report?
 	if type(value) == "string" then
-		local parsed, object = pcall(Wire.parse, value)
-		if parsed then
-			return find(object, runId)
-		end
+		local ok, obj = pcall(Wire.parse, value)
+		return if ok then find(obj, runId) else nil
 	elseif type(value) == "table" then
-		local object = Wire.record(value)
-		if object.runId ~= nil then
+		if Wire.record(value).runId ~= nil then
 			return Channel.receive(value, runId)
 		end
 		for _, child in value do
-			local report = find(child, runId)
-			if report ~= nil then
-				return report
+			local found = find(child, runId)
+			if found ~= nil then
+				return found
 			end
 		end
 	end
@@ -56,27 +53,25 @@ local function report(payload: string, runId: string): Core.Report?
 end
 
 local function decodeBase64(text: string): string
-	local decoded = Base64.decode((string.gsub(text, "%s", "")))
-	assert(decoded ~= nil, "capture image data is not base64")
-	return decoded
+	return assert(Base64.decode((string.gsub(text, "%s", ""))), "capture image data is not base64")
 end
 
 local function saveCapture(result: unknown, directory: string, stem: string): Image
 	local content = Wire.record(result).content
 	assert(type(content) == "table", "capture returned no image content")
 	for _, item in content do
-		local image = Wire.record(item)
-		if image.type == "image" then
+		local img = Wire.record(item)
+		if img.type == "image" then
+			local mime = img.mimeType
 			assert(
-				type(image.data) == "string" and (image.mimeType == "image/png" or image.mimeType == "image/jpeg"),
+				type(img.data) == "string" and (mime == "image/png" or mime == "image/jpeg"),
 				"capture returned unsupported image data"
 			)
-			local mediaType = image.mimeType
-			local output = directory .. "/" .. stem .. (if mediaType == "image/png" then ".png" else ".jpg")
-			local bytes = decodeBase64(image.data)
-			assert(Media.mediaType(bytes) == mediaType, "capture bytes do not match image type")
-			fs.writeStringToFile(output, bytes)
-			return { reference = output, mediaType = mediaType }
+			local out = directory .. "/" .. stem .. (if mime == "image/png" then ".png" else ".jpg")
+			local bytes = decodeBase64(img.data)
+			assert(Media.mediaType(bytes) == mime, "capture bytes do not match image type")
+			fs.writeStringToFile(out, bytes)
+			return { reference = out, mediaType = mime }
 		end
 	end
 	error("Studio capture returned no image", 0)
@@ -96,49 +91,36 @@ local function videoPath(value: unknown): string?
 	return nil
 end
 
-local function videoWarnings(fields: { [string]: unknown }): { string }
+local function saveVideo(text: string, directory: string, stem: string): Video
+	local fields = assert(Common.parseRecord(text), "video capture returned no JSON record")
+	local status = fields.status
+	assert(status == "completed" or status == "partial", "video capture returned status " .. tostring(status))
+	local source = assert(videoPath(fields), "video capture returned no .mp4 path")
+	assert(fs.exists(source), "video capture file is missing: " .. source)
+	local out = directory .. "/" .. stem .. ".mp4"
+	fs.copy(source, out)
+	assert(fs.exists(out) and fs.metadata(out).size > 0, "video capture copy is empty: " .. out)
 	local warnings: { string } = {}
-	for key, value in fields do
-		if string.find(string.lower(key), "warning", 1, true) ~= nil then
-			if type(value) == "string" then
-				table.insert(warnings, value)
-			elseif type(value) == "table" then
-				for _, item in value do
+	for k, v in fields do
+		if string.find(string.lower(k), "warning", 1, true) ~= nil then
+			if type(v) == "string" then
+				table.insert(warnings, v)
+			elseif type(v) == "table" then
+				for _, item in v do
 					table.insert(warnings, if type(item) == "string" then item else Wire.encode(item))
 				end
 			end
 		end
 	end
 	table.sort(warnings)
-	return warnings
-end
-
-local function saveVideo(text: string, directory: string, stem: string): Video
-	local parsed, value = pcall(Wire.parse, text)
-	assert(parsed and type(value) == "table", "video capture returned no JSON record")
-	local fields = Wire.record(value)
-	local status = fields.status
-	assert(status == "completed" or status == "partial", "video capture returned status " .. tostring(status))
-	local source = videoPath(fields)
-	assert(source ~= nil, "video capture returned no .mp4 path")
-	assert(fs.exists(source), "video capture file is missing: " .. source)
-	local output = directory .. "/" .. stem .. ".mp4"
-	fs.copy(source, output)
-	assert(fs.exists(output) and fs.metadata(output).size > 0, "video capture copy is empty: " .. output)
-	local recording = fields.recording_id
+	local rec = fields.recording_id
 	return {
-		reference = output,
+		reference = out,
 		mediaType = "video/mp4",
-		recordingId = if type(recording) == "string" then recording else nil,
+		recordingId = if type(rec) == "string" then rec else nil,
 		status = if status == "completed" then "completed" else "partial",
-		warnings = videoWarnings(fields),
+		warnings = warnings,
 	}
 end
 
-return {
-	texts = texts,
-	report = report,
-	saveCapture = saveCapture,
-	saveVideo = saveVideo,
-	decodeBase64 = decodeBase64,
-}
+return { texts = texts, report = report, saveCapture = saveCapture, saveVideo = saveVideo, decodeBase64 = decodeBase64 }

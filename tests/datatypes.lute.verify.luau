@@ -39,7 +39,12 @@ local function environment(types: Roblox.DatatypeLibrary): { [string]: unknown }
 	local globals = Wire.record(types)
 	local bridge = Lute.fixture.bridge()
 	globals.Instance = { new = bridge.environment.createInstance }
-	globals.typeof = bridge.placeEngine().typeName
+	local typeName = bridge.placeEngine().typeName
+	globals.typeof = typeName
+	globals.type = function(value: unknown): string
+		local kind = type(value)
+		return if kind == "table" and typeName(value) ~= "table" then "userdata" else kind
+	end
 	return globals
 end
 
@@ -143,7 +148,7 @@ describe("datatype values", function()
 		}
 		local names: { string } = {}
 		for _, value in values do
-			expect(type(value)):toBe "userdata"
+			expect(type(value)):toBe "table"
 			table.insert(names, Roblox.typeName(value))
 		end
 		expect(names):toEqual {

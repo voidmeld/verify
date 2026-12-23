@@ -1,14 +1,10 @@
 --!strict
 
-local Shape = require "../core/shape"
-
 local Schema = require "./schema"
 local Services = require "./services"
 
 export type Usage = { input: number, cacheCreation: number, cacheRead: number, output: number }
-
 export type Status = "success" | "error" | "incomplete"
-
 export type Transcript = {
 	status: Status,
 	subtype: string?,
@@ -42,119 +38,101 @@ export type Transcript = {
 }
 
 local RESULT_LIMIT = 4000
+local field, textOf, nonneg, finiteOf, items = Schema.field, Schema.textOf, Schema.nonneg, Schema.finiteOf, Schema.items
 
-local checkedNumber = Shape.checkedNumber
-
-local function emptyUsage(): Usage
-	return { input = 0, cacheCreation = 0, cacheRead = 0, output = 0 }
+local function total(u: Usage): number
+	return u.input + u.cacheCreation + u.cacheRead + u.output
 end
-
-local function total(usage: Usage): number
-	return usage.input + usage.cacheCreation + usage.cacheRead + usage.output
+local function addUsage(into: Usage, v: Usage)
+	into.input, into.cacheCreation, into.cacheRead, into.output =
+		into.input + v.input, into.cacheCreation + v.cacheCreation, into.cacheRead + v.cacheRead, into.output + v.output
 end
-
-local function count(value: unknown): number
-	if type(value) == "number" and Schema.finite(value) and value >= 0 then
-		return value
+local function mergeMaxUsage<K>(map: { [K]: Usage }, order: { K }?, key: K, u: Usage?)
+	if u == nil then
+		return
 	end
-	return 0
-end
-
-local function field(value: unknown, key: string): unknown
-	if type(value) ~= "table" then
-		return nil
+	local k = map[key]
+	if k == nil then
+		map[key] = u
+		if order ~= nil then
+			table.insert(order, key)
+		end
+	else
+		k.input, k.cacheCreation, k.cacheRead, k.output =
+			math.max(k.input, u.input),
+			math.max(k.cacheCreation, u.cacheCreation),
+			math.max(k.cacheRead, u.cacheRead),
+			math.max(k.output, u.output)
 	end
-	local item: unknown
-	for name, child in value do
-		if name == key then
-			item = child
-			break
+end
+local function applyUsage<K>(
+	t: Transcript,
+	models: { [string]: Usage }?,
+	resultUsage: Usage?,
+	order: { K },
+	map: { [K]: Usage }
+)
+	if models ~= nil then
+		t.usageSource, t.modelUsage = "models", models
+		for _, name in Schema.sortedKeys(models) do
+			addUsage(t.usage, models[name])
+		end
+	elseif resultUsage ~= nil then
+		t.usageSource = "result"
+		addUsage(t.usage, resultUsage)
+	elseif #order > 0 then
+		t.usageSource = "messages"
+		for _, key in order do
+			if map[key] ~= nil then
+				addUsage(t.usage, map[key])
+			end
 		end
 	end
-	if type(item) == "userdata" then
-		return nil
+end
+local function addStrings(target: { string }, raw: unknown)
+	for _, item in items(raw) do
+		if type(item) == "string" then
+			table.insert(target, item)
+		end
 	end
-	return item
 end
-
-local function textOf(value: unknown): string?
-	if type(value) == "string" then
-		return value
+local function recordTool(t: Transcript, name: string)
+	t.toolCalls, t.toolNames[name] = t.toolCalls + 1, (t.toolNames[name] or 0) + 1
+end
+local function setResult(t: Transcript, text: string?)
+	if text ~= nil then
+		t.result = string.sub(text, 1, RESULT_LIMIT)
 	end
-	return nil
 end
-
-local function apiUsage(value: unknown): Usage?
-	if type(value) ~= "table" then
-		return nil
-	end
-	return {
-		input = count(field(value, "input_tokens")),
-		cacheCreation = count(field(value, "cache_creation_input_tokens")),
-		cacheRead = count(field(value, "cache_read_input_tokens")),
-		output = count(field(value, "output_tokens")),
-	}
-end
-
-local function modelUsage(value: unknown): Usage
-	return {
-		input = count(field(value, "inputTokens")),
-		cacheCreation = count(field(value, "cacheCreationInputTokens")),
-		cacheRead = count(field(value, "cacheReadInputTokens")),
-		output = count(field(value, "outputTokens")),
-	}
-end
-
-local function add(into: Usage, value: Usage)
-	into.input += value.input
-	into.cacheCreation += value.cacheCreation
-	into.cacheRead += value.cacheRead
-	into.output += value.output
-end
-
 local function union(intervals: { { number } }): number
-	table.sort(intervals, function(left: { number }, right: { number })
-		return left[1] < right[1]
+	table.sort(intervals, function(l: { number }, r: { number })
+		return l[1] < r[1]
 	end)
-	local sum = 0
-	local startAt: number? = nil
-	local endAt = 0
-	for _, interval in intervals do
+	local sum, endAt, startAt: number? = 0, 0, nil
+	for _, iv in intervals do
 		if startAt == nil then
-			startAt, endAt = interval[1], interval[2]
-		elseif interval[1] <= endAt then
-			endAt = math.max(endAt, interval[2])
+			startAt, endAt = iv[1], iv[2]
+		elseif iv[1] <= endAt then
+			endAt = math.max(endAt, iv[2])
 		else
-			sum += endAt - startAt
-			startAt, endAt = interval[1], interval[2]
+			sum, startAt, endAt = sum + (endAt - startAt), iv[1], iv[2]
 		end
 	end
-	if startAt ~= nil then
-		sum += endAt - startAt
-	end
-	return sum
+	return if startAt ~= nil then sum + (endAt - startAt) else sum
 end
-
-local function list(value: unknown): { unknown }
-	if type(value) ~= "table" then
-		return {}
-	end
-	local result: { unknown } = {}
-	for _, item in value do
-		table.insert(result, item)
-	end
-	return result
-end
-
-local function parseClaudeStream(lines: { Services.Line }, decode: (text: string) -> unknown): Transcript
-	local transcript: Transcript = {
+local function stream(
+	lines: { Services.Line },
+	decode: (text: string) -> unknown,
+	onEvent: (t: Transcript, event: unknown, at: number?) -> ()
+): (Transcript, boolean)
+	local t: Transcript = {
 		status = "incomplete",
 		tools = {},
 		mcpServers = {},
 		turns = 0,
 		messages = 0,
 		subagentMessages = 0,
-		usage = emptyUsage(),
+		usage = { input = 0, cacheCreation = 0, cacheRead = 0, output = 0 },
 		usageSource = "none",
 		modelUsage = {},
 		turnLatencies = {},
@@ -166,185 +144,136 @@ local function parseClaudeStream(lines: { Services.Line }, decode: (text: string
 		malformed = 0,
 		events = 0,
 	}
-	local messageUsage: { [string]: Usage } = {}
-	local messageOrder: { string } = {}
-	local seenMessage: { [string]: boolean } = {}
-	local toolStarted: { [string]: number? } = {}
-	local toolSubagent: { [string]: boolean } = {}
-	local intervals: { { number } } = {}
-	local previousAt: number? = nil
-	local lastTurnAt: number? = nil
-	local initAt: number? = nil
 	local timed = true
-	local resultUsage: Usage? = nil
-	local resultModels: { [string]: Usage }? = nil
-
 	for _, line in lines do
-		if string.match(line.text, "^%s*$") ~= nil then
+		if string.find(line.text, "%S") == nil then
 			continue
 		end
 		local parsed, event = pcall(decode, line.text)
 		if not parsed or type(event) ~= "table" then
-			transcript.malformed += 1
+			t.malformed += 1
 			continue
 		end
-		transcript.events += 1
-		if line.at == nil then
-			timed = false
-		end
+		t.events += 1
 		local at = line.at
-		local kind = textOf(field(event, "type"))
-		local subagent = textOf(field(event, "parent_tool_use_id")) ~= nil
+		timed = timed and at ~= nil
+		onEvent(t, event, at)
+		t.lastAt = at or t.lastAt
+	end
+	return t, timed
+end
+local function finalize(t: Transcript, timed: boolean, intervals: { { number } }, clearTurns: boolean?)
+	if timed and t.events > 0 then
+		t.toolSeconds = union(intervals)
+	else
+		clearTurns = true
+	end
+	if clearTurns then
+		t.turnLatencies, t.turnIntervals = {}, {}
+	end
+end
+local function apiUsage(v: unknown, camel: boolean?): Usage?
+	if type(v) ~= "table" then
+		return nil
+	end
+	return {
+		input = nonneg(field(v, if camel then "inputTokens" else "input_tokens")),
+		cacheCreation = nonneg(field(v, if camel then "cacheCreationInputTokens" else "cache_creation_input_tokens")),
+		cacheRead = nonneg(field(v, if camel then "cacheReadInputTokens" else "cache_read_input_tokens")),
+		output = nonneg(field(v, if camel then "outputTokens" else "output_tokens")),
+	}
+end
+local function parseClaudeStream(lines: { Services.Line }, decode: (text: string) -> unknown): Transcript
+	local msgUsage: { [string]: Usage }, msgOrder: { string }, seenMsg: { [string]: boolean } = {}, {}, {}
+	local toolStarted: { [string]: number? }, toolSubagent: { [string]: boolean }, intervals: { { number } } =
+		{}, {}, {}
+	local prevAt: number?, lastTurnAt: number?, initAt: number?, resultUsage: Usage?, resultModels: { [string]: Usage }? =
+		nil, nil, nil, nil, nil
+	local transcript, timed = stream(lines, decode, function(t: Transcript, event: unknown, at: number?)
+		local kind, subagent = textOf(field(event, "type")), textOf(field(event, "parent_tool_use_id")) ~= nil
 		if kind == "system" and field(event, "subtype") == "init" then
-			transcript.model = textOf(field(event, "model")) or transcript.model
-			transcript.session = textOf(field(event, "session_id")) or transcript.session
-			transcript.version = textOf(field(event, "claude_code_version")) or transcript.version
-			for _, tool in list(field(event, "tools")) do
-				if type(tool) == "string" then
-					table.insert(transcript.tools, tool)
-				end
-			end
-			for _, server in list(field(event, "mcp_servers")) do
-				local name = textOf(field(server, "name"))
+			t.model, t.session, t.version =
+				textOf(field(event, "model")) or t.model,
+				textOf(field(event, "session_id")) or t.session,
+				textOf(field(event, "claude_code_version")) or t.version
+			addStrings(t.tools, field(event, "tools"))
+			for _, s in items(field(event, "mcp_servers")) do
+				local name = textOf(field(s, "name"))
 				if name ~= nil then
-					table.insert(transcript.mcpServers, { name = name, status = textOf(field(server, "status")) or "" })
+					table.insert(t.mcpServers, { name = name, status = textOf(field(s, "status")) or "" })
 				end
 			end
 			if at ~= nil and initAt == nil then
-				initAt = at
-				transcript.startupSeconds = at
+				initAt, t.startupSeconds = at, at
 			end
 		elseif kind == "assistant" then
-			local message = field(event, "message")
-			local id = textOf(field(message, "id")) or ("line-" .. tostring(transcript.events))
-			if not seenMessage[id] then
-				seenMessage[id] = true
-				table.insert(messageOrder, id)
+			local msg = field(event, "message")
+			local id = textOf(field(msg, "id")) or ("line-" .. tostring(t.events))
+			if not seenMsg[id] then
+				seenMsg[id] = true
+				table.insert(msgOrder, id)
 				if subagent then
-					transcript.subagentMessages += 1
+					t.subagentMessages += 1
 				else
-					transcript.messages += 1
+					t.messages += 1
 					if at ~= nil then
-						local base = previousAt or initAt or 0
-						table.insert(transcript.turnLatencies, math.max(0, at - base))
-						table.insert(transcript.turnIntervals, math.max(0, at - (lastTurnAt or initAt or 0)))
+						table.insert(t.turnLatencies, math.max(0, at - (prevAt or initAt or 0)))
+						table.insert(t.turnIntervals, math.max(0, at - (lastTurnAt or initAt or 0)))
 						lastTurnAt = at
 					end
 				end
 			end
-			local usage = apiUsage(field(message, "usage"))
-			if usage ~= nil then
-				local known = messageUsage[id]
-				if known == nil then
-					messageUsage[id] = usage
-				else
-					known.input = math.max(known.input, usage.input)
-					known.cacheCreation = math.max(known.cacheCreation, usage.cacheCreation)
-					known.cacheRead = math.max(known.cacheRead, usage.cacheRead)
-					known.output = math.max(known.output, usage.output)
-				end
-			end
-			for _, block in list(field(message, "content")) do
-				if field(block, "type") == "tool_use" then
-					local toolId = textOf(field(block, "id"))
-					local name = textOf(field(block, "name")) or "unknown"
-					if toolId ~= nil and toolStarted[toolId] == nil and toolSubagent[toolId] == nil then
-						transcript.toolCalls += 1
-						transcript.toolNames[name] = (transcript.toolNames[name] or 0) + 1
-						toolStarted[toolId] = at
-						toolSubagent[toolId] = subagent
+			mergeMaxUsage(msgUsage, nil, id, apiUsage(field(msg, "usage")))
+			for _, b in items(field(msg, "content")) do
+				if field(b, "type") == "tool_use" then
+					local tid = textOf(field(b, "id"))
+					if tid ~= nil and toolStarted[tid] == nil and toolSubagent[tid] == nil then
+						recordTool(t, textOf(field(b, "name")) or "unknown")
+						toolStarted[tid], toolSubagent[tid] = at, subagent
 					end
 				end
 			end
 		elseif kind == "user" then
-			local message = field(event, "message")
-			for _, block in list(field(message, "content")) do
-				if field(block, "type") == "tool_result" then
-					local toolId = textOf(field(block, "tool_use_id"))
-					if field(block, "is_error") == true then
-						transcript.toolErrors += 1
-					end
-					if toolId ~= nil then
-						local started = toolStarted[toolId]
-						if started ~= nil and at ~= nil and not toolSubagent[toolId] then
-							table.insert(intervals, { started, math.max(started, at) })
-						end
+			for _, b in items(field(field(event, "message"), "content")) do
+				if field(b, "type") == "tool_result" then
+					t.toolErrors += if field(b, "is_error") == true then 1 else 0
+					local tid = textOf(field(b, "tool_use_id"))
+					local started = if tid ~= nil then toolStarted[tid] else nil
+					if started ~= nil and at ~= nil and tid ~= nil and not toolSubagent[tid] then
+						table.insert(intervals, { started, math.max(started, at) })
 					end
 				end
 			end
 		elseif kind == "result" then
-			transcript.subtype = textOf(field(event, "subtype"))
-			local isError = field(event, "is_error") == true
-			transcript.status = if transcript.subtype == "success" and not isError then "success" else "error"
-			local reported = field(event, "num_turns")
-			if Schema.finite(reported) then
-				transcript.reportedTurns = checkedNumber(reported)
-			end
-			local cost = field(event, "total_cost_usd")
-			if Schema.finite(cost) then
-				transcript.costUsd = checkedNumber(cost)
-			end
-			local duration = field(event, "duration_ms")
-			if Schema.finite(duration) then
-				transcript.durationSeconds = (checkedNumber(duration)) / 1000
-			end
-			local api = field(event, "duration_api_ms")
-			if Schema.finite(api) then
-				transcript.apiSeconds = (checkedNumber(api)) / 1000
-			end
-			transcript.session = textOf(field(event, "session_id")) or transcript.session
-			transcript.permissionDenials = #list(field(event, "permission_denials"))
-			local final = textOf(field(event, "result"))
-			if final ~= nil then
-				transcript.result = string.sub(final, 1, RESULT_LIMIT)
-			end
+			t.subtype = textOf(field(event, "subtype"))
+			t.status = if t.subtype == "success" and field(event, "is_error") ~= true then "success" else "error"
+			t.reportedTurns, t.costUsd =
+				finiteOf(field(event, "num_turns")) or t.reportedTurns,
+				finiteOf(field(event, "total_cost_usd")) or t.costUsd
+			t.durationSeconds, t.apiSeconds =
+				finiteOf(field(event, "duration_ms"), 1000) or t.durationSeconds,
+				finiteOf(field(event, "duration_api_ms"), 1000) or t.apiSeconds
+			t.session, t.permissionDenials =
+				textOf(field(event, "session_id")) or t.session, #items(field(event, "permission_denials"))
+			setResult(t, textOf(field(event, "result")))
 			resultUsage = apiUsage(field(event, "usage"))
 			local models = field(event, "modelUsage")
 			if type(models) == "table" then
-				local collected: { [string]: Usage } = {}
-				local found = false
+				local collected: { [string]: Usage }, found = {}, false
 				for name, entry in models do
-					if type(name) == "string" and type(entry) == "table" then
-						collected[name] = modelUsage(entry)
-						found = true
+					local parsed = if type(name) == "string" then apiUsage(entry, true) else nil
+					if type(name) == "string" and parsed ~= nil then
+						collected[name], found = parsed, true
 					end
 				end
-				if found then
-					resultModels = collected
-				end
+				resultModels = if found then collected else resultModels
 			end
 		end
-		if at ~= nil then
-			previousAt = at
-			transcript.lastAt = at
-		end
-	end
-
-	if resultModels ~= nil then
-		transcript.usageSource = "models"
-		transcript.modelUsage = resultModels
-		for _, name in Schema.sortedKeys(resultModels) do
-			add(transcript.usage, resultModels[name])
-		end
-	elseif resultUsage ~= nil then
-		transcript.usageSource = "result"
-		add(transcript.usage, resultUsage)
-	elseif #messageOrder > 0 then
-		transcript.usageSource = "messages"
-		for _, id in messageOrder do
-			local usage = messageUsage[id]
-			if usage ~= nil then
-				add(transcript.usage, usage)
-			end
-		end
-	end
+		prevAt = at or prevAt
+	end)
+	applyUsage(transcript, resultModels, resultUsage, msgOrder, msgUsage)
 	transcript.turns = transcript.reportedTurns or transcript.messages
-	if timed and transcript.events > 0 then
-		transcript.toolSeconds = union(intervals)
-	else
-		transcript.turnLatencies = {}
-		transcript.turnIntervals = {}
-	end
+	finalize(transcript, timed, intervals)
 	return transcript
 end
 
@@ -352,4 +281,12 @@ return {
 	parseClaudeStream = parseClaudeStream,
 	total = total,
 	union = union,
+	addUsage = addUsage,
+	mergeMaxUsage = mergeMaxUsage,
+	applyUsage = applyUsage,
+	addStrings = addStrings,
+	recordTool = recordTool,
+	setResult = setResult,
+	stream = stream,
+	finalize = finalize,
 }

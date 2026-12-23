@@ -1,5 +1,4 @@
 --!strict
-
 local Assembly = require "./multiplayer-assembly"
 local Environment = require "./environment"
 local Types = require "./place-types"
@@ -12,12 +11,12 @@ export type Ownership = {
 	close: () -> (),
 }
 
+local WEAK_K = { __mode = "ks" }
+
 local function create(engine: Types.Engine): Ownership
-	local environment = engine.environment
-	local workspace, players = engine.service "Workspace", engine.service "Players"
-	local assemblies = Assembly.create(engine)
-	local assigned: { [Instance]: Instance | "server" } = {}
-	setmetatable(assigned, { __mode = "ks" })
+	local env, workspace, players = engine.environment, engine.service "Workspace", engine.service "Players"
+	local assemblies, assigned: { [Instance]: Instance | "server" } = Assembly.create(engine), {}
+	setmetatable(assigned, WEAK_K)
 
 	local function carriedBy(object: Instance): Instance?
 		for _, player in players:GetChildren() do
@@ -26,19 +25,18 @@ local function create(engine: Types.Engine): Ownership
 			end
 			local character = player.Character
 			if character ~= nil then
-				local model = environment.assertInstance(character)
+				local model = env.assertInstance(character)
 				if object == model or object:IsDescendantOf(model) then
 					return player
 				end
 			end
-			local backpack = environment.childWhichIsA(player, "Backpack")
+			local backpack = env.childWhichIsA(player, "Backpack")
 			if backpack and object:IsDescendantOf(backpack) then
 				return player
 			end
 		end
 		return nil
 	end
-
 	local function ownerOf(object: Instance): Owner
 		local members = assemblies.of(object)
 		if assemblies.grounded(object) then
@@ -46,7 +44,7 @@ local function create(engine: Types.Engine): Ownership
 		end
 		for _, member in members do
 			local owner = assigned[member]
-			if owner == "server" or owner ~= nil and environment.parentOf(owner) == players then
+			if owner == "server" or owner ~= nil and env.parentOf(owner) == players then
 				return owner
 			end
 		end
@@ -58,36 +56,34 @@ local function create(engine: Types.Engine): Ownership
 		end
 		return "automatic"
 	end
-
 	local function requireOwnable(object: Instance)
 		if not object:IsDescendantOf(workspace) then
 			error("Can only call Network Ownership API for a part that is descendent of Workspace", 0)
-		end
-		if assemblies.grounded(object) then
+		elseif assemblies.grounded(object) then
 			error("Network Ownership API cannot be called on Anchored parts or parts welded to Anchored parts.", 0)
 		end
 	end
 
-	environment.fake("BasePart.SetNetworkOwner", function(object: Instance, player: unknown)
+	env.fake("BasePart.SetNetworkOwner", function(object: Instance, player: unknown)
 		requireOwnable(object)
 		local owner: Instance | "server" = "server"
 		if player ~= nil then
 			assert(Environment.isInstance(player), "SetNetworkOwner requires a Player or nil")
-			local instance = Environment.assertInstance(player)
-			assert(instance.ClassName == "Player", "SetNetworkOwner requires a Player or nil")
-			owner = instance
+			local inst = Environment.assertInstance(player)
+			assert(inst.ClassName == "Player", "SetNetworkOwner requires a Player or nil")
+			owner = inst
 		end
 		for _, member in assemblies.of(object) do
 			assigned[member] = owner
 		end
 	end)
-	environment.fake("BasePart.SetNetworkOwnershipAuto", function(object: Instance)
+	env.fake("BasePart.SetNetworkOwnershipAuto", function(object: Instance)
 		requireOwnable(object)
 		for _, member in assemblies.of(object) do
 			assigned[member] = nil
 		end
 	end)
-	environment.fake("BasePart.GetNetworkOwner", function(object: Instance): Instance?
+	env.fake("BasePart.GetNetworkOwner", function(object: Instance): Instance?
 		requireOwnable(object)
 		local owner = ownerOf(object)
 		if owner == "automatic" then
@@ -100,12 +96,7 @@ local function create(engine: Types.Engine): Ownership
 		end
 		return if owner == "server" then nil else owner
 	end)
-
-	return {
-		ownerOf = ownerOf,
-		carriedBy = carriedBy,
-		close = assemblies.close,
-	}
+	return { ownerOf = ownerOf, carriedBy = carriedBy, close = assemblies.close }
 end
 
 return { create = create }

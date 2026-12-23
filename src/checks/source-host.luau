@@ -10,8 +10,8 @@ local host: SourceScan.Host = {
 	end,
 	children = function(path)
 		local names: { string } = {}
-		for _, entry in fs.listDirectory(path) do
-			table.insert(names, entry.name)
+		for i, entry in fs.listDirectory(path) do
+			names[i] = entry.name
 		end
 		return names
 	end,

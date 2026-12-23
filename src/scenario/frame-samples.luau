@@ -1,6 +1,8 @@
 --!strict
+
 local Frames = require "./frame-timing"
 type LongFrame = Frames.LongFrame
+
 export type Channel = {
 	label: string,
 	samples: { number },
@@ -39,17 +41,14 @@ local function observe(
 		channel.skipNext = false
 		return
 	end
-	table.insert(channel.samples, dt)
+	channel.samples[#channel.samples + 1] = dt
 	local bucket = channel.phaseSamples[phaseName]
 	if bucket == nil then
 		bucket = {}
 		channel.phaseSamples[phaseName] = bucket
 	end
-	table.insert(bucket, dt)
-	if dt ~= dt or dt < 0 or dt == math.huge then
-		return
-	end
-	if dt <= threshold then
+	bucket[#bucket + 1] = dt
+	if dt ~= dt or dt < 0 or dt == math.huge or dt <= threshold then
 		return
 	end
 	if #channel.longFrames >= cap then
@@ -57,12 +56,12 @@ local function observe(
 		return
 	end
 	local now = clockNow()
-	table.insert(channel.longFrames, {
+	channel.longFrames[#channel.longFrames + 1] = {
 		phase = phaseName,
 		phaseElapsedSec = now - phaseStartedAt,
 		routeElapsedSec = now - startedAt,
 		dtMs = dt * 1000,
-	})
+	}
 end
 
 return { new = newChannel, observe = observe }

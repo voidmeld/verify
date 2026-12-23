@@ -17,10 +17,7 @@ export type Options = {
 	wait: ((seconds: number) -> ())?,
 }
 
-local ARM = [[
-game:GetService("Lighting").ClockTime = %d
-workspace:SetAttribute(%q, %q)]]
-
+local ARM = 'game:GetService("Lighting").ClockTime = %d\nworkspace:SetAttribute(%q, %q)'
 local FROM_OBSERVERS: { [string]: string } = { largestStep = "steps", welcomed = "welcome" }
 
 local function observed(outcome: Lute.StudioCheckpointOutcome, name: string): number?
@@ -42,10 +39,9 @@ local function judge(outcome: Lute.StudioCheckpointOutcome, hour: string | numbe
 		end
 	end
 	local rows: { Scenario.ReportedCheck } = {}
-	local unacknowledged = published.unacknowledged
-	if type(unacknowledged) == "table" then
+	if type(published.unacknowledged) == "table" then
 		local missed: { string } = {}
-		for _, name in unacknowledged do
+		for _, name in published.unacknowledged do
 			table.insert(missed, tostring(name))
 		end
 		table.insert(rows, {
@@ -69,13 +65,10 @@ local function judge(outcome: Lute.StudioCheckpointOutcome, hour: string | numbe
 	}
 end
 
-local function record(options: Options): Lute.ScenarioSweep
+return function(options: Options): Lute.ScenarioSweep
 	local viewports: { Lute.ScenarioViewport } = {}
 	for _, name in Gallery.profiles do
 		table.insert(viewports, Lute.scenario.viewport.profile(name))
-	end
-	local function runId(case: Lute.ScenarioCase): string
-		return options.runPrefix .. "-" .. case.name
 	end
 	return Lute.scenario.sweep {
 		attach = options.attach,
@@ -90,10 +83,10 @@ local function record(options: Options): Lute.ScenarioSweep
 			return Gallery.checks
 		end,
 		runId = function(_, case)
-			return runId(case)
+			return options.runPrefix .. "-" .. case.name
 		end,
 		prepare = function(_session, directory, _view, case)
-			local id = runId(case)
+			local id = options.runPrefix .. "-" .. case.name
 			local commands = Lute.scenario.sources(Tour.NAMES, id, Scenario.checkpoints.FIELDS)
 			return {
 				directory = directory .. "/frames",
@@ -117,5 +110,3 @@ local function record(options: Options): Lute.ScenarioSweep
 		end,
 	}
 end
-
-return record

@@ -1,68 +1,59 @@
 --!strict
-
 local Performance = require "./performance"
 local Shape = require "./shape"
 local Types = require "./types"
 
 local function append(lines: { string }): (string, ...unknown) -> ()
-	return function(template: string, ...: unknown)
-		table.insert(lines, if select("#", ...) == 0 then template else string.format(template, ...))
+	return function(t: string, ...: unknown)
+		lines[#lines + 1] = if select("#", ...) == 0 then t else string.format(t, ...)
 	end
 end
-
-local function number(value: number?): string
-	return if value == nil then "-" else ("%.4g"):format(value)
+local function num(v: number?): string
+	return if v == nil then "-" else ("%.4g"):format(v)
 end
-
-local function measurementLine(measurement: Types.Measurement): string
-	local summary = measurement.evaluation.summary
-	local parts = {
-		("%s [%s] n=%d"):format(measurement.name, summary.unit, summary.sampleCount),
-		"p50=" .. number(summary.p50),
-		"p95=" .. number(summary.p95),
-	}
-	local extra: { Performance.PercentileValue } = summary.percentiles or {}
-	for _, entry in extra do
-		table.insert(parts, ("p%s=%s"):format(number(entry.percentile), number(entry.value)))
+local function measurementLine(m: Types.Measurement): string
+	local s = m.evaluation.summary
+	local parts = { ("%s [%s] n=%d"):format(m.name, s.unit, s.sampleCount), "p50=" .. num(s.p50), "p95=" .. num(s.p95) }
+	local extra: { Performance.PercentileValue } = s.percentiles or {}
+	for _, e in extra do
+		parts[#parts + 1] = ("p%s=%s"):format(num(e.percentile), num(e.value))
 	end
-	table.insert(parts, measurement.evaluation.reason)
+	parts[#parts + 1] = m.evaluation.reason
 	return table.concat(parts, " ")
 end
-
-local function format(report: Types.Report): string
-	local lines = { ("Verify receipt v%d — %s"):format(report.schemaVersion, report.executor) }
+local function format(rep: Types.Report): string
+	local lines = { ("Verify receipt v%d — %s"):format(rep.schemaVersion, rep.executor) }
 	local add = append(lines)
-	for _, key in Shape.sortedKeys(report.environment) do
-		add("  %s: %s", key, report.environment[key])
+	for _, k in Shape.sortedKeys(rep.environment) do
+		add("  %s: %s", k, rep.environment[k])
 	end
-	for _, result in report.results do
-		add("  %-11s %s", result.status, result.id)
-		if result.skipReason ~= nil then
-			add("              " .. result.skipReason)
+	for _, r in rep.results do
+		add("  %-11s %s", r.status, r.id)
+		if r.skipReason ~= nil then
+			add("              " .. r.skipReason)
 		end
-		if #result.missingCapabilities > 0 then
-			add("              missing: " .. table.concat(result.missingCapabilities, ", "))
+		if #r.missingCapabilities > 0 then
+			add("              missing: " .. table.concat(r.missingCapabilities, ", "))
 		end
-		for _, failure in result.failures do
-			add("              %s/%s: %s", failure.phase, failure.outcome, failure.message)
+		for _, f in r.failures do
+			add("              %s/%s: %s", f.phase, f.outcome, f.message)
 		end
-		if result.evidence ~= nil then
-			for _, measurement in result.evidence.measurements do
-				add("              " .. measurementLine(measurement))
+		if r.evidence ~= nil then
+			for _, m in r.evidence.measurements do
+				add("              " .. measurementLine(m))
 			end
 		end
 	end
 	add(
 		"%d passed, %d failed, %d skipped, %d unsupported, %d timed out, %d cancelled (%d total)",
-		report.passed,
-		report.failed,
-		report.skipped,
-		report.unsupported,
-		report.timedOut,
-		report.cancelled,
-		report.total
+		rep.passed,
+		rep.failed,
+		rep.skipped,
+		rep.unsupported,
+		rep.timedOut,
+		rep.cancelled,
+		rep.total
 	)
 	return table.concat(lines, "\n")
 end
-
 return { format = format, append = append }

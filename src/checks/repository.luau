@@ -14,15 +14,6 @@ export type Selection = {
 	include: { string }?,
 	exempt: { string }?,
 }
-local function under(path: string, prefixes: { string }): boolean
-	for _, prefix in prefixes do
-		local folder = if string.sub(prefix, -1) == "/" then prefix else prefix .. "/"
-		if path == prefix or string.sub(path, 1, #folder) == folder then
-			return true
-		end
-	end
-	return false
-end
 export type Scan = Selection & { rules: { Denylist.Rule }, allowedLiterals: Denylist.Allowances? }
 export type Boundary = {
 	root: string,
@@ -32,31 +23,42 @@ export type Boundary = {
 	allowEmpty: boolean?,
 }
 
+local function under(path: string, prefixes: { string }): boolean
+	for _, prefix in prefixes do
+		local folder = if string.sub(prefix, -1) == "/" then prefix else prefix .. "/"
+		if path == prefix or string.sub(path, 1, #folder) == folder then
+			return true
+		end
+	end
+	return false
+end
+
 local function selected(config: Selection): { string }
 	local suffixes: { string } = config.suffixes or { "" }
 	local argv = { "git", "ls-files", "--cached", "-z" }
 	if config.untracked then
-		table.insert(argv, "--others")
-		table.insert(argv, "--exclude-standard")
+		argv[#argv + 1] = "--others"
+		argv[#argv + 1] = "--exclude-standard"
 	end
-	local listed = process.run(argv, { cwd = config.root or "." })
+	local root = config.root or "."
+	local listed = process.run(argv, { cwd = root })
 	assert(listed.ok, "could not enumerate repository files: " .. listed.stderr)
 	local found: { string } = {}
 	local seen: { [string]: boolean } = {}
 	for path in string.gmatch(listed.stdout, "[^%z]+") do
 		if
 			seen[path]
-			or (config.exclude ~= nil and config.exclude[path])
-			or (config.include ~= nil and not under(path, config.include))
-			or (config.exempt ~= nil and under(path, config.exempt))
+			or (config.exclude and config.exclude[path])
+			or (config.include and not under(path, config.include))
+			or (config.exempt and under(path, config.exempt))
 		then
 			continue
 		end
 		seen[path] = true
 		for _, suffix in suffixes do
 			if suffix == "" or string.sub(path, -#suffix) == suffix then
-				if fs.exists((config.root or ".") .. "/" .. path) then
-					table.insert(found, path)
+				if fs.exists(root .. "/" .. path) then
+					found[#found + 1] = path
 				end
 				break
 			end
@@ -68,10 +70,10 @@ end
 
 local function leakage(config: Scan): { string }
 	local findings: { string } = {}
+	local prefix = (config.root or ".") .. "/"
 	for _, path in selected(config) do
-		local source = fs.readFileToString((config.root or ".") .. "/" .. path)
-		for _, finding in Denylist.scan(path, source, config.rules, config.allowedLiterals) do
-			table.insert(findings, finding)
+		for _, finding in Denylist.scan(path, fs.readFileToString(prefix .. path), config.rules, config.allowedLiterals) do
+			findings[#findings + 1] = finding
 		end
 	end
 	return findings
@@ -89,11 +91,11 @@ local function boundary(config: Boundary): { string }
 		end
 		count += 1
 		for _, finding in Denylist.scan(file.path, file.contents, config.rules) do
-			table.insert(findings, finding)
+			findings[#findings + 1] = finding
 		end
 	end
 	if count == 0 and not config.allowEmpty then
-		table.insert(findings, config.root .. ": no source files")
+		findings[#findings + 1] = config.root .. ": no source files"
 	end
 	return findings
 end
@@ -102,19 +104,20 @@ local function noAny(config: Selection): { string }
 	local selection = table.clone(config)
 	selection.suffixes = { ".luau", ".lua" }
 	local findings: { string } = {}
+	local prefix = (config.root or ".") .. "/"
 	for _, path in selected(selection) do
-		local source = fs.readFileToString((config.root or ".") .. "/" .. path)
+		local source = fs.readFileToString(prefix .. path)
 		if string.match(source, "^%-%-!strict%s") == nil then
-			table.insert(findings, path .. ":1: maintained Luau requires --!strict")
+			findings[#findings + 1] = path .. ":1: maintained Luau requires --!strict"
 		end
 		for _, line in Policy.nonStrict(source) do
-			table.insert(findings, ("%s:%d: weakening strict checking is forbidden"):format(path, line))
+			findings[#findings + 1] = ("%s:%d: weakening strict checking is forbidden"):format(path, line)
 		end
 		for _, line in Policy.casts(source) do
-			table.insert(findings, ("%s:%d: type casts are forbidden"):format(path, line))
+			findings[#findings + 1] = ("%s:%d: type casts are forbidden"):format(path, line)
 		end
 		for _, line in Policy.explicitAny(source) do
-			table.insert(findings, ("%s:%d: explicit any is forbidden"):format(path, line))
+			findings[#findings + 1] = ("%s:%d: explicit any is forbidden"):format(path, line)
 		end
 	end
 	return findings
@@ -132,13 +135,13 @@ local function specStyle(config: Selection): { string }
 	local selection = table.clone(config)
 	selection.suffixes = { ".verify.luau" }
 	local findings: { string } = {}
+	local prefix = (config.root or ".") .. "/"
 	for _, path in selected(selection) do
-		local source = fs.readFileToString((config.root or ".") .. "/" .. path)
+		local source = fs.readFileToString(prefix .. path)
 		for _, rule in SPEC_STYLE do
 			local at = string.find(source, rule.pattern)
 			if at ~= nil then
-				local _, breaks = string.gsub(string.sub(source, 1, at), "\n", "")
-				table.insert(findings, ("%s:%d: %s"):format(path, breaks + 1, rule.why))
+				findings[#findings + 1] = ("%s:%d: %s"):format(path, Walk.lineOf(source, at), rule.why)
 			end
 		end
 	end

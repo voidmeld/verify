@@ -10,38 +10,26 @@ export type Outcome = { ok: boolean, text: string?, detail: string? }
 local PREFIX = "VerifyBridge"
 local SEGMENT_BYTES = 100000
 local MARK = "verify-bridge:"
-local INLINE_WAIT_SECONDS = 5
 local counter = 0
 
 local function scriptSource(module: string): string
-	return "local MODULE = function() return require("
-		.. module
-		.. ") end\nlocal PREFIX = "
-		.. string.format("%q", PREFIX)
-		.. "\nlocal SIZE = "
-		.. tostring(SEGMENT_BYTES)
-		.. [==[
-
+	return ("local MODULE = function() return require(%s) end\nlocal PREFIX, SIZE = %q, %d\n"):format(
+		module,
+		PREFIX,
+		SEGMENT_BYTES
+	) .. [==[
 local RS = game:GetService('ReplicatedStorage')
-local context = if game:GetService('RunService'):IsServer() then 'Server' else 'Client'
 local F = Instance.new('Folder')
-F.Name = PREFIX .. context
+F.Name = PREFIX .. (if game:GetService('RunService'):IsServer() then 'Server' else 'Client')
 local handler = nil
 local function handle(id, text)
-	local ok, result = pcall(function()
-		handler = handler or MODULE()
-		return handler.call(text)
-	end)
-	local out = tostring(result)
-	local R = Instance.new('Folder')
+	local ok, result = pcall(function() handler = handler or MODULE() return handler.call(text) end)
+	local out, R, count = tostring(result), Instance.new('Folder'), 0
 	R.Name = id
-	local count = 0
-	for index = 1, math.max(#out, 1), SIZE do
+	for i = 1, math.max(#out, 1), SIZE do
 		count += 1
-		local value = Instance.new('StringValue')
-		value.Name = 'p' .. count
-		value.Value = string.sub(out, index, index + SIZE - 1)
-		value.Parent = R
+		local v = Instance.new('StringValue')
+		v.Name, v.Value, v.Parent = 'p' .. count, string.sub(out, i, i + SIZE - 1), R
 	end
 	R:SetAttribute('ok', ok)
 	R:SetAttribute('count', count)
@@ -50,31 +38,17 @@ local function handle(id, text)
 end
 F:GetAttributeChangedSignal('request'):Connect(function()
 	local raw = F:GetAttribute('request')
-	if type(raw) ~= 'string' then
-		return
-	end
+	if type(raw) ~= 'string' then return end
 	local id, text = string.match(raw, '^(%w+)\n(.*)$')
-	if id ~= nil and F:FindFirstChild(id) == nil then
-		task.spawn(handle, id, text)
-	end
+	if id ~= nil and F:FindFirstChild(id) == nil then task.spawn(handle, id, text) end
 end)
 F:GetAttributeChangedSignal('ack'):Connect(function()
 	local id = F:GetAttribute('ack')
 	local R = if type(id) == 'string' then F:FindFirstChild(id) else nil
-	if R ~= nil then
-		R:Destroy()
-	end
+	if R ~= nil then R:Destroy() end
 end)
 F.Parent = RS
 ]==]
-end
-
-local function folder(context: string): string
-	return "local F = game:GetService('ReplicatedStorage'):WaitForChild("
-		.. string.format("%q", PREFIX .. context)
-		.. ", 10)\nif F == nil then return '"
-		.. MARK
-		.. "missing' end\n"
 end
 
 local function marked(reply: Reply, what: string): (string?, string?)
@@ -93,49 +67,41 @@ local function call(options: Options): Outcome
 	counter += 1
 	local id = ("r%d%d"):format(counter, math.random(100000, 999999))
 	local deadline = os.clock() + (options.deadlineSeconds or 120)
+	local prefix = ("local F = game:GetService('ReplicatedStorage'):WaitForChild(%q, 10)\nif F == nil then return '%smissing' end\n"):format(
+		PREFIX .. options.context,
+		MARK
+	)
 	local function run(source: string, what: string): (string?, string?)
-		return marked(options.execute(options.context, folder(options.context) .. source), what)
+		return marked(options.execute(options.context, prefix .. source), what)
 	end
-	local wait = math.max(0, math.min(INLINE_WAIT_SECONDS, deadline - os.clock()))
+	local wait = math.max(0, math.min(5, deadline - os.clock()))
 	local sent, problem = run(
-		"F:SetAttribute('request', "
-			.. string.format("%q", id .. "\n" .. options.text)
-			.. ")\nlocal ID = "
-			.. string.format("%q", id)
-			.. "\nlocal started = os.clock()\nlocal R = F:FindFirstChild(ID)\nwhile (R == nil or R:GetAttribute('state') ~= 'done') and os.clock() - started < "
-			.. tostring(wait)
-			.. " do\n\ttask.wait()\n\tR = F:FindFirstChild(ID)\nend\nif R == nil or R:GetAttribute('state') ~= 'done' then return '"
-			.. MARK
-			.. "sent' end\nlocal head = '"
-			.. MARK
-			.. "' .. (if R:GetAttribute('ok') then 'ok ' else 'error ') .. tostring(R:GetAttribute('count'))\nif R:GetAttribute('count') ~= 1 then return head end\nlocal text = R:FindFirstChild('p1').Value\nF:SetAttribute('ack', ID)\nreturn head .. '\\n' .. text",
+		("F:SetAttribute('request', %q)\nlocal ID, started = %q, os.clock()\nlocal R = F:FindFirstChild(ID)\nwhile (R == nil or R:GetAttribute('state') ~= 'done') and os.clock() - started < %s do task.wait() R = F:FindFirstChild(ID) end\nif R == nil or R:GetAttribute('state') ~= 'done' then return '%ssent' end\nlocal head = '%s' .. (if R:GetAttribute('ok') then 'ok ' else 'error ') .. tostring(R:GetAttribute('count'))\nif R:GetAttribute('count') ~= 1 then return head end\nlocal text = R:FindFirstChild('p1').Value\nF:SetAttribute('ack', ID)\nreturn head .. '\\n' .. text"):format(
+			id .. "\n" .. options.text,
+			id,
+			tostring(wait),
+			MARK,
+			MARK
+		),
 		"request"
 	)
 	if sent == nil or sent == "missing" then
-		return {
-			ok = false,
-			detail = problem or "the place has no " .. PREFIX .. options.context .. " bridge",
-		}
+		return { ok = false, detail = problem or "the place has no " .. PREFIX .. options.context .. " bridge" }
 	end
 	local inlineStatus, inlineText = string.match(sent, "^(%a+) 1\n(.*)$")
 	if inlineStatus ~= nil and inlineText ~= nil then
-		if inlineStatus ~= "ok" then
-			return { ok = false, text = inlineText, detail = "the bridge module raised: " .. inlineText }
-		end
-		return { ok = true, text = inlineText }
+		return if inlineStatus ~= "ok"
+			then { ok = false, text = inlineText, detail = "the bridge module raised: " .. inlineText }
+			else { ok = true, text = inlineText }
 	end
 	local state: string? = if sent ~= "sent" then sent else nil
+	local pollSrc = ("local R = F:FindFirstChild(%q)\nif R == nil or R:GetAttribute('state') ~= 'done' then return '%swaiting' end\nreturn '%s' .. (if R:GetAttribute('ok') then 'ok ' else 'error ') .. tostring(R:GetAttribute('count'))"):format(
+		id,
+		MARK,
+		MARK
+	)
 	while state == nil do
-		state, problem = run(
-			"local R = F:FindFirstChild("
-				.. string.format("%q", id)
-				.. ")\nif R == nil or R:GetAttribute('state') ~= 'done' then return '"
-				.. MARK
-				.. "waiting' end\nreturn '"
-				.. MARK
-				.. "' .. (if R:GetAttribute('ok') then 'ok ' else 'error ') .. tostring(R:GetAttribute('count'))",
-			"poll"
-		)
+		state, problem = run(pollSrc, "poll")
 		if state == nil then
 			return { ok = false, detail = problem }
 		end
@@ -152,29 +118,23 @@ local function call(options: Options): Outcome
 	if status == nil then
 		return { ok = false, detail = "the bridge returned an invalid state: " .. tostring(state) }
 	end
-	local parts: { string } = {}
-	for index = 1, assert(tonumber(count)) do
+	local n = assert(tonumber(count))
+	local parts: { string } = table.create<<string>>(n)
+	for index = 1, n do
 		local part, failed = run(
-			"local R = F:FindFirstChild("
-				.. string.format("%q", id)
-				.. ")\nreturn '"
-				.. MARK
-				.. "' .. R:FindFirstChild('p"
-				.. tostring(index)
-				.. "').Value",
+			("local R = F:FindFirstChild(%q)\nreturn '%s' .. R:FindFirstChild('p%d').Value"):format(id, MARK, index),
 			"read"
 		)
 		if part == nil then
 			return { ok = false, detail = failed }
 		end
-		table.insert(parts, part)
+		parts[index] = part
 	end
-	run("F:SetAttribute('ack', " .. string.format("%q", id) .. ")\nreturn '" .. MARK .. "acknowledged'", "acknowledge")
+	run(("F:SetAttribute('ack', %q)\nreturn '%sacknowledged'"):format(id, MARK), "acknowledge")
 	local text = table.concat(parts)
-	if status ~= "ok" then
-		return { ok = false, text = text, detail = "the bridge module raised: " .. text }
-	end
-	return { ok = true, text = text }
+	return if status ~= "ok"
+		then { ok = false, text = text, detail = "the bridge module raised: " .. text }
+		else { ok = true, text = text }
 end
 
 return { call = call, scriptSource = scriptSource, PREFIX = PREFIX, SEGMENT_BYTES = SEGMENT_BYTES }

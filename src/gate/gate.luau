@@ -1,14 +1,14 @@
 --!strict
 
-local Shape = require "../core/shape"
 local Capability = require "../core/capability"
 local Execution = require "../core/execution"
+local Plan = require "../core/plan"
+local ReportModel = require "../core/report"
+local Shape = require "../core/shape"
+local Types = require "../core/types"
 local GateDefine = require "./gate-define"
 local GateJob = require "./gate-job"
 local GateTypes = require "./gate-types"
-local Plan = require "../core/plan"
-local ReportModel = require "../core/report"
-local Types = require "../core/types"
 
 type Producer = GateTypes.Producer
 type ProducerRecord = GateTypes.ProducerRecord
@@ -16,470 +16,408 @@ type Gate = GateTypes.Gate
 type Status = GateTypes.Status
 type Report = Types.Report
 
-local function producerOf(gate: Gate, id: string): Producer
-	for _, producer in gate.producers do
-		if producer.id == id then
-			return producer
-		end
-	end
-	error("unknown producer " .. id, 2)
-end
-
 type Resolved = {
 	ids: { string }?,
 	pulled: { [string]: boolean },
 	reasons: { [string]: string },
 	byTier: { [string]: boolean },
 }
+type Running = { id: string, handle: GateTypes.Task, startedAt: number }
 
-local function listed(values: { string }?): { string }
-	return if values ~= nil then values else {}
+local EMPTY: { string } = {}
+
+local function listed(v: { string }?): { string }
+	return v or EMPTY
 end
 
-local function resolve(gate: Gate, selection: GateTypes.Selection?): Resolved
-	local resolved: Resolved = { ids = nil, pulled = {}, reasons = {}, byTier = {} }
-	if selection == nil then
-		return resolved
+local function cloneList(v: { string }?): { string }
+	return if v ~= nil then table.clone(v) else {}
+end
+
+local function toSet(vals: { string }?): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	if vals ~= nil then
+		for _, v in vals do
+			set[v] = true
+		end
 	end
-	local askedIds = listed(selection.ids)
-	local askedTiers = listed(selection.tiers)
-	local askedTags = listed(selection.tags)
-	local askedCases = listed(selection.cases)
-	local askedSources = listed(selection.sources)
-	local askedName = selection.nameContains
-	if askedName ~= nil and (type(askedName) ~= "string" or askedName == "") then
-		error("a gate selection name filter must be a nonempty string", 3)
+	return set
+end
+
+local function must(ok: boolean, msg: string, level: number?)
+	if not ok then
+		error(msg, level or 4)
 	end
-	local byContent = askedName ~= nil or #askedSources > 0
-	if #askedIds == 0 and #askedTiers == 0 and #askedTags == 0 and #askedCases == 0 and not byContent then
-		error("a gate selection must name at least one id, tier, tag, case, name filter or source", 3)
+end
+
+local function resolve(gate: Gate, byId: { [string]: Producer }, sel: GateTypes.Selection?): Resolved
+	local res: Resolved = { ids = nil, pulled = {}, reasons = {}, byTier = {} }
+	if sel == nil then
+		return res
 	end
-	local known: { [string]: boolean } = {}
+	local ids, tiers, tags = listed(sel.ids), listed(sel.tiers), listed(sel.tags)
+	local cases, srcs, nameF = listed(sel.cases), listed(sel.sources), sel.nameContains
+	must(
+		nameF == nil or (type(nameF) == "string" and nameF ~= ""),
+		"a gate selection name filter must be a nonempty string"
+	)
+	local byContent = nameF ~= nil or #srcs > 0
+	must(
+		#ids > 0 or #tiers > 0 or #tags > 0 or #cases > 0 or byContent,
+		"a gate selection must name at least one id, tier, tag, case, name filter or source"
+	)
 	local present: { [string]: boolean } = {}
-	for _, unit in gate.plan.units do
-		known[unit.id] = true
-		for _, tag in unit.tags do
-			present[tag] = true
+	for _, u in gate.plan.units do
+		for _, t in u.tags do
+			present[t] = true
 		end
 	end
-	for _, id in askedIds do
-		if not known[id] then
-			error(("selection names unknown producer %q"):format(id), 3)
-		end
+	for _, id in ids do
+		must(byId[id] ~= nil, ("selection names unknown producer %q"):format(id))
 	end
 	local wanted: { string } = {}
-	for _, tier in askedTiers do
-		if not present["tier:" .. tier] then
-			error(("selection names unknown tier %q"):format(tier), 3)
-		end
+	for _, tier in tiers do
+		must(present["tier:" .. tier] == true, ("selection names unknown tier %q"):format(tier))
 		table.insert(wanted, "tier:" .. tier)
 	end
-	for _, tag in askedTags do
-		if not present[tag] then
-			error(("selection names unknown tag %q"):format(tag), 3)
-		end
-		table.insert(wanted, tag)
+	for _, t in tags do
+		must(present[t] == true, ("selection names unknown tag %q"):format(t))
+		table.insert(wanted, t)
 	end
-	local ownerIds: { string } = {}
-	if #askedIds == 0 and #wanted == 0 then
-		for _, case in askedCases do
+	local owners: { string } = {}
+	if #ids == 0 and #wanted == 0 then
+		for _, c in cases do
 			local owned = false
-			for _, producer in gate.producers do
-				if producer.cases ~= nil and table.find(producer.cases, case) ~= nil then
+			for _, p in gate.producers do
+				if p.cases ~= nil and table.find(p.cases, c) ~= nil then
 					owned = true
-					if table.find(ownerIds, producer.id) == nil then
-						table.insert(ownerIds, producer.id)
+					if table.find(owners, p.id) == nil then
+						table.insert(owners, p.id)
 					end
 				end
 			end
-			if not owned then
-				error(
-					("selection names case %q, which no producer declares; name the producer with ids or declare its cases"):format(
-						case
-					),
-					3
+			must(
+				owned,
+				("selection names case %q, which no producer declares; name the producer with ids or declare its cases"):format(
+					c
 				)
-			end
+			)
 		end
-	end
-	if byContent and #askedIds == 0 and #wanted == 0 and #ownerIds == 0 then
-		for _, producer in gate.producers do
-			if producer.kind == "tests" then
-				table.insert(ownerIds, producer.id)
+		if byContent and #owners == 0 then
+			for _, p in gate.producers do
+				if p.kind == "tests" then
+					table.insert(owners, p.id)
+				end
 			end
-		end
-		if #ownerIds == 0 then
-			error("a name or source selection needs a tests producer", 3)
+			must(#owners > 0, "a name or source selection needs a tests producer")
 		end
 	end
 	local picked = Plan.select(gate.plan, {
-		ids = if #askedIds > 0 then askedIds elseif #ownerIds > 0 then ownerIds else nil,
+		ids = if #ids > 0 then ids elseif #owners > 0 then owners else nil,
 		tags = if #wanted > 0 then wanted else nil,
 	})
-	if #picked.units == 0 then
-		error("the selection matches no producer", 3)
-	end
-	local chosen: { [string]: boolean } = {}
+	must(#picked.units > 0, "the selection matches no producer")
+	local chosen: { [string]: boolean }, direct: { [string]: boolean } = {}, {}
 	local function include(id: string)
 		if chosen[id] then
 			return
 		end
 		chosen[id] = true
-		for _, dependency in producerOf(gate, id).after do
-			include(dependency)
+		for _, dep in byId[id].after do
+			include(dep)
 		end
 	end
-	local direct: { [string]: boolean } = {}
-	for _, unit in picked.units do
-		direct[unit.id] = true
-		include(unit.id)
+	for _, u in picked.units do
+		direct[u.id] = true
+		include(u.id)
 	end
-	local result: { string } = {}
-	for _, producer in gate.producers do
-		if chosen[producer.id] then
-			table.insert(result, producer.id)
-			if not direct[producer.id] then
-				resolved.pulled[producer.id] = true
+	local out: { string } = {}
+	local tierTxt = if #tiers > 0 then table.concat(tiers, ", ") else ""
+	local tagTxt = if #tags > 0 then table.concat(tags, ", ") else ""
+	for _, p in gate.producers do
+		if chosen[p.id] then
+			table.insert(out, p.id)
+			if not direct[p.id] then
+				res.pulled[p.id] = true
 			end
+		elseif #tiers > 0 and (p.tier == nil or table.find(tiers, p.tier) == nil) then
+			res.reasons[p.id] = if p.tier == nil
+				then "not selected: it declares no tier and the run selected tier " .. tierTxt
+				else `not selected: its tier {p.tier} is not among the selected tier {tierTxt}`
+			res.byTier[p.id] = p.tier ~= nil
+		elseif #ids > 0 then
+			res.reasons[p.id] = "not selected: the run named other producers"
+		elseif #tags > 0 then
+			res.reasons[p.id] = "not selected: it carries none of the selected tag(s) " .. tagTxt
+		elseif byContent and #cases == 0 then
+			res.reasons[p.id] =
+				"not selected: the run filtered cases by name or source, which only tests producers take"
 		else
-			local tier = producer.tier
-			if #askedTiers > 0 and (tier == nil or table.find(askedTiers, tier) == nil) then
-				resolved.reasons[producer.id] = if tier == nil
-					then ("not selected: it declares no tier and the run selected tier %s"):format(
-						table.concat(askedTiers, ", ")
-					)
-					else ("not selected: its tier %s is not among the selected tier %s"):format(
-						tier,
-						table.concat(askedTiers, ", ")
-					)
-				resolved.byTier[producer.id] = tier ~= nil
-			elseif #askedIds > 0 then
-				resolved.reasons[producer.id] = "not selected: the run named other producers"
-			elseif #askedTags > 0 then
-				resolved.reasons[producer.id] = ("not selected: it carries none of the selected tag(s) %s"):format(
-					table.concat(askedTags, ", ")
-				)
-			elseif byContent and #askedCases == 0 then
-				resolved.reasons[producer.id] =
-					"not selected: the run filtered cases by name or source, which only tests producers take"
-			else
-				resolved.reasons[producer.id] = "not selected: it declares none of the selected cases"
-			end
+			res.reasons[p.id] = "not selected: it declares none of the selected cases"
 		end
 	end
-	resolved.ids = result
-	return resolved
+	res.ids = out
+	return res
 end
 
-local micros = Shape.micros
+local function makeRecord(
+	p: Producer,
+	st: Status,
+	sel: boolean,
+	detail: string?,
+	micros: number,
+	acc: boolean,
+	cIds: { string },
+	desel: { string }
+): ProducerRecord
+	return {
+		id = p.id,
+		kind = p.kind,
+		tier = p.tier,
+		why = p.why,
+		status = st,
+		selected = sel,
+		pulledByDependency = false,
+		timedOut = false,
+		durationMicros = micros,
+		detail = detail,
+		reportAccounted = acc,
+		caseIds = cIds,
+		deselected = desel,
+		reused = false,
+	}
+end
 
-type Running = {
-	id: string,
-	handle: GateTypes.Task,
-	startedAt: number,
-}
+local function makeOutcome(started: boolean, exitcode: number, detail: string?, report: unknown?): GateTypes.JobOutcome
+	return {
+		started = started,
+		exitcode = exitcode,
+		timedOut = false,
+		stdout = "",
+		stderr = "",
+		detail = detail,
+		report = report,
+	}
+end
 
 local function schedule(
 	gate: Gate,
-	executor: GateTypes.Executor,
-	options: GateTypes.RunOptions,
+	byId: { [string]: Producer },
+	exec: GateTypes.Executor,
+	opts: GateTypes.RunOptions,
 	ctx: GateJob.Context,
 	units: { Types.PlanUnit },
 	records: { [string]: ProducerRecord }
 ): { Report }
-	local policy = gate.policy
-	local logBytes = ctx.logBytes
-	local pollSeconds = options.pollSeconds or 0.01
-	local byId: { [string]: Producer } = {}
-	local order: { string } = {}
-	local waiting: { [string]: boolean } = {}
-	local inBatch: { [string]: boolean } = {}
-	for _, unit in units do
-		byId[unit.id] = producerOf(gate, unit.id)
-		table.insert(order, unit.id)
-		waiting[unit.id] = true
-		inBatch[unit.id] = true
+	local pol, pollSec = gate.policy, opts.pollSeconds or 0.01
+	local order: { string }, waiting: { [string]: boolean }, inBatch: { [string]: boolean } = {}, {}, {}
+	for _, u in units do
+		table.insert(order, u.id)
+		waiting[u.id], inBatch[u.id] = true, true
 	end
-	local reports: { [string]: Report } = {}
-	local finished: { [string]: Status } = {}
-	local running: { Running } = {}
-	local startedAt = executor.now()
-	local stopKind: string? = nil
-	local stopReason = ""
+	local waitN, startedAt, stopKind: string?, stopReason = #order, exec.now(), nil, ""
+	local reports: { [string]: Report }, finished: { [string]: Status }, running: { Running } = {}, {}, {}
 
 	local function record(
-		producer: Producer,
+		p: Producer,
 		built: GateJob.Built,
 		began: number,
-		outcome: GateTypes.JobOutcome?,
+		out: GateTypes.JobOutcome?,
 		reuse: GateTypes.Reuse?
 	)
-		reports[producer.id] = built.report
-		finished[producer.id] = built.status
-		local log: GateTypes.Log? = nil
-		if outcome ~= nil and (outcome.stdout ~= "" or outcome.stderr ~= "" or outcome.logReference ~= nil) then
-			local stdout, cutOut = GateJob.bounded(outcome.stdout, logBytes)
-			local stderr, cutErr = GateJob.bounded(outcome.stderr, logBytes)
-			log = {
-				stdout = stdout,
-				stderr = stderr,
-				bytes = #outcome.stdout + #outcome.stderr,
-				truncated = cutOut or cutErr,
-				reference = outcome.logReference,
-			}
+		reports[p.id], finished[p.id] = built.report, built.status
+		local rec = makeRecord(
+			p,
+			built.status,
+			true,
+			built.detail,
+			Shape.micros(exec.now() - began),
+			built.accounted,
+			built.caseIds,
+			built.deselected
+		)
+		if out ~= nil then
+			rec.exitcode, rec.timedOut = if out.started then out.exitcode else nil, out.timedOut
+			if out.stdout ~= "" or out.stderr ~= "" or out.logReference ~= nil then
+				local so, cutO = GateJob.bounded(out.stdout, ctx.logBytes)
+				local se, cutE = GateJob.bounded(out.stderr, ctx.logBytes)
+				rec.log = {
+					stdout = so,
+					stderr = se,
+					bytes = #out.stdout + #out.stderr,
+					truncated = cutO or cutE,
+					reference = out.logReference,
+				}
+			end
 		end
-		records[producer.id] = {
-			id = producer.id,
-			kind = producer.kind,
-			tier = producer.tier,
-			why = producer.why,
-			status = built.status,
-			selected = true,
-			pulledByDependency = false,
-			exitcode = if outcome ~= nil and outcome.started then outcome.exitcode else nil,
-			timedOut = outcome ~= nil and outcome.timedOut,
-			durationMicros = micros(executor.now() - began),
-			detail = built.detail,
-			log = log,
-			reportAccounted = built.accounted,
-			caseIds = built.caseIds,
-			deselected = built.deselected,
-			reused = reuse ~= nil and built.status ~= "failed",
-			reuseReference = if reuse ~= nil then reuse.reference else nil,
-			deferral = built.deferral,
-		}
-		if options.observe ~= nil then
-			pcall(options.observe, records[producer.id])
+		rec.reused = reuse ~= nil and built.status ~= "failed"
+		rec.reuseReference = if reuse ~= nil then reuse.reference else nil
+		rec.deferral = built.deferral
+		records[p.id] = rec
+		if opts.observe ~= nil then
+			pcall(opts.observe, rec)
 		end
 		if
-			policy.failFast
+			pol.failFast
 			and stopKind == nil
 			and built.status ~= "passed"
 			and built.status ~= "deferred"
 			and built.status ~= "blocked"
 		then
-			stopKind = "fail-fast"
-			stopReason = ("fail-fast stopped the run after %s"):format(producer.id)
+			stopKind, stopReason = "fail-fast", "fail-fast stopped the run after " .. p.id
 		end
 	end
 
-	local function readiness(producer: Producer): ("ready" | "waiting" | "blocked", string?, string?)
-		local pendingDependency = false
-		for _, dependency in producer.after do
-			if not inBatch[dependency] then
-				return "blocked", dependency, "not run"
+	local function readiness(p: Producer): ("ready" | "waiting" | "blocked", string?, string?)
+		local pending = false
+		for _, dep in p.after do
+			if not inBatch[dep] then
+				return "blocked", dep, "not run"
 			end
-			local status = finished[dependency]
-			if status == nil then
-				pendingDependency = true
-			elseif status ~= "passed" then
-				return "blocked", dependency, status
+			local st = finished[dep]
+			if st == nil then
+				pending = true
+			elseif st ~= "passed" then
+				return "blocked", dep, st
 			end
 		end
-		return if pendingDependency then "waiting" else "ready", nil, nil
+		return if pending then "waiting" else "ready", nil, nil
 	end
 
-	local function launch(producer: Producer, remaining: number?)
-		local began = executor.now()
-		local reuse = if options.reuse ~= nil then options.reuse[producer.id] else nil
+	local function launch(p: Producer, rem: number?)
+		local began = exec.now()
+		local reuse = if opts.reuse ~= nil then opts.reuse[p.id] else nil
 		if reuse ~= nil then
-			if table.find(policy.reuse, producer.id) == nil then
-				record(
-					producer,
-					GateJob.refusedReuse(producer, ctx, "evidence reuse is not permitted by the gate policy"),
-					began,
-					nil,
-					nil
-				)
+			local refused = if table.find(pol.reuse, p.id) == nil
+				then "evidence reuse is not permitted by the gate policy"
+				elseif
+					opts.build ~= nil and (reuse.build == nil or reuse.build.digest ~= opts.build.digest)
+				then "the reused receipt is not bound to the build under test"
+				else nil
+			if refused ~= nil then
+				record(p, GateJob.refusedReuse(p, ctx, refused), began, nil, nil)
 				return
 			end
-			if options.build ~= nil and (reuse.build == nil or reuse.build.digest ~= options.build.digest) then
-				record(
-					producer,
-					GateJob.refusedReuse(producer, ctx, "the reused receipt is not bound to the build under test"),
-					began,
-					nil,
-					nil
-				)
-				return
-			end
-			local outcome: GateTypes.JobOutcome = {
-				started = true,
-				exitcode = 0,
-				timedOut = false,
-				stdout = "",
-				stderr = "",
-				report = reuse.report,
-			}
-			record(producer, GateJob.conclude(producer, ctx, outcome, reuse), began, nil, reuse)
+			record(p, GateJob.conclude(p, ctx, makeOutcome(true, 0, nil, reuse.report), reuse), began, nil, reuse)
 			return
 		end
-		if producer.kind == "benchmark" then
-			record(producer, GateJob.benchmark(producer, ctx, remaining), began, nil, nil)
+		if p.kind == "benchmark" then
+			record(p, GateJob.benchmark(p, ctx, rem), began, nil, nil)
 			return
 		end
-		local deadline = if remaining ~= nil
-			then math.min(producer.deadlineSeconds, remaining)
-			else producer.deadlineSeconds
-		local tiers = listed(if options.selection ~= nil then options.selection.tiers else nil)
-		local cases = listed(if options.selection ~= nil then options.selection.cases else nil)
-		local args = table.clone(producer.args)
+		local sel = opts.selection
+		local tiers, cases =
+			listed(if sel ~= nil then sel.tiers else nil), listed(if sel ~= nil then sel.cases else nil)
+		local args = table.clone(p.args)
 		if #tiers > 0 then
 			table.insert(args, "--tier=" .. table.concat(tiers, ","))
 		end
-		for _, case in cases do
-			table.insert(args, "--case=" .. case)
+		for _, c in cases do
+			table.insert(args, "--case=" .. c)
 		end
-		if producer.kind == "tests" then
-			local selection = options.selection
-			if selection ~= nil and selection.nameContains ~= nil then
-				table.insert(args, "--name=" .. selection.nameContains)
+		if p.kind == "tests" and sel ~= nil then
+			if sel.nameContains ~= nil then
+				table.insert(args, "--name=" .. sel.nameContains)
 			end
-			for _, source in listed(if selection ~= nil then selection.sources else nil) do
-				table.insert(args, "--source=" .. source)
+			for _, src in listed(sel.sources) do
+				table.insert(args, "--source=" .. src)
 			end
 		end
 		local job: GateTypes.Job = {
-			id = producer.id,
-			kind = producer.kind,
-			argv = producer.argv,
-			env = producer.env,
-			cwd = producer.cwd,
-			worker = producer.worker,
-			command = producer.command,
-			locators = producer.locators,
+			id = p.id,
+			kind = p.kind,
+			argv = p.argv,
+			env = p.env,
+			cwd = p.cwd,
+			worker = p.worker,
+			command = p.command,
+			locators = p.locators,
 			args = args,
-			isolate = producer.isolate,
-			workers = producer.workers,
-			sourceDeadlineSeconds = producer.sourceDeadlineSeconds,
+			isolate = p.isolate,
+			workers = p.workers,
+			sourceDeadlineSeconds = p.sourceDeadlineSeconds,
 			tiers = tiers,
 			cases = cases,
-			runId = options.runId,
-			expectsReport = producer.kind == "tests" or producer.report ~= nil,
-			deadlineSeconds = deadline,
+			runId = opts.runId,
+			expectsReport = p.kind == "tests" or p.report ~= nil,
+			deadlineSeconds = if rem ~= nil then math.min(p.deadlineSeconds, rem) else p.deadlineSeconds,
 		}
-		local handles: { GateTypes.Task } = {}
-		local started, handle = pcall(function()
-			handles[1] = executor.start(job)
-		end)
-		if not started then
-			local outcome: GateTypes.JobOutcome = {
-				started = false,
-				exitcode = -1,
-				timedOut = false,
-				stdout = "",
-				stderr = "",
-				detail = tostring(handle),
-			}
-			record(producer, GateJob.conclude(producer, ctx, outcome, nil), began, outcome, nil)
+		local ok, handle = pcall(exec.start, job)
+		if not ok then
+			local out = makeOutcome(false, -1, tostring(handle), nil)
+			record(p, GateJob.conclude(p, ctx, out, nil), began, out, nil)
 			return
 		end
-		table.insert(running, { id = producer.id, handle = handles[1], startedAt = began })
+		table.insert(running, { id = p.id, handle = handle, startedAt = began })
 	end
 
 	while true do
-		local index = 1
-		while index <= #running do
-			local entry = running[index]
-			local result: GateTypes.JobOutcome? = nil
-			local polled, outcome = pcall(function()
-				result = entry.handle.poll()
-			end)
-			if not polled then
-				local failed: GateTypes.JobOutcome = {
-					started = true,
-					exitcode = -1,
-					timedOut = false,
-					stdout = "",
-					stderr = "",
-					detail = "the executor raised while polling: " .. tostring(outcome),
-				}
-				result = failed
-			end
-			if result ~= nil then
-				table.remove(running, index)
-				local producer = byId[entry.id]
-				record(producer, GateJob.conclude(producer, ctx, result, nil), entry.startedAt, result, nil)
+		local i = 1
+		while i <= #running do
+			local e = running[i]
+			local polled, out = pcall(e.handle.poll)
+			local res: GateTypes.JobOutcome? = if polled
+				then out
+				else makeOutcome(true, -1, "the executor raised while polling: " .. tostring(out), nil)
+			if res ~= nil then
+				table.remove(running, i)
+				record(byId[e.id], GateJob.conclude(byId[e.id], ctx, res, nil), e.startedAt, res, nil)
 			else
-				index += 1
+				i += 1
 			end
 		end
-
-		local elapsed = executor.now() - startedAt
-		local limit = policy.deadlineSeconds
-		if stopKind == nil and limit ~= nil and elapsed >= limit then
-			stopKind = "deadline"
-			stopReason = ("the run deadline of %s second(s) elapsed"):format(tostring(limit))
+		local lim = pol.deadlineSeconds
+		if stopKind == nil and lim ~= nil and exec.now() - startedAt >= lim then
+			stopKind, stopReason = "deadline", `the run deadline of {lim} second(s) elapsed`
 		end
-
-		local progress = false
-		local exclusiveRunning = false
-		for _, entry in running do
-			if byId[entry.id].exclusive then
-				exclusiveRunning = true
+		local progress, excl = false, false
+		for _, e in running do
+			if byId[e.id].exclusive then
+				excl = true
+				break
 			end
 		end
-		if stopKind == nil and not exclusiveRunning then
+		if stopKind == nil and not excl then
 			for _, id in order do
 				if not waiting[id] then
 					continue
 				end
-				local producer = byId[id]
-				local state, culprit, culpritStatus = readiness(producer)
-				if state == "blocked" then
-					assert(culprit ~= nil and culpritStatus ~= nil)
-					waiting[id] = nil
-					record(producer, GateJob.blocked(producer, ctx, culprit, culpritStatus), executor.now(), nil, nil)
-					records[id].blockedBy = culprit
-					progress = true
-				elseif state == "ready" then
-					if #running >= policy.concurrency or (producer.exclusive and #running > 0) then
+				local p = byId[id]
+				local st, by, bySt = readiness(p)
+				if st == "blocked" then
+					assert(by ~= nil and bySt ~= nil)
+					waiting[id], waitN = nil, waitN - 1
+					record(p, GateJob.blocked(p, ctx, by, bySt), exec.now(), nil, nil)
+					records[id].blockedBy, progress = by, true
+				elseif st == "ready" then
+					if #running >= pol.concurrency or (p.exclusive and #running > 0) then
 						break
 					end
-					local remaining: number? = if limit ~= nil then limit - (executor.now() - startedAt) else nil
-					waiting[id] = nil
-					launch(producer, remaining)
+					waiting[id], waitN = nil, waitN - 1
+					launch(p, if lim ~= nil then lim - (exec.now() - startedAt) else nil)
 					progress = true
-					if producer.exclusive or stopKind ~= nil then
+					if p.exclusive or stopKind ~= nil then
 						break
 					end
 				end
 			end
 		end
-
-		local remainingWaiting = false
-		for _, id in order do
-			if waiting[id] then
-				remainingWaiting = true
-			end
-		end
-		if #running == 0 and (not remainingWaiting or stopKind ~= nil or not progress) then
+		if #running == 0 and (waitN == 0 or stopKind ~= nil or not progress) then
 			break
 		end
 		if #running > 0 and not progress then
-			executor.wait(pollSeconds)
+			exec.wait(pollSec)
 		end
 	end
 
 	for _, id in order do
 		if waiting[id] then
 			waiting[id] = nil
-			local producer = byId[id]
-			local built = if stopKind == "deadline"
-				then GateJob.notRun(producer, ctx, "timed_out", "not dispatched: " .. stopReason)
-				elseif stopKind == "fail-fast" then GateJob.notRun(
-					producer,
-					ctx,
-					"skipped",
-					"not dispatched: " .. stopReason
-				)
-				else GateJob.notRun(
-					producer,
-					ctx,
-					"skipped",
-					"no producer could be scheduled; its dependencies never completed"
-				)
-			record(producer, built, executor.now(), nil, nil)
+			local st: "timed_out" | "skipped" = if stopKind == "deadline" then "timed_out" else "skipped"
+			local reason = if stopKind ~= nil
+				then "not dispatched: " .. stopReason
+				else "no producer could be scheduled; its dependencies never completed"
+			record(byId[id], GateJob.notRun(byId[id], ctx, st, reason), exec.now(), nil, nil)
 		end
 	end
 
@@ -491,399 +429,307 @@ local function schedule(
 end
 
 local function placeholder(
-	producer: Producer,
-	selected: boolean,
-	declared: { string },
+	p: Producer,
+	sel: boolean,
+	decl: { string },
 	gate: Gate,
-	execution: Types.ExecutionReport,
+	exec: Types.ExecutionReport,
 	reason: string?
 ): ProducerRecord
-	local status: Status = "not_selected"
-	local detail: string? = reason
-	if selected then
-		local negotiation = Capability.negotiate(declared, Capability.union(gate.policy.requires, producer.requires))
-		if not negotiation.satisfied then
-			status = "unsupported"
-			detail = Capability.explain(negotiation)
+	local st: Status, detail: string? = "not_selected", reason
+	if sel then
+		local neg = Capability.negotiate(decl, Capability.union(gate.policy.requires, p.requires))
+		if not neg.satisfied then
+			st, detail = "unsupported", Capability.explain(neg)
 		else
-			status = "not_run"
-			detail = if execution.batches[1] ~= nil and execution.batches[1].reason ~= nil
-				then execution.batches[1].reason
-				else "the run ended before this producer was dispatched"
+			st = "not_run"
+			detail = (if exec.batches[1] ~= nil then exec.batches[1].reason else nil)
+				or "the run ended before this producer was dispatched"
 		end
 	end
-	return {
-		id = producer.id,
-		kind = producer.kind,
-		tier = producer.tier,
-		why = producer.why,
-		status = status,
-		selected = selected,
-		pulledByDependency = false,
-		timedOut = false,
-		durationMicros = 0,
-		detail = detail,
-		reportAccounted = false,
-		caseIds = {},
-		deselected = {},
-		reused = false,
-	}
+	return makeRecord(p, st, sel, detail, 0, false, {}, {})
 end
 
 local function accept(
-	execution: Types.ExecutionReport,
-	records: { ProducerRecord },
+	exec: Types.ExecutionReport,
+	recs: { ProducerRecord },
 	scope: GateTypes.Scope,
-	missingCases: { string }
+	missing: { string }
 ): GateTypes.Acceptance
-	local passed: { string } = {}
-	local failed: { string } = {}
-	local deferred: { string } = {}
-	local reused: { string } = {}
-	local notSelected: { string } = {}
-	local reasons: { string } = {}
-	for _, record in records do
-		if record.reused then
-			table.insert(reused, record.id)
+	local passed: { string }, failed: { string }, deferred: { string }, reused: { string }, notSel: { string }, reasons: { string } =
+		{}, {}, {}, {}, {}, {}
+	for _, r in recs do
+		if r.reused then
+			table.insert(reused, r.id)
 		end
-		if record.status == "not_selected" then
-			table.insert(notSelected, record.id)
-		elseif record.status == "passed" then
-			table.insert(passed, record.id)
-		elseif record.status == "deferred" then
-			table.insert(deferred, record.id)
-			table.insert(reasons, ("%s deferred: %s"):format(record.id, tostring(record.deferral or record.detail)))
+		if r.status == "not_selected" then
+			table.insert(notSel, r.id)
+		elseif r.status == "passed" then
+			table.insert(passed, r.id)
+		elseif r.status == "deferred" then
+			table.insert(deferred, r.id)
+			table.insert(reasons, `{r.id} deferred: {r.deferral or r.detail}`)
 		else
-			table.insert(failed, record.id)
-			table.insert(
-				reasons,
-				("%s %s%s"):format(record.id, record.status, if record.detail ~= nil then ": " .. record.detail else "")
-			)
+			table.insert(failed, r.id)
+			table.insert(reasons, `{r.id} {r.status}{if r.detail ~= nil then ": " .. r.detail else ""}`)
 		end
 	end
-	local unaccounted = false
-	if #missingCases > 0 then
-		unaccounted = true
-		table.insert(
-			reasons,
-			("selected case(s) were not found in any selected producer: %s"):format(table.concat(missingCases, ", "))
-		)
+	local unacc = false
+	local function fail(msg: string)
+		unacc = true
+		table.insert(reasons, msg)
 	end
-	for _, fact in execution.facts do
-		if fact.severity == "failure" then
-			unaccounted = true
-			table.insert(reasons, ("%s: %s"):format(fact.code, fact.detail))
+	if #missing > 0 then
+		fail("selected case(s) were not found in any selected producer: " .. table.concat(missing, ", "))
+	end
+	for _, f in exec.facts do
+		if f.severity == "failure" then
+			fail(`{f.code}: {f.detail}`)
 		end
 	end
-	local report = execution.report
-	if report.total == 0 then
-		unaccounted = true
-		table.insert(reasons, "the gate ran no case")
+	local rep = exec.report
+	if rep.total == 0 then
+		fail "the gate ran no case"
 	end
-	if report.failed + report.timedOut + report.cancelled > 0 and #failed == 0 then
-		unaccounted = true
-		table.insert(reasons, "the report holds failing cases that no producer record accounts for")
+	if rep.failed + rep.timedOut + rep.cancelled > 0 and #failed == 0 then
+		fail "the report holds failing cases that no producer record accounts for"
 	end
-	if #failed == 0 and #deferred == 0 and report.passed + #scope.deselected ~= report.total then
-		unaccounted = true
-		table.insert(reasons, "the report holds cases that did not pass although every producer record passed")
+	if #failed == 0 and #deferred == 0 and rep.passed + #scope.deselected ~= rep.total then
+		fail "the report holds cases that did not pass although every producer record passed"
 	end
-	local complete = scope.complete
-	local verdict: GateTypes.Verdict
-	if #failed > 0 or unaccounted then
-		verdict = "failed"
-	elseif not complete then
-		verdict = "selected"
+	local verdict: GateTypes.Verdict = if #failed > 0 or unacc
+		then "failed"
+		elseif not scope.complete then "selected"
+		elseif #deferred > 0 then "deferred"
+		else "release"
+	if verdict == "selected" then
+		local desel = if #scope.deselected > 0 then ` and {#scope.deselected} case(s) were deselected` else ""
 		table.insert(
 			reasons,
-			("%d of %d producer(s) were selected%s; this is not the complete gate"):format(
-				#passed + #deferred,
-				#records,
-				if #scope.deselected > 0 then (" and %d case(s) were deselected"):format(#scope.deselected) else ""
-			)
+			`{#passed + #deferred} of {#recs} producer(s) were selected{desel}; this is not the complete gate`
 		)
-	elseif #deferred > 0 then
-		verdict = "deferred"
-	else
-		verdict = "release"
 	end
 	return {
 		verdict = verdict,
 		releasable = verdict == "release",
-		complete = complete,
+		complete = scope.complete,
 		reasons = reasons,
 		passed = passed,
 		failed = failed,
 		deferred = deferred,
 		reused = reused,
-		notSelected = notSelected,
+		notSelected = notSel,
 		skippedByTier = scope.skippedByTier,
 		deselected = scope.deselected,
 	}
 end
 
-local function missingCases(records: { ProducerRecord }, requested: GateTypes.Selection): { string }
-	local asked = listed(requested.cases)
-	local found: { [string]: boolean } = {}
-	local ran = false
-	for _, record in records do
-		local skipped: { [string]: boolean } = {}
-		for _, id in record.deselected do
-			skipped[id] = true
-		end
-		for _, id in record.caseIds do
-			if not skipped[id] and id ~= record.id then
-				if record.kind == "tests" and record.status ~= "not_selected" then
+local function missingCases(recs: { ProducerRecord }, req: GateTypes.Selection): { string }
+	local found: { [string]: boolean }, ran = {}, false
+	for _, r in recs do
+		local skip, pre = toSet(r.deselected), r.id .. ":"
+		for _, id in r.caseIds do
+			if not skip[id] and id ~= r.id then
+				if r.kind == "tests" and r.status ~= "not_selected" then
 					ran = true
 				end
 				found[id] = true
-				local prefix = record.id .. ":"
-				if string.sub(id, 1, #prefix) == prefix then
-					found[string.sub(id, #prefix + 1)] = true
+				if string.sub(id, 1, #pre) == pre then
+					found[string.sub(id, #pre + 1)] = true
 				end
 			end
 		end
 	end
 	local missing: { string } = {}
-	for _, id in asked do
+	for _, id in listed(req.cases) do
 		if not found[id] then
 			table.insert(missing, id)
 		end
 	end
-	if requested.nameContains ~= nil or #listed(requested.sources) > 0 then
-		if not ran then
-			local parts: { string } = {}
-			if requested.nameContains ~= nil then
-				table.insert(parts, ("name %q"):format(requested.nameContains))
-			end
-			if #listed(requested.sources) > 0 then
-				table.insert(parts, "source " .. table.concat(listed(requested.sources), ","))
-			end
-			table.insert(missing, table.concat(parts, " "))
+	local srcs = listed(req.sources)
+	if (req.nameContains ~= nil or #srcs > 0) and not ran then
+		local parts: { string } = {}
+		if req.nameContains ~= nil then
+			table.insert(parts, ("name %q"):format(req.nameContains))
 		end
+		if #srcs > 0 then
+			table.insert(parts, "source " .. table.concat(srcs, ","))
+		end
+		table.insert(missing, table.concat(parts, " "))
 	end
 	return missing
 end
 
 local function scopeOf(
 	gate: Gate,
-	execution: Types.ExecutionReport,
-	records: { ProducerRecord },
-	resolved: Resolved,
-	requested: GateTypes.Selection
+	exec: Types.ExecutionReport,
+	recs: { ProducerRecord },
+	res: Resolved,
+	req: GateTypes.Selection
 ): GateTypes.Scope
-	local selected: { string } = {}
-	local notSelected: { string } = {}
-	local skippedByTier: { string } = {}
-	local deselected: { string } = {}
-	for _, record in records do
-		if record.status == "not_selected" then
-			table.insert(notSelected, record.id)
-			if resolved.byTier[record.id] then
-				table.insert(skippedByTier, record.id)
+	local sel: { string }, notSel: { string }, byTier: { string }, desel: { string } = {}, {}, {}, {}
+	for _, r in recs do
+		if r.status == "not_selected" then
+			table.insert(notSel, r.id)
+			if res.byTier[r.id] then
+				table.insert(byTier, r.id)
 			end
 		else
-			table.insert(selected, record.id)
+			table.insert(sel, r.id)
 		end
-		for _, id in record.deselected do
-			table.insert(deselected, id)
+		for _, id in r.deselected do
+			table.insert(desel, id)
 		end
 	end
-	local complete = execution.provenance.complete and #deselected == 0
-	local label = "complete"
+	local complete, label = exec.provenance.complete and #desel == 0, "complete"
 	if not complete then
 		local parts: { string } = {}
-		local tiers = listed(requested.tiers)
-		local ids = listed(requested.ids)
-		local tags = listed(requested.tags)
-		local cases = listed(requested.cases)
-		if #tiers > 0 then
-			table.insert(parts, "tier " .. table.concat(tiers, ","))
+		local function addList(pre: string, vals: { string }?)
+			if vals ~= nil and #vals > 0 then
+				table.insert(parts, pre .. table.concat(vals, ","))
+			end
 		end
-		if #ids > 0 then
-			table.insert(parts, "ids " .. table.concat(ids, ","))
+		addList("tier ", req.tiers)
+		addList("ids ", req.ids)
+		addList("tags ", req.tags)
+		addList("cases ", req.cases)
+		if req.nameContains ~= nil then
+			table.insert(parts, ("name %q"):format(req.nameContains))
 		end
-		if #tags > 0 then
-			table.insert(parts, "tags " .. table.concat(tags, ","))
-		end
-		if #cases > 0 then
-			table.insert(parts, "cases " .. table.concat(cases, ","))
-		end
-		if requested.nameContains ~= nil then
-			table.insert(parts, ("name %q"):format(requested.nameContains))
-		end
-		if #listed(requested.sources) > 0 then
-			table.insert(parts, "source " .. table.concat(listed(requested.sources), ","))
-		end
-		label = ("selected %s: %d of %d producers, %d not selected (%d by tier), %d case(s) deselected"):format(
-			if #parts > 0 then table.concat(parts, "; ") else "run",
-			#selected,
-			#gate.producers,
-			#notSelected,
-			#skippedByTier,
-			#deselected
-		)
+		addList("source ", req.sources)
+		local p = if #parts > 0 then table.concat(parts, "; ") else "run"
+		label =
+			`selected {p}: {#sel} of {#gate.producers} producers, {#notSel} not selected ({#byTier} by tier), {#desel} case(s) deselected`
 	end
 	return {
 		complete = complete,
 		label = label,
-		ids = table.clone(listed(requested.ids)),
-		tiers = table.clone(listed(requested.tiers)),
-		tags = table.clone(listed(requested.tags)),
-		cases = table.clone(listed(requested.cases)),
-		nameContains = requested.nameContains,
-		sources = table.clone(listed(requested.sources)),
-		selected = selected,
-		notSelected = notSelected,
-		skippedByTier = skippedByTier,
-		deselected = deselected,
+		ids = cloneList(req.ids),
+		tiers = cloneList(req.tiers),
+		tags = cloneList(req.tags),
+		cases = cloneList(req.cases),
+		nameContains = req.nameContains,
+		sources = cloneList(req.sources),
+		selected = sel,
+		notSelected = notSel,
+		skippedByTier = byTier,
+		deselected = desel,
 	}
 end
 
-local function run(gate: Gate, executor: GateTypes.Executor, options: GateTypes.RunOptions): GateTypes.Outcome
-	if type(options) ~= "table" or type(options.runId) ~= "string" or options.runId == "" then
-		error("a gate run needs a run id", 2)
+local function run(gate: Gate, exec: GateTypes.Executor, opts: GateTypes.RunOptions): GateTypes.Outcome
+	must(type(opts) == "table" and type(opts.runId) == "string" and opts.runId ~= "", "a gate run needs a run id", 3)
+	local execOk = type(exec) == "table"
+		and type(exec.now) == "function"
+		and type(exec.wait) == "function"
+		and type(exec.start) == "function"
+	must(execOk, "a gate run needs an executor with now, wait and start", 3)
+	local byId: { [string]: Producer } = {}
+	for _, p in gate.producers do
+		byId[p.id] = p
 	end
-	if
-		type(executor) ~= "table"
-		or type(executor.now) ~= "function"
-		or type(executor.wait) ~= "function"
-		or type(executor.start) ~= "function"
-	then
-		error("a gate run needs an executor with now, wait and start", 2)
+	if opts.reuse ~= nil then
+		for id in opts.reuse do
+			must(byId[id] ~= nil, "unknown producer " .. id, 3)
+		end
 	end
-	local offered: { [string]: GateTypes.Reuse } = if options.reuse ~= nil then options.reuse else {}
-	for id in offered do
-		producerOf(gate, id)
-	end
-	local resolved = resolve(gate, options.selection)
-	local ids = resolved.ids
-	local declared = Capability.sorted(options.capabilities, "gate capabilities")
-	local name = options.name or "verify-gate"
-	local environment: { [string]: string } = {}
-	local supplied: { [string]: string } = if options.environment ~= nil then options.environment else {}
-	for key, value in supplied do
-		environment[key] = value
-	end
-	environment["verify.gate"] = gate.digest
-	environment["verify.gateRun"] = options.runId
-	if options.build ~= nil then
-		environment["verify.build.commit"] = options.build.commit
-		environment["verify.build.tree"] = options.build.tree
-		environment["verify.build.clean"] = tostring(options.build.clean)
-		environment["verify.build.digest"] = options.build.digest
+	local res = resolve(gate, byId, opts.selection)
+	local ids, decl, name =
+		res.ids, Capability.sorted(opts.capabilities, "gate capabilities"), opts.name or "verify-gate"
+	local env: { [string]: string } = if opts.environment ~= nil then table.clone(opts.environment) else {}
+	env["verify.gate"], env["verify.gateRun"] = gate.digest, opts.runId
+	if opts.build ~= nil then
+		env["verify.build.commit"], env["verify.build.tree"] = opts.build.commit, opts.build.tree
+		env["verify.build.clean"], env["verify.build.digest"] = tostring(opts.build.clean), opts.build.digest
 	end
 	local ctx: GateJob.Context = {
-		runId = options.runId,
+		runId = opts.runId,
 		executor = name,
-		environment = environment,
-		capabilities = declared,
-		now = executor.now,
+		environment = env,
+		capabilities = decl,
+		now = exec.now,
 		deferrals = gate.policy.deferrals,
-		logBytes = options.logBytes or GateDefine.DEFAULT_LOG_BYTES,
+		logBytes = opts.logBytes or GateDefine.DEFAULT_LOG_BYTES,
 	}
-	local records: { [string]: ProducerRecord } = {}
-	local host: Execution.Host = {
+	local recs: { [string]: ProducerRecord } = {}
+	local execution = Execution.execute(gate.plan, {
 		name = name,
-		capabilities = declared,
-		environment = environment,
-		now = executor.now,
+		capabilities = decl,
+		environment = env,
+		now = exec.now,
 		runBatch = function(batch: Types.PlanBatch): Types.BatchOutcome
-			local reports = schedule(gate, executor, options, ctx, batch.units, records)
-			return { status = "returned", report = ReportModel.merge(reports, name, environment) }
+			return {
+				status = "returned",
+				report = ReportModel.merge(schedule(gate, byId, exec, opts, ctx, batch.units, recs), name, env),
+			}
 		end,
-	}
-	local execution = Execution.execute(gate.plan, host, {
+	}, {
 		selection = if ids ~= nil then { ids = ids } else nil,
 		batchCount = 1,
 		parallel = 1,
-		fixtures = options.fixtures,
+		fixtures = opts.fixtures,
 	})
-	local selectedSet: { [string]: boolean } = {}
-	local chosenIds: { string } = if ids ~= nil then ids else {}
-	for _, id in chosenIds do
-		selectedSet[id] = true
-	end
-	local list: { ProducerRecord } = {}
-	for _, producer in gate.producers do
-		local selected = ids == nil or selectedSet[producer.id] == true
-		local record = records[producer.id]
-		if record == nil then
-			record = placeholder(producer, selected, declared, gate, execution, resolved.reasons[producer.id])
+	local selSet, list: { ProducerRecord } = toSet(ids), {}
+	for _, p in gate.producers do
+		local sel = ids == nil or selSet[p.id] == true
+		local r = recs[p.id] or placeholder(p, sel, decl, gate, execution, res.reasons[p.id])
+		r.selected, r.pulledByDependency = sel, res.pulled[p.id] == true
+		local def = gate.policy.deferrals[p.id]
+		if r.status == "unsupported" and def ~= nil then
+			r.status, r.deferral = "deferred", def
 		end
-		record.selected = selected
-		record.pulledByDependency = resolved.pulled[producer.id] == true
-		local reason = gate.policy.deferrals[producer.id]
-		if record.status == "unsupported" and reason ~= nil then
-			record.status = "deferred"
-			record.deferral = reason
-		end
-		table.insert(list, record)
+		table.insert(list, r)
 	end
-	local requested: GateTypes.Selection = if options.selection ~= nil then options.selection else {}
-	local scope = scopeOf(gate, execution, list, resolved, requested)
+	local req: GateTypes.Selection = opts.selection or {}
+	local scope = scopeOf(gate, execution, list, res, req)
 	return {
 		schemaVersion = GateDefine.SCHEMA_VERSION,
 		gate = gate.id,
 		digest = gate.digest,
-		runId = options.runId,
-		build = options.build,
+		runId = opts.runId,
+		build = opts.build,
 		scope = scope,
 		execution = execution,
 		producers = list,
-		acceptance = accept(execution, list, scope, missingCases(list, requested)),
+		acceptance = accept(execution, list, scope, missingCases(list, req)),
 	}
 end
 
 local function rerun(outcome: GateTypes.Outcome): GateTypes.Selection?
-	local ids: { string } = {}
-	local cases: { string } = {}
-	local narrowable = true
+	local ids: { string }, cases: { string }, narrow = {}, {}, true
 	local byId: { [string]: Types.CaseResult } = {}
-	for _, result in outcome.execution.report.results do
-		byId[result.id] = result
+	for _, r in outcome.execution.report.results do
+		byId[r.id] = r
 	end
-	for _, record in outcome.producers do
-		if record.selected and record.status ~= "passed" and record.status ~= "deferred" then
-			table.insert(ids, record.id)
+	for _, rec in outcome.producers do
+		if rec.selected and rec.status ~= "passed" and rec.status ~= "deferred" then
+			table.insert(ids, rec.id)
 			local before = #cases
-			if record.kind == "tests" or record.kind == "command" then
-				local prefix = if record.kind == "command" then record.id .. ":" else ""
-				for _, caseId in record.caseIds do
-					local result = byId[caseId]
-					if
-						result ~= nil
-						and caseId ~= record.id
-						and result.status ~= "passed"
-						and result.status ~= "skipped"
-					then
-						table.insert(cases, string.sub(caseId, #prefix + 1))
+			if rec.kind == "tests" or rec.kind == "command" then
+				local pre = if rec.kind == "command" then rec.id .. ":" else ""
+				for _, cid in rec.caseIds do
+					local r = byId[cid]
+					if r ~= nil and cid ~= rec.id and r.status ~= "passed" and r.status ~= "skipped" then
+						table.insert(cases, string.sub(cid, #pre + 1))
 					end
 				end
 			end
 			if #cases == before then
-				narrowable = false
+				narrow = false
 			end
 		end
 	end
-	if #ids == 0 then
-		return nil
-	end
-	return { ids = ids, cases = if narrowable then cases else nil }
+	return if #ids == 0 then nil else { ids = ids, cases = if narrow then cases else nil }
 end
 
 local function testCases(outcome: GateTypes.Outcome): Report
 	local own: { string } = {}
-	for _, record in outcome.producers do
-		if record.kind == "tests" then
-			table.insert(own, record.id)
+	for _, r in outcome.producers do
+		if r.kind == "tests" then
+			table.insert(own, r.id)
 		end
 	end
 	return ReportModel.without(outcome.execution.report, own)
 end
 
-return {
-	testCases = testCases,
-	run = run,
-	rerun = rerun,
-}
+return { testCases = testCases, run = run, rerun = rerun }

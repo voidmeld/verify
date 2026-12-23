@@ -16,8 +16,6 @@ local Attach = require "./studio-attach"
 local Wire = require "./wire"
 local Logs = require "./studio-logs"
 
-type Attachments_Limits = Core.AttachmentLimits
-
 export type Options = {
 	host: Entry.Host,
 	entry: string,
@@ -41,66 +39,48 @@ export type Options = {
 	studioDevice: string?,
 	context: ("Server" | "Client")?,
 	finalCapture: boolean?,
-	attachments: Attachments_Limits?,
+	attachments: Core.AttachmentLimits?,
 	attachmentSink: Attachments.Sink?,
 	requiredMedia: { string }?,
 	requiredEvidence: { Evidence.Requirement }?,
 }
-export type Result = {
-	report: Core.Report,
-	directory: string,
-	reportPath: string,
-	cloud: OpenCloud.Outcome?,
-}
+export type Result = { report: Core.Report, directory: string, reportPath: string, cloud: OpenCloud.Outcome? }
 
 local absolute = Files.absolute
-
-local function environmentFor(options: Options): { [string]: string }
-	return { host = assert(options.host), entry = options.entry }
-end
+local HOSTS: { [string]: boolean } = { simulator = true, studio = true, player = true, ["open-cloud"] = true }
 
 local function literalIds(ids: { string }?): string
 	if ids == nil then
 		return "nil"
 	end
-	local values: { string } = {}
-	for _, id in ids do
-		table.insert(values, string.format("%q", id))
+	local values: { string } = table.create<<string>>(#ids)
+	for i, id in ids do
+		values[i] = string.format("%q", id)
 	end
 	return "{" .. table.concat(values, ",") .. "}"
 end
 
 local function engineCode(framework: string, entry: string, ids: { string }?, host: string?, progress: boolean?): string
-	return "local Entry = require("
-		.. Place.moduleExpression(framework .. "/src/roblox/case-entry.luau")
-		.. ")\n"
-		.. "local Channel = require("
-		.. Place.moduleExpression(framework .. "/src/roblox/report-channel.luau")
-		.. ")\n"
-		.. "local factory = require("
-		.. Place.moduleExpression(entry)
-		.. ")\n"
-		.. (if progress == true
-			then "local Progress = require("
-				.. Place.moduleExpression(framework .. "/src/roblox/progress-channel.luau")
-				.. ")\n"
-				.. "local logger = game:GetService('LogService'):GetLogger(Progress.LOGGER)\n"
-				.. "local progress = Progress.publisher(runId, progressToken, function(message, context) logger:Info(message, context) end)\n"
-			else "local progress = nil\n")
-		.. "local report = Entry.run(factory, '"
-		.. (host or "studio")
-		.. "', "
-		.. literalIds(ids)
-		.. ", progress, runId"
-		.. (if host == nil or host == "studio" then ", " .. Logs.drain else "")
-		.. ")\n"
-		.. "return game:GetService('HttpService'):JSONEncode(Channel.envelope(runId, report))"
+	local prog = if progress == true
+		then ("local Progress = require(%s)\nlocal logger = game:GetService('LogService'):GetLogger(Progress.LOGGER)\nlocal progress = Progress.publisher(runId, progressToken, function(message, context) logger:Info(message, context) end)\n"):format(
+			Place.moduleExpression(framework .. "/src/roblox/progress-channel.luau")
+		)
+		else "local progress = nil\n"
+	return ("local Entry = require(%s)\nlocal Channel = require(%s)\nlocal factory = require(%s)\n%slocal report = Entry.run(factory, '%s', %s, progress, runId%s)\nreturn game:GetService('HttpService'):JSONEncode(Channel.envelope(runId, report))"):format(
+		Place.moduleExpression(framework .. "/src/roblox/case-entry.luau"),
+		Place.moduleExpression(framework .. "/src/roblox/report-channel.luau"),
+		Place.moduleExpression(entry),
+		prog,
+		host or "studio",
+		literalIds(ids),
+		if host == nil or host == "studio" then ", " .. Logs.drain else ""
+	)
 end
 
 local function failure(options: Options, status: "failed" | "timed_out", message: string): Core.Report
 	return Core.syntheticReport {
 		executor = "verify-run",
-		environment = environmentFor(options),
+		environment = { host = assert(options.host), entry = options.entry },
 		id = "verify:execution",
 		name = "host execution",
 		status = status,
@@ -110,8 +90,8 @@ end
 
 local function appendFailure(report: Core.Report, options: Options, name: string, message: string): Core.Report
 	local present: { [string]: boolean } = {}
-	for _, result in report.results do
-		present[result.id] = true
+	for _, r in report.results do
+		present[r.id] = true
 	end
 	local id = "verify:" .. name
 	while present[id] do
@@ -124,8 +104,7 @@ end
 
 local function run(options: Options): Result
 	local directory = Files.claimDirectory(absolute(options.output or ".verify"))
-	local framework = options.frameworkDirectory or "."
-	local seconds = options.deadlineSeconds or 90
+	local framework, seconds = options.frameworkDirectory or ".", options.deadlineSeconds or 90
 	local outcome: Core.BatchOutcome
 	local cloud: OpenCloud.Outcome? = nil
 	local unsupported: string? = nil
@@ -137,13 +116,7 @@ local function run(options: Options): Result
 			assert(options.studioIdentity == nil, "studioIdentity requires the Studio host")
 			assert(options.studioDevice == nil, "studioDevice requires the Studio host")
 		end
-		assert(
-			options.host == "simulator"
-				or options.host == "studio"
-				or options.host == "player"
-				or options.host == "open-cloud",
-			"unknown host"
-		)
+		assert(HOSTS[options.host], "unknown host")
 		if options.caseIds ~= nil then
 			assert(#options.caseIds > 0, "case selection is empty")
 			local seen: { [string]: boolean } = {}
@@ -153,9 +126,7 @@ local function run(options: Options): Result
 			end
 		end
 		progressPath = options.progressFile
-		if progressPath == nil and options.onProgress ~= nil then
-			progressPath = directory .. "/progress.jsonl"
-		end
+			or (if options.onProgress ~= nil then directory .. "/progress.jsonl" else nil)
 		if progressPath ~= nil then
 			assert(options.host == "simulator" or options.host == "studio", "this host does not report progress")
 			Files.removeIfPresent(progressPath)
@@ -169,23 +140,21 @@ local function run(options: Options): Result
 				absolute(options.entry),
 				directory .. "/worker-report",
 			}
-			local caseIds: { string } = options.caseIds or {}
-			for _, id in caseIds do
-				table.insert(command, id)
+			for _, id in options.caseIds or {} do
+				command[#command + 1] = id
 			end
-			local environment: { [string]: string }? = if progressPath ~= nil
+			local env: { [string]: string }? = if progressPath ~= nil
 				then { VERIFY_PROGRESS_FILE = absolute(progressPath), VERIFY_PROGRESS_RUN = directory }
 				else nil
-			local result = Bounded.run(command, seconds, nil, { env = environment })
+			local result = Bounded.run(command, seconds, nil, { env = env })
 			fs.writeStringToFile(directory .. "/host.log", result.stdout .. result.stderr)
-			if result.timedOut then
-				outcome = { status = "timed_out", detail = "simulator process exceeded deadline" }
-			elseif not result.ok then
-				outcome = { status = "faulted", detail = result.stderr .. result.stdout }
-			else
-				outcome =
-					{ status = "returned", report = Wire.decode(fs.readFileToString(directory .. "/worker-report")) }
-			end
+			outcome = if result.timedOut
+				then { status = "timed_out", detail = "simulator process exceeded deadline" }
+				elseif not result.ok then { status = "faulted", detail = result.stderr .. result.stdout }
+				else {
+					status = "returned",
+					report = Wire.decode(fs.readFileToString(directory .. "/worker-report")),
+				}
 			Files.removeIfPresent(directory .. "/worker-report")
 		elseif options.host == "studio" then
 			assert(options.basePlace == nil or options.place == nil, "choose place or basePlace, not both")
@@ -195,30 +164,27 @@ local function run(options: Options): Result
 			local runner = options.place == nil and options.attach == nil
 			if runner then
 				local roots = { framework .. "/src/core", framework .. "/src/roblox" }
-				local additionalRoots: { string } = options.roots or {}
-				for _, root in additionalRoots do
-					table.insert(roots, root)
+				for _, root in options.roots or {} do
+					roots[#roots + 1] = root
 				end
 				local modules: { string } = { options.entry }
 				local function bootstrap(entry: string?): string?
 					if entry == nil then
 						return nil
 					end
-					table.insert(modules, entry)
+					modules[#modules + 1] = entry
 					return "require(" .. Place.moduleExpression(entry) .. ")()"
 				end
-				local clientSource = bootstrap(options.clientEntry)
-				local serverSource = bootstrap(options.serverEntry)
 				Place.build {
 					output = place,
 					basePlace = options.basePlace,
 					roots = roots,
 					modules = modules,
 					verbatim = options.verbatim,
-					clientSource = clientSource,
+					clientSource = bootstrap(options.clientEntry),
 					logCollectors = true,
 					request = code,
-					serverSource = serverSource,
+					serverSource = bootstrap(options.serverEntry),
 				}
 			end
 			outcome = Studio.run {
@@ -243,13 +209,11 @@ local function run(options: Options): Result
 			if options.deadlineSeconds ~= nil then
 				settings.pollSeconds = options.deadlineSeconds
 			end
-			local session = OpenCloud.connect(settings)
-			cloud = session.run {
+			local finished = OpenCloud.connect(settings).run {
 				code = engineCode(framework, options.entry, options.caseIds, "open-cloud"),
 				runId = directory,
 			}
-			local finished = cloud
-			assert(finished ~= nil)
+			cloud = finished
 			outcome = if finished.status == "returned"
 				then { status = "returned", report = finished.report }
 				else {
@@ -278,11 +242,11 @@ local function run(options: Options): Result
 			return Wire.parse(fs.readFileToString(progressPath .. ".diagnostics"))
 		end)
 		if read and type(found) == "table" then
-			local record = Wire.record(found)
+			local rec = Wire.record(found)
 			diagnostics = ("progress was degraded: %s frame(s) rejected, %s poll failure(s); %s"):format(
-				tostring(record.rejected),
-				tostring(record.failures),
-				tostring(record.first)
+				tostring(rec.rejected),
+				tostring(rec.failures),
+				tostring(rec.first)
 			)
 		end
 	end
@@ -294,54 +258,56 @@ local function run(options: Options): Result
 	local report: Core.Report
 	if not ok then
 		report = failure(options, "failed", tostring(thrown))
-	else
-		local completed = outcome
-		if completed.status == "returned" then
-			local decoded, value = pcall(Core.decode, completed.report)
-			if decoded then
-				report = value
-				if report.total == 0 then
-					report = failure(options, "failed", "host returned an empty report")
-				elseif options.caseIds ~= nil then
-					local actual: { [string]: boolean } = {}
-					for _, result in report.results do
-						actual[result.id] = true
-					end
-					local matches = report.total == #options.caseIds
-					for _, id in options.caseIds do
-						matches = matches and actual[id] == true
-					end
-					if not matches then
-						report =
-							appendFailure(report, options, "selection", "host report does not match selected case ids")
-					end
-				end
-			else
-				report = failure(options, "failed", tostring(value))
-			end
-		elseif unsupported ~= nil then
-			report = Core.syntheticReport {
-				executor = "verify-run",
-				environment = environmentFor(options),
-				id = "verify:execution",
-				name = "host execution",
-				status = "unsupported",
-				missingCapabilities = { "roblox-player-launcher" },
-				limitations = { unsupported },
-			}
+	elseif outcome.status == "returned" then
+		local decoded, value = pcall(Core.decode, outcome.report)
+		if not decoded then
+			report = failure(options, "failed", tostring(value))
+		elseif value.total == 0 then
+			report = failure(options, "failed", "host returned an empty report")
 		else
-			report = failure(
-				options,
-				if completed.status == "timed_out" then "timed_out" else "failed",
-				completed.detail or "host failed"
-			)
+			report = value
+			if options.caseIds ~= nil then
+				local actual: { [string]: boolean } = {}
+				for _, r in report.results do
+					actual[r.id] = true
+				end
+				local matches = report.total == #options.caseIds
+				for _, id in options.caseIds do
+					matches = matches and actual[id] == true
+				end
+				if not matches then
+					report = appendFailure(report, options, "selection", "host report does not match selected case ids")
+				end
+			end
 		end
+	elseif unsupported ~= nil then
+		report = Core.syntheticReport {
+			executor = "verify-run",
+			environment = { host = assert(options.host), entry = options.entry },
+			id = "verify:execution",
+			name = "host execution",
+			status = "unsupported",
+			missingCapabilities = { "roblox-player-launcher" },
+			limitations = { unsupported },
+		}
+	else
+		report = failure(
+			options,
+			if outcome.status == "timed_out" then "timed_out" else "failed",
+			outcome.detail or "host failed"
+		)
 	end
 	if ok then
 		local carried = false
-		for _, result in report.results do
-			for _, artifact in result.artifacts do
-				carried = carried or artifact.content ~= nil
+		for _, r in report.results do
+			for _, a in r.artifacts do
+				if a.content ~= nil then
+					carried = true
+					break
+				end
+			end
+			if carried then
+				break
 			end
 		end
 		if carried then
@@ -352,20 +318,20 @@ local function run(options: Options): Result
 				supported = options.host == "simulator" or options.host == "studio",
 				host = options.host,
 			})
-			report = delivered
-			if #issues > 0 then
-				report = appendFailure(report, options, "attachments", table.concat(issues, "\n"))
-			end
+			report = if #issues > 0
+				then appendFailure(delivered, options, "attachments", table.concat(issues, "\n"))
+				else delivered
 		end
 	end
 	if diagnostics ~= nil and report.results[1] ~= nil then
-		table.insert(report.results[1].limitations, diagnostics)
+		report.results[1].limitations[#report.results[1].limitations + 1] = diagnostics
 	end
 	local required: { Evidence.Requirement } = table.clone(options.requiredEvidence or {})
-	for _, case in report.results do
-		local requiredMedia: { string } = options.requiredMedia or {}
-		for _, mediaType in requiredMedia do
-			table.insert(required, { caseId = case.id, mediaType = mediaType })
+	if options.requiredMedia then
+		for _, case in report.results do
+			for _, mediaType in options.requiredMedia do
+				required[#required + 1] = { caseId = case.id, mediaType = mediaType }
+			end
 		end
 	end
 	local evidence = Evidence.write(report, directory, required)

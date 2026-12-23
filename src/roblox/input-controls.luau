@@ -16,53 +16,26 @@ local BUTTONS: { [string]: string } = {
 	F = "ButtonL3",
 	H = "ButtonR3",
 }
-local STICK_AXES: { [string]: string } = {
-	W = "Thumbstick1",
-	A = "Thumbstick1",
-	S = "Thumbstick1",
-	D = "Thumbstick1",
-	I = "Thumbstick2",
-	J = "Thumbstick2",
-	K = "Thumbstick2",
-	L = "Thumbstick2",
-}
-local CONTROLS = {
-	"ButtonStart",
-	"ButtonA",
-	"ButtonSelect",
-	"ButtonB",
-	"ButtonX",
-	"ButtonY",
-	"ButtonL1",
-	"ButtonR1",
-	"ButtonL2",
-	"ButtonR2",
-	"ButtonL3",
-	"ButtonUp",
-	"ButtonR3",
-	"ButtonLeft",
-	"DPadUp",
-	"DPadDown",
-	"DPadLeft",
-	"DPadRight",
-	"Thumbstick1",
-	"Thumbstick2",
-	"ButtonCenter",
-	"ButtonBack",
-	"ButtonDown",
-	"ButtonRight",
-}
-
-local STICKS: { [string]: boolean } = { Thumbstick1 = true, Thumbstick2 = true }
-local TRIGGERS: { [string]: boolean } = { ButtonL2 = true, ButtonR2 = true }
 local STICK_KEYS: { [string]: { right: string, left: string, up: string, down: string } } = {
 	Thumbstick1 = { right = "D", left = "A", up = "W", down = "S" },
 	Thumbstick2 = { right = "L", left = "J", up = "I", down = "K" },
 }
+local STICK_AXES: { [string]: string } = {}
+for stick, dirs in STICK_KEYS do
+	STICK_AXES[dirs.right], STICK_AXES[dirs.left], STICK_AXES[dirs.up], STICK_AXES[dirs.down] =
+		stick, stick, stick, stick
+end
 local BUTTON_KEYS: { [string]: string } = {}
 for key, control in BUTTONS do
 	BUTTON_KEYS[control] = key
 end
+local CONTROLS = string.split(
+	"ButtonStart ButtonA ButtonSelect ButtonB ButtonX ButtonY ButtonL1 ButtonR1 ButtonL2 ButtonR2 ButtonL3 ButtonUp ButtonR3 ButtonLeft DPadUp DPadDown DPadLeft DPadRight Thumbstick1 Thumbstick2 ButtonCenter ButtonBack ButtonDown ButtonRight",
+	" "
+)
+
+local STICKS: { [string]: boolean } = { Thumbstick1 = true, Thumbstick2 = true }
+local TRIGGERS: { [string]: boolean } = { ButtonL2 = true, ButtonR2 = true }
 
 return table.freeze {
 	BUTTONS = BUTTONS,

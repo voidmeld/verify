@@ -15,7 +15,6 @@ export type SealOptions = {
 	directory: string?,
 	now: (() -> number)?,
 }
-
 export type ValidateOptions = {
 	from: Core.EvidenceSubject?,
 	runId: string?,
@@ -34,89 +33,74 @@ export type ValidateOptions = {
 
 local DEFAULT_DIRECTORY = ".verify/evidence"
 
-local absolute = Files.absolute
+local function now(): number
+	return os.time()
+end
 
 local function readFile(reference: string): (string?, string?)
 	if reference == "" or Files.hasScheme(reference) then
 		return nil, "reference is not a local file"
 	end
 	local ok, bytes = pcall(Files.readArtifact, reference)
-	if not ok then
-		return nil, tostring(bytes)
-	end
-	return bytes, nil
+	return if ok then bytes else nil, if ok then nil else tostring(bytes)
 end
 
 local function localDirectory(directory: string): Core.EvidenceSink
 	assert(directory ~= "", "evidence store directory must not be empty")
-	local root = absolute(directory)
+	local root = Files.absolute(directory)
 	Files.ensureDirectory(root)
-	local function owned(reference: string): string?
-		local name = string.match(reference, "^" .. string.gsub(root, "%p", "%%%0") .. "/([^/]+)$")
-		if name == nil or name == "." or name == ".." then
-			return nil
-		end
-		return reference
+	local pattern = "^" .. string.gsub(root, "%p", "%%%0") .. "/([^/]+)$"
+	local function owned(reference: string): boolean
+		local name = string.match(reference, pattern)
+		return name ~= nil and name ~= "." and name ~= ".."
 	end
-	local function put(content: Core.EvidenceContent, meta: Core.EvidenceMeta): (string?, string?)
-		local bytes: string
-		if content.kind == "bytes" then
-			bytes = content.bytes
-		else
-			local read, reason = readFile(content.path)
-			if read == nil then
-				return nil, reason
+	return {
+		put = function(content: Core.EvidenceContent, meta: Core.EvidenceMeta): (string?, string?)
+			local bytes: string
+			if content.kind == "bytes" then
+				bytes = content.bytes
+			else
+				local read, reason = readFile(content.path)
+				if read == nil then
+					return nil, reason
+				end
+				bytes = read
 			end
-			bytes = read
-		end
-		if #bytes ~= meta.size or sha256(bytes) ~= meta.sha256 then
-			return nil, "content does not match its declared identity"
-		end
-		local suffix = string.match(meta.name, "(%.[%w]+)$") or ""
-		local reference = ("%s/%s%s"):format(root, meta.sha256, suffix)
-		local ok, failure: unknown = pcall(function()
-			if fs.exists(reference) then
-				assert(fs.readFileToString(reference) == bytes, "a different artifact already holds this identity")
-				return
+			if #bytes ~= meta.size or sha256(bytes) ~= meta.sha256 then
+				return nil, "content does not match its declared identity"
 			end
-			Files.writeArtifact(reference, bytes)
-		end)
-		if not ok then
-			return nil, tostring(failure)
-		end
-		return reference, nil
-	end
-	local function get(reference: string): (string?, string?)
-		if owned(reference) == nil then
-			return nil, "reference is outside the store"
-		end
-		local ok, bytes = pcall(fs.readFileToString, reference)
-		if not ok then
-			return nil, tostring(bytes)
-		end
-		return bytes, nil
-	end
-	local function stat(reference: string): (Core.EvidenceStat?, string?)
-		if owned(reference) == nil then
-			return nil, "reference is outside the store"
-		end
-		local ok, size = pcall(function(): number
-			local metadata = fs.metadata(reference)
-			assert(metadata.type == "file", "stored artifact is not a regular file")
-			return metadata.size
-		end)
-		if not ok then
-			return nil, tostring(size)
-		end
-		return { size = size }, nil
-	end
-	return { put = put, get = get, stat = stat }
+			local reference = ("%s/%s%s"):format(root, meta.sha256, string.match(meta.name, "(%.[%w]+)$") or "")
+			local ok, failure: unknown = pcall(function()
+				if fs.exists(reference) then
+					assert(fs.readFileToString(reference) == bytes, "a different artifact already holds this identity")
+				else
+					Files.writeArtifact(reference, bytes)
+				end
+			end)
+			return if ok then reference else nil, if ok then nil else tostring(failure)
+		end,
+		get = function(reference: string): (string?, string?)
+			if not owned(reference) then
+				return nil, "reference is outside the store"
+			end
+			local ok, bytes = pcall(fs.readFileToString, reference)
+			return if ok then bytes else nil, if ok then nil else tostring(bytes)
+		end,
+		stat = function(reference: string): (Core.EvidenceStat?, string?)
+			if not owned(reference) then
+				return nil, "reference is outside the store"
+			end
+			local ok, size = pcall(function(): number
+				local metadata = fs.metadata(reference)
+				assert(metadata.type == "file", "stored artifact is not a regular file")
+				return metadata.size
+			end)
+			return if ok then { size = size } else nil, if ok then nil else tostring(size)
+		end,
+	}
 end
 
 local function seal(report: Core.Report, options: SealOptions): Evidence.Sealed
-	local function now(): number
-		return os.time()
-	end
 	return Evidence.seal(report, {
 		from = options.from,
 		runId = options.runId,
@@ -130,9 +114,6 @@ local function seal(report: Core.Report, options: SealOptions): Evidence.Sealed
 end
 
 local function validate(report: Core.Report, options: ValidateOptions): Evidence.Result
-	local function now(): number
-		return os.time()
-	end
 	return Evidence.validate(report, {
 		from = options.from,
 		runId = options.runId,

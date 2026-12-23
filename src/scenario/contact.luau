@@ -22,11 +22,9 @@ local function observe<T>(onBegin: Subscribe, onEnd: Subscribe, act: () -> T): (
 	end)
 	if not ok then
 		error(result, 0)
-	end
-	if not cleanBegin then
+	elseif not cleanBegin then
 		error(beginError, 0)
-	end
-	if not cleanEnd then
+	elseif not cleanEnd then
 		error(endError, 0)
 	end
 	return result, begins, ends

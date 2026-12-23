@@ -27,18 +27,17 @@ local function read(path: string): Counts
 end
 
 local function compare(counts: Counts, limits: Counts): ({ string }, { string }, number)
-	local failures, reduced = {}, {}
-	local total = 0
+	local failures, reduced, total = {}, {}, 0
 	for key, limit in limits do
 		if (counts[key] or 0) < validate(key, limit) then
-			table.insert(reduced, key)
+			reduced[#reduced + 1] = key
 		end
 	end
 	for key, count in counts do
 		total += validate(key, count)
 		local limit = limits[key] or 0
 		if count > limit then
-			table.insert(failures, `{key} exceeds {limit} with {count}`)
+			failures[#failures + 1] = `{key} exceeds {limit} with {count}`
 		end
 	end
 	table.sort(failures)
@@ -63,12 +62,12 @@ local function write(path: string, counts: Counts)
 	local keys: { string } = {}
 	for key, count in counts do
 		validate(key, count)
-		table.insert(keys, key)
+		keys[#keys + 1] = key
 	end
 	table.sort(keys)
 	local lines: { string } = {}
-	for _, key in keys do
-		table.insert(lines, "\t" .. json.serialize(key) .. ": " .. json.serialize(counts[key]))
+	for i, key in keys do
+		lines[i] = "\t" .. json.serialize(key) .. ": " .. json.serialize(counts[key])
 	end
 	fs.writeStringToFile(path, "{\n" .. table.concat(lines, ",\n") .. "\n}\n")
 end

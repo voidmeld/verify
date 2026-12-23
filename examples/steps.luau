@@ -3,7 +3,6 @@
 local Core = require "../src/core"
 
 local door = { open = false, lost = false }
-
 local runner = Core.steps.new {
 	collect = true,
 	recover = function(_message: string, _name: string): (string, string?)
@@ -16,7 +15,6 @@ local runner = Core.steps.new {
 			nil
 	end,
 }
-
 runner.step("open", nil, function()
 	error("door stuck", 0)
 end)

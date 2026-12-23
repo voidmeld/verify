@@ -1,10 +1,11 @@
 --!strict
 
 local Benchmark = require "../benchmark"
-local GateTypes = require "./gate-types"
 local Harness = require "../core/harness"
 local ReportModel = require "../core/report"
+local Shape = require "../core/shape"
 local Types = require "../core/types"
+local GateTypes = require "./gate-types"
 
 type Producer = GateTypes.Producer
 type Report = Types.Report
@@ -30,185 +31,153 @@ export type Built = {
 	deferral: string?,
 }
 
-local function locator(producer: Producer): string
-	return producer.kind .. ":" .. producer.id
+local function locator(p: Producer): string
+	return `{p.kind}:{p.id}`
 end
 
 local function tail(text: string, bytes: number): string
-	if #text <= bytes then
-		return text
-	end
-	return "..." .. string.sub(text, #text - bytes + 1)
+	return if #text <= bytes then text else "..." .. string.sub(text, #text - bytes + 1)
 end
 
 local function bounded(text: string, limit: number): (string, boolean)
-	if #text <= limit then
-		return text, false
-	end
-	return tail(text, limit), true
+	return if #text <= limit then text else tail(text, limit), #text > limit
 end
 
-local function synthetic(
-	producer: Producer,
+local function toSet(list: { string }): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	for _, item in list do
+		set[item] = true
+	end
+	return set
+end
+
+local function missingFrom(wanted: { string }, present: { [string]: boolean }): { string }
+	local out: { string } = {}
+	for _, id in wanted do
+		if not present[id] then
+			table.insert(out, id)
+		end
+	end
+	return out
+end
+
+local function syntheticBuilt(
+	p: Producer,
 	ctx: Context,
-	status: "failed" | "skipped" | "unsupported" | "timed_out" | "cancelled",
-	message: string?,
-	skipReason: string?,
-	missing: { string }?
-): Report
-	return Harness.syntheticReport {
-		executor = ctx.executor,
-		environment = ctx.environment,
-		capabilities = ctx.capabilities,
-		id = producer.id,
-		source = locator(producer),
-		name = producer.id,
-		status = status,
-		phase = if status == "skipped" or status == "unsupported" then nil else "executor",
-		message = message,
-		skipReason = skipReason,
-		missingCapabilities = missing,
+	repStatus: "failed" | "skipped" | "unsupported" | "timed_out" | "cancelled",
+	recStatus: Status,
+	detail: string,
+	msg: string?,
+	skipReason: string?
+): Built
+	return {
+		report = Harness.syntheticReport {
+			executor = ctx.executor,
+			environment = ctx.environment,
+			capabilities = ctx.capabilities,
+			id = p.id,
+			source = locator(p),
+			name = p.id,
+			status = repStatus,
+			phase = if repStatus == "skipped" or repStatus == "unsupported" then nil else "executor",
+			message = msg,
+			skipReason = skipReason,
+		},
+		status = recStatus,
+		detail = detail,
+		accounted = false,
+		caseIds = { p.id },
+		deselected = {},
 	}
 end
 
-local function ids(report: Report): { string }
-	local found: { string } = {}
-	for _, result in report.results do
-		table.insert(found, result.id)
-	end
-	return found
+local function isDeselected(r: Types.CaseResult): boolean
+	return r.status == "skipped"
+		and r.skipReason ~= nil
+		and string.sub(r.skipReason, 1, #Harness.DESELECTED_PREFIX) == Harness.DESELECTED_PREFIX
 end
 
-local function isDeselected(result: Types.CaseResult): boolean
-	return result.status == "skipped"
-		and result.skipReason ~= nil
-		and string.sub(result.skipReason, 1, #Harness.DESELECTED_PREFIX) == Harness.DESELECTED_PREFIX
-end
-
-local function deselectedOf(report: Report, producer: Producer): { string }
-	local found: { string } = {}
-	for _, result in report.results do
-		if result.id ~= producer.id and isDeselected(result) then
-			table.insert(found, result.id)
-		end
-	end
-	return found
-end
-
-local function producerResult(report: Report, producer: Producer): Types.CaseResult?
-	for _, result in report.results do
-		if result.id == producer.id then
-			return result
-		end
-	end
-	return nil
-end
-
-local function statusOf(report: Report, producer: Producer): (Status, string?)
-	local own = producerResult(report, producer)
-	if own == nil then
-		return "failed", "the producer case is missing from its report"
-	end
-	if own.status ~= "passed" then
-		local detail = if #own.failures > 0 then own.failures[1].message else own.skipReason
-		if detail == nil and #own.missingCapabilities > 0 then
-			detail = "missing " .. table.concat(own.missingCapabilities, ", ")
-		end
-		if own.status == "timed_out" then
-			return "timed_out", detail
-		elseif own.status == "unsupported" then
-			return "unsupported", detail
-		elseif
-			own.status == "skipped"
-			and own.skipReason ~= nil
-			and string.sub(own.skipReason, 1, 9) == "deferred:"
-		then
-			return "deferred", detail
-		end
-		return "failed", detail
-	end
-	local notPassed = 0
-	local adopted = 0
-	local sample: { string } = {}
-	for _, result in report.results do
-		if result.id ~= producer.id and not isDeselected(result) then
+local function statusOf(report: Report, p: Producer): (Status, string?)
+	local own: Types.CaseResult? = nil
+	local notPassed, adopted, sample: { string } = 0, 0, {}
+	for _, r in report.results do
+		if r.id == p.id then
+			own = own or r
+		elseif not isDeselected(r) then
 			adopted += 1
-			if result.status ~= "passed" then
+			if r.status ~= "passed" then
 				notPassed += 1
 				if #sample < 3 then
-					local failure = result.failures[1]
+					local f = r.failures[1]
 					table.insert(
 						sample,
-						("%s [%s] %s%s"):format(
-							result.id,
-							if result.source ~= nil then result.source else producer.id,
-							result.status,
-							if failure ~= nil then ": " .. failure.message else ""
-						)
+						`{r.id} [{r.source or p.id}] {r.status}{if f ~= nil then ": " .. f.message else ""}`
 					)
 				end
 			end
 		end
 	end
+	if own == nil then
+		return "failed", "the producer case is missing from its report"
+	end
+	if own.status ~= "passed" then
+		local detail = if #own.failures > 0
+			then own.failures[1].message
+			elseif own.skipReason ~= nil then own.skipReason
+			elseif #own.missingCapabilities > 0 then "missing " .. table.concat(own.missingCapabilities, ", ")
+			else nil
+		local st: Status = if own.status == "timed_out"
+			then "timed_out"
+			elseif own.status == "unsupported" then "unsupported"
+			elseif
+				own.status == "skipped"
+				and own.skipReason ~= nil
+				and string.sub(own.skipReason, 1, 9) == "deferred:"
+			then "deferred"
+			else "failed"
+		return st, detail
+	end
 	if notPassed > 0 then
 		return "failed",
-			("%d of %d reported case(s) did not pass: %s%s"):format(
-				notPassed,
-				adopted,
-				table.concat(sample, "; "),
-				if notPassed > #sample then "; ..." else ""
-			)
+			`{notPassed} of {adopted} reported case(s) did not pass: {table.concat(sample, "; ")}{if notPassed
+					> #sample
+				then "; ..."
+				else ""}`
 	end
 	return "passed", nil
 end
 
-local function receive(producer: Producer, document: unknown, ctx: Context, bare: boolean): (Report?, string?)
-	local value: unknown = document
+local function receive(doc: unknown, ctx: Context, bare: boolean): (Report?, string?)
+	local val: unknown = doc
 	if not bare then
-		if type(document) ~= "table" then
+		if type(doc) ~= "table" then
 			return nil, "the report file is not a run-bound envelope"
 		end
-		local fields: { [string]: unknown } = {}
-		for key, item in document do
-			if type(key) == "string" then
-				fields[key] = item
-			end
+		local f = Shape.stringFields(doc)
+		if f.runId ~= ctx.runId then
+			return nil, `the report belongs to run {f.runId}, not the current run {ctx.runId}`
 		end
-		if fields.runId ~= ctx.runId then
-			return nil,
-				("the report belongs to run %s, not the current run %s"):format(tostring(fields.runId), ctx.runId)
-		end
-		value = fields.report
+		val = f.report
 	end
-	local decoded, report = pcall(ReportModel.decode, value)
-	if not decoded then
-		return nil, "the report is invalid: " .. tostring(report)
+	local ok, rep = pcall(ReportModel.decode, val)
+	if not ok then
+		return nil, "the report is invalid: " .. tostring(rep)
 	end
-	return report, nil
+	return rep, nil
 end
 
-local function census(declared: { string }, report: Report, producer: Producer): string?
-	local wanted: { [string]: boolean } = {}
-	for _, id in declared do
-		wanted[id] = true
-	end
-	local present: { [string]: boolean } = {}
-	local extra: { string } = {}
-	for _, result in report.results do
-		if present[result.id] then
-			table.insert(extra, result.id .. " (duplicate)")
+local function census(declared: { string }, report: Report, p: Producer): string?
+	local wanted, present: { [string]: boolean }, extra: { string } = toSet(declared), {}, {}
+	for _, r in report.results do
+		if present[r.id] then
+			table.insert(extra, r.id .. " (duplicate)")
 		end
-		present[result.id] = true
-		if not wanted[result.id] then
-			table.insert(extra, result.id)
+		present[r.id] = true
+		if not wanted[r.id] then
+			table.insert(extra, r.id)
 		end
 	end
-	local missing: { string } = {}
-	for _, id in declared do
-		if not present[id] then
-			table.insert(missing, id)
-		end
-	end
+	local missing = missingFrom(declared, present)
 	if #missing == 0 and #extra == 0 then
 		return nil
 	end
@@ -219,54 +188,40 @@ local function census(declared: { string }, report: Report, producer: Producer):
 	if #extra > 0 then
 		table.insert(parts, "unexpected case(s): " .. table.concat(extra, ", "))
 	end
-	return ("case census of %s does not match: %s"):format(producer.id, table.concat(parts, "; "))
+	return `case census of {p.id} does not match: {table.concat(parts, "; ")}`
 end
 
-local function accounting(producer: Producer, report: Report): string?
-	if producer.kind == "tests" then
-		local silent: { string } = {}
-		for _, wanted in producer.locators do
-			local seen = table.find(producer.silent, wanted) ~= nil
-			for _, result in report.results do
-				if result.source == wanted then
-					seen = true
-					break
-				end
-			end
-			if not seen then
-				table.insert(silent, wanted)
+local function accounting(p: Producer, report: Report): string?
+	if p.kind == "tests" then
+		local sources = toSet(p.silent)
+		for _, r in report.results do
+			if r.source ~= nil then
+				sources[r.source] = true
 			end
 		end
+		local silent = missingFrom(p.locators, sources)
 		if #silent > 0 then
 			return "module(s) reported no case: " .. table.concat(silent, ", ")
 		end
 		if report.total == 0 then
 			return "the report accounts for no case"
 		end
-		if producer.cases ~= nil then
-			return census(producer.cases, report, producer)
-		end
-		return nil
+		return if p.cases ~= nil then census(p.cases, report, p) else nil
 	end
-	local expectation = producer.report
-	local minimum = if expectation ~= nil and expectation.minimum ~= nil then expectation.minimum else 1
-	if report.total < minimum then
-		return ("the report has %d case(s); at least %d required"):format(report.total, minimum)
+	local exp = p.report
+	local minCases = if exp ~= nil and exp.minimum ~= nil then exp.minimum else 1
+	if report.total < minCases then
+		return `the report has {report.total} case(s); at least {minCases} required`
 	end
-	if expectation ~= nil and expectation.cases ~= nil then
-		if expectation.exact == true then
-			return census(expectation.cases, report, producer)
+	if exp ~= nil and exp.cases ~= nil then
+		if exp.exact == true then
+			return census(exp.cases, report, p)
 		end
 		local present: { [string]: boolean } = {}
-		for _, result in report.results do
-			present[result.id] = true
+		for _, r in report.results do
+			present[r.id] = true
 		end
-		local absent: { string } = {}
-		for _, wanted in expectation.cases do
-			if not present[wanted] then
-				table.insert(absent, wanted)
-			end
-		end
+		local absent = missingFrom(exp.cases, present)
 		if #absent > 0 then
 			return "expected case(s) absent from the report: " .. table.concat(absent, ", ")
 		end
@@ -274,224 +229,161 @@ local function accounting(producer: Producer, report: Report): string?
 	return nil
 end
 
-local function harnessReport(producer: Producer, ctx: Context, limitations: { string }?, body: Harness.CaseRun): Report
-	local harness = Harness.createHarness { now = ctx.now, source = locator(producer), prefixIds = false }
-	harness:case(producer.id, { id = producer.id, limitations = limitations, run = body })
-	return harness:run {
-		executor = ctx.executor,
-		environment = ctx.environment,
-		capabilities = ctx.capabilities,
-	}
+local function harnessReport(p: Producer, ctx: Context, lims: { string }?, body: Harness.CaseRun): Report
+	local h = Harness.createHarness { now = ctx.now, source = locator(p), prefixIds = false }
+	h:case(p.id, { id = p.id, limitations = lims, run = body })
+	return h:run { executor = ctx.executor, environment = ctx.environment, capabilities = ctx.capabilities }
 end
 
 local function finish(
-	producer: Producer,
+	p: Producer,
 	ctx: Context,
 	base: Report,
 	adopted: Report?,
 	accounted: boolean,
-	deferral: string?
+	def: string?
 ): Built
-	local report = base
-	if adopted ~= nil then
-		report = ReportModel.merge({ base, adopted }, ctx.executor, ctx.environment)
+	local report = if adopted ~= nil then ReportModel.merge({ base, adopted }, ctx.executor, ctx.environment) else base
+	local status, detail = statusOf(report, p)
+	local caseIds: { string }, deselected: { string } = {}, {}
+	for _, r in report.results do
+		table.insert(caseIds, r.id)
+		if r.id ~= p.id and isDeselected(r) then
+			table.insert(deselected, r.id)
+		end
 	end
-	local status: Status, detail: string? = statusOf(report, producer)
 	return {
 		report = report,
 		status = status,
 		detail = detail,
 		accounted = accounted,
-		caseIds = ids(report),
-		deselected = deselectedOf(report, producer),
-		deferral = if status == "deferred" then deferral else nil,
+		caseIds = caseIds,
+		deselected = deselected,
+		deferral = if status == "deferred" then def else nil,
 	}
 end
 
-local function benchmark(producer: Producer, ctx: Context, deadline: number?): Built
-	local function bounded(spec: Benchmark.Spec): Benchmark.Spec
-		local run = table.clone(spec)
-		run.clock = spec.clock or ctx.now
+local function benchmark(p: Producer, ctx: Context, deadline: number?): Built
+	local function clamp(s: Benchmark.Spec): Benchmark.Spec
+		local c = table.clone(s)
+		c.clock = s.clock or ctx.now
 		if deadline ~= nil then
-			run.deadlineSeconds = if spec.deadlineSeconds ~= nil
-				then math.min(spec.deadlineSeconds, deadline)
-				else deadline
+			c.deadlineSeconds = if s.deadlineSeconds ~= nil then math.min(s.deadlineSeconds, deadline) else deadline
 		end
-		return run
+		return c
 	end
-	local options: Harness.CaseOptions
-	if producer.collection ~= nil then
-		local source = producer.collection
-		local members: { Benchmark.Spec } = {}
-		for _, member in source.benchmarks do
-			table.insert(members, bounded(member))
+	local opts: Harness.CaseOptions
+	if p.collection ~= nil then
+		local src, members: { Benchmark.Spec } = p.collection, {}
+		for _, m in src.benchmarks do
+			table.insert(members, clamp(m))
 		end
-		options = Benchmark.collection {
-			name = source.name,
-			yardstick = source.yardstick,
+		opts = Benchmark.collection {
+			name = src.name,
+			yardstick = src.yardstick,
 			benchmarks = members,
-			clock = source.clock or ctx.now,
+			clock = src.clock or ctx.now,
 		}
 	else
-		local benchmark = producer.benchmark
-		assert(benchmark ~= nil)
-		options = Benchmark.case(bounded(benchmark))
+		opts = Benchmark.case(clamp(assert(p.benchmark)))
 	end
-	local base = harnessReport(producer, ctx, nil, options.run)
-	return finish(producer, ctx, base, nil, true, nil)
+	return finish(p, ctx, harnessReport(p, ctx, nil, opts.run), nil, true, nil)
 end
 
-local function conclude(producer: Producer, ctx: Context, outcome: GateTypes.JobOutcome, reuse: GateTypes.Reuse?): Built
-	local prefix = producer.id .. ":"
-	if outcome.timedOut and reuse == nil then
-		local message = ("exceeded its enforced deadline%s%s"):format(
-			if outcome.logReference ~= nil then "; log " .. outcome.logReference else "",
-			if outcome.stderr ~= "" or outcome.stdout ~= ""
-				then "; last output: " .. tail(if outcome.stderr ~= "" then outcome.stderr else outcome.stdout, 400)
-				else ""
-		)
-		local base = synthetic(producer, ctx, "timed_out", message, nil, nil)
-		return finish(producer, ctx, base, nil, false, nil)
+local function conclude(p: Producer, ctx: Context, out: GateTypes.JobOutcome, reuse: GateTypes.Reuse?): Built
+	local output = if out.stderr ~= "" then out.stderr else out.stdout
+	if out.timedOut and reuse == nil then
+		local lp = if out.logReference ~= nil then "; log " .. out.logReference else ""
+		local msg =
+			`exceeded its enforced deadline{lp}{if output ~= "" then "; last output: " .. tail(output, 400) else ""}`
+		return syntheticBuilt(p, ctx, "timed_out", "timed_out", msg, msg, nil)
 	end
-
-	local class: GateTypes.ExitClass = "passed"
-	if reuse == nil then
-		local mapped: GateTypes.ExitClass? = producer.exit[outcome.exitcode]
-		if mapped ~= nil then
-			class = mapped
-		elseif outcome.exitcode ~= 0 then
-			class = "failed"
-		end
-		if not outcome.started then
-			class = "failed"
-		end
-	end
-	local deferral = ctx.deferrals[producer.id]
-	local failure: string? = nil
-	local skipReason: string? = nil
-	local missing: string? = nil
-	if reuse == nil and not outcome.started then
-		failure = "could not start: " .. tostring(outcome.detail)
-	elseif class == "failed" then
-		local output = if outcome.stderr ~= "" then outcome.stderr else outcome.stdout
-		failure = ("exited %d%s%s"):format(
-			outcome.exitcode,
-			if outcome.detail ~= nil then " (" .. outcome.detail .. ")" else "",
-			if output ~= "" then ": " .. tail(output, 400) else ""
-		)
-	elseif class == "deferred" then
-		if deferral ~= nil then
-			skipReason = "deferred: " .. deferral
+	local cls: GateTypes.ExitClass = if reuse ~= nil
+		then "passed"
+		elseif not out.started then "failed"
+		else p.exit[out.exitcode] or (if out.exitcode ~= 0 then "failed" else "passed")
+	local def, failure: string?, skipReason: string?, missing: string? = ctx.deferrals[p.id], nil, nil, nil
+	if reuse == nil and not out.started then
+		failure = "could not start: " .. tostring(out.detail)
+	elseif cls == "failed" then
+		local det = if out.detail ~= nil then ` ({out.detail})` else ""
+		failure = `exited {out.exitcode}{det}{if output ~= "" then ": " .. tail(output, 400) else ""}`
+	elseif cls == "deferred" then
+		if def ~= nil then
+			skipReason = "deferred: " .. def
 		else
-			failure = ("exit %d declares a deferral, but the gate policy permits none for %s"):format(
-				outcome.exitcode,
-				producer.id
-			)
+			failure = `exit {out.exitcode} declares a deferral, but the gate policy permits none for {p.id}`
 		end
-	elseif class == "unsupported" then
-		missing = "host:" .. producer.id
+	elseif cls == "unsupported" then
+		missing = "host:" .. p.id
 	end
-
-	local adopted: Report? = nil
-	local accounted = false
-	local reuseLimitation: { string }? = nil
-	if reuse ~= nil then
-		reuseLimitation = {
-			("evidence reused from %s, validated by %s; not produced by this run"):format(
-				reuse.reference,
-				reuse.validatedBy
-			),
-		}
-	end
-	local expects = producer.kind == "tests" or producer.report ~= nil
-	if skipReason == nil and missing == nil and expects and outcome.started and not outcome.timedOut then
-		if outcome.report == nil then
-			failure = ("exit %d without the expected report: %s"):format(
-				outcome.exitcode,
-				tostring(outcome.detail or "none was written")
-			)
+	local adopted: Report?, accounted = nil, false
+	local lims: { string }? = if reuse ~= nil
+		then { `evidence reused from {reuse.reference}, validated by {reuse.validatedBy}; not produced by this run` }
+		else nil
+	if
+		skipReason == nil
+		and missing == nil
+		and (p.kind == "tests" or p.report ~= nil)
+		and out.started
+		and not out.timedOut
+	then
+		if out.report == nil then
+			failure = `exit {out.exitcode} without the expected report: {out.detail or "none was written"}`
 		else
-			local bare = producer.kind == "tests" or reuse ~= nil
-			local report, problem = receive(producer, outcome.report, ctx, bare)
-			if report == nil then
-				failure = problem
+			local rep, prob = receive(out.report, ctx, p.kind == "tests" or reuse ~= nil)
+			local miss = if rep ~= nil then accounting(p, rep) else prob
+			if miss ~= nil or rep == nil then
+				failure = miss
 			else
-				local missingAccount = accounting(producer, report)
-				if missingAccount ~= nil then
-					failure = missingAccount
-				else
-					accounted = true
-					if producer.kind ~= "tests" then
-						for _, result in report.results do
-							result.id = prefix .. result.id
-						end
+				accounted = true
+				if p.kind ~= "tests" then
+					local pre = p.id .. ":"
+					for _, r in rep.results do
+						r.id = pre .. r.id
 					end
-					adopted = report
 				end
+				adopted = rep
 			end
 		end
 	end
-
-	local base = harnessReport(producer, ctx, reuseLimitation, function(context: Harness.Context)
-		if outcome.logReference ~= nil then
-			context:artifact("log", outcome.logReference, "text/plain")
+	local base = harnessReport(p, ctx, lims, function(hc: Harness.Context)
+		if out.logReference ~= nil then
+			hc:artifact("log", out.logReference, "text/plain")
 		end
 		if failure ~= nil then
 			error(failure, 0)
 		end
 		if skipReason ~= nil then
-			context:skip(skipReason)
+			hc:skip(skipReason)
 		end
 		if missing ~= nil then
-			context:unsupported(missing)
+			hc:unsupported(missing)
 		end
 	end)
-	return finish(producer, ctx, base, adopted, accounted, deferral)
+	return finish(p, ctx, base, adopted, accounted, def)
 end
 
-local function blocked(producer: Producer, ctx: Context, by: string, status: string): Built
-	local base = synthetic(producer, ctx, "skipped", nil, ("blocked by %s (%s)"):format(by, status), nil)
-	local blockedStatus: Status = "blocked"
-	return {
-		report = base,
-		status = blockedStatus,
-		detail = ("blocked by %s (%s)"):format(by, status),
-		accounted = false,
-		caseIds = { producer.id },
-		deselected = {},
-	}
+local function blocked(p: Producer, ctx: Context, by: string, st: string): Built
+	local reason = `blocked by {by} ({st})`
+	return syntheticBuilt(p, ctx, "skipped", "blocked", reason, nil, reason)
 end
 
-local function notRun(
-	producer: Producer,
-	ctx: Context,
-	status: "timed_out" | "cancelled" | "skipped",
-	reason: string
-): Built
-	local base = if status == "skipped"
-		then synthetic(producer, ctx, "skipped", nil, reason, nil)
-		else synthetic(producer, ctx, status, reason, nil, nil)
-	local resulting: Status = if status == "timed_out" then "timed_out" else "not_run"
-	return {
-		report = base,
-		status = resulting,
-		detail = reason,
-		accounted = false,
-		caseIds = { producer.id },
-		deselected = {},
-	}
+local function notRun(p: Producer, ctx: Context, st: "timed_out" | "cancelled" | "skipped", reason: string): Built
+	local recSt: Status = if st == "timed_out" then "timed_out" else "not_run"
+	return syntheticBuilt(
+		p,
+		ctx,
+		st,
+		recSt,
+		reason,
+		if st == "skipped" then nil else reason,
+		if st == "skipped" then reason else nil
+	)
 end
 
-local function refusedReuse(producer: Producer, ctx: Context, reason: string): Built
-	local base = synthetic(producer, ctx, "failed", reason .. " for " .. producer.id, nil, nil)
-	return {
-		report = base,
-		status = "failed",
-		detail = reason,
-		accounted = false,
-		caseIds = { producer.id },
-		deselected = {},
-	}
+local function refusedReuse(p: Producer, ctx: Context, reason: string): Built
+	return syntheticBuilt(p, ctx, "failed", "failed", reason, `{reason} for {p.id}`, nil)
 end
 
 return {

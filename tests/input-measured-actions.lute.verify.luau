@@ -2,8 +2,9 @@
 
 local Test = require "./harness"
 local it, expect = Test.it, Test.expect
-local Roblox = require "../src/roblox"
+
 local Lute = require "../src/lute"
+local Roblox = require "../src/roblox"
 local Environment = require "../src/roblox/environment"
 local Values = require "../src/roblox/ui-values"
 
@@ -12,19 +13,20 @@ type Point = { X: number, Y: number }
 type Log = { string }
 type Options = { touch: boolean?, controller: boolean? }
 
+local ORDER = { "Button", "ActiveFrame", "Frame", "Label", "Box", "ScrollerEmpty", "Inner", "World" }
+
 local function world(own: (() -> ()) -> (), options: Options?)
 	local roots: { Instance } = {}
 	local placed: Roblox.PlaceRuntime? = nil
-	local snapshot = Lute.fixture.load()
-	local bridge = Lute.fixture.bridge(snapshot, {
+	local bridge = Lute.fixture.bridge(Lute.fixture.load(), {
 		handlerErrors = "raise",
 		layout = {
 			roots = function()
 				return roots
 			end,
 			viewport = function()
-				local viewport = assert(placed).device().viewport
-				return { X = viewport[1], Y = viewport[2] }
+				local v = assert(placed).device().viewport
+				return { X = v[1], Y = v[2] }
 			end,
 			screenArea = function(screen)
 				return assert(placed).screenArea(screen)
@@ -34,8 +36,7 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	own(function()
 		bridge.close()
 	end)
-	local engine = bridge.placeEngine()
-	local env = bridge.environment
+	local engine, env = bridge.placeEngine(), bridge.environment
 	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
 		aliases = {},
 		cache = Roblox.createPlaceCache(Lute.fixture.host),
@@ -53,18 +54,19 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	table.insert(roots, playerGui)
 	local library = engine.datatypes
 	if options and options.touch then
-		local simulator = engine.service "StudioDeviceSimulatorService"
-		env.method(simulator, "SetDeviceAsync")(simulator, "iphone_14")
+		local sim = engine.service "StudioDeviceSimulatorService"
+		env.method(sim, "SetDeviceAsync")(sim, "iphone_14")
 	end
-	local service = engine.service "UserInputService"
+	local service, guiService = engine.service "UserInputService", engine.service "GuiService"
+	local function inset(): Point
+		local v = runtime.device().guiInset
+		return { X = v[1], Y = v[2] }
+	end
 	local input = Roblox.inputHost.simulated(env, {
 		playerGui = playerGui,
 		inputService = service,
 		layout = assert(bridge.layout),
-		inset = function()
-			local inset = runtime.device().guiInset
-			return { X = inset[1], Y = inset[2] }
-		end,
+		inset = inset,
 		library = library,
 		activationWindowSeconds = 0.5,
 		read = assert(bridge.ui).styled,
@@ -83,8 +85,17 @@ local function world(own: (() -> ()) -> (), options: Options?)
 		end
 		return env.createInstance(class, properties)
 	end
-	local function box(x: number, y: number, width: number, height: number): (unknown, unknown)
-		return library.UDim2.fromOffset(x, y), library.UDim2.fromOffset(width, height)
+	local function placedGui(
+		class: string,
+		x: number,
+		y: number,
+		w: number,
+		h: number,
+		extra: { [unknown]: unknown }?
+	): Instance
+		local props: { [unknown]: unknown } = extra or {}
+		props.Position, props.Size = library.UDim2.fromOffset(x, y), library.UDim2.fromOffset(w, h)
+		return make(class, props)
 	end
 	local function action(
 		code: string,
@@ -95,15 +106,13 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	): (Instance, Log, Instance)
 		local parent = owner or env.createInstance("InputContext", context)
 		local made = env.createInstance("InputAction", { Type = library.Enum.InputActionType:FromName(kind or "Bool") })
-		local properties: { [unknown]: unknown } = {}
+		local props: { [unknown]: unknown } = {}
 		for name, value in binding or {} do
-			properties[name] = value
+			props[name] = value
 		end
-		properties.KeyCode = library.Enum.KeyCode:FromName(code)
-		properties.Parent = made
-		env.createInstance("InputBinding", properties)
-		made.Parent = parent
-		parent.Parent = playerGui
+		props.KeyCode, props.Parent = library.Enum.KeyCode:FromName(code), made
+		env.createInstance("InputBinding", props)
+		made.Parent, parent.Parent = parent, playerGui
 		local log: Log = {}
 		for _, name in { "Pressed", "Released" } do
 			env.event(made, name):Connect(function()
@@ -118,16 +127,13 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	end
 	local function center(object: Instance): Point
 		step()
-		local at = Values.vector(object.AbsolutePosition)
-		local size = Values.vector(object.AbsoluteSize)
+		local at, size = Values.vector(object.AbsolutePosition), Values.vector(object.AbsoluteSize)
 		return { X = at.X + size.X / 2, Y = at.Y + size.Y / 2 }
 	end
 	local function mouseAt(object: Instance): Point
-		local at = center(object)
-		local inset = runtime.device().guiInset
-		return { X = at.X + inset[1], Y = at.Y + inset[2] }
+		local at, off = center(object), inset()
+		return { X = at.X + off.X, Y = at.Y + off.Y }
 	end
-	local guiService = engine.service "GuiService"
 	local function minimum(): Point
 		local area = env.method(guiService, "GetInsetArea")(guiService, library.Enum.ScreenInsets.None)
 		return Values.vector(Environment.read(area, "Min"))
@@ -146,9 +152,12 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	local function wheel(at: Point, amount: number)
 		env.method(virtual, "SendPointerAction")(virtual, library.Vector2.new(at.X, at.Y), { Wheel = amount })
 	end
-	local function click(at: Point, button: "left" | "right")
-		input.pointer { x = at.X, y = at.Y, button = button, down = true }
-		input.pointer { x = at.X, y = at.Y, button = button, down = false }
+	local function ptr(x: number, y: number, down: boolean, button: ("left" | "right")?)
+		input.pointer { x = x, y = y, button = button or "left", down = down }
+	end
+	local function click(at: Point, button: ("left" | "right")?)
+		ptr(at.X, at.Y, true, button)
+		ptr(at.X, at.Y, false, button)
 	end
 	local function key(code: string, down: boolean)
 		input.key { code = code, down = down }
@@ -157,10 +166,6 @@ local function world(own: (() -> ()) -> (), options: Options?)
 	local function tap(code: string)
 		key(code, true)
 		key(code, false)
-	end
-	local function inset(): Point
-		local value = runtime.device().guiInset
-		return { X = value[1], Y = value[2] }
 	end
 	return {
 		inset = inset,
@@ -173,15 +178,15 @@ local function world(own: (() -> ()) -> (), options: Options?)
 		screen = screen,
 		step = step,
 		make = make,
-		box = box,
+		placed = placedGui,
 		action = action,
 		state = state,
-		center = center,
 		mouseAt = mouseAt,
 		touchAt = touchAt,
 		minimum = minimum,
 		hover = hover,
 		wheel = wheel,
+		ptr = ptr,
 		click = click,
 		key = key,
 		tap = tap,
@@ -191,33 +196,18 @@ end
 type World = typeof(world(function() end))
 
 local function controls(w: World): { [string]: Instance }
-	local function placed(class: string, x: number, y: number, extra: { [unknown]: unknown }?): Instance
-		local position, size = w.box(x, y, 80, 60)
-		local properties = extra or {}
-		properties.Position, properties.Size = position, size
-		return w.make(class, properties)
-	end
-	local scroller = w.make("ScrollingFrame", {
-		Position = w.library.UDim2.fromOffset(520, 100),
-		Size = w.library.UDim2.fromOffset(160, 160),
-		CanvasSize = w.library.UDim2.fromOffset(160, 400),
-	})
+	local scroller =
+		w.placed("ScrollingFrame", 520, 100, 160, 160, { CanvasSize = w.library.UDim2.fromOffset(160, 400) })
 	return {
-		Button = placed("TextButton", 20, 100),
-		ActiveFrame = placed("Frame", 120, 100, { Active = true }),
-		Frame = placed("Frame", 220, 100, { Active = false }),
-		Label = placed("TextLabel", 320, 100, { Active = false }),
-		Box = placed("TextBox", 420, 100, { ClearTextOnFocus = false, Text = "" }),
+		Button = w.placed("TextButton", 20, 100, 80, 60),
+		ActiveFrame = w.placed("Frame", 120, 100, 80, 60, { Active = true }),
+		Frame = w.placed("Frame", 220, 100, 80, 60, { Active = false }),
+		Label = w.placed("TextLabel", 320, 100, 80, 60, { Active = false }),
+		Box = w.placed("TextBox", 420, 100, 80, 60, { ClearTextOnFocus = false, Text = "" }),
 		Scroller = scroller,
-		Inner = w.make("Frame", {
-			Parent = scroller,
-			Size = w.library.UDim2.fromOffset(60, 40),
-			Active = false,
-		}),
+		Inner = w.make("Frame", { Parent = scroller, Size = w.library.UDim2.fromOffset(60, 40), Active = false }),
 	}
 end
-
-local ORDER = { "Button", "ActiveFrame", "Frame", "Label", "Box", "ScrollerEmpty", "Inner", "World" }
 
 local function points(w: World, items: { [string]: Instance }, at: (Instance) -> Point): { [string]: Point }
 	local result: { [string]: Point } = {}
@@ -232,12 +222,16 @@ local function points(w: World, items: { [string]: Instance }, at: (Instance) ->
 	return result
 end
 
-it("delivers a key to a newly attached binding without scanning the place", function(own)
+local function composite(w: World): Instance
+	local c = w.library.Enum.KeyCode
+	return (w.action("Unknown", "Direction2D", nil, { Up = c.W, Down = c.S, Left = c.A, Right = c.D }))
+end
+
+it("delivers keys without scanning, tracks MousePosition and shares the MouseButton1 InputObject", function(own)
 	local w = world(own)
 	local _, events = w.action "E"
 	local game = w.engine.game
-	local descendants = game.GetDescendants
-	local scans = 0
+	local descendants, scans = game.GetDescendants, 0
 	own(w.env.fakeOn(game, "GetDescendants", function()
 		scans += 1
 		return descendants(game)
@@ -245,29 +239,41 @@ it("delivers a key to a newly attached binding without scanning the place", func
 	w.tap "E"
 	expect(events):toEqual { "Pressed", "Released" }
 	expect(scans):toBe(0)
-end)
 
-it("MousePosition reports hover and button-started drags in GetMouseLocation coordinates", function(own)
-	local w = world(own)
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
+	local button = w.placed("TextButton", 100, 100, 100, 50)
 	local pointer = w.action("MousePosition", "ViewportPosition")
 	w.hover { X = 400, Y = 300 }
-	local location = w.env.method(w.service, "GetMouseLocation")(w.service)
-	expect(location):toEqual(w.library.Vector2.new(400, 300))
-	expect(w.state(pointer)):toEqual(location)
+	local loc = w.env.method(w.service, "GetMouseLocation")(w.service)
+	assert(loc == w.library.Vector2.new(400, 300) and w.state(pointer) == loc)
 	local start = w.mouseAt(button)
-	w.input.pointer { x = start.X, y = start.Y, button = "left", down = true }
+	w.ptr(start.X, start.Y, true)
 	expect(w.state(pointer)):toEqual(w.library.Vector2.new(start.X, start.Y))
 	w.hover { X = 500, Y = 420 }
 	expect(w.state(pointer)):toEqual(w.library.Vector2.new(500, 420))
-	w.input.pointer { x = 500, y = 420, button = "left", down = false }
+	w.ptr(500, 420, false)
+
+	local objects: { Instance } = {}
+	w.env.event(w.service, "InputBegan"):Connect(function(value)
+		local obj = Environment.assertInstance(value)
+		if obj.UserInputType == w.library.Enum.UserInputType.MouseButton1 then
+			table.insert(objects, obj)
+		end
+	end)
+	w.click { X = 300, Y = 400 }
+	expect(objects[1].UserInputState):toBe(w.library.Enum.UserInputState.End)
+	w.ptr(320, 410, true)
+	assert(rawequal(objects[1], objects[2]) and objects[1].UserInputState == w.library.Enum.UserInputState.Begin)
+	w.ptr(500, 300, false)
+	local off = w.inset()
+	assert(objects[1].UserInputState == w.library.Enum.UserInputState.End)
+	expect(objects[1].Position):toEqual(w.library.Vector3.new(500 - off.X, 300 - off.Y, 0))
 end)
 
-it("left button actions fire only for presses that begin outside an input-consuming GuiObject", function(own)
+it("routes left/right mouse buttons and preserves origin decision on cross-target release", function(own)
 	local w = world(own)
 	local items = controls(w)
 	local _, left = w.action "MouseLeftButton"
+	local _, right = w.action "MouseRightButton"
 	local at = points(w, items, w.mouseAt)
 	local reached: { string } = {}
 	for _, name in ORDER do
@@ -280,151 +286,114 @@ it("left button actions fire only for presses that begin outside an input-consum
 		end
 	end
 	expect(reached):toEqual { "Frame", "Label", "ScrollerEmpty", "Inner", "World" }
-end)
 
-it(
-	"the right button clicks a button without reaching actions, reaches them on the world and raises on other GUI",
-	function(own)
-		local w = world(own)
-		local items = controls(w)
-		local _, right = w.action "MouseRightButton"
-		local second = w.library.Enum.UserInputType.MouseButton2
-		local log: Log = {}
-		for _, name in
-			{ "MouseButton2Down", "MouseButton2Click", "MouseButton2Up", "InputBegan", "InputEnded", "Activated" }
-		do
-			w.env.event(items.Button, name):Connect(function(value)
-				if
-					(name == "InputBegan" or name == "InputEnded")
-					and Environment.assertInstance(value).UserInputType ~= second
-				then
-					return
-				end
-				table.insert(log, name)
-			end)
-		end
-		local processed: { boolean } = {}
-		for _, name in { "InputBegan", "InputEnded" } do
-			w.env.event(w.service, name):Connect(function(value, gameProcessed)
-				if Environment.assertInstance(value).UserInputType == second then
-					table.insert(processed, gameProcessed == true)
-				end
-			end)
-		end
-		local at = points(w, items, w.mouseAt)
-		w.click(at.Button, "right")
-		expect(log):toEqual { "MouseButton2Down", "InputBegan", "MouseButton2Click", "MouseButton2Up", "InputEnded" }
-		expect(right):toEqual {}
-		w.click(at.World, "right")
-		expect(right):toEqual { "Pressed", "Released" }
-		expect(processed):toEqual { true, true, false, false }
-		for _, name in { "ActiveFrame", "Box", "Frame" } do
-			expect(function()
-				w.input.pointer { x = at[name].X, y = at[name].Y, button = "right", down = true }
-			end):toThrow "unsupported_simulated_input"
-		end
+	local second, log: Log, processed: { boolean } = w.library.Enum.UserInputType.MouseButton2, {}, {}
+	for _, name in
+		{ "MouseButton2Down", "MouseButton2Click", "MouseButton2Up", "InputBegan", "InputEnded", "Activated" }
+	do
+		w.env.event(items.Button, name):Connect(function(value)
+			if
+				(name == "InputBegan" or name == "InputEnded")
+				and Environment.assertInstance(value).UserInputType ~= second
+			then
+				return
+			end
+			table.insert(log, name)
+		end)
 	end
-)
+	for _, name in { "InputBegan", "InputEnded" } do
+		w.env.event(w.service, name):Connect(function(value, gameProcessed)
+			if Environment.assertInstance(value).UserInputType == second then
+				table.insert(processed, gameProcessed == true)
+			end
+		end)
+	end
+	w.click(at.Button, "right")
+	expect(log):toEqual { "MouseButton2Down", "InputBegan", "MouseButton2Click", "MouseButton2Up", "InputEnded" }
+	expect(right):toEqual {}
+	w.click(at.World, "right")
+	expect(right):toEqual { "Pressed", "Released" }
+	expect(processed):toEqual { true, true, false, false }
+	for _, name in { "ActiveFrame", "Box", "Frame" } do
+		expect(function()
+			w.ptr(at[name].X, at[name].Y, true, "right")
+		end):toThrow "unsupported_simulated_input"
+	end
 
-it("device actions ignore a mouse press or touch held when their context becomes enabled", function(own)
-	local w = world(own)
-	local held, log, context = w.action("MouseLeftButton", "Bool", { Enabled = false })
-	w.input.pointer { x = 400, y = 450, button = "left", down = true }
-	context.Enabled = true
-	w.input.pointer { x = 400, y = 450, button = "left", down = false }
-	expect(log):toEqual {}
-	expect(w.state(held)):toBe(false)
-	w.click({ X = 400, Y = 450 }, "left")
-	expect(log):toEqual { "Pressed", "Released" }
-	local t = world(own, { touch = true })
-	local contact, touchLog, touchContext = t.action("TouchPosition", "Bool", { Enabled = false })
-	t.input.pointer { x = 300, y = 400, button = "left", down = true }
-	touchContext.Enabled = true
-	t.input.pointer { x = 300, y = 400, button = "left", down = false }
-	expect(touchLog):toEqual {}
-	expect(t.state(contact)):toBe(false)
-	t.input.pointer { x = 300, y = 400, button = "left", down = true }
-	t.input.pointer { x = 300, y = 400, button = "left", down = false }
-	expect(touchLog):toEqual { "Pressed", "Released" }
-end)
-
-it("a mouse press keeps the origin decision when it is released elsewhere", function(own)
-	local w = world(own)
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
-	local activated = 0
-	w.env.event(button, "Activated"):Connect(function()
+	local w2 = world(own)
+	local btn, activated = w2.placed("TextButton", 100, 100, 100, 50), 0
+	w2.env.event(btn, "Activated"):Connect(function()
 		activated += 1
 	end)
-	local _, log = w.action "MouseLeftButton"
-	local over = w.mouseAt(button)
-	w.input.pointer { x = 400, y = 450, button = "left", down = true }
-	w.input.pointer { x = over.X, y = over.Y, button = "left", down = false }
-	expect(log):toEqual { "Pressed", "Released" }
-	expect(activated):toBe(0)
-	w.input.pointer { x = over.X, y = over.Y, button = "left", down = true }
-	w.input.pointer { x = 400, y = 450, button = "left", down = false }
-	expect(log):toEqual { "Pressed", "Released" }
-end)
-
-it("the MouseButton1 InputObject is one shared object that returns to Begin", function(own)
-	local w = world(own)
-	local objects: { Instance } = {}
-	w.env.event(w.service, "InputBegan"):Connect(function(value)
-		local object = Environment.assertInstance(value)
-		if object.UserInputType == w.library.Enum.UserInputType.MouseButton1 then
-			table.insert(objects, object)
-		end
-	end)
-	w.click({ X = 300, Y = 400 }, "left")
-	expect(objects[1].UserInputState):toBe(w.library.Enum.UserInputState.End)
-	w.input.pointer { x = 320, y = 410, button = "left", down = true }
-	expect(rawequal(objects[1], objects[2])):toBe(true)
-	expect(objects[1].UserInputState):toBe(w.library.Enum.UserInputState.Begin)
-	w.input.pointer { x = 500, y = 300, button = "left", down = false }
-	local inset = w.inset()
-	expect(objects[1].UserInputState):toBe(w.library.Enum.UserInputState.End)
-	expect(objects[1].Position):toEqual(w.library.Vector3.new(500 - inset.X, 300 - inset.Y, 0))
+	local _, log2 = w2.action "MouseLeftButton"
+	local over = w2.mouseAt(btn)
+	w2.ptr(400, 450, true)
+	w2.ptr(over.X, over.Y, false)
+	assert(activated == 0)
+	expect(log2):toEqual { "Pressed", "Released" }
+	w2.ptr(over.X, over.Y, true)
+	w2.ptr(400, 450, false)
+	expect(log2):toEqual { "Pressed", "Released" }
 end)
 
 it(
-	"MouseWheel reaches only Direction1D actions, outside buttons, Active objects and ScrollingFrames, as a per-frame rate",
+	"ignores inputs held when their context or action becomes enabled across mouse, touch, keyboard and gamepad",
 	function(own)
 		local w = world(own)
-		local items = controls(w)
-		local zoom = w.action("MouseWheel", "Direction1D")
-		local flag, flagLog = w.action "MouseWheel"
-		w.wheel({ X = 400, Y = 450 }, 1)
-		expect(w.state(zoom)):toBe(0)
+		local mHeld, mLog, mCtx = w.action("MouseLeftButton", "Bool", { Enabled = false })
+		w.ptr(400, 450, true)
+		mCtx.Enabled = true
+		w.ptr(400, 450, false)
+		assert(#mLog == 0 and w.state(mHeld) == false)
+		w.click { X = 400, Y = 450 }
+		expect(mLog):toEqual { "Pressed", "Released" }
+
+		local kHeld, kLog, kCtx = w.action("E", "Bool", { Enabled = false })
+		w.key("E", true)
+		kCtx.Enabled = true
 		w.step()
-		expect(math.abs(Values.number(w.state(zoom)) / 60 - 1) < 1e-9):toBe(true)
-		w.step()
-		expect(w.state(zoom)):toBe(0)
-		w.wheel(w.mouseAt(items.Button), 1)
-		w.step()
-		expect(w.state(zoom)):toBe(0)
-		local scroller = w.mouseAt(items.Scroller)
-		w.wheel({ X = scroller.X + 50, Y = scroller.Y + 50 }, -1)
-		w.step()
-		expect(w.state(zoom)):toBe(0)
-		w.wheel(w.mouseAt(items.ActiveFrame), 1)
-		w.step()
-		expect(w.state(zoom)):toBe(0)
-		for _, name in { "Frame", "Label" } do
-			w.wheel(w.mouseAt(items[name]), -1)
-			w.step()
-			expect(math.abs(Values.number(w.state(zoom)) / 60 + 1) < 1e-9):toBe(true)
-			w.step()
-			expect(w.state(zoom)):toBe(0)
-		end
-		expect(flagLog):toEqual {}
-		expect(w.state(flag)):toBe(false)
+		assert(w.state(kHeld) == false)
+		w.key("E", false)
+		expect(kLog):toEqual {}
+		w.tap "E"
+		expect(kLog):toEqual { "Pressed", "Released" }
+		w.key("E", true)
+		kCtx.Enabled = false
+		expect(kLog):toEqual { "Pressed", "Released", "Pressed", "Released" }
+		w.key("E", false)
+		kCtx.Enabled, kHeld.Enabled = true, false
+		w.key("E", true)
+		kHeld.Enabled = true
+		w.key("E", false)
+		assert(w.state(kHeld) == false and #kLog == 4)
+		w.tap "E"
+		expect(#kLog):toBe(6)
+
+		local t = world(own, { touch = true })
+		local contact, tLog, tCtx = t.action("TouchPosition", "Bool", { Enabled = false })
+		t.ptr(300, 400, true)
+		tCtx.Enabled = true
+		t.ptr(300, 400, false)
+		assert(#tLog == 0 and t.state(contact) == false)
+		t.click { X = 300, Y = 400 }
+		expect(tLog):toEqual { "Pressed", "Released" }
+
+		local g = world(own, { controller = true })
+		local _, gLog, gCtx = g.action("ButtonX", "Bool", { Enabled = false })
+		g.key("Eight", true)
+		gCtx.Enabled = true
+		g.key("Eight", false)
+		expect(gLog):toEqual {}
+		g.tap "Eight"
+		expect(gLog):toEqual { "Pressed", "Released" }
 	end
 )
 
-it("the wheel reports game processed over an Active GuiObject and not over the world or a non-Active one", function(own)
+it("routes MouseWheel to Direction1D actions as per-frame rate and sets gameProcessed on Active GUI", function(own)
 	local w = world(own)
 	local items = controls(w)
+	local zoom = w.action("MouseWheel", "Direction1D")
+	local flag, flagLog = w.action "MouseWheel"
 	local processed: { boolean } = {}
 	w.env.event(w.service, "InputChanged"):Connect(function(value, gameProcessed)
 		if Environment.assertInstance(value).UserInputType == w.library.Enum.UserInputType.MouseWheel then
@@ -432,12 +401,30 @@ it("the wheel reports game processed over an Active GuiObject and not over the w
 		end
 	end)
 	w.wheel({ X = 400, Y = 450 }, 1)
-	w.wheel(w.mouseAt(items.Frame), 1)
-	w.wheel(w.mouseAt(items.ActiveFrame), 1)
-	expect(processed):toEqual { false, false, true }
+	expect(w.state(zoom)):toBe(0)
+	w.step()
+	assert(math.abs(Values.number(w.state(zoom)) / 60 - 1) < 1e-9)
+	w.step()
+	expect(w.state(zoom)):toBe(0)
+
+	local scroller = w.mouseAt(items.Scroller)
+	for _, pt in { w.mouseAt(items.Button), { X = scroller.X + 50, Y = scroller.Y + 50 }, w.mouseAt(items.ActiveFrame) } do
+		w.wheel(pt, 1)
+		w.step()
+		expect(w.state(zoom)):toBe(0)
+	end
+	for _, name in { "Frame", "Label" } do
+		w.wheel(w.mouseAt(items[name]), -1)
+		w.step()
+		assert(math.abs(Values.number(w.state(zoom)) / 60 + 1) < 1e-9)
+		w.step()
+		expect(w.state(zoom)):toBe(0)
+	end
+	assert(#flagLog == 0 and w.state(flag) == false)
+	expect({ processed[1], processed[5], processed[4] }):toEqual { false, false, true }
 end)
 
-it("Escape never reaches an input action and Tab only with the PlayerList disabled", function(own)
+it("gates Escape and Tab by CoreGui, respects priority/sink/modifiers and handles Tab release", function(own)
 	local w = world(own)
 	local _, escape = w.action "Escape"
 	local _, tab = w.action "Tab"
@@ -447,397 +434,93 @@ it("Escape never reaches an input action and Tab only with the PlayerList disabl
 	end)
 	w.tap "Escape"
 	w.tap "Tab"
-	expect(escape):toEqual {}
-	expect(tab):toEqual {}
-	expect(began):toBe(2)
-	local starter = w.engine.service "StarterGui"
-	local player = w.library.Enum.CoreGuiType.PlayerList
+	assert(#escape == 0 and #tab == 0 and began == 2)
+	local starter, player = w.engine.service "StarterGui", w.library.Enum.CoreGuiType.PlayerList
 	w.env.method(starter, "SetCoreGuiEnabled")(starter, player, false)
 	expect(w.env.method(starter, "GetCoreGuiEnabled")(starter, player)):toBe(false)
 	w.tap "Tab"
 	w.tap "Escape"
 	expect(tab):toEqual { "Pressed", "Released" }
 	expect(escape):toEqual {}
-end)
 
-it("a key held when its context or action becomes enabled stays ignored until the next press", function(own)
-	local w = world(own)
-	local held, log, context = w.action("E", "Bool", { Enabled = false })
-	w.key("E", true)
-	context.Enabled = true
-	w.step()
-	expect(w.state(held)):toBe(false)
-	w.key("E", false)
-	expect(log):toEqual {}
-	w.tap "E"
-	expect(log):toEqual { "Pressed", "Released" }
-	w.key("E", true)
-	context.Enabled = false
-	expect(log):toEqual { "Pressed", "Released", "Pressed", "Released" }
-	w.key("E", false)
-	context.Enabled = true
-	held.Enabled = false
-	w.key("E", true)
-	held.Enabled = true
-	w.key("E", false)
-	expect(w.state(held)):toBe(false)
-	expect(#log):toBe(4)
-	w.tap "E"
-	expect(#log):toBe(6)
-end)
+	w.key("Tab", true)
+	w.env.method(starter, "SetCoreGuiEnabled")(starter, player, true)
+	w.key("Tab", false)
+	expect(tab):toEqual { "Pressed", "Released", "Pressed", "Released" }
+	w.tap "Tab"
+	expect(tab):toEqual { "Pressed", "Released", "Pressed", "Released" }
 
-it("a pad button held when its context becomes enabled stays ignored", function(own)
-	local w = world(own, { controller = true })
-	local _, log, context = w.action("ButtonX", "Bool", { Enabled = false })
-	w.key("Eight", true)
-	context.Enabled = true
-	w.key("Eight", false)
-	expect(log):toEqual {}
-	w.tap "Eight"
-	expect(log):toEqual { "Pressed", "Released" }
-end)
-
-it("keys never reach actions while a TextBox is focused, but an earlier hold still releases", function(own)
-	local w = world(own)
-	local position, size = w.box(100, 100, 200, 40)
-	local field = w.make("TextBox", { Position = position, Size = size, ClearTextOnFocus = false })
-	local _, held = w.action "E"
-	local _, typed = w.action "F"
-	w.key("E", true)
-	expect(held):toEqual { "Pressed" }
-	w.env.method(field, "CaptureFocus")(field)
-	w.tap "F"
-	w.key("E", false)
-	expect(typed):toEqual {}
-	expect(held):toEqual { "Pressed", "Released" }
-	w.env.method(field, "ReleaseFocus")(field, false)
-end)
-
-it("arrows and Return are consumed by native selection while a control is selected", function(own)
-	local w = world(own)
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
-	local logs: { [string]: Log } = {}
-	for _, code in { "Up", "Down", "Left", "Right", "Return", "Q" } do
-		local _, log = w.action(code)
-		logs[code] = log
-	end
-	w.guiService.SelectedObject = button
-	for code in logs do
-		w.tap(code)
-	end
-	for code, log in logs do
-		expect(log):toEqual(if code == "Q" then { "Pressed", "Released" } else {})
-	end
+	local _, first = w.action("K", "Bool", { Priority = 10 })
+	local _, second = w.action("K", "Bool", { Priority = 10, Sink = true })
+	local _, lower = w.action("K", "Bool", { Priority = 5 })
+	w.tap "K"
+	expect(first):toEqual { "Pressed", "Released" }
+	expect(second):toEqual { "Pressed", "Released" }
+	expect(lower):toEqual {}
+	local _, plain, ctx = w.action("J", "Bool", { Priority = 1 })
+	local _, modified = w.action("J", "Bool", nil, { PrimaryModifier = w.library.Enum.KeyCode.LeftShift }, ctx)
+	w.key("LeftShift", true)
+	w.tap "J"
+	w.key("LeftShift", false)
+	expect(plain):toEqual { "Pressed", "Released" }
+	expect(modified):toEqual { "Pressed", "Released" }
+	w.tap "J"
+	expect(plain):toEqual { "Pressed", "Released", "Pressed", "Released" }
+	expect(modified):toEqual { "Pressed", "Released" }
 end)
 
 it(
-	"with a control selected, native navigation consumes A, R2 and the D-pad and the other pad buttons arrive",
-	function(own)
-		local w = world(own, { controller = true })
-		local position, size = w.box(100, 100, 100, 50)
-		local button = w.make("TextButton", { Position = position, Size = size })
-		local activations: { unknown } = {}
-		w.env.event(button, "Activated"):Connect(function(value)
-			table.insert(activations, Environment.assertInstance(value).UserInputType)
-		end)
-		local keys = {
-			ButtonA = "Nine",
-			ButtonR2 = "P",
-			DPadDown = "Three",
-			ButtonB = "Zero",
-			ButtonX = "Eight",
-			ButtonY = "Seven",
-			ButtonL1 = "R",
-			ButtonR1 = "O",
-			ButtonL2 = "E",
-		}
-		local logs: { [string]: Log } = {}
-		for code in keys do
-			local _, log = w.action(code)
-			logs[code] = log
-		end
-		w.guiService.SelectedObject = button
-		for _, code in
-			{ "ButtonA", "ButtonR2", "DPadDown", "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonR1", "ButtonL2" }
-		do
-			w.tap(keys[code])
-		end
-		local arrived: { string } = {}
-		for _, code in
-			{ "ButtonA", "ButtonR2", "DPadDown", "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonR1", "ButtonL2" }
-		do
-			if #logs[code] > 0 then
-				expect(logs[code]):toEqual { "Pressed", "Released" }
-				table.insert(arrived, code)
-			end
-		end
-		expect(arrived):toEqual { "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonR1", "ButtonL2" }
-		expect(activations):toEqual {
-			w.library.Enum.UserInputType.Gamepad1,
-			w.library.Enum.UserInputType.MouseButton1,
-		}
-	end
-)
-
-it(
-	"equal priorities all fire, a higher sink blocks lower contexts and modified bindings fire with plain ones",
+	"blocks new keys while TextBox is focused while releasing earlier holds on plain and composite actions",
 	function(own)
 		local w = world(own)
-		local _, first = w.action("K", "Bool", { Priority = 10 })
-		local _, second = w.action("K", "Bool", { Priority = 10, Sink = true })
-		local _, lower = w.action("K", "Bool", { Priority = 5 })
-		w.tap "K"
-		expect(first):toEqual { "Pressed", "Released" }
-		expect(second):toEqual { "Pressed", "Released" }
-		expect(lower):toEqual {}
-		local _, plain, context = w.action("J", "Bool", { Priority = 1 })
-		local _, modified = w.action("J", "Bool", nil, { PrimaryModifier = w.library.Enum.KeyCode.LeftShift }, context)
-		w.key("LeftShift", true)
-		w.tap "J"
-		w.key("LeftShift", false)
-		expect(plain):toEqual { "Pressed", "Released" }
-		expect(modified):toEqual { "Pressed", "Released" }
-		w.tap "J"
-		expect(plain):toEqual { "Pressed", "Released", "Pressed", "Released" }
-		expect(modified):toEqual { "Pressed", "Released" }
-	end
-)
-
-it("a touch reports full-device pixels, a rate for TouchDelta and (-1, -1) on lift", function(own)
-	local w = world(own, { touch = true })
-	local position = w.action("TouchPosition", "ViewportPosition")
-	local contact, contactLog = w.action "TouchPosition"
-	local delta = w.action("TouchDelta", "Direction2D")
-	local mouse = w.action("MousePosition", "ViewportPosition")
-	local _, mouseButton = w.action "MouseLeftButton"
-	local objects: { Instance } = {}
-	w.env.event(w.service, "InputBegan"):Connect(function(value)
-		table.insert(objects, Environment.assertInstance(value))
-	end)
-	local origin = w.minimum()
-	w.input.pointer { x = 300, y = 400, button = "left", down = true }
-	expect(w.state(position)):toEqual(w.library.Vector2.new(300, 400))
-	expect(objects[1].Position):toEqual(w.library.Vector3.new(300 + origin.X, 400 + origin.Y, 0))
-	expect(contactLog):toEqual { "Pressed" }
-	expect(w.state(contact)):toBe(true)
-	w.hover { X = 330, Y = 380 }
-	expect(w.state(position)):toEqual(w.library.Vector2.new(330, 380))
-	w.step()
-	local rate = Values.vector(w.state(delta))
-	expect(math.abs(rate.X - 30 * 60) < 1e-6 and math.abs(rate.Y + 20 * 60) < 1e-6):toBe(true)
-	w.step()
-	expect(w.state(delta)):toEqual(w.library.Vector2.new(0, 0))
-	w.input.pointer { x = 330, y = 380, button = "left", down = false }
-	expect(w.state(position)):toEqual(w.library.Vector2.new(-1, -1))
-	expect(contactLog):toEqual { "Pressed", "Released" }
-	expect(w.state(mouse)):toEqual(w.library.Vector2.new(0, 0))
-	expect(mouseButton):toEqual {}
-end)
-
-it(
-	"a touch that begins on an Active object, a button, a TextBox or inside a ScrollingFrame does not reach actions",
-	function(own)
-		local w = world(own, { touch = true })
-		local items = controls(w)
-		local _, log = w.action "TouchPosition"
-		local at = points(w, items, w.touchAt)
-		local reached: { string } = {}
-		for _, name in ORDER do
-			local before = #log
-			w.input.pointer { x = at[name].X, y = at[name].Y, button = "left", down = true }
-			w.input.pointer { x = at[name].X, y = at[name].Y, button = "left", down = false }
-			if #log == before + 2 then
-				table.insert(reached, name)
-			else
-				expect(#log):toBe(before)
-			end
-		end
-		expect(reached):toEqual { "Frame", "Label", "World" }
-	end
-)
-
-it(
-	"a second finger drops touch actions, TouchPinch is a rate and the first finger resumes with a fresh press",
-	function(own)
-		local w = world(own, { touch = true })
-		local position = w.action("TouchPosition", "ViewportPosition")
-		local _, log = w.action "TouchPosition"
-		local pinch = w.action("TouchPinch", "Direction1D")
-		local started = 0
-		w.env.event(w.service, "TouchStarted"):Connect(function()
-			started += 1
-		end)
-		w.input.pointer { x = 200, y = 400, button = "left", down = true }
-		w.input.secondFinger { x = 300, y = 400, down = true }
-		expect(started):toBe(2)
-		expect(w.state(position)):toEqual(w.library.Vector2.new(-1, -1))
-		expect(log):toEqual { "Pressed", "Released" }
-		w.input.secondFinger { x = 330, y = 400, down = true }
-		expect(w.state(position)):toEqual(w.library.Vector2.new(-1, -1))
+		local field = w.placed("TextBox", 100, 100, 200, 40, { ClearTextOnFocus = false })
+		local _, held = w.action "E"
+		local _, typed = w.action "F"
+		local move = composite(w)
+		local zero, up = w.library.Vector2.new(0, 0), w.library.Vector2.new(0, 1)
+		w.key("E", true)
+		w.key("W", true)
+		expect(held):toEqual { "Pressed" }
+		expect(w.state(move)):toEqual(up)
+		w.env.method(field, "CaptureFocus")(field)
+		w.step(30)
+		expect(w.state(move)):toEqual(up)
+		w.tap "F"
+		w.key("D", true)
+		expect(w.state(move)):toEqual(up)
+		w.key("E", false)
+		w.key("W", false)
+		expect(typed):toEqual {}
+		expect(held):toEqual { "Pressed", "Released" }
+		expect(w.state(move)):toEqual(zero)
+		w.env.method(field, "ReleaseFocus")(field, false)
 		w.step()
-		expect(math.abs(Values.number(w.state(pinch)) - 30 * 60) < 1e-6):toBe(true)
-		w.step()
-		expect(w.state(pinch)):toBe(0)
-		w.input.secondFinger { x = 330, y = 400, down = false }
-		expect(w.state(position)):toEqual(w.library.Vector2.new(200, 400))
-		expect(log):toEqual { "Pressed", "Released", "Pressed" }
-		w.input.pointer { x = 200, y = 400, button = "left", down = false }
-		expect(log):toEqual { "Pressed", "Released", "Pressed", "Released" }
-		w.input.pointer { x = 200, y = 400, button = "left", down = true }
-		w.input.secondFinger { x = 300, y = 400, down = true }
-		expect(function()
-			w.input.pointer { x = 200, y = 400, button = "left", down = false }
-		end):toThrow "unsupported_simulated_input"
-		w.input.secondFinger { x = 300, y = 400, down = false }
-		w.input.pointer { x = 200, y = 400, button = "left", down = false }
+		w.key("W", true)
+		expect(w.state(move)):toEqual(up)
+		w.key("W", false)
+		w.key("D", false)
+		expect(w.state(move)):toEqual(zero)
 	end
 )
 
-it("touch InputObjects report Position changes while moving and end at End", function(own)
-	local w = world(own, { touch = true })
-	local object: Instance? = nil
-	local changes: { string } = {}
-	w.env.event(w.service, "TouchStarted"):Connect(function(value)
-		local touch = Environment.assertInstance(value)
-		object = touch
-		w.env.event(touch, "Changed"):Connect(function(property)
-			table.insert(changes, tostring(property))
-		end)
-	end)
-	local position, size = w.box(100, 100, 100, 50)
-	local frame = w.make("Frame", { Position = position, Size = size })
-	local left = 0
-	w.env.event(frame, "InputEnded"):Connect(function()
-		left += 1
-	end)
-	local start = w.touchAt(frame)
-	w.input.pointer { x = start.X, y = start.Y, button = "left", down = true }
-	w.hover { X = 400, Y = 450 }
-	expect(left):toBe(1)
-	expect(table.find(changes, "Position") ~= nil):toBe(true)
-	table.clear(changes)
-	w.hover { X = 420, Y = 460 }
-	expect(table.find(changes, "Position") ~= nil):toBe(true)
-	w.input.pointer { x = 420, y = 460, button = "left", down = false }
-	expect(assert(object).UserInputState):toBe(w.library.Enum.UserInputState.End)
-end)
-
-it("poking an InputObject fires Changed and its property signals", function(own)
+it("consumes keyboard navigation while a control is selected while releasing prior holds", function(own)
 	local w = world(own)
-	local object = w.env.createEngineInstance "InputObject"
-	own(function()
-		w.env.releaseObject(object)
-	end)
-	local changes: { string } = {}
-	w.env.event(object, "Changed"):Connect(function(property)
-		table.insert(changes, tostring(property))
-	end)
-	local signals: { string } = {}
-	for _, property in { "Position", "UserInputState" } do
-		object:GetPropertyChangedSignal(property):Connect(function()
-			table.insert(signals, property)
-		end)
-	end
-	w.env.poke(object, "Position", w.library.Vector3.new(4, 5, 0))
-	w.env.poke(object, "UserInputState", w.library.Enum.UserInputState.End)
-	expect(changes):toEqual { "Position", "UserInputState" }
-	expect(signals):toEqual { "Position", "UserInputState" }
-end)
-
-local function composite(w: World): Instance
-	local codes = w.library.Enum.KeyCode
-	local made = w.action("Unknown", "Direction2D", nil, {
-		Up = codes.W,
-		Down = codes.S,
-		Left = codes.A,
-		Right = codes.D,
-	})
-	return made
-end
-
-it("keys pressed in a focused TextBox never reach a composite, and an earlier hold stays and releases", function(own)
-	local w = world(own)
-	local position, size = w.box(100, 100, 200, 40)
-	local field = w.make("TextBox", { Position = position, Size = size, ClearTextOnFocus = false })
-	local move = composite(w)
-	local zero, up = w.library.Vector2.new(0, 0), w.library.Vector2.new(0, 1)
-	w.key("W", true)
-	expect(w.state(move)):toEqual(up)
-	w.env.method(field, "CaptureFocus")(field)
-	w.step(30)
-	expect(w.state(move)):toEqual(up)
-	w.key("D", true)
-	expect(w.state(move)):toEqual(up)
-	w.key("W", false)
-	expect(w.state(move)):toEqual(zero)
-	w.env.method(field, "ReleaseFocus")(field, false)
-	w.step()
-	w.key("W", true)
-	expect(w.state(move)):toEqual(up)
-	w.key("W", false)
-	w.key("D", false)
-	expect(w.state(move)):toEqual(zero)
-end)
-
-it("keys held before a control is selected stay pressed and release while it is selected", function(own)
-	local w = world(own)
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
-	local arrow, arrowLog = w.action "Up"
-	local letter, letterLog = w.action "W"
-	local move = composite(w)
-	w.key("Up", true)
-	w.key("W", true)
-	w.guiService.SelectedObject = button
-	w.step(30)
-	expect(w.state(arrow)):toBe(true)
-	expect(w.state(move)):toEqual(w.library.Vector2.new(0, 1))
-	w.key("Up", false)
-	w.key("W", false)
-	expect(arrowLog):toEqual { "Pressed", "Released" }
-	expect(letterLog):toEqual { "Pressed", "Released" }
-	expect(w.state(letter)):toBe(false)
-	expect(w.state(move)):toEqual(w.library.Vector2.new(0, 0))
-end)
-
-it("pad buttons held before a control is selected stay pressed and release while it is selected", function(own)
-	local w = world(own, { controller = true })
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
-	local activated = 0
-	w.env.event(button, "Activated"):Connect(function()
-		activated += 1
-	end)
-	local keys: { [string]: string } = { ButtonA = "Nine", ButtonR2 = "P", DPadDown = "Three" }
+	local left = w.placed("TextButton", 100, 100, 100, 50, { Name = "Left", Selectable = true })
+	local right = w.placed("TextButton", 300, 100, 100, 50, { Name = "Right", Selectable = true })
 	local logs: { [string]: Log } = {}
-	for code, key in keys do
-		local _, log = w.action(code)
-		logs[code] = log
-		w.key(key, true)
-	end
-	w.guiService.SelectedObject = button
-	for code, key in keys do
-		expect(logs[code]):toEqual { "Pressed" }
-		w.key(key, false)
-		expect(logs[code]):toEqual { "Pressed", "Released" }
-	end
-	expect(activated):toBe(0)
-end)
-
-it("W, A, S and D move a selected control like the arrows and do not reach actions", function(own)
-	local w = world(own)
-	local first, size = w.box(100, 100, 100, 50)
-	local left = w.make("TextButton", { Name = "Left", Position = first, Size = size, Selectable = true })
-	local second = w.box(300, 100, 100, 50)
-	local right = w.make("TextButton", { Name = "Right", Position = second, Size = size, Selectable = true })
-	local logs: { [string]: Log } = {}
-	for _, code in { "W", "A", "S", "D" } do
+	for _, code in { "Up", "Down", "Left", "Right", "Return", "Q", "W", "A", "S", "D" } do
 		local _, log = w.action(code)
 		logs[code] = log
 	end
 	local move = composite(w)
 	w.step()
+	w.guiService.SelectedObject = left
+	for _, code in { "Up", "Down", "Left", "Right", "Return", "Q" } do
+		w.tap(code)
+	end
+	for _, code in { "Up", "Down", "Left", "Right", "Return", "Q" } do
+		expect(logs[code]):toEqual(if code == "Q" then { "Pressed", "Released" } else {})
+	end
 	w.guiService.SelectedObject = left
 	w.tap "D"
 	expect(w.guiService.SelectedObject):toBe(right)
@@ -845,49 +528,71 @@ it("W, A, S and D move a selected control like the arrows and do not reach actio
 	expect(w.guiService.SelectedObject):toBe(left)
 	w.tap "W"
 	w.tap "S"
-	for _, log in logs do
-		expect(log):toEqual {}
+	for _, code in { "W", "A", "S", "D" } do
+		expect(logs[code]):toEqual {}
 	end
 	expect(w.state(move)):toEqual(w.library.Vector2.new(0, 0))
 	w.guiService.SelectedObject = nil
 	w.tap "D"
 	expect(logs.D):toEqual { "Pressed", "Released" }
+
+	local w2 = world(own)
+	local btn = w2.placed("TextButton", 100, 100, 100, 50)
+	local arrow, arrowLog = w2.action "Up"
+	local letter, letterLog = w2.action "W"
+	local move2 = composite(w2)
+	w2.key("Up", true)
+	w2.key("W", true)
+	w2.guiService.SelectedObject = btn
+	w2.step(30)
+	assert(w2.state(arrow) == true and w2.state(move2) == w2.library.Vector2.new(0, 1))
+	w2.key("Up", false)
+	w2.key("W", false)
+	expect(arrowLog):toEqual { "Pressed", "Released" }
+	expect(letterLog):toEqual { "Pressed", "Released" }
+	assert(w2.state(letter) == false and w2.state(move2) == w2.library.Vector2.new(0, 0))
 end)
 
-it("ButtonR2 on a selected button clicks it with a MouseButton1 object and click count 0", function(own)
+it("routes gamepad navigation, ButtonR2 activation, stick consumption and prior holds", function(own)
 	local w = world(own, { controller = true })
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
-	local log: Log = {}
-	for _, name in { "InputBegan", "MouseButton1Click", "Activated", "InputEnded" } do
-		w.env.event(button, name):Connect(function(value, count)
-			if name == "Activated" then
-				local object = Environment.assertInstance(value)
-				table.insert(log, `Activated {tostring(object.UserInputType)} {tostring(count)}`)
-				return
-			end
-			if name ~= "MouseButton1Click" then
-				local object = Environment.assertInstance(value)
-				if object.UserInputType ~= w.library.Enum.UserInputType.MouseButton1 then
-					return
-				end
-			end
-			table.insert(log, name)
-		end)
+	local btn = w.placed("TextButton", 100, 100, 100, 50)
+	local activations: { unknown } = {}
+	w.env.event(btn, "Activated"):Connect(function(value)
+		table.insert(activations, Environment.assertInstance(value).UserInputType)
+	end)
+	local order =
+		{ "ButtonA", "ButtonR2", "DPadDown", "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonR1", "ButtonL2" }
+	local keys: { [string]: string } = {
+		ButtonA = "Nine",
+		ButtonR2 = "P",
+		DPadDown = "Three",
+		ButtonB = "Zero",
+		ButtonX = "Eight",
+		ButtonY = "Seven",
+		ButtonL1 = "R",
+		ButtonR1 = "O",
+		ButtonL2 = "E",
+	}
+	local logs: { [string]: Log } = {}
+	for _, code in order do
+		local _, log = w.action(code)
+		logs[code] = log
 	end
-	w.guiService.SelectedObject = button
-	w.key("P", true)
-	expect(log):toEqual { "InputBegan" }
-	w.key("P", false)
-	expect(log):toEqual { "InputBegan", "MouseButton1Click", "Activated Enum.UserInputType.MouseButton1 0", "InputEnded" }
-end)
+	w.guiService.SelectedObject = btn
+	for _, code in order do
+		w.tap(keys[code])
+	end
+	local arrived: { string } = {}
+	for _, code in order do
+		if #logs[code] > 0 then
+			expect(logs[code]):toEqual { "Pressed", "Released" }
+			table.insert(arrived, code)
+		end
+	end
+	expect(arrived):toEqual { "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonR1", "ButtonL2" }
+	expect(activations):toEqual { w.library.Enum.UserInputType.Gamepad1, w.library.Enum.UserInputType.MouseButton1 }
 
-it("the left stick is consumed while a control is selected", function(own)
-	local w = world(own, { controller = true })
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
 	local stick = w.action("Thumbstick1", "Direction2D")
-	w.guiService.SelectedObject = button
 	w.key("W", true)
 	expect(w.state(stick)):toEqual(w.library.Vector2.new(0, 0))
 	w.key("W", false)
@@ -895,71 +600,206 @@ it("the left stick is consumed while a control is selected", function(own)
 	w.key("W", true)
 	expect(w.state(stick)):toEqual(w.library.Vector2.new(0, 1))
 	w.key("W", false)
-end)
 
-it("a Tab press that reached an action releases after the PlayerList returns", function(own)
-	local w = world(own)
-	local _, tab = w.action "Tab"
-	local starter = w.engine.service "StarterGui"
-	local player = w.library.Enum.CoreGuiType.PlayerList
-	w.env.method(starter, "SetCoreGuiEnabled")(starter, player, false)
-	w.key("Tab", true)
-	w.env.method(starter, "SetCoreGuiEnabled")(starter, player, true)
-	w.key("Tab", false)
-	expect(tab):toEqual { "Pressed", "Released" }
-	w.tap "Tab"
-	expect(tab):toEqual { "Pressed", "Released" }
-end)
+	local w2 = world(own, { controller = true })
+	local b2, act2 = w2.placed("TextButton", 100, 100, 100, 50), 0
+	w2.env.event(b2, "Activated"):Connect(function()
+		act2 += 1
+	end)
+	local heldKeys: { [string]: string } = { ButtonA = "Nine", ButtonR2 = "P", DPadDown = "Three" }
+	local heldLogs: { [string]: Log } = {}
+	for code, k in heldKeys do
+		local _, log = w2.action(code)
+		heldLogs[code] = log
+		w2.key(k, true)
+	end
+	w2.guiService.SelectedObject = b2
+	for code, k in heldKeys do
+		expect(heldLogs[code]):toEqual { "Pressed" }
+		w2.key(k, false)
+		expect(heldLogs[code]):toEqual { "Pressed", "Released" }
+	end
+	expect(act2):toBe(0)
 
-it("a second finger raises where touch actions are bound and the touches involve GUI", function(own)
-	local w = world(own, { touch = true })
-	local position, size = w.box(100, 100, 100, 50)
-	local button = w.make("TextButton", { Position = position, Size = size })
-	local frame = w.make("Frame", { Position = w.library.UDim2.fromOffset(300, 100), Size = size })
-	w.action("TouchPinch", "Direction1D")
-	local start = w.touchAt(button)
-	w.input.pointer { x = start.X, y = start.Y, button = "left", down = true }
-	expect(function()
-		w.input.secondFinger { x = 400, y = 450, down = true }
-	end):toThrow "unsupported_simulated_input"
-	w.input.pointer { x = start.X, y = start.Y, button = "left", down = false }
-	w.input.pointer { x = 200, y = 450, button = "left", down = true }
-	local over = w.touchAt(frame)
-	expect(function()
-		w.input.secondFinger { x = over.X, y = over.Y, down = true }
-	end):toThrow "unsupported_simulated_input"
-	w.action("TouchDelta", "Direction2D")
-	expect(function()
-		w.input.secondFinger { x = 400, y = 450, down = true }
-	end):toThrow "unsupported_simulated_input"
-	w.input.pointer { x = 200, y = 450, button = "left", down = false }
-end)
-
-it("ButtonR2 ends its MouseButton1 input on the first button when selection moves during the press", function(own)
-	local w = world(own, { controller = true })
-	local position, size = w.box(100, 100, 100, 50)
-	local first = w.make("TextButton", { Name = "First", Position = position, Size = size })
-	local other = w.box(300, 100, 100, 50)
-	local second = w.make("TextButton", { Name = "Second", Position = other, Size = size })
-	local log: Log = {}
+	local w3 = world(own, { controller = true })
+	local first = w3.placed("TextButton", 100, 100, 100, 50, { Name = "First" })
+	local second = w3.placed("TextButton", 300, 100, 100, 50, { Name = "Second" })
+	local r2Log: Log = {}
 	for _, target in { first, second } do
 		for _, name in { "InputBegan", "MouseButton1Click", "Activated", "InputEnded" } do
-			w.env.event(target, name):Connect(function(value)
-				if name == "InputBegan" or name == "InputEnded" then
-					local object = Environment.assertInstance(value)
-					if object.UserInputType ~= w.library.Enum.UserInputType.MouseButton1 then
-						return
-					end
+			w3.env.event(target, name):Connect(function(value, count)
+				if name == "Activated" then
+					table.insert(
+						r2Log,
+						`{target.Name}.Activated {Environment.assertInstance(value).UserInputType} {count}`
+					)
+					return
 				end
-				table.insert(log, `{tostring(target.Name)}.{name}`)
+				if
+					name ~= "MouseButton1Click"
+					and Environment.assertInstance(value).UserInputType
+						~= w3.library.Enum.UserInputType.MouseButton1
+				then
+					return
+				end
+				table.insert(r2Log, `{target.Name}.{name}`)
 			end)
 		end
 	end
-	w.guiService.SelectedObject = first
-	w.key("P", true)
-	w.guiService.SelectedObject = second
-	w.key("P", false)
-	expect(log):toEqual { "First.InputBegan", "First.InputEnded" }
+	w3.guiService.SelectedObject = first
+	w3.key("P", true)
+	expect(r2Log):toEqual { "First.InputBegan" }
+	w3.key("P", false)
+	expect(r2Log):toEqual {
+		"First.InputBegan",
+		"First.MouseButton1Click",
+		"First.Activated Enum.UserInputType.MouseButton1 0",
+		"First.InputEnded",
+	}
+	table.clear(r2Log)
+	w3.key("P", true)
+	w3.guiService.SelectedObject = second
+	w3.key("P", false)
+	expect(r2Log):toEqual { "First.InputBegan", "First.InputEnded" }
+end)
+
+it("handles touch pixels, delta, GUI filtering, pinch, movement and InputObject poke signals", function(own)
+	local w = world(own, { touch = true })
+	local pos = w.action("TouchPosition", "ViewportPosition")
+	local contact, contactLog = w.action "TouchPosition"
+	local delta = w.action("TouchDelta", "Direction2D")
+	local mouse = w.action("MousePosition", "ViewportPosition")
+	local _, mouseBtn = w.action "MouseLeftButton"
+	local objects: { Instance } = {}
+	w.env.event(w.service, "InputBegan"):Connect(function(value)
+		table.insert(objects, Environment.assertInstance(value))
+	end)
+	local origin = w.minimum()
+	w.ptr(300, 400, true)
+	assert(w.state(pos) == w.library.Vector2.new(300, 400) and w.state(contact) == true)
+	expect(objects[1].Position):toEqual(w.library.Vector3.new(300 + origin.X, 400 + origin.Y, 0))
+	expect(contactLog):toEqual { "Pressed" }
+	w.hover { X = 330, Y = 380 }
+	expect(w.state(pos)):toEqual(w.library.Vector2.new(330, 380))
+	w.step()
+	local rate = Values.vector(w.state(delta))
+	assert(math.abs(rate.X - 30 * 60) < 1e-6 and math.abs(rate.Y + 20 * 60) < 1e-6)
+	w.step()
+	expect(w.state(delta)):toEqual(w.library.Vector2.new(0, 0))
+	w.ptr(330, 380, false)
+	assert(
+		w.state(pos) == w.library.Vector2.new(-1, -1)
+			and w.state(mouse) == w.library.Vector2.new(0, 0)
+			and #mouseBtn == 0
+	)
+	expect(contactLog):toEqual { "Pressed", "Released" }
+
+	local w2 = world(own, { touch = true })
+	local items = controls(w2)
+	local _, gLog = w2.action "TouchPosition"
+	local at, reached: { string } = points(w2, items, w2.touchAt), {}
+	for _, name in ORDER do
+		local before = #gLog
+		w2.click(at[name])
+		if #gLog == before + 2 then
+			table.insert(reached, name)
+		else
+			expect(#gLog):toBe(before)
+		end
+	end
+	expect(reached):toEqual { "Frame", "Label", "World" }
+
+	local w3 = world(own, { touch = true })
+	local p3 = w3.action("TouchPosition", "ViewportPosition")
+	local _, pLog = w3.action "TouchPosition"
+	local pinch = w3.action("TouchPinch", "Direction1D")
+	local started = 0
+	w3.env.event(w3.service, "TouchStarted"):Connect(function()
+		started += 1
+	end)
+	w3.ptr(200, 400, true)
+	w3.input.secondFinger { x = 300, y = 400, down = true }
+	assert(started == 2 and w3.state(p3) == w3.library.Vector2.new(-1, -1))
+	expect(pLog):toEqual { "Pressed", "Released" }
+	w3.input.secondFinger { x = 330, y = 400, down = true }
+	expect(w3.state(p3)):toEqual(w3.library.Vector2.new(-1, -1))
+	w3.step()
+	assert(math.abs(Values.number(w3.state(pinch)) - 30 * 60) < 1e-6)
+	w3.step()
+	expect(w3.state(pinch)):toBe(0)
+	w3.input.secondFinger { x = 330, y = 400, down = false }
+	assert(w3.state(p3) == w3.library.Vector2.new(200, 400))
+	expect(pLog):toEqual { "Pressed", "Released", "Pressed" }
+	w3.ptr(200, 400, false)
+	expect(pLog):toEqual { "Pressed", "Released", "Pressed", "Released" }
+	w3.ptr(200, 400, true)
+	w3.input.secondFinger { x = 300, y = 400, down = true }
+	expect(function()
+		w3.ptr(200, 400, false)
+	end):toThrow "unsupported_simulated_input"
+	w3.input.secondFinger { x = 300, y = 400, down = false }
+	w3.ptr(200, 400, false)
+
+	local w4 = world(own, { touch = true })
+	local touchObj: Instance?, changes: { string }, left = nil, {}, 0
+	w4.env.event(w4.service, "TouchStarted"):Connect(function(value)
+		local touch = Environment.assertInstance(value)
+		touchObj = touch
+		w4.env.event(touch, "Changed"):Connect(function(prop)
+			table.insert(changes, tostring(prop))
+		end)
+	end)
+	local frame = w4.placed("Frame", 100, 100, 100, 50)
+	w4.env.event(frame, "InputEnded"):Connect(function()
+		left += 1
+	end)
+	local fStart = w4.touchAt(frame)
+	w4.ptr(fStart.X, fStart.Y, true)
+	w4.hover { X = 400, Y = 450 }
+	assert(left == 1 and table.find(changes, "Position") ~= nil)
+	table.clear(changes)
+	w4.hover { X = 420, Y = 460 }
+	assert(table.find(changes, "Position") ~= nil)
+	w4.ptr(420, 460, false)
+	expect(assert(touchObj).UserInputState):toBe(w4.library.Enum.UserInputState.End)
+
+	local w5 = world(own, { touch = true })
+	local b5 = w5.placed("TextButton", 100, 100, 100, 50)
+	local f5 = w5.placed("Frame", 300, 100, 100, 50)
+	w5.action("TouchPinch", "Direction1D")
+	local s5, o5 = w5.touchAt(b5), w5.touchAt(f5)
+	w5.ptr(s5.X, s5.Y, true)
+	expect(function()
+		w5.input.secondFinger { x = 400, y = 450, down = true }
+	end):toThrow "unsupported_simulated_input"
+	w5.ptr(s5.X, s5.Y, false)
+	w5.ptr(200, 450, true)
+	expect(function()
+		w5.input.secondFinger { x = o5.X, y = o5.Y, down = true }
+	end):toThrow "unsupported_simulated_input"
+	w5.action("TouchDelta", "Direction2D")
+	expect(function()
+		w5.input.secondFinger { x = 400, y = 450, down = true }
+	end):toThrow "unsupported_simulated_input"
+	w5.ptr(200, 450, false)
+
+	local obj = w.env.createEngineInstance "InputObject"
+	own(function()
+		w.env.releaseObject(obj)
+	end)
+	local pChanges: { string }, pSignals: { string } = {}, {}
+	w.env.event(obj, "Changed"):Connect(function(prop)
+		table.insert(pChanges, tostring(prop))
+	end)
+	for _, prop in { "Position", "UserInputState" } do
+		obj:GetPropertyChangedSignal(prop):Connect(function()
+			table.insert(pSignals, prop)
+		end)
+	end
+	w.env.poke(obj, "Position", w.library.Vector3.new(4, 5, 0))
+	w.env.poke(obj, "UserInputState", w.library.Enum.UserInputState.End)
+	expect(pChanges):toEqual { "Position", "UserInputState" }
+	expect(pSignals):toEqual { "Position", "UserInputState" }
 end)
 
 it("Tab treats a StarterGui without a CoreGui simulation as the PlayerList default", function(own)
@@ -978,13 +818,10 @@ it("Tab treats a StarterGui without a CoreGui simulation as the PlayerList defau
 	own(function()
 		bridge.close()
 	end)
-	local engine = bridge.placeEngine()
-	local env = bridge.environment
-	local library = engine.datatypes
-	local starter = engine.service "StarterGui"
-	local holder = env.createInstance("Folder", { Parent = engine.game })
+	local engine, env = bridge.placeEngine(), bridge.environment
+	local library, starter = engine.datatypes, engine.service "StarterGui"
 	local playerGui = env.createEngineInstance "PlayerGui"
-	playerGui.Parent = holder
+	playerGui.Parent = env.createInstance("Folder", { Parent = engine.game })
 	table.insert(roots, playerGui)
 	local input = Roblox.inputHost.simulated(env, {
 		playerGui = playerGui,
@@ -997,37 +834,33 @@ it("Tab treats a StarterGui without a CoreGui simulation as the PlayerList defau
 		activationWindowSeconds = 0.5,
 	})
 	own(input.close)
-	local context = env.createInstance "InputContext"
-	local action = env.createInstance("InputAction", { Parent = context })
-	env.createInstance("InputBinding", { Parent = action, KeyCode = library.Enum.KeyCode.Tab })
-	context.Parent = playerGui
-	local log: Log = {}
-	env.event(action, "Pressed"):Connect(function()
+	local ctx = env.createInstance "InputContext"
+	local act = env.createInstance("InputAction", { Parent = ctx })
+	env.createInstance("InputBinding", { Parent = act, KeyCode = library.Enum.KeyCode.Tab })
+	ctx.Parent = playerGui
+	local log: Log, began = {}, 0
+	env.event(act, "Pressed"):Connect(function()
 		table.insert(log, "Pressed")
 	end)
-	local began = 0
 	env.event(engine.service "UserInputService", "InputBegan"):Connect(function()
 		began += 1
 	end)
 	expect(function()
 		env.method(starter, "GetCoreGuiEnabled")(starter, library.Enum.CoreGuiType.PlayerList)
 	end):toThrow "unsupported_method"
-	input.key { code = "Tab", down = true }
-	env.step(1 / 60)
-	input.key { code = "Tab", down = false }
-	env.step(1 / 60)
-	expect(log):toEqual {}
-	expect(env.scheduler.failures):toEqual {}
-	expect(began):toBe(1)
-	local restore = env.fakeOn(starter, "GetCoreGuiEnabled", function(): boolean
+	local function tabStep(down: boolean)
+		input.key { code = "Tab", down = down }
+		env.step(1 / 60)
+	end
+	tabStep(true)
+	tabStep(false)
+	assert(#log == 0 and #env.scheduler.failures == 0 and began == 1)
+	own(env.fakeOn(starter, "GetCoreGuiEnabled", function(): boolean
 		return false
-	end)
-	own(restore)
-	input.key { code = "Tab", down = true }
-	env.step(1 / 60)
+	end))
+	tabStep(true)
 	expect(log):toEqual { "Pressed" }
-	input.key { code = "Tab", down = false }
-	env.step(1 / 60)
+	tabStep(false)
 end)
 
 return nil

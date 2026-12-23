@@ -15,9 +15,7 @@ local function parse(text: string): Rows
 end
 
 local function compare(simulated: Rows, native: Rows): ({ string }, { string }, { string })
-	local same: { string } = {}
-	local different: { string } = {}
-	local measured: { string } = {}
+	local same: { string }, different: { string }, measured: { string } = {}, {}, {}
 	for _, name in native.order do
 		local expected, observed = simulated.values[name], native.values[name]
 		if expected == nil then

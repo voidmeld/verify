@@ -3,6 +3,19 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.22.0
+
+- Simulated Roblox datatypes now share immutable metatables and compact array storage (12–14× lower heap footprint and
+  3–5× faster construction/math) while keeping `place-runtime` `type()` as `"userdata"` and protected metatables.
+- Simulated `Instance` state allocates property overrides, children, attributes, tags, signals, and doubles lazily with
+  bit-packed hot signal fire counts and inline parent order/layout stamps (~2.8× lower instance heap).
+- Text metrics archive now uses compact `VTM1` binary + delta-i8 encoding (`metrics.bin`, 726 KB vs 1.9 MB) with lazy
+  per-face vector decoding (~4.5× faster preload and measurement).
+- Eliminated O(N²) scans and hot-loop allocations across UI layout/audit/style, input host, multiplayer replication,
+  spatial queries, core runner, gate scheduler, benchmark harness, agent-eval judges, checks, and scenarios.
+- Compressed documentation (-56% lines, -54% bytes) and consolidated duplicated helpers and table-driven specs without
+  changing public contracts.
+
 ## 0.21.1
 
 - A layout pass writes every size and position [before the first signal fires](docs/api/roblox-fakes.md). Before, a

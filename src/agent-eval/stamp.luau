@@ -10,15 +10,7 @@ if target == nil or target == "" then
 	print "usage: lute run stamp.luau <output file>"
 	process.exit(2)
 end
-
-local handle = fs.open(target, "w")
-local started = time.now()
-local pending = ""
-
-local function emit(at: number, line: string)
-	fs.write(handle, ("%.6f\t%s\n"):format(at, (string.gsub(line, "\r$", ""))))
-end
-
+local handle, started, pending = fs.open(target, "w"), time.now(), ""
 while true do
 	local ok, chunk = pcall(io.read)
 	if not ok or type(chunk) ~= "string" then
@@ -31,11 +23,11 @@ while true do
 		if ending == nil then
 			break
 		end
-		emit(at, string.sub(pending, 1, ending - 1))
+		fs.write(handle, ("%.6f\t%s\n"):format(at, (string.gsub(string.sub(pending, 1, ending - 1), "\r$", ""))))
 		pending = string.sub(pending, ending + 1)
 	end
 end
 if pending ~= "" then
-	emit(time.since(started), pending)
+	fs.write(handle, ("%.6f\t%s\n"):format(time.since(started), (string.gsub(pending, "\r$", ""))))
 end
 fs.close(handle)

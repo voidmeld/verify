@@ -6,8 +6,7 @@ local STANDARD = "https://github.com/voidmeld/execute/blob/main/docs/AGENTIC-STA
 
 return function(args: { string }, write: ((string) -> ())?): number
 	local out = write or print
-	local script = args[1] or "tools/check-agentic.luau"
-	local policy = args[2] or "tools/agentic.policy"
+	local script, policy = args[1] or "tools/check-agentic.luau", args[2] or "tools/agentic.policy"
 	local findings, cold = Agentic { policy = policy }
 	if cold then
 		local skills = cold.skills

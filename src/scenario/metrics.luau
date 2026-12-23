@@ -3,33 +3,32 @@
 local Shape = require "../core/shape"
 local Values = require "./metric-values"
 
-local Metrics = {}
-
 export type Summary = Values.Summary
 export type Limit = Values.Limit
 export type Series = { read [string]: { read [number]: number } }
+export type Judged = { lines: { string }, ok: boolean, failures: { string } }
 
-Metrics.PREFIX = "metric|"
-Metrics.FIELDS = table.freeze { "count", "mean", "p90", "max", "over", "min" }
+local Metrics = {
+	PREFIX = "metric|",
+	FIELDS = table.freeze { "count", "mean", "p90", "max", "over", "min" },
+}
 
 function Metrics.reduce(values: { read [number]: number }, threshold: number?): Summary
 	assert(threshold == nil or Shape.finite(threshold), "a metric threshold must be a finite number")
 	local sorted: { number } = {}
+	local count, sum, over = 0, 0, 0
 	for _, value in values do
-		table.insert(sorted, value)
-	end
-	table.sort(sorted)
-	local count = #sorted
-	if count == 0 then
-		return { count = 0, mean = 0, p90 = 0, max = 0, over = 0, min = 0, threshold = threshold }
-	end
-	local sum, over = 0, 0
-	for _, value in sorted do
+		count += 1
+		sorted[count] = value
 		sum += value
 		if threshold ~= nil and value > threshold then
 			over += 1
 		end
 	end
+	if count == 0 then
+		return { count = 0, mean = 0, p90 = 0, max = 0, over = 0, min = 0, threshold = threshold }
+	end
+	table.sort(sorted)
 	return {
 		count = count,
 		mean = sum / count,
@@ -49,7 +48,7 @@ function Metrics.reduceAll(series: Series, thresholds: { read [string]: number }
 	return out
 end
 
-local function number(value: number): string
+local function num(value: number): string
 	return (string.gsub(string.gsub(("%.3f"):format(value), "0+$", ""), "%.$", ""))
 end
 
@@ -58,13 +57,12 @@ function Metrics.line(name: string, summary: Summary): string
 		Metrics.PREFIX,
 		name,
 		summary.count,
-		number(summary.mean),
-		number(summary.p90),
-		number(summary.max),
+		num(summary.mean),
+		num(summary.p90),
+		num(summary.max),
 		summary.over
 	)
-	local lowest = summary.min
-	return if lowest ~= nil then line .. "|" .. number(lowest) else line
+	return if summary.min ~= nil then line .. "|" .. num(summary.min) else line
 end
 
 function Metrics.judge(name: string, summary: Summary, limit: Limit?): (boolean, string?)
@@ -73,8 +71,6 @@ function Metrics.judge(name: string, summary: Summary, limit: Limit?): (boolean,
 	end
 	return Values.judge(name, summary, Values.limitOf("metric " .. name, limit))
 end
-
-export type Judged = { lines: { string }, ok: boolean, failures: { string } }
 
 function Metrics.decode(summaries: unknown): { [string]: Summary }
 	assert(type(summaries) == "table", "metric summaries must be a table")
@@ -95,17 +91,17 @@ function Metrics.report(summaries: unknown, limits: { read [string]: Limit }?): 
 	local named = Values.summaries(summaries)
 	for _, name in Shape.sortedKeys(named) do
 		local summary, limit = named[name], checked[name]
-		table.insert(lines, Metrics.line(name, summary))
+		lines[#lines + 1] = Metrics.line(name, summary)
 		if limit ~= nil then
 			local ok, reason = Values.judge(name, summary, limit)
 			if not ok and reason ~= nil then
-				table.insert(failures, reason)
+				failures[#failures + 1] = reason
 			end
 		end
 	end
 	for name in checked do
 		if named[name] == nil then
-			table.insert(failures, name .. " was not measured")
+			failures[#failures + 1] = name .. " was not measured"
 		end
 	end
 	table.sort(failures)
@@ -119,7 +115,7 @@ function Metrics.extract(detail: unknown): { string }
 	end
 	for line in string.gmatch(detail, "[^\n]+") do
 		if string.sub(line, 1, #Metrics.PREFIX) == Metrics.PREFIX then
-			table.insert(lines, line)
+			lines[#lines + 1] = line
 		end
 	end
 	return lines
@@ -134,9 +130,9 @@ function Metrics.format(rows: { { check: string, lines: { string } } }): string?
 		for _, line in row.lines do
 			local parts = string.split(string.sub(line, #Metrics.PREFIX + 1), "|")
 			while #parts <= #Metrics.FIELDS do
-				table.insert(parts, "")
+				parts[#parts + 1] = ""
 			end
-			table.insert(out, ("| %s | %s |"):format(row.check, table.concat(parts, " | ")))
+			out[#out + 1] = ("| %s | %s |"):format(row.check, table.concat(parts, " | "))
 		end
 	end
 	return if #out > 2 then table.concat(out, "\n") else nil

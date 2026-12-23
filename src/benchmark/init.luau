@@ -1,10 +1,10 @@
 --!strict
 
 local createCases = require "@self/case"
-local Performance = require "./core/performance"
 local Check = require "@self/check"
 local Store = require "@self/store"
 local Types = require "@self/types"
+local Performance = require "./core/performance"
 
 export type Stored = Store.Stored
 export type StoredMeasurement = Store.StoredMeasurement
@@ -42,365 +42,302 @@ export type PhaseResult = Types.PhaseResult
 export type Result = Types.Result
 export type CollectionResult = Types.CollectionResult
 
-local function appendInvalid(issues: { Invalid }, issue: Invalid)
-	table.insert(issues, issue)
+type YStats = { b50: number, a50: number, b95: number, a95: number, c50: number, spread: number? }
+
+local HEAP_ERR = "the heap probe did not return a finite non-negative reading"
+
+local function addInvalid(list: { Invalid }, reason: InvalidReason, detail: string)
+	table.insert(list, { reason = reason, detail = detail })
 end
 
-local function contains(values: { string }?, value: string): boolean
-	return values ~= nil and table.find(values, value) ~= nil
+local function nRank(sorted: { number }, pct: number): number
+	return sorted[math.min(#sorted, math.max(1, math.ceil(#sorted * pct / 100)))]
 end
 
-local function relativeSpread(samples: { number }): number?
-	if #samples == 0 then
+local function spreadOf(p50: number?, p95: number?): number?
+	if p50 == nil or p95 == nil then
 		return nil
 	end
-	local sorted = table.clone(samples)
-	table.sort(sorted)
-	local median = sorted[math.max(1, math.ceil(#sorted * 0.5))]
-	local high = sorted[math.max(1, math.ceil(#sorted * 0.95))]
-	if median == 0 then
-		return if high == 0 then 0 else math.huge
-	end
-	return (high - median) / median
+	return if p50 == 0 then (if p95 == 0 then 0 else math.huge) else (p95 - p50) / p50
 end
 
-local function median(samples: { number }): number
-	local sorted = table.clone(samples)
-	table.sort(sorted)
-	return sorted[math.max(1, math.ceil(#sorted * 0.5))]
+local function yStats(before: { number }, after: { number }): YStats?
+	if #before == 0 or #after == 0 then
+		return nil
+	end
+	local bs, as, comb = table.clone(before), table.clone(after), table.clone(before)
+	for _, v in after do
+		table.insert(comb, v)
+	end
+	table.sort(bs)
+	table.sort(as)
+	table.sort(comb)
+	local c50 = nRank(comb, 50)
+	return {
+		b50 = nRank(bs, 50),
+		a50 = nRank(as, 50),
+		b95 = nRank(bs, 95),
+		a95 = nRank(as, 95),
+		c50 = c50,
+		spread = spreadOf(c50, nRank(comb, 95)),
+	}
 end
 
-local function metricValue(summary: Performance.Summary, metric: Metric): number?
-	if metric == "mean" then
-		return summary.mean
-	elseif metric == "p50" then
-		return summary.p50
-	elseif metric == "p95" then
-		return summary.p95
-	end
-	return summary.p99
+local function metricValue(s: Performance.Summary, m: Metric): number?
+	return if m == "mean" then s.mean elseif m == "p50" then s.p50 elseif m == "p95" then s.p95 else s.p99
 end
 
 local function summaryOf(spec: Spec, samples: { number }, phase: string?): Performance.Summary
-	local signal = spec.signal or spec.name
+	local sig = spec.signal or spec.name
 	return Performance.summarize {
 		samples = samples,
 		unit = spec.unit,
 		percentiles = spec.percentiles,
 		context = {
 			environment = spec.environment.observed,
-			signal = if phase ~= nil then signal .. "/" .. phase else signal,
+			signal = if phase ~= nil then `{sig}/{phase}` else sig,
 			timing = "observed",
 		},
 	}
 end
 
-local function baselineValue(spec: Spec, baseline: Baseline): number?
-	if baseline.value ~= nil then
-		return baseline.value
+local function checkSpread(list: { Invalid }, sp: number?, maxSp: number?, phase: string?)
+	if maxSp ~= nil and sp ~= nil and sp > maxSp then
+		local sc = if phase ~= nil then `of phase {phase} ` else ""
+		addInvalid(
+			list,
+			"unstable",
+			("relative spread (p95-p50)/p50 %swas %.3f, above the allowed %.3f"):format(sc, sp, maxSp)
+		)
 	end
-	local samples = baseline.samples
-	assert(samples ~= nil)
-	return metricValue(summaryOf(spec, samples), baseline.metric)
 end
 
-local function yardstickIssues(spec: Spec, tool: Yardstick, before: { number }, after: { number }): { Invalid }
-	local issues: { Invalid } = {}
-	if #before == 0 or #after == 0 then
-		return issues
+local function yardstickIssues(tool: Yardstick, st: YStats?): { Invalid }
+	local out: { Invalid } = {}
+	if st == nil then
+		return out
 	end
-	local combined = table.clone(before)
-	for _, value in after do
-		table.insert(combined, value)
+	if st.spread ~= nil and st.spread > tool.maxSpread then
+		addInvalid(
+			out,
+			"yardstick_unstable",
+			("yardstick spread was %.3f, above the allowed %.3f"):format(st.spread, tool.maxSpread)
+		)
 	end
-	local spread = relativeSpread(combined)
-	if spread ~= nil and spread > tool.maxSpread then
-		appendInvalid(issues, {
-			reason = "yardstick_unstable",
-			detail = ("yardstick spread was %.3f, above the allowed %.3f"):format(spread, tool.maxSpread),
-		})
-	end
-	local statistic: YardstickStatistic = tool.driftStatistic or "median"
-	local first = if statistic == "p95" then summaryOf(spec, before).p95 or 0 else median(before)
-	local last = if statistic == "p95" then summaryOf(spec, after).p95 or 0 else median(after)
+	local stat: YardstickStatistic = tool.driftStatistic or "median"
+	local first, last = if stat == "p95" then st.b95 else st.b50, if stat == "p95" then st.a95 else st.a50
 	local base = if tool.driftBase == "mean" then (first + last) / 2 else first
 	local drift = if base == 0 then (if last == first then 0 else math.huge) else math.abs(last - first) / base
 	if drift > tool.maxDrift then
-		appendInvalid(issues, {
-			reason = "yardstick_drift",
-			detail = ("yardstick %s moved %.3f between the start and end, above the allowed %.3f"):format(
-				statistic,
+		addInvalid(
+			out,
+			"yardstick_drift",
+			("yardstick %s moved %.3f between the start and end, above the allowed %.3f"):format(
+				stat,
 				drift,
 				tool.maxDrift
-			),
-		})
+			)
+		)
 	end
-	return issues
+	return out
 end
 
 local function timeYardstick(clock: Clock, scale: number, tool: Yardstick, into: { number }): string?
-	local iterations = tool.iterations or 1
+	local iters, warm = tool.iterations or 1, tool.warmup or 0
 	local function batch()
-		for _ = 1, iterations do
+		for _ = 1, iters do
 			tool.run()
 		end
 	end
-	for _ = 1, tool.warmup or 0 do
-		local ok, thrown: unknown = pcall(batch)
+	for i = 1, warm + tool.samples do
+		local t0 = if i > warm then clock() else 0
+		local ok, err: unknown = pcall(batch)
 		if not ok then
-			return "workload raised: " .. tostring(thrown)
+			return "workload raised: " .. tostring(err)
 		end
-	end
-	for _ = 1, tool.samples do
-		local before = clock()
-		local ok, thrown: unknown = pcall(batch)
-		if not ok then
-			return "workload raised: " .. tostring(thrown)
+		if i > warm then
+			local dt = clock() - t0
+			if dt ~= dt or dt < 0 or dt == math.huge then
+				return "the clock produced an invalid yardstick duration"
+			end
+			table.insert(into, dt * scale / iters)
 		end
-		local elapsed = clock() - before
-		if elapsed ~= elapsed or elapsed < 0 or elapsed == math.huge then
-			return "the clock produced an invalid yardstick duration"
-		end
-		table.insert(into, elapsed * scale / iterations)
 	end
 	return nil
 end
 
-local function readHeap(heap: Heap): number?
-	local ok, value = pcall(heap.probe)
-	if ok and type(value) == "number" and value == value and value >= 0 and value < math.huge then
-		return value
-	end
-	return nil
+local function readHeap(h: Heap): number?
+	local ok, v = pcall(h.probe)
+	return if ok and type(v) == "number" and v == v and v >= 0 and v < math.huge then v else nil
 end
 
 local function contention(host: Host?, moment: string): Invalid?
 	if host == nil then
 		return nil
 	end
-	local ok, reading = pcall(host.load)
-	if not ok or type(reading) ~= "table" then
+	local ok, r = pcall(host.load)
+	if not ok or type(r) ~= "table" then
 		return nil
 	end
-	local average, cores = reading.average, reading.cores
-	if type(average) ~= "number" or type(cores) ~= "number" then
+	local avg, cores = r.average, r.cores
+	if
+		type(avg) ~= "number"
+		or type(cores) ~= "number"
+		or not (avg >= 0 and avg < math.huge and cores > 0 and cores < math.huge)
+	then
 		return nil
 	end
-	if not (average >= 0 and average < math.huge and cores > 0 and cores < math.huge) then
-		return nil
-	end
-	local limit = cores * (host.maximumLoadPerCore or 1)
-	if average <= limit then
+	local lim = cores * (host.maximumLoadPerCore or 1)
+	if avg <= lim then
 		return nil
 	end
 	return {
 		reason = "host_contended",
 		detail = ("load %.2f on %g cores %s, above the allowed %.2f; rerun when the host is quiet"):format(
-			average,
+			avg,
 			cores,
 			moment,
-			limit
+			lim
 		),
 	}
 end
 
-local function yardstickNow(spec: Spec, statistic: YardstickStatistic?, before: { number }, after: { number }): number?
-	if statistic == "p95" then
-		local first = summaryOf(spec, before).p95
-		local last = summaryOf(spec, after).p95
-		if first == nil or last == nil then
-			return nil
-		end
-		return (first + last) / 2
-	end
-	local combined = table.clone(before)
-	for _, entry in after do
-		table.insert(combined, entry)
-	end
-	return median(combined)
-end
-
-local function underFloor(spec: Spec, baseline: Baseline, summary: Performance.Summary): boolean
-	local floor = baseline.floor
-	if floor == nil then
-		return false
-	end
-	local floorMetric: Metric = floor.metric or baseline.metric
-	local observed = metricValue(summary, floorMetric)
-	local recorded = floor.recorded
-	if recorded == nil then
-		if baseline.samples ~= nil then
-			recorded = metricValue(summaryOf(spec, baseline.samples), floorMetric)
-		else
-			recorded = baseline.value
-		end
-	end
-	return observed ~= nil and recorded ~= nil and observed <= floor.limit and recorded <= floor.limit
-end
-
 local function comparisonOf(
 	spec: Spec,
-	baseline: Baseline?,
-	summary: Performance.Summary,
+	base: Baseline?,
+	sum: Performance.Summary,
 	samples: { number },
-	before: { number },
-	after: { number }
+	st: YStats?
 ): Comparison?
-	local recorded = if baseline ~= nil then baselineValue(spec, baseline) else nil
-	if baseline == nil or recorded == nil or #samples == 0 or baseline.unit ~= spec.unit then
+	if base == nil or #samples == 0 or base.unit ~= spec.unit then
 		return nil
 	end
-	local value = metricValue(summary, baseline.metric)
-	if value == nil then
+	local rec = if base.value ~= nil
+		then base.value
+		else metricValue(summaryOf(spec, assert(base.samples)), base.metric)
+	local val = metricValue(sum, base.metric)
+	if rec == nil or val == nil then
 		return nil
 	end
-	if baseline.yardstick ~= nil then
-		if #before == 0 or #after == 0 then
+	local norm, ref, obs = base.yardstick ~= nil, rec, val
+	if norm then
+		local cur = if st == nil then 0 elseif base.yardstickStatistic == "p95" then (st.b95 + st.a95) / 2 else st.c50
+		if cur <= 0 then
 			return nil
 		end
-		local current = yardstickNow(spec, baseline.yardstickStatistic, before, after)
-		if current == nil or current <= 0 then
-			return nil
-		end
-		local reference = recorded / baseline.yardstick
-		local observed = value / current
-		local limit = reference * (1 + baseline.tolerance)
-		local floored = underFloor(spec, baseline, summary)
-		return {
-			metric = baseline.metric,
-			observed = observed,
-			baseline = reference,
-			limit = limit,
-			regressed = observed > limit and not floored,
-			normalized = true,
-			floored = floored,
-		}
-	end
-	if baseline.environment ~= spec.environment.observed then
+		ref, obs = rec / assert(base.yardstick), val / cur
+	elseif base.environment ~= spec.environment.observed then
 		return nil
 	end
-	local limit = recorded * (1 + baseline.tolerance)
-	local floored = underFloor(spec, baseline, summary)
+	local lim, fl, floored = ref * (1 + base.tolerance), base.floor, false
+	if fl ~= nil then
+		local fm: Metric = fl.metric or base.metric
+		local fo = metricValue(sum, fm)
+		local fr = fl.recorded
+			or (if base.samples ~= nil then metricValue(summaryOf(spec, base.samples), fm) else base.value)
+		floored = fo ~= nil and fr ~= nil and fo <= fl.limit and fr <= fl.limit
+	end
 	return {
-		metric = baseline.metric,
-		observed = value,
-		baseline = recorded,
-		limit = limit,
-		regressed = value > limit and not floored,
-		normalized = false,
+		metric = base.metric,
+		observed = obs,
+		baseline = ref,
+		limit = lim,
+		regressed = obs > lim and not floored,
+		normalized = norm,
 		floored = floored,
 	}
 end
 
-local function baselineProblems(spec: Spec, baseline: Baseline): { string }
-	local problems: { string } = {}
-	if spec.acceptedBaselines ~= nil and not contains(spec.acceptedBaselines, baseline.identity) then
-		table.insert(problems, ("baseline identity %q is not accepted"):format(baseline.identity))
-	end
-	if baseline.yardstick == nil and baseline.environment ~= spec.environment.observed then
-		table.insert(
-			problems,
-			("baseline was recorded in %q, not the observed %q"):format(baseline.environment, spec.environment.observed)
-		)
-	end
-	if baseline.unit ~= spec.unit then
-		table.insert(problems, ("baseline unit %s differs from %s"):format(baseline.unit, spec.unit))
-	end
-	return problems
-end
-
 local function mismatches(spec: Spec): { string }
-	local problems: { string } = {}
-	if spec.baseline ~= nil then
-		for _, problem in baselineProblems(spec, spec.baseline) do
-			table.insert(problems, problem)
+	local out: { string } = {}
+	local function checkOne(b: Baseline?, pre: string)
+		if b == nil then
+			return
+		end
+		if spec.acceptedBaselines ~= nil and table.find(spec.acceptedBaselines, b.identity) == nil then
+			table.insert(out, pre .. ("baseline identity %q is not accepted"):format(b.identity))
+		end
+		if b.yardstick == nil and b.environment ~= spec.environment.observed then
+			table.insert(
+				out,
+				pre
+					.. ("baseline was recorded in %q, not the observed %q"):format(
+						b.environment,
+						spec.environment.observed
+					)
+			)
+		end
+		if b.unit ~= spec.unit then
+			table.insert(out, `{pre}baseline unit {b.unit} differs from {spec.unit}`)
 		end
 	end
-	local declared: { Phase } = spec.phases or {}
-	for _, phase in declared do
-		if phase.baseline ~= nil then
-			for _, problem in baselineProblems(spec, phase.baseline) do
-				table.insert(problems, ("phase %s: %s"):format(phase.name, problem))
-			end
+	checkOne(spec.baseline, "")
+	if spec.phases ~= nil then
+		for _, p in spec.phases do
+			checkOne(p.baseline, `phase {p.name}: `)
 		end
 	end
-	return problems
+	return out
 end
 
-local function phaseResult(
-	spec: Spec,
-	phase: Phase,
-	samples: { number },
-	series: Performance.Series,
-	before: { number },
-	after: { number }
-): PhaseResult
-	local summary = summaryOf(spec, samples, phase.name)
-	local result: PhaseResult = {
-		name = phase.name,
-		measurement = spec.name .. "/" .. phase.name,
+local function phaseResult(spec: Spec, p: Phase, samples: { number }, ser: Performance.Series, st: YStats?): PhaseResult
+	local sum = summaryOf(spec, samples, p.name)
+	local sp, inv: { Invalid } = spreadOf(sum.p50, sum.p95), {}
+	checkSpread(inv, sp, p.maxSpread, p.name)
+	return {
+		name = p.name,
+		measurement = `{spec.name}/{p.name}`,
 		samples = samples,
-		summary = summary,
-		spread = relativeSpread(samples),
-		invalid = {},
-		comparison = comparisonOf(spec, phase.baseline, summary, samples, before, after),
-		series = series,
+		summary = sum,
+		spread = sp,
+		invalid = inv,
+		comparison = comparisonOf(spec, p.baseline, sum, samples, st),
+		series = ser,
 	}
-	if phase.maxSpread ~= nil and #samples > 0 then
-		local spread = result.spread
-		if spread ~= nil and spread > phase.maxSpread then
-			appendInvalid(result.invalid, {
-				reason = "unstable",
-				detail = ("relative spread (p95-p50)/p50 of phase %s was %.3f, above the allowed %.3f"):format(
-					phase.name,
-					spread,
-					phase.maxSpread
-				),
-			})
-		end
-	end
-	return result
 end
 
-local function judgeResult(spec: Spec, result: Result)
-	if result.failure ~= nil or #result.invalid > 0 or #result.samples ~= spec.samples then
+local function judgeResult(spec: Spec, res: Result)
+	if res.failure ~= nil or #res.invalid > 0 or #res.samples ~= spec.samples then
 		return
 	end
+	local bSum: Performance.Summary?, aSum: Performance.Summary? = nil, nil
 	local function ask(
-		judge: ((view: Judgment) -> string?)?,
+		fn: ((view: Judgment) -> string?)?,
 		phase: string?,
-		samples: { number },
-		summary: Performance.Summary,
-		series: Performance.Series
+		s: { number },
+		sum: Performance.Summary,
+		ser: Performance.Series
 	): string?
-		if judge == nil then
+		if fn == nil then
 			return nil
 		end
-		local ok, verdict = pcall(judge, {
+		if bSum == nil or aSum == nil then
+			bSum, aSum = summaryOf(spec, res.yardstickBefore), summaryOf(spec, res.yardstickAfter)
+		end
+		local ok, v = pcall(fn, {
 			phase = phase,
-			samples = table.clone(samples),
-			summary = summary,
-			series = series,
+			samples = table.clone(s),
+			summary = sum,
+			series = ser,
 			unit = spec.unit,
-			yardstickBefore = table.clone(result.yardstickBefore),
-			yardstickAfter = table.clone(result.yardstickAfter),
-			yardstickBeforeSummary = summaryOf(spec, result.yardstickBefore),
-			yardstickAfterSummary = summaryOf(spec, result.yardstickAfter),
-			heap = result.heap,
+			yardstickBefore = table.clone(res.yardstickBefore),
+			yardstickAfter = table.clone(res.yardstickAfter),
+			yardstickBeforeSummary = assert(bSum),
+			yardstickAfterSummary = assert(aSum),
+			heap = res.heap,
 		})
 		if not ok then
-			result.failure = "judge raised: " .. tostring(verdict)
+			res.failure = "judge raised: " .. tostring(v)
 			return nil
 		end
-		return if verdict ~= nil then tostring(verdict) else nil
+		return if v ~= nil then tostring(v) else nil
 	end
-	result.judgment = ask(spec.judge, nil, result.samples, result.summary, result.series)
-	for index, entry in result.phases do
-		local phases = spec.phases
-		assert(phases ~= nil)
-		local phase = phases[index]
-		if #entry.invalid == 0 then
-			entry.judgment = ask(phase.judge, phase.name, entry.samples, entry.summary, entry.series)
+	res.judgment = ask(spec.judge, nil, res.samples, res.summary, res.series)
+	if spec.phases ~= nil then
+		for i, e in res.phases do
+			if #e.invalid == 0 then
+				e.judgment = ask(spec.phases[i].judge, spec.phases[i].name, e.samples, e.summary, e.series)
+			end
 		end
 	end
 end
@@ -411,52 +348,42 @@ local function samplerFor(into: Performance.Series?): Sampler
 			assert(type(name) == "string" and string.find(name, "%S") ~= nil, "a series needs a name")
 			assert(type(values) == "table", "a series holds an array of numbers")
 			Performance.checkSeries { [name] = { values } }
-			if into == nil then
-				return
-			end
-			local runs = into[name]
-			if runs == nil then
-				runs = {}
+			if into ~= nil then
+				local runs = into[name] or {}
 				into[name] = runs
+				table.insert(runs, table.clone(values))
 			end
-			table.insert(runs, table.clone(values))
 		end,
 	}
 end
 
-local function invalidDuration(elapsed: number): boolean
-	return elapsed ~= elapsed or elapsed < 0 or elapsed == math.huge
-end
+local noopSampler = samplerFor(nil)
 
 local function measure(spec: Spec, clock: Clock, started: number): Result
-	local scale = Types.SCALE[spec.unit]
-	local iterations = spec.iterations or 1
-	local phases: { Phase } = spec.phases or {}
-	local samples: { number } = {}
-	local series: Performance.Series = {}
-	local phaseSamples: { { number } } = {}
-	local phaseSeries: { Performance.Series } = {}
-	for index in phases do
-		phaseSamples[index] = {}
-		phaseSeries[index] = {}
+	local scale, iters, phases: { Phase } = Types.SCALE[spec.unit], spec.iterations or 1, spec.phases or {}
+	local samples: { number }, series: Performance.Series = {}, {}
+	local workSampler = samplerFor(series)
+	local pSamples: { { number } }, pSeries: { Performance.Series }, pSamplers: { Sampler } = {}, {}, {}
+	for i in phases do
+		local ps: Performance.Series = {}
+		pSamples[i], pSeries[i], pSamplers[i] = {}, ps, samplerFor(ps)
 	end
-	local yardstickBefore: { number } = {}
-	local yardstickAfter: { number } = {}
-	local invalid: { Invalid } = {}
-	local failure: string? = nil
-	local warmupRuns = 0
-	local heapBefore: number? = nil
+	local yBefore: { number }, yAfter: { number }, inv: { Invalid } = {}, {}, {}
+	local failure: string?, warmupRuns, heapBefore: number? = nil, 0, nil
 
 	local function finish(): Result
-		local summary = summaryOf(spec, samples)
-		local entries: { PhaseResult } = {}
-		for index, phase in phases do
-			table.insert(
-				entries,
-				phaseResult(spec, phase, phaseSamples[index], phaseSeries[index], yardstickBefore, yardstickAfter)
-			)
+		local st, sum = yStats(yBefore, yAfter), summaryOf(spec, samples)
+		local sp, entries: { PhaseResult } = spreadOf(sum.p50, sum.p95), {}
+		for i, p in phases do
+			table.insert(entries, phaseResult(spec, p, pSamples[i], pSeries[i], st))
 		end
-		local result: Result = {
+		checkSpread(inv, sp, spec.maxSpread, nil)
+		if spec.yardstick ~= nil then
+			for _, iss in yardstickIssues(spec.yardstick, st) do
+				table.insert(inv, iss)
+			end
+		end
+		return {
 			attempts = 1,
 			name = spec.name,
 			unit = spec.unit,
@@ -464,448 +391,332 @@ local function measure(spec: Spec, clock: Clock, started: number): Result
 			phases = entries,
 			series = series,
 			warmupRuns = warmupRuns,
-			iterations = iterations,
-			yardstickBefore = yardstickBefore,
-			yardstickAfter = yardstickAfter,
-			summary = summary,
-			spread = relativeSpread(samples),
-			invalid = invalid,
+			iterations = iters,
+			yardstickBefore = yBefore,
+			yardstickAfter = yAfter,
+			summary = sum,
+			spread = sp,
+			invalid = inv,
+			comparison = comparisonOf(spec, spec.baseline, sum, samples, st),
 			failure = failure,
 			elapsedSeconds = math.max(0, clock() - started),
 		}
-		result.comparison = comparisonOf(spec, spec.baseline, summary, samples, yardstickBefore, yardstickAfter)
-		if spec.maxSpread ~= nil and #samples > 0 then
-			local spread = result.spread
-			if spread ~= nil and spread > spec.maxSpread then
-				appendInvalid(invalid, {
-					reason = "unstable",
-					detail = ("relative spread (p95-p50)/p50 was %.3f, above the allowed %.3f"):format(
-						spread,
-						spec.maxSpread
-					),
-				})
-			end
-		end
-		local tool = spec.yardstick
-		if tool ~= nil then
-			for _, issue in yardstickIssues(spec, tool, yardstickBefore, yardstickAfter) do
-				appendInvalid(invalid, issue)
-			end
-		end
-		return result
 	end
 
-	local accepted = spec.environment.accepted
-	if accepted ~= nil and not contains(accepted, spec.environment.observed) then
-		appendInvalid(invalid, {
-			reason = "environment_mismatch",
-			detail = ("observed environment %q is not among the accepted %s"):format(
+	local acc = spec.environment.accepted
+	if acc ~= nil and table.find(acc, spec.environment.observed) == nil then
+		addInvalid(
+			inv,
+			"environment_mismatch",
+			("observed environment %q is not among the accepted %s"):format(
 				spec.environment.observed,
-				table.concat(accepted, ", ")
-			),
-		})
+				table.concat(acc, ", ")
+			)
+		)
 	end
-	local problems = mismatches(spec)
-	if #problems > 0 then
-		appendInvalid(invalid, { reason = "baseline_mismatch", detail = table.concat(problems, "; ") })
+	local probs = mismatches(spec)
+	if #probs > 0 then
+		addInvalid(inv, "baseline_mismatch", table.concat(probs, "; "))
 	end
-	if #invalid > 0 then
+	if #inv > 0 then
 		return finish()
 	end
-	local busyBefore = contention(spec.host, "before the samples")
-	if busyBefore ~= nil then
-		appendInvalid(invalid, busyBefore)
+	local busy = contention(spec.host, "before the samples")
+	if busy ~= nil then
+		table.insert(inv, busy)
 		return finish()
-	end
-	local function noteContention()
-		local busyAfter = contention(spec.host, "after the samples")
-		if busyAfter ~= nil then
-			appendInvalid(invalid, busyAfter)
-		end
 	end
 
-	local function attempt(work: () -> ()): boolean
-		local ok, thrown: unknown = pcall(work)
+	local function checkCall(ok: boolean, err: unknown): boolean
 		if not ok then
-			failure = "workload raised: " .. tostring(thrown)
+			failure = "workload raised: " .. tostring(err)
 			return false
 		end
 		return true
 	end
 
-	local function expired(): boolean
-		return spec.deadlineSeconds ~= nil and clock() - started >= spec.deadlineSeconds
-	end
-
-	local heap = spec.heap
-	local function heapReading(): HeapReading?
-		local before = heapBefore
-		if heap == nil or before == nil then
-			return nil
-		end
-		local after = readHeap(heap)
-		if after == nil then
-			return nil
-		end
-		return { before = before, after = after, growth = after - before, unit = heap.unit }
-	end
-	local function finishWithHeap(): Result
-		local result = finish()
-		if heap ~= nil and failure == nil and #samples == spec.samples then
-			result.heap = heapReading()
-			if result.heap == nil then
-				appendInvalid(result.invalid, {
-					reason = "heap_unsupported",
-					detail = "the heap probe did not return a finite non-negative reading",
-				})
-			end
-		end
-		return result
-	end
-
-	local function runSample(record: boolean): boolean
-		local state: unknown = nil
-		local prepare = spec.beforeSample
-		if prepare ~= nil and not attempt(function()
-			state = prepare()
-		end) then
-			return false
-		end
+	local function runBody(state: unknown, rec: boolean, fullSample: boolean): boolean
 		local ok = true
 		if spec.phases ~= nil then
-			local durations: { number } = {}
-			for index, phase in phases do
-				local tools = samplerFor(if record then phaseSeries[index] else nil)
-				local before = if record then clock() else 0
-				ok = attempt(function()
-					phase.run(state, tools)
-				end)
+			local durs: { number } = {}
+			for i, p in phases do
+				local t0 = if rec then clock() else 0
+				ok = checkCall(pcall(p.run, state, if rec then pSamplers[i] else noopSampler))
 				if not ok then
 					break
 				end
-				if record then
-					local elapsed = clock() - before
-					if invalidDuration(elapsed) then
-						failure = "the clock produced an invalid sample duration"
-						ok = false
+				if rec then
+					local dt = clock() - t0
+					if dt ~= dt or dt < 0 or dt == math.huge then
+						failure, ok = "the clock produced an invalid sample duration", false
 						break
 					end
-					table.insert(durations, elapsed * scale)
+					durs[i] = dt * scale
 				end
 			end
-			if ok and record then
+			if ok and rec then
 				local total = 0
-				for index, duration in durations do
-					table.insert(phaseSamples[index], duration)
-					total += duration
+				for i, d in durs do
+					table.insert(pSamples[i], d)
+					total += d
 				end
 				table.insert(samples, total)
 			end
 		else
-			local work = spec.workload
-			assert(work ~= nil)
-			local tools = samplerFor(if record then series else nil)
-			local before = if record then clock() else 0
-			for _ = 1, if record then iterations else 1 do
-				ok = attempt(function()
-					work(state, tools)
-				end)
+			local work, tools, t0 =
+				assert(spec.workload), if rec then workSampler else noopSampler, if rec then clock() else 0
+			for _ = 1, if rec then iters else 1 do
+				ok = checkCall(pcall(work, state, tools))
 				if not ok then
 					break
 				end
 			end
-			local finalize = spec.finalize
-			if ok and finalize ~= nil and (record or spec.warmupScope == "sample") then
-				ok = attempt(function()
-					finalize(state, tools)
-				end)
+			if ok and spec.finalize ~= nil and fullSample then
+				ok = checkCall(pcall(spec.finalize, state, tools))
 			end
-			if ok and record then
-				local elapsed = clock() - before
-				if invalidDuration(elapsed) then
-					failure = "the clock produced an invalid sample duration"
-					ok = false
+			if ok and rec then
+				local dt = clock() - t0
+				if dt ~= dt or dt < 0 or dt == math.huge then
+					failure, ok = "the clock produced an invalid sample duration", false
 				else
-					table.insert(samples, elapsed / iterations * scale)
+					table.insert(samples, dt / iters * scale)
 				end
 			end
 		end
-		local release = spec.afterSample
-		if release ~= nil then
-			local priorFailure = failure
-			local tail =
-				samplerFor(if not record then nil elseif spec.phases ~= nil then phaseSeries[#phases] else series)
-			local released = attempt(function()
-				release(state, tail)
-			end)
-			if priorFailure ~= nil then
-				failure = priorFailure
+		return ok
+	end
+
+	local function runSample(rec: boolean): boolean
+		local state: unknown = nil
+		if spec.beforeSample ~= nil then
+			local ok, val: unknown = pcall(spec.beforeSample)
+			if not checkCall(ok, val) then
+				return false
 			end
-			ok = ok and released
+			state = val
+		end
+		local ok = runBody(state, rec, rec or spec.warmupScope == "sample")
+		if spec.afterSample ~= nil then
+			local prior = failure
+			local tail = if not rec then noopSampler elseif spec.phases ~= nil then pSamplers[#phases] else workSampler
+			local rel = checkCall(pcall(spec.afterSample, state, tail))
+			failure = prior or failure
+			ok = ok and rel
 		end
 		return ok
 	end
 
 	for _ = 1, spec.warmup do
-		if spec.warmupScope == "sample" then
-			if not runSample(false) then
-				return finish()
-			end
-		else
-			local tools = samplerFor(nil)
-			local ok = true
-			if spec.phases ~= nil then
-				for _, phase in phases do
-					ok = attempt(function()
-						phase.run(nil, tools)
-					end)
-					if not ok then
-						break
-					end
-				end
-			else
-				local work = spec.workload
-				assert(work ~= nil)
-				ok = attempt(function()
-					work(nil, tools)
-				end)
-			end
-			if not ok then
-				return finish()
-			end
+		if not (if spec.warmupScope == "sample" then runSample(false) else runBody(nil, false, false)) then
+			return finish()
 		end
 		warmupRuns += 1
 	end
+	local heap = spec.heap
 	if heap ~= nil then
 		heapBefore = readHeap(heap)
 		if heapBefore == nil then
-			appendInvalid(invalid, {
-				reason = "heap_unsupported",
-				detail = "the heap probe did not return a finite non-negative reading",
-			})
+			addInvalid(inv, "heap_unsupported", HEAP_ERR)
 			return finish()
 		end
 	end
 	local tool = spec.yardstick
 	if tool ~= nil then
-		failure = timeYardstick(clock, scale, tool, yardstickBefore)
+		failure = timeYardstick(clock, scale, tool, yBefore)
 		if failure ~= nil then
 			return finish()
 		end
 	end
 	for _ = 1, spec.samples do
-		if expired() then
-			appendInvalid(invalid, {
-				reason = "deadline_exceeded",
-				detail = ("the %s second deadline elapsed after %d of %d samples"):format(
-					tostring(spec.deadlineSeconds),
-					#samples,
-					spec.samples
-				),
-			})
-			noteContention()
+		if spec.deadlineSeconds ~= nil and clock() - started >= spec.deadlineSeconds then
+			addInvalid(
+				inv,
+				"deadline_exceeded",
+				`the {spec.deadlineSeconds} second deadline elapsed after {#samples} of {spec.samples} samples`
+			)
+			local aft = contention(spec.host, "after the samples")
+			if aft ~= nil then
+				table.insert(inv, aft)
+			end
 			return finish()
 		end
 		if not runSample(true) then
 			return finish()
 		end
 	end
-	noteContention()
+	local aft = contention(spec.host, "after the samples")
+	if aft ~= nil then
+		table.insert(inv, aft)
+	end
 	if tool ~= nil then
-		failure = timeYardstick(clock, scale, tool, yardstickAfter)
+		failure = timeYardstick(clock, scale, tool, yAfter)
 		if failure ~= nil then
 			return finish()
 		end
 	end
-	return finishWithHeap()
-end
-
-local function blankResult(spec: Spec, failure: string?): Result
-	local entries: { PhaseResult } = {}
-	local declared: { Phase } = spec.phases or {}
-	for _, phase in declared do
-		table.insert(entries, phaseResult(spec, phase, {}, {}, {}, {}))
-	end
-	return {
-		attempts = 0,
-		name = spec.name,
-		unit = spec.unit,
-		samples = {},
-		phases = entries,
-		series = {},
-		warmupRuns = 0,
-		iterations = spec.iterations or 1,
-		yardstickBefore = {},
-		yardstickAfter = {},
-		summary = summaryOf(spec, {}),
-		invalid = {},
-		failure = failure,
-		elapsedSeconds = 0,
-	}
-end
-
-local function retryDrift(result: Result): boolean
-	if result.failure ~= nil then
-		return false
-	end
-	local drifted = false
-	for _, issue in result.invalid do
-		if issue.reason == "yardstick_drift" then
-			drifted = true
-		elseif issue.reason ~= "yardstick_unstable" then
-			return false
+	local res = finish()
+	if heap ~= nil and failure == nil and #samples == spec.samples and heapBefore ~= nil then
+		local afterHeap = readHeap(heap)
+		if afterHeap ~= nil then
+			res.heap = { before = heapBefore, after = afterHeap, growth = afterHeap - heapBefore, unit = heap.unit }
+		else
+			addInvalid(res.invalid, "heap_unsupported", HEAP_ERR)
 		end
 	end
-	for _, phase in result.phases do
-		if #phase.invalid > 0 then
+	return res
+end
+
+local function onlyYardstick(issues: { Invalid }, requireDrift: boolean): boolean
+	local drifted = not requireDrift
+	for _, iss in issues do
+		if iss.reason == "yardstick_drift" then
+			drifted = true
+		elseif iss.reason ~= "yardstick_unstable" then
 			return false
 		end
 	end
 	return drifted
 end
 
-local function run(spec: Spec): Result
-	Check.check(spec)
-	local clock: Clock = spec.clock or os.clock
-	local started = clock()
-	local setupFailure: string? = nil
-	if spec.setup ~= nil then
-		local ok, thrown: unknown = pcall(spec.setup)
-		if not ok then
-			setupFailure = "setup raised: " .. tostring(thrown)
-		end
-	end
-	local result: Result
-	if setupFailure ~= nil then
-		result = blankResult(spec, setupFailure)
-	else
-		result = measure(spec, clock, started)
-		for attempt = 2, 3 do
-			if not retryDrift(result) then
-				break
-			end
-			result = measure(spec, clock, started)
-			result.attempts = attempt
-		end
-	end
-	if spec.teardown ~= nil then
-		local ok, thrown: unknown = pcall(spec.teardown)
-		if not ok and result.failure == nil then
-			result.failure = "teardown raised: " .. tostring(thrown)
-		end
-	end
-	judgeResult(spec, result)
-	result.elapsedSeconds = math.max(0, clock() - started)
-	return result
-end
-
-local function withoutVerdicts(member: Spec): Spec
-	local copy = table.clone(member)
-	copy.baseline = nil
-	copy.judge = nil
-	if member.phases ~= nil then
-		local stripped: { Phase } = {}
-		for _, phase in member.phases do
-			local plain = table.clone(phase)
-			plain.baseline = nil
-			plain.judge = nil
-			table.insert(stripped, plain)
-		end
-		copy.phases = stripped
-	end
-	return copy
-end
-
-local function collectOnce(collection: Collection): CollectionResult
-	Check.checkCollection(collection)
-	local tool = collection.yardstick
-	local clock: Clock = collection.clock or os.clock
-	local unit: Unit = collection.benchmarks[1].unit
-	local scale = Types.SCALE[unit]
-	local before: { number } = {}
-	local after: { number } = {}
-	local results: { Result } = {}
-	local invalid: { Invalid } = {}
-	local failure = timeYardstick(clock, scale, tool, before)
-	if failure == nil then
-		for _, member in collection.benchmarks do
-			local copy = withoutVerdicts(member)
-			copy.clock = member.clock or clock
-			table.insert(results, run(copy))
-		end
-		failure = timeYardstick(clock, scale, tool, after)
-		if failure == nil then
-			invalid = yardstickIssues(collection.benchmarks[1], tool, before, after)
-			for index, result in results do
-				local member = collection.benchmarks[index]
-				result.yardstickBefore = table.clone(before)
-				result.yardstickAfter = table.clone(after)
-				local problems = mismatches(member)
-				if #problems > 0 then
-					appendInvalid(
-						result.invalid,
-						{ reason = "baseline_mismatch", detail = table.concat(problems, "; ") }
-					)
-				end
-				result.comparison = comparisonOf(member, member.baseline, result.summary, result.samples, before, after)
-				for position, entry in result.phases do
-					local phases = member.phases
-					assert(phases ~= nil)
-					local phase = phases[position]
-					entry.comparison = comparisonOf(member, phase.baseline, entry.summary, entry.samples, before, after)
-				end
-				if #invalid == 0 then
-					judgeResult(member, result)
-				end
-			end
-		end
-	end
-	return {
-		name = collection.name,
-		results = results,
-		yardstickBefore = before,
-		yardstickAfter = after,
-		invalid = invalid,
-		failure = failure,
-	}
-end
-
-local function retryCalibration(result: CollectionResult): boolean
-	if result.failure ~= nil or #result.invalid == 0 then
-		return false
-	end
-	for _, issue in result.invalid do
-		if issue.reason ~= "yardstick_drift" and issue.reason ~= "yardstick_unstable" then
+local function phasesClean(phases: { PhaseResult }): boolean
+	for _, p in phases do
+		if #p.invalid > 0 then
 			return false
-		end
-	end
-	for _, member in result.results do
-		if member.failure ~= nil or #member.invalid > 0 then
-			return false
-		end
-		for _, phase in member.phases do
-			if #phase.invalid > 0 then
-				return false
-			end
 		end
 	end
 	return true
 end
 
-local function collect(collection: Collection): CollectionResult
-	Check.checkCollection(collection)
-	local result = collectOnce(collection)
-	local allowed = collection.calibrationAttempts or 1
+local function run(spec: Spec): Result
+	Check.check(spec)
+	local clock: Clock = spec.clock or os.clock
+	local started, setupErr: string? = clock(), nil
+	if spec.setup ~= nil then
+		local ok, err: unknown = pcall(spec.setup)
+		if not ok then
+			setupErr = "setup raised: " .. tostring(err)
+		end
+	end
+	local res: Result
+	if setupErr ~= nil then
+		local entries: { PhaseResult } = {}
+		for _, p in spec.phases or {} do
+			table.insert(entries, phaseResult(spec, p, {}, {}, nil))
+		end
+		local blank: Result = {
+			attempts = 0,
+			name = spec.name,
+			unit = spec.unit,
+			samples = {},
+			phases = entries,
+			series = {},
+			warmupRuns = 0,
+			iterations = spec.iterations or 1,
+			yardstickBefore = {},
+			yardstickAfter = {},
+			summary = summaryOf(spec, {}),
+			invalid = {},
+			failure = setupErr,
+			elapsedSeconds = 0,
+		}
+		res = blank
+	else
+		res = measure(spec, clock, started)
+		for attempt = 2, 3 do
+			if res.failure ~= nil or not onlyYardstick(res.invalid, true) or not phasesClean(res.phases) then
+				break
+			end
+			res = measure(spec, clock, started)
+			res.attempts = attempt
+		end
+	end
+	if spec.teardown ~= nil then
+		local ok, err: unknown = pcall(spec.teardown)
+		if not ok and res.failure == nil then
+			res.failure = "teardown raised: " .. tostring(err)
+		end
+	end
+	judgeResult(spec, res)
+	res.elapsedSeconds = math.max(0, clock() - started)
+	return res
+end
+
+local function collectOnce(col: Collection): CollectionResult
+	local tool, clock = col.yardstick, col.clock or os.clock
+	local scale = Types.SCALE[col.benchmarks[1].unit]
+	local bef: { number }, aft: { number }, results: { Result }, inv: { Invalid } = {}, {}, {}, {}
+	local failure = timeYardstick(clock, scale, tool, bef)
+	if failure == nil then
+		for _, m in col.benchmarks do
+			local copy = table.clone(m)
+			copy.baseline, copy.judge, copy.clock = nil, nil, m.clock or clock
+			if m.phases ~= nil then
+				local stripped: { Phase } = {}
+				for _, p in m.phases do
+					local q = table.clone(p)
+					q.baseline, q.judge = nil, nil
+					table.insert(stripped, q)
+				end
+				copy.phases = stripped
+			end
+			table.insert(results, run(copy))
+		end
+		failure = timeYardstick(clock, scale, tool, aft)
+		if failure == nil then
+			local st = yStats(bef, aft)
+			inv = yardstickIssues(tool, st)
+			for i, r in results do
+				local m = col.benchmarks[i]
+				r.yardstickBefore, r.yardstickAfter = table.clone(bef), table.clone(aft)
+				local probs = mismatches(m)
+				if #probs > 0 then
+					addInvalid(r.invalid, "baseline_mismatch", table.concat(probs, "; "))
+				end
+				r.comparison = comparisonOf(m, m.baseline, r.summary, r.samples, st)
+				if m.phases ~= nil then
+					for j, e in r.phases do
+						e.comparison = comparisonOf(m, m.phases[j].baseline, e.summary, e.samples, st)
+					end
+				end
+				if #inv == 0 then
+					judgeResult(m, r)
+				end
+			end
+		end
+	end
+	return {
+		name = col.name,
+		results = results,
+		yardstickBefore = bef,
+		yardstickAfter = aft,
+		invalid = inv,
+		failure = failure,
+	}
+end
+
+local function collect(col: Collection): CollectionResult
+	Check.checkCollection(col)
+	local res, allowed = collectOnce(col), col.calibrationAttempts or 1
 	if allowed < 2 then
-		return result
+		return res
 	end
-	local attempts: { CollectionAttempt } = { table.clone(result) }
-	while #attempts < allowed and retryCalibration(result) do
-		result = collectOnce(collection)
-		table.insert(attempts, table.clone(result))
+	local attempts: { CollectionAttempt } = { table.clone(res) }
+	while #attempts < allowed and res.failure == nil and #res.invalid > 0 and onlyYardstick(res.invalid, false) do
+		local clean = true
+		for _, m in res.results do
+			if m.failure ~= nil or #m.invalid > 0 or not phasesClean(m.phases) then
+				clean = false
+				break
+			end
+		end
+		if not clean then
+			break
+		end
+		res = collectOnce(col)
+		table.insert(attempts, table.clone(res))
 	end
-	result.attempts = attempts
-	return result
+	res.attempts = attempts
+	return res
 end
 
 local cases = createCases(run, collect)

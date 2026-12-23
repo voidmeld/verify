@@ -1,5 +1,4 @@
 --!strict
-
 return function()
 	return {
 		game = game,

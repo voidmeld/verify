@@ -1,4 +1,5 @@
 --!strict
+
 local Checkpoints = require "../scenario/checkpoints"
 local Readback = require "../scenario/readback"
 
@@ -7,88 +8,52 @@ export type Fields = Checkpoints.Fields
 
 local LATE = "late|"
 
-local function lines(rows: { string }): string
-	return table.concat(rows, "\n")
-end
-local function folderLines(names: Names, runId: string): { string }
-	return {
-		'local r = game:GetService("ReplicatedStorage")',
-		("local f = r:FindFirstChild(%q)"):format(names.folder),
-		("local runValue = if f then f:FindFirstChild(%q) else nil"):format(names.run),
-		('local bound = runValue ~= nil and runValue:IsA("StringValue") and runValue.Value == %q'):format(runId),
-	}
-end
-
 local function sources(names: Names, runId: string, fields: Fields, refusalSource: string?)
-	local poll = folderLines(names, runId)
-	table.insert(
-		poll,
-		lines {
-			refusalSource or "",
-			("local doneValue = if bound then f:FindFirstChild(%q) else nil"):format(names.done),
-			"local holds = {}",
-			("while bound and f:GetAttribute(%q .. #holds + 1) ~= nil do"):format(
-				fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
-			),
-			("\ttable.insert(holds, f:GetAttribute(%q .. #holds + 1))"):format(
-				fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
-			),
-			"end",
-			("if bound and #holds == 0 then holds = { f:GetAttribute(%q) } end"):format(
-				fields.LAST_CHECKPOINT_ATTRIBUTE
-			),
-			'return game:GetService("HttpService"):JSONEncode({',
-			"\tholds = holds,",
-			("\tcheckpoint = if bound then f:GetAttribute(%q) else nil,"):format(fields.CHECKPOINT_ATTRIBUTE),
-			("\theld = bound and f:GetAttribute(%q) == %q,"):format(fields.STATE_ATTRIBUTE, fields.HELD_STATE),
-			("\tfailure = if bound then f:GetAttribute(%q) else nil,"):format(
-				fields.FAILURE_ATTRIBUTE or assert(Checkpoints.FIELDS.FAILURE_ATTRIBUTE)
-			),
-			'\tdone = doneValue ~= nil and doneValue:IsA("BoolValue") and doneValue.Value == true,',
-			"})",
-		}
+	local head = ('local r = game:GetService("ReplicatedStorage")\nlocal f = r:FindFirstChild(%q)\nlocal runValue = if f then f:FindFirstChild(%q) else nil\nlocal bound = runValue ~= nil and runValue:IsA("StringValue") and runValue.Value == %q\n'):format(
+		names.folder,
+		names.run,
+		runId
 	)
-
+	local holdAttr = fields.HOLD_ATTRIBUTE or assert(Checkpoints.FIELDS.HOLD_ATTRIBUTE)
+	local failAttr = fields.FAILURE_ATTRIBUTE or assert(Checkpoints.FIELDS.FAILURE_ATTRIBUTE)
+	local poll = head
+		.. (refusalSource or "")
+		.. ('\nlocal doneValue = if bound then f:FindFirstChild(%q) else nil\nlocal holds = {}\nwhile bound and f:GetAttribute(%q .. #holds + 1) ~= nil do\n\ttable.insert(holds, f:GetAttribute(%q .. #holds + 1))\nend\nif bound and #holds == 0 then holds = { f:GetAttribute(%q) } end\nreturn game:GetService("HttpService"):JSONEncode({\n\tholds = holds,\n\tcheckpoint = if bound then f:GetAttribute(%q) else nil,\n\theld = bound and f:GetAttribute(%q) == %q,\n\tfailure = if bound then f:GetAttribute(%q) else nil,\n\tdone = doneValue ~= nil and doneValue:IsA("BoolValue") and doneValue.Value == true,\n})'):format(
+			names.done,
+			holdAttr,
+			holdAttr,
+			fields.LAST_CHECKPOINT_ATTRIBUTE,
+			fields.CHECKPOINT_ATTRIBUTE,
+			fields.STATE_ATTRIBUTE,
+			fields.HELD_STATE,
+			failAttr
+		)
 	local function release(checkpoint: string): string
-		local rows = folderLines(names, runId)
-		table.insert(rows, 'if not bound then error("checkpoint_run_mismatch", 0) end')
-		table.insert(
-			rows,
-			("local heldHere = f:GetAttribute(%q) == %q and f:GetAttribute(%q) == %q"):format(
+		return head
+			.. ('if not bound then error("checkpoint_run_mismatch", 0) end\nlocal heldHere = f:GetAttribute(%q) == %q and f:GetAttribute(%q) == %q\nif not heldHere and f:GetAttribute(%q) ~= %q then error("checkpoint_moved", 0) end\nlocal late = not heldHere and f:GetAttribute(%q) ~= %q\nf:SetAttribute(%q, %q)\nif late then return %q end\nreturn %q'):format(
 				fields.STATE_ATTRIBUTE,
 				fields.HELD_STATE,
 				fields.CHECKPOINT_ATTRIBUTE,
-				checkpoint
-			)
-		)
-		table.insert(
-			rows,
-			('if not heldHere and f:GetAttribute(%q) ~= %q then error("checkpoint_moved", 0) end'):format(
+				checkpoint,
 				fields.LAST_CHECKPOINT_ATTRIBUTE,
-				checkpoint
+				checkpoint,
+				fields.ACK_ATTRIBUTE,
+				checkpoint,
+				fields.ACK_ATTRIBUTE,
+				checkpoint,
+				LATE .. checkpoint,
+				"released|" .. checkpoint
 			)
-		)
-		table.insert(
-			rows,
-			("local late = not heldHere and f:GetAttribute(%q) ~= %q"):format(fields.ACK_ATTRIBUTE, checkpoint)
-		)
-		table.insert(rows, ("f:SetAttribute(%q, %q)"):format(fields.ACK_ATTRIBUTE, checkpoint))
-		table.insert(rows, ("if late then return %q end"):format(LATE .. checkpoint))
-		table.insert(rows, ("return %q"):format("released|" .. checkpoint))
-		return lines(rows)
 	end
-
 	local function result(offset: number, size: number): string
-		local rows = folderLines(names, runId)
-		table.insert(rows, ("local value = if bound then f:FindFirstChild(%q) else nil"):format(names.results))
-		table.insert(
-			rows,
-			'if value == nil or not value:IsA("StringValue") then error("scenario_result_missing", 0) end'
-		)
-		table.insert(rows, ("return string.sub(value.Value, %d, %d)"):format(offset, offset + size - 1))
-		return lines(rows)
+		return head
+			.. ('local value = if bound then f:FindFirstChild(%q) else nil\nif value == nil or not value:IsA("StringValue") then error("scenario_result_missing", 0) end\nreturn string.sub(value.Value, %d, %d)'):format(
+				names.results,
+				offset,
+				offset + size - 1
+			)
 	end
-
-	return { poll = lines(poll), release = release, result = result }
+	return { poll = poll, release = release, result = result }
 end
+
 return { LATE = LATE, sources = sources }

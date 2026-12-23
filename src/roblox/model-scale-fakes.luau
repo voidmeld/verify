@@ -1,22 +1,18 @@
 --!strict
-
-local Types = require "./datatypes"
-local FrameTypes = require "./datatypes/cframe"
-local VectorTypes = require "./datatypes/vector"
-local SequenceTypes = require "./datatypes/sequence"
-local EnumTypes = require "./datatypes/enum"
-local Environment = require "./environment-types"
+local T = require "./datatypes"
+local F = require "./datatypes/cframe"
+local V = require "./datatypes/vector"
+local Seq = require "./datatypes/sequence"
+local E = require "./datatypes/enum"
+local Env = require "./environment-types"
 local Hidden = require "./hidden-state"
 
-type Instance = Environment.Instance
-type CFrame = Types.CFrameValue
+type Inst = Env.Instance
+type CF = T.CFrameValue
 type Cached = { original: unknown, written: unknown }
-type Write = { object: Instance, property: string, value: unknown, original: unknown }
+type Write = { object: Inst, property: string, value: unknown, original: unknown }
 
-local function weaken(cache: { [Instance]: { [string]: Cached } })
-	setmetatable(cache, { __mode = "ks" })
-end
-
+local WEAK = { __mode = "ks" }
 local fields: { [string]: { string } } = {
 	BasePart = { "Size", "PivotOffset" },
 	Attachment = { "CFrame" },
@@ -30,128 +26,105 @@ local fields: { [string]: { string } } = {
 	RopeConstraint = { "Length", "Thickness" },
 	AnimationConstraint = { "Transform" },
 }
-
-local function scaled(value: unknown, ratio: number): unknown
-	if type(value) == "number" then
-		return value * ratio
+local function scaled(val: unknown, ratio: number): unknown
+	if type(val) == "number" then
+		return val * ratio
 	end
-	local kind = Types.typeName(value)
+	local kind = T.typeName(val)
 	if kind == "Vector3" then
-		return VectorTypes.expect3(value, 1) * ratio
+		return V.expect3(val, 1) * ratio
 	elseif kind == "CFrame" then
-		local frame = FrameTypes.expect(value, 1)
-		return Types.CFrame.new(frame.Position * ratio) * frame.Rotation
+		local f = F.expect(val, 1)
+		return T.CFrame.new(f.Position * ratio) * f.Rotation
 	elseif kind == "NumberRange" then
-		local range = SequenceTypes.rangeValue(value)
-		return Types.NumberRange.new(range.Min * ratio, range.Max * ratio)
+		local r = Seq.rangeValue(val)
+		return T.NumberRange.new(r.Min * ratio, r.Max * ratio)
 	elseif kind == "NumberSequence" then
-		local points: { Types.NumberSequenceKeypointValue } = {}
-		for _, point in SequenceTypes.numberSequenceValue(value).Keypoints do
-			table.insert(
-				points,
-				Types.NumberSequenceKeypoint.new(point.Time, point.Value * ratio, point.Envelope * ratio)
-			)
+		local pts: { T.NumberSequenceKeypointValue } = {}
+		for _, pt in Seq.numberSequenceValue(val).Keypoints do
+			pts[#pts + 1] = T.NumberSequenceKeypoint.new(pt.Time, pt.Value * ratio, pt.Envelope * ratio)
 		end
-		return Types.NumberSequence.new(points)
+		return T.NumberSequence.new(pts)
 	end
 	error("unsupported_model_scale_value: " .. tostring(kind))
 end
-
-local attachScales = Hidden.registry<<number>>("model scale", function(scale: number): number
-	return scale
+local attachScales = Hidden.registry<<number>>("model scale", function(s: number): number
+	return s
 end)
 
-local function attach(environment: Environment.Environment, pivot: (Instance) -> CFrame)
-	local scales = attachScales(environment)
-	local originals: { [Instance]: { [Instance]: { [string]: Cached } } } = {}
-	setmetatable(originals, { __mode = "ks" })
-	environment.fake("Model.GetScale", function(model: Instance): number
-		return scales[model] or 1
+local function attach(env: Env.Environment, pivot: (Inst) -> CF)
+	local scales = attachScales(env)
+	local originals: { [Inst]: { [Inst]: { [string]: Cached } } } = setmetatable({}, WEAK)
+	env.fake("Model.GetScale", function(m: Inst): number
+		return scales[m] or 1
 	end)
-	environment.fake("Model.ScaleTo", function(model: Instance, scale: number)
+	env.fake("Model.ScaleTo", function(model: Inst, scale: number)
 		assert(type(scale) == "number" and scale > 0 and scale < math.huge, "ScaleTo requires a positive finite scale")
-		local previous = scales[model] or 1
-		if scale == previous then
+		local prev = scales[model] or 1
+		if scale == prev then
 			return
 		end
-		local ratio, origin = scale / previous, pivot(model)
-		local modelCache = originals[model] or {}
-		weaken(modelCache)
-		originals[model] = modelCache
-		local writes: { Write } = {}
-		local models = { model }
-		local function enqueue(object: Instance, property: string, value: unknown, original: unknown?)
-			table.insert(writes, { object = object, property = property, value = value, original = original })
+		local ratio, origin = scale / prev, pivot(model)
+		local mc: { [Inst]: { [string]: Cached } } = originals[model] or setmetatable({}, WEAK)
+		originals[model] = mc
+		local writes: { Write }, models = {}, { model }
+		local function enq(obj: Inst, prop: string, val: unknown, orig: unknown?)
+			writes[#writes + 1] = { object = obj, property = prop, value = val, original = orig }
 		end
-		local function resize(object: Instance, property: string, exponent: number?)
-			local value = environment.propertyOf(object, property)
-			if value == nil then
+		local function resize(obj: Inst, prop: string, exp: number?)
+			local val = env.propertyOf(obj, prop)
+			if val == nil then
 				return
 			end
-			local power = exponent or 1
-			local cache = modelCache[object]
-			local entry = if cache then cache[property] else nil
-			local original = if entry and entry.written == value
-				then entry.original
-				else scaled(value, previous ^ -power)
-			enqueue(object, property, scaled(original, scale ^ power), original)
+			local p, c = exp or 1, mc[obj]
+			local entry = if c then c[prop] else nil
+			local orig = if entry and entry.written == val then entry.original else scaled(val, prev ^ -p)
+			enq(obj, prop, scaled(orig, scale ^ p), orig)
 		end
-		for _, object in model:GetDescendants() do
-			if object:IsA "Constraint" and not object:IsA "RopeConstraint" and not object:IsA "AnimationConstraint" then
-				error("unsupported_model_scale_constraint: " .. object.ClassName)
+		local function shift(f: CF): CF
+			return T.CFrame.new(origin.Position + (f.Position - origin.Position) * ratio) * f.Rotation
+		end
+		for _, obj in model:GetDescendants() do
+			if obj:IsA "Constraint" and not obj:IsA "RopeConstraint" and not obj:IsA "AnimationConstraint" then
+				error("unsupported_model_scale_constraint: " .. obj.ClassName)
 			end
-			if object:IsA "BasePart" then
-				local frame = FrameTypes.expect(environment.propertyOf(object, "CFrame"), 1)
-				enqueue(
-					object,
-					"CFrame",
-					Types.CFrame.new(origin.Position + (frame.Position - origin.Position) * ratio) * frame.Rotation
-				)
-			elseif object:IsA "Model" then
-				table.insert(models, object)
-				local frame = pivot(object)
-				enqueue(
-					object,
-					"WorldPivot",
-					Types.CFrame.new(origin.Position + (frame.Position - origin.Position) * ratio) * frame.Rotation
-				)
+			if obj:IsA "BasePart" then
+				enq(obj, "CFrame", shift(F.expect(env.propertyOf(obj, "CFrame"), 1)))
+			elseif obj:IsA "Model" then
+				models[#models + 1] = obj
+				enq(obj, "WorldPivot", shift(pivot(obj)))
 			end
-			for class, properties in fields do
-				if object:IsA(class) then
-					for _, property in properties do
-						resize(object, property)
+			for class, props in fields do
+				if obj:IsA(class) then
+					for _, prop in props do
+						resize(obj, prop)
 					end
 				end
 			end
-			if object:IsA "Humanoid" then
-				resize(object, "JumpPower", 0.5)
-			elseif object:IsA "AnimationConstraint" then
-				resize(object, "MaxForce", 3)
-				resize(object, "MaxTorque", 3)
-			elseif object:IsA "SpecialMesh" then
-				local meshType = EnumTypes.itemValue(environment.propertyOf(object, "MeshType"))
-				if meshType.Name == "FileMesh" then
-					resize(object, "Scale")
-				end
+			if obj:IsA "Humanoid" then
+				resize(obj, "JumpPower", 0.5)
+			elseif obj:IsA "AnimationConstraint" then
+				resize(obj, "MaxForce", 3)
+				resize(obj, "MaxTorque", 3)
+			elseif obj:IsA "SpecialMesh" and E.itemValue(env.propertyOf(obj, "MeshType")).Name == "FileMesh" then
+				resize(obj, "Scale")
 			end
 		end
-		for _, write in writes do
-			local object, property = write.object, write.property
-			object[property] = write.value
-			if write.original ~= nil then
-				local cache = modelCache[object] or {}
-				modelCache[object] = cache
-				cache[property] = { original = write.original, written = write.value }
+		for _, w in writes do
+			w.object[w.property] = w.value
+			if w.original ~= nil then
+				local c = mc[w.object] or {}
+				mc[w.object], c[w.property] = c, { original = w.original, written = w.value }
 			end
 		end
-		for _, object in models do
-			scales[object] = (scales[object] or 1) * ratio
-			environment.hiddenChanged(object, "model scale")
+		for _, obj in models do
+			scales[obj] = (scales[obj] or 1) * ratio
+			env.hiddenChanged(obj, "model scale")
 		end
 		model.WorldPivot = origin
 	end)
-	environment.onClone(function(source: Instance, copy: Instance)
-		scales[copy] = scales[source]
+	env.onClone(function(src: Inst, copy: Inst)
+		scales[copy] = scales[src]
 	end)
 end
 

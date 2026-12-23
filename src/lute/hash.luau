@@ -2,13 +2,17 @@
 
 local crypto = require "@lute/crypto"
 
-local function sha256(bytes: string): string
-	local value = crypto.digest(crypto.hash.sha256, bytes)
-	local out: { string } = {}
-	for index = 0, buffer.len(value) - 1 do
-		table.insert(out, string.format("%02x", buffer.readu8(value, index)))
-	end
-	return table.concat(out)
+return function(bytes: string): string
+	local v = crypto.digest(crypto.hash.sha256, bytes)
+	return string.format(
+		"%08x%08x%08x%08x%08x%08x%08x%08x",
+		bit32.byteswap(buffer.readu32(v, 0)),
+		bit32.byteswap(buffer.readu32(v, 4)),
+		bit32.byteswap(buffer.readu32(v, 8)),
+		bit32.byteswap(buffer.readu32(v, 12)),
+		bit32.byteswap(buffer.readu32(v, 16)),
+		bit32.byteswap(buffer.readu32(v, 20)),
+		bit32.byteswap(buffer.readu32(v, 24)),
+		bit32.byteswap(buffer.readu32(v, 28))
+	)
 end
-
-return sha256

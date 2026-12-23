@@ -49,11 +49,11 @@ local function familyName(family: unknown): string
 end
 
 local function itemFamily(item: unknown): string
-	return familyName(Names.fields(item).EnumType)
+	return familyName(Names.fields(item)[3])
 end
 
 local function label(item: Fields): string
-	return ('"Enum.%s.%s"'):format(familyName(item.EnumType), tostring(item.Name))
+	return ('"Enum.%s.%s"'):format(familyName(item[3]), tostring(item[1]))
 end
 
 local function items(family: unknown): { EnumItem }
@@ -65,7 +65,13 @@ local function isA(self: EnumItem, family: string): boolean
 end
 
 ItemKind.fields.__index = function(item: Fields, key: unknown): unknown
-	if key == "IsA" then
+	if key == "Name" then
+		return item[1]
+	elseif key == "Value" then
+		return item[2]
+	elseif key == "EnumType" then
+		return item[3]
+	elseif key == "IsA" then
 		return isA
 	end
 	return Names.invalid(key, label(item))
@@ -137,7 +143,7 @@ EnumsKind.meta.__tostring = function(): string
 end
 
 local function item(family: unknown, name: string, value: number?): EnumItem
-	local made: EnumItem = Names.make(ItemKind, { Name = name, Value = value, EnumType = family })
+	local made: EnumItem = Names.make(ItemKind, { name, value, family })
 	itemValues[made] = made
 	return made
 end
@@ -158,17 +164,17 @@ local function catalog(source: Catalog): Enums
 		for _, entry in source[name] do
 			local created = item(family, entry.name, entry.value)
 			table.insert(list, created)
-			fields[entry.name] = created
+			rawset(fields, entry.name, created)
 		end
 		familyItems[family] = list
 		local aliases: { [string]: string } = ALIASES[name] or {}
 		for alias, target in aliases do
 			local item = family:FromName(target)
 			if rawget(fields, alias) == nil and item then
-				fields[alias] = item
+				rawset(fields, alias, item)
 			end
 		end
-		fields[ITEMS] = table.freeze(list)
+		rawset(fields, ITEMS, table.freeze(list))
 		root[name] = family
 		table.insert(families, family)
 	end
@@ -195,7 +201,7 @@ LazyEnumsKind.fields.__index = function(root: Fields, key: unknown): unknown
 	local fields: Fields = { [NAME] = key }
 	local family: EnumFamily = Names.make(LazyFamilyKind, fields)
 	familyNames[family], familyNames[fields] = key, key
-	fields[SELF] = family
+	rawset(fields, SELF, family)
 	rawset(root, key, family)
 	return family
 end

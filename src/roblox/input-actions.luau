@@ -2,13 +2,19 @@
 
 local Environment = require "./environment"
 local Values = require "./ui-values"
-type Instance = Environment.Instance
 local Index = require "./input-index"
+type Instance = Environment.Instance
+
 local MODIFIERS = { "PrimaryModifier", "SecondaryModifier" }
+local CHECKED_PROPS = { "KeyCode", "Up", "Down", "Left", "Right", "Forward", "Backward" }
+local MOUSE_MOVE_CODES: { [string]: boolean } =
+	{ MouseDelta = true, MouseX = true, MouseY = true, MouseNoButton = true }
+
 export type BoundAction = { action: Instance, context: Instance, binding: Instance }
-local function codeName(value: unknown): string
-	return (tostring(value):match "([^%.]+)$" or tostring(value))
+local function codeName(v: unknown): string
+	return (tostring(v):match "([^%.]+)$" or tostring(v))
 end
+
 local function attach(
 	env: Environment.Environment,
 	gui: Instance,
@@ -17,194 +23,152 @@ local function attach(
 	unknownKey: unknown,
 	unsupported: (string) -> never
 )
-	local function pressButtonBindings(button: Instance, down: boolean)
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		for _, binding in Index.under(env, root, "InputBinding") do
-			if env.propertyOf(binding, "UIButton") ~= button then
-				continue
-			end
-			local action = binding.Parent
-			if action == nil or not action:IsA "InputAction" then
-				continue
-			end
-			if env.propertyOf(action, "Enabled") ~= true then
-				continue
-			end
-			local context = action:FindFirstAncestorWhichIsA "InputContext"
-			if context ~= nil and env.propertyOf(context, "Enabled") ~= true then
-				continue
-			end
-			if tostring(env.propertyOf(action, "Type")):match "([^%.]+)$" ~= "Bool" then
-				unsupported "InputBinding.UIButton on a non-Bool InputAction"
-			end
-			env.method(action, "Fire")(action, down)
+	local function reject(bad: boolean, reason: string)
+		if bad then
+			unsupported(reason)
 		end
 	end
-	local function validateBindings(source: "movement" | "button"): ()
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		for _, binding in Index.under(env, root, "InputBinding") do
-			local bindingType = tostring(env.propertyOf(binding, "Type")):match "([^%.]+)$"
-			if bindingType == "Scriptable" then
-				continue
-			end
-			if bindingType ~= "Automatic" then
-				unsupported "InputBinding.Type metadata"
-			end
-			local action = binding.Parent
-			if action == nil or not action:IsA "InputAction" then
-				unsupported "InputBinding without a direct InputAction"
-				return
-			end
-			local enabled = env.propertyOf(action, "Enabled")
-			if enabled == false then
-				continue
-			end
-			if enabled ~= true then
-				unsupported "InputAction.Enabled metadata"
-			end
-			local context = action:FindFirstAncestorWhichIsA "InputContext"
-			if context then
-				if context:FindFirstAncestorWhichIsA "InputContext" then
-					unsupported "nested InputContext"
-				end
-				local active = env.propertyOf(context, "Enabled")
-				if active == false then
-					continue
-				end
-				if active ~= true then
-					unsupported "InputContext.Enabled metadata"
-				end
-			end
-			if env.propertyOf(binding, "KeyCode") == nil then
-				unsupported "InputBinding.KeyCode metadata"
-			end
-			for _, property in { "KeyCode", "Up", "Down", "Left", "Right", "Forward", "Backward" } do
-				local code = tostring(env.propertyOf(binding, property)):match "([^%.]+)$"
-				if
-					source == "movement"
-					and (code == "MouseDelta" or code == "MouseX" or code == "MouseY" or code == "MouseNoButton")
-				then
-					unsupported "InputBinding mouse movement"
-				end
-			end
-		end
+	local function root(): Instance
+		return gui:FindFirstAncestorWhichIsA "DataModel" or gui
 	end
-	local function modifiersHeld(binding: Instance): boolean
-		for _, property in MODIFIERS do
-			local modifier = env.propertyOf(binding, property)
-			if modifier ~= nil and modifier ~= none and modifier ~= unknownKey and not reached[codeName(modifier)] then
+	local function prio(e: BoundAction): number
+		return Values.number(env.propertyOf(e.context, "Priority"))
+	end
+	local function modifiersHeld(b: Instance): boolean
+		for _, p in MODIFIERS do
+			local m = env.propertyOf(b, p)
+			if m ~= nil and m ~= none and m ~= unknownKey and not reached[codeName(m)] then
 				return false
 			end
 		end
 		return true
 	end
-	local function priorityOf(entry: BoundAction): number
-		return Values.number(env.propertyOf(entry.context, "Priority"))
-	end
-	local function deviceActions(code: string, kind: string, known: { [string]: boolean }?): { BoundAction }
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
+	local function query(
+		code: string,
+		kind: string,
+		prop: string,
+		isDevice: boolean,
+		filter: { [string]: boolean }?
+	): { BoundAction }
 		local found: { BoundAction } = {}
-		for _, binding in Index.under(env, root, "InputBinding") do
-			if codeName(env.propertyOf(binding, "KeyCode")) ~= code then
+		local prefix = if isDevice then code else "keyboard"
+		for _, b in Index.under(env, root(), "InputBinding") do
+			if codeName(env.propertyOf(b, prop)) ~= code or not modifiersHeld(b) then
 				continue
 			end
-			if codeName(env.propertyOf(binding, "Type")) ~= "Automatic" or not modifiersHeld(binding) then
-				continue
+			if codeName(env.propertyOf(b, "Type")) ~= "Automatic" then
+				if isDevice then
+					continue
+				end
+				unsupported "keyboard InputBinding.Type metadata"
 			end
-			local parent = binding.Parent
-			if parent == nil or not parent:IsA "InputAction" then
-				unsupported(code .. " InputBinding without a direct InputAction")
-			end
+			local parent = b.Parent
+			reject(
+				parent == nil or not parent:IsA "InputAction",
+				prefix .. " InputBinding without a direct InputAction"
+			)
 			local action = Environment.assertInstance(parent)
 			local owner = action:FindFirstAncestorWhichIsA "InputContext"
-			if owner == nil then
-				unsupported(code .. " InputAction outside an InputContext")
-			end
-			local context = Environment.assertInstance(owner)
-			if env.propertyOf(action, "Enabled") ~= true or env.propertyOf(context, "Enabled") ~= true then
+			reject(owner == nil, prefix .. " InputAction outside an InputContext")
+			local ctx = Environment.assertInstance(owner)
+			local active = env.propertyOf(action, "Enabled") == true and env.propertyOf(ctx, "Enabled") == true
+			if isDevice and not active then
 				continue
 			end
 			local actionType = codeName(env.propertyOf(action, "Type"))
 			if actionType ~= kind then
-				if known and not known[actionType] then
-					unsupported(code .. " InputBinding on an InputAction of Type " .. actionType)
+				if isDevice then
+					reject(
+						filter ~= nil and not filter[actionType],
+						code .. " InputBinding on an InputAction of Type " .. actionType
+					)
+				elseif not (filter and filter[actionType]) then
+					unsupported("InputAction.Type other than " .. kind)
 				end
 				continue
 			end
-			table.insert(found, { action = action, context = context, binding = binding })
+			found[#found + 1] = if active then { action = action, context = ctx, binding = b } else nil
 		end
-		table.sort(found, function(left, right)
-			return priorityOf(left) > priorityOf(right)
+		table.sort(found, function(l, r)
+			return prio(l) > prio(r)
 		end)
-		local delivered: { BoundAction } = {}
-		local sunk: number? = nil
-		for _, entry in found do
-			local priority = priorityOf(entry)
-			if sunk and priority < sunk then
+		if not isDevice then
+			return found
+		end
+		local delivered: { BoundAction }, sunk: number? = {}, nil
+		for _, e in found do
+			local p = prio(e)
+			if sunk and p < sunk then
 				break
 			end
-			table.insert(delivered, entry)
-			if env.propertyOf(entry.context, "Sink") == true then
-				sunk = priority
-			end
+			delivered[#delivered + 1] = e
+			sunk = if env.propertyOf(e.context, "Sink") == true then p else sunk
 		end
 		return delivered
 	end
-	local function boundActions(
-		code: string,
-		kind: string?,
-		property: string?,
-		skipped: { [string]: boolean }?
-	): { BoundAction }
-		local root = gui:FindFirstAncestorWhichIsA "DataModel" or gui
-		local found: { BoundAction } = {}
-		for _, binding in Index.under(env, root, "InputBinding") do
-			if codeName(env.propertyOf(binding, property or "KeyCode")) ~= code then
-				continue
-			end
-			if not modifiersHeld(binding) then
-				continue
-			end
-			if codeName(env.propertyOf(binding, "Type")) ~= "Automatic" then
-				unsupported "keyboard InputBinding.Type metadata"
-			end
-			local action = binding.Parent
-			if action == nil or not action:IsA "InputAction" then
-				unsupported "keyboard InputBinding without a direct InputAction"
-			end
-			local owner = Environment.assertInstance(action):FindFirstAncestorWhichIsA "InputContext"
-			if owner == nil then
-				unsupported "keyboard InputAction outside an InputContext"
-			end
-			local context = Environment.assertInstance(owner)
-			local actionType = codeName(env.propertyOf(Environment.assertInstance(action), "Type"))
-			if actionType ~= (kind or "Bool") then
-				if skipped and skipped[actionType] then
+	return {
+		pressButton = function(button: Instance, down: boolean)
+			for _, b in Index.under(env, root(), "InputBinding") do
+				if env.propertyOf(b, "UIButton") ~= button then
 					continue
 				end
-				unsupported("InputAction.Type other than " .. (kind or "Bool"))
-			end
-			if
-				env.propertyOf(Environment.assertInstance(action), "Enabled") == true
-				and env.propertyOf(context, "Enabled") == true
-			then
-				table.insert(
-					found,
-					{ action = Environment.assertInstance(action), context = context, binding = binding }
+				local action = b.Parent
+				if action == nil or not action:IsA "InputAction" or env.propertyOf(action, "Enabled") ~= true then
+					continue
+				end
+				local ctx = action:FindFirstAncestorWhichIsA "InputContext"
+				if ctx ~= nil and env.propertyOf(ctx, "Enabled") ~= true then
+					continue
+				end
+				reject(
+					codeName(env.propertyOf(action, "Type")) ~= "Bool",
+					"InputBinding.UIButton on a non-Bool InputAction"
 				)
+				env.method(action, "Fire")(action, down)
 			end
-		end
-		table.sort(found, function(left, right)
-			return Values.number(env.propertyOf(left.context, "Priority"))
-				> Values.number(env.propertyOf(right.context, "Priority"))
-		end)
-		return found
-	end
-	return {
-		pressButton = pressButtonBindings,
-		validate = validateBindings,
-		device = deviceActions,
-		bound = boundActions,
+		end,
+		validate = function(source: "movement" | "button")
+			for _, b in Index.under(env, root(), "InputBinding") do
+				local bType = codeName(env.propertyOf(b, "Type"))
+				if bType == "Scriptable" then
+					continue
+				end
+				reject(bType ~= "Automatic", "InputBinding.Type metadata")
+				local action = b.Parent
+				reject(action == nil or not action:IsA "InputAction", "InputBinding without a direct InputAction")
+				local inst = Environment.assertInstance(action)
+				local en = env.propertyOf(inst, "Enabled")
+				if en == false then
+					continue
+				end
+				reject(en ~= true, "InputAction.Enabled metadata")
+				local ctx = inst:FindFirstAncestorWhichIsA "InputContext"
+				if ctx then
+					reject(ctx:FindFirstAncestorWhichIsA "InputContext" ~= nil, "nested InputContext")
+					local active = env.propertyOf(ctx, "Enabled")
+					if active == false then
+						continue
+					end
+					reject(active ~= true, "InputContext.Enabled metadata")
+				end
+				reject(env.propertyOf(b, "KeyCode") == nil, "InputBinding.KeyCode metadata")
+				if source == "movement" then
+					for _, prop in CHECKED_PROPS do
+						reject(
+							MOUSE_MOVE_CODES[codeName(env.propertyOf(b, prop))] == true,
+							"InputBinding mouse movement"
+						)
+					end
+				end
+			end
+		end,
+		device = function(code: string, kind: string, known: { [string]: boolean }?): { BoundAction }
+			return query(code, kind, "KeyCode", true, known)
+		end,
+		bound = function(code: string, kind: string?, prop: string?, skipped: { [string]: boolean }?): { BoundAction }
+			return query(code, kind or "Bool", prop or "KeyCode", false, skipped)
+		end,
 	}
 end
+
 return { attach = attach, codeName = codeName, modifiers = MODIFIERS }

@@ -11,15 +11,40 @@ export type Controller = {
 	released: (Instance) -> (),
 }
 
-local function attach(environment: Environment.Environment)
-	local states: { [Instance]: State } = {}
-	setmetatable(states, { __mode = "ks" })
-	local actions: { [Instance]: boolean } = {}
-	local owners: { [Instance]: Instance } = {}
-	local destroying: { [Instance]: boolean } = {}
-	setmetatable(actions, { __mode = "ks" })
-	setmetatable(owners, { __mode = "kvs" })
-	setmetatable(destroying, { __mode = "ks" })
+local WEAK_K, WEAK_KV = { __mode = "ks" }, { __mode = "kvs" }
+local WATCHED: { [string]: boolean } =
+	{ Parent = true, Type = true, Enabled = true, KeyCode = true, UIButton = true, PreferredInput = true }
+local DEFAULTS: { [string]: unknown } = {
+	Bool = false,
+	Direction1D = 0,
+	Direction2D = Datatypes.Vector2.zero,
+	Direction3D = Datatypes.Vector3.zero,
+	ViewportPosition = Datatypes.Vector2.zero,
+}
+local TYPES: { [string]: string } = {
+	Bool = "boolean",
+	Direction1D = "number",
+	Direction2D = "Vector2",
+	Direction3D = "Vector3",
+	ViewportPosition = "Vector2",
+}
+
+local function tail(v: unknown): string
+	return tostring(v):match "([^%.]+)$" or ""
+end
+local function eachMatch<V>(object: Instance, set: { [Instance]: V }, fn: (Instance) -> ())
+	for _, d in object:GetDescendants() do
+		if set[d] ~= nil then
+			fn(d)
+		end
+	end
+end
+
+local function attach(env: Environment.Environment)
+	local states: { [Instance]: State } = setmetatable({}, WEAK_K)
+	local actions: { [Instance]: boolean } = setmetatable({}, WEAK_K)
+	local owners: { [Instance]: Instance } = setmetatable({}, WEAK_KV)
+	local destroying: { [Instance]: boolean } = setmetatable({}, WEAK_K)
 	local function preferred(action: Instance)
 		if destroying[action] then
 			return
@@ -30,186 +55,132 @@ local function attach(environment: Environment.Environment)
 			return
 		end
 		local input = root:FindFirstChildOfClass "UserInputService"
-		local device = if input
-			then tostring(environment.propertyOf(input, "PreferredInput")):match "([^%.]+)$"
-			else nil
-		local chosen: Instance? = nil
-		for _, binding in action:GetChildren() do
-			if not binding:IsA "InputBinding" then
+		local dev, chosen: Instance? = if input then tail(env.propertyOf(input, "PreferredInput")) else nil, nil
+		for _, b in action:GetChildren() do
+			if not b:IsA "InputBinding" then
 				continue
 			end
-			owners[binding] = action
-			local code = tostring(environment.propertyOf(binding, "KeyCode")):match "([^%.]+)$" or "None"
-			local gamepad = code:match "^Button" ~= nil or code:match "^DPad" ~= nil or code:match "^Thumbstick" ~= nil
+			owners[b] = action
+			local c = tail(env.propertyOf(b, "KeyCode"))
+			c = if c == "" then "None" else c
+			local gp = c:match "^Button" ~= nil or c:match "^DPad" ~= nil or c:match "^Thumbstick" ~= nil
 			if
-				device == "Touch" and environment.propertyOf(binding, "UIButton") ~= nil
-				or device == "Gamepad" and gamepad
-				or (device == nil or device == "KeyboardAndMouse")
-					and not gamepad
-					and code ~= "None"
-					and code ~= "Unknown"
+				dev == "Touch" and env.propertyOf(b, "UIButton") ~= nil
+				or dev == "Gamepad" and gp
+				or (dev == nil or dev == "KeyboardAndMouse") and not gp and c ~= "None" and c ~= "Unknown"
 			then
-				chosen = binding
+				chosen = b
 				break
 			end
 		end
-		environment.publish(action, "PreferredBinding", chosen)
+		env.publish(action, "PreferredBinding", chosen)
 	end
-	local defaults: { [string]: unknown } = {
-		Bool = false,
-		Direction1D = 0,
-		Direction2D = Datatypes.Vector2.zero,
-		Direction3D = Datatypes.Vector3.zero,
-		ViewportPosition = Datatypes.Vector2.zero,
-	}
-	local types = {
-		Bool = "boolean",
-		Direction1D = "number",
-		Direction2D = "Vector2",
-		Direction3D = "Vector3",
-		ViewportPosition = "Vector2",
-	}
 	local function state(action: Instance): State
-		local kind = tostring(action.Type):match "([^%.]+)$" or ""
-		assert(defaults[kind] ~= nil, "unsupported_input_action: " .. kind)
-		local current = states[action]
-		if current == nil or current.kind ~= kind then
-			current = { kind = kind, value = defaults[kind] }
-			states[action] = current
+		local kind = tail(action.Type)
+		assert(DEFAULTS[kind] ~= nil, "unsupported_input_action: " .. kind)
+		local cur = states[action]
+		if cur == nil or cur.kind ~= kind then
+			cur = { kind = kind, value = DEFAULTS[kind] }
+			states[action] = cur
 		end
-		return current
+		return cur
 	end
-	local function update(action: Instance, current: State, value: unknown)
-		if current.value == value then
+	local function update(action: Instance, cur: State, value: unknown)
+		if cur.value == value then
 			return
 		end
-		current.value = value
-		if current.kind == "Bool" then
-			environment.fire(action, if value == true then "Pressed" else "Released")
+		cur.value = value
+		if cur.kind == "Bool" then
+			env.fire(action, if value == true then "Pressed" else "Released")
 		end
-		environment.fire(action, "StateChanged", value)
+		env.fire(action, "StateChanged", value)
 	end
 	local function reset(action: Instance)
-		local current = state(action)
-		update(action, current, defaults[current.kind])
+		local cur = state(action)
+		update(action, cur, DEFAULTS[cur.kind])
 	end
-	local function enabled(action: Instance): boolean
+	local function fireAction(action: Instance, value: unknown, msg: string)
+		local cur = state(action)
+		assert(Datatypes.typeof(value) == TYPES[cur.kind], msg)
 		if action.Enabled == false or action:FindFirstAncestorWhichIsA "DataModel" == nil then
-			return false
+			return
 		end
-		local context = action:FindFirstAncestorWhichIsA "InputContext"
-		return context == nil or context.Enabled ~= false
+		local ctx = action:FindFirstAncestorWhichIsA "InputContext"
+		if ctx == nil or ctx.Enabled ~= false then
+			update(action, cur, value)
+		end
 	end
-	environment.fake("InputAction.GetState", function(action: Instance): unknown
+	env.fake("InputAction.GetState", function(action: Instance): unknown
 		return state(action).value
 	end)
-	environment.fake("InputAction.Fire", function(action: Instance, value: unknown)
-		local current = state(action)
-		assert(Datatypes.typeof(value) == types[current.kind], "InputAction:Fire state must match Type")
-		if not enabled(action) then
-			return
-		end
-		update(action, current, value)
+	env.fake("InputAction.Fire", function(action: Instance, value: unknown)
+		fireAction(action, value, "InputAction:Fire state must match Type")
 	end)
-	environment.fake("InputBinding.Fire", function(binding: Instance, value: unknown)
-		assert(
-			tostring(environment.propertyOf(binding, "Type")):match "([^%.]+)$" == "Scriptable",
-			"InputBinding:Fire requires a Scriptable binding"
-		)
+	env.fake("InputBinding.Fire", function(binding: Instance, value: unknown)
+		assert(tail(env.propertyOf(binding, "Type")) == "Scriptable", "InputBinding:Fire requires a Scriptable binding")
 		local action = binding.Parent
-		if action == nil or not action:IsA "InputAction" then
-			return
+		if action and action:IsA "InputAction" then
+			fireAction(action, value, "InputBinding:Fire state must match the action Type")
 		end
-		local current = state(action)
-		assert(Datatypes.typeof(value) == types[current.kind], "InputBinding:Fire state must match the action Type")
-		if not enabled(action) then
-			return
-		end
-		update(action, current, value)
 	end)
-	local function changed(object: Instance, property: string, hasChildren: boolean)
-		if
-			property ~= "Parent"
-			and property ~= "Type"
-			and property ~= "Enabled"
-			and property ~= "KeyCode"
-			and property ~= "UIButton"
-			and property ~= "PreferredInput"
-		then
-			return
-		end
-		if object:IsA "InputBinding" then
-			local previous = owners[object]
-			local parent = object.Parent
-			owners[object] = if parent and parent:IsA "InputAction" then parent else nil
-			if previous and environment.isAlive(previous) then
-				preferred(previous)
-			end
-			if parent and parent:IsA "InputAction" and parent ~= previous then
-				preferred(parent)
-			end
-		elseif object:IsA "InputAction" and property == "Parent" then
-			preferred(object)
-		elseif property == "PreferredInput" and object:IsA "UserInputService" then
-			for action in actions do
-				preferred(action)
-			end
-		elseif property == "Parent" and hasChildren and next(actions) ~= nil then
-			for _, descendant in object:GetDescendants() do
-				if actions[descendant] then
-					preferred(descendant)
-				end
-			end
-		end
-		if property == "Type" and object:IsA "InputAction" then
-			local current = state(object)
-			current.value = defaults[current.kind]
-			environment.fire(object, "StateChanged", current.value)
-		elseif property == "Enabled" and object.Enabled == false then
-			if object:IsA "InputAction" then
-				reset(object)
-			elseif object:IsA "InputContext" then
-				for action in pairs(states) do
-					if action:FindFirstAncestorWhichIsA "InputContext" == object then
-						reset(action)
-					end
-				end
-			end
-		elseif property == "Parent" then
-			if states[object] ~= nil then
-				reset(object)
-			end
-			if hasChildren and next(states) ~= nil then
-				for _, descendant in object:GetDescendants() do
-					if states[descendant] ~= nil then
-						reset(descendant)
-					end
-				end
-			end
-		end
-	end
-	local function released(action: Instance)
-		states[action] = nil
-		actions[action] = nil
-		owners[action] = nil
-		destroying[action] = nil
-	end
 	return {
-		changed = changed,
-		destroying = function(object: Instance)
-			if object:IsA "InputAction" then
-				destroying[object] = true
-				return
-			elseif next(actions) == nil or #environment.childrenOf(object) == 0 then
+		changed = function(object: Instance, property: string, hasChildren: boolean)
+			if not WATCHED[property] then
 				return
 			end
-			for _, descendant in object:GetDescendants() do
-				if actions[descendant] then
-					destroying[descendant] = true
+			if object:IsA "InputBinding" then
+				local prev, parent = owners[object], object.Parent
+				owners[object] = if parent and parent:IsA "InputAction" then parent else nil
+				if prev and env.isAlive(prev) then
+					preferred(prev)
+				end
+				if parent and parent:IsA "InputAction" and parent ~= prev then
+					preferred(parent)
+				end
+			elseif object:IsA "InputAction" and property == "Parent" then
+				preferred(object)
+			elseif property == "PreferredInput" and object:IsA "UserInputService" then
+				for action in actions do
+					preferred(action)
+				end
+			elseif property == "Parent" and hasChildren and next(actions) ~= nil then
+				eachMatch(object, actions, preferred)
+			end
+			if property == "Type" and object:IsA "InputAction" then
+				local cur = state(object)
+				cur.value = DEFAULTS[cur.kind]
+				env.fire(object, "StateChanged", cur.value)
+			elseif property == "Enabled" and object.Enabled == false then
+				if object:IsA "InputAction" then
+					reset(object)
+				elseif object:IsA "InputContext" then
+					for action in states do
+						if action:FindFirstAncestorWhichIsA "InputContext" == object then
+							reset(action)
+						end
+					end
+				end
+			elseif property == "Parent" then
+				if states[object] ~= nil then
+					reset(object)
+				end
+				if hasChildren and next(states) ~= nil then
+					eachMatch(object, states, reset)
 				end
 			end
 		end,
-		released = released,
+		destroying = function(object: Instance)
+			if object:IsA "InputAction" then
+				destroying[object] = true
+			elseif next(actions) ~= nil and #env.childrenOf(object) > 0 then
+				eachMatch(object, actions, function(d)
+					destroying[d] = true
+				end)
+			end
+		end,
+		released = function(action: Instance)
+			states[action], actions[action], owners[action], destroying[action] = nil, nil, nil, nil
+		end,
 	}
 end
 

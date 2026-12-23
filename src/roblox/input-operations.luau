@@ -11,51 +11,20 @@ local function empty(value: unknown): nil
 	return nil
 end
 
+local function op<T>(name: string, input: (unknown) -> T): Core.Operation<T, nil>
+	return Core.operation<<T, nil>> { kind = "action", name = "input." .. name, input = input, output = empty }
+end
+
 local operations = {
-	key = Core.operation<<Values.Key, nil>> { kind = "action", name = "input.key", input = Parse.key, output = empty },
-	pointer = Core.operation<<Values.Pointer, nil>> {
-		kind = "action",
-		name = "input.pointer",
-		input = Parse.pointer,
-		output = empty,
-	},
-	text = Core.operation<<string, nil>> { kind = "action", name = "input.text", input = Parse.text, output = empty },
-	move = Core.operation<<Values.Point, nil>> {
-		kind = "action",
-		name = "input.move",
-		input = Parse.move,
-		output = empty,
-	},
-	wheel = Core.operation<<Values.Wheel, nil>> {
-		kind = "action",
-		name = "input.wheel",
-		input = Parse.wheel,
-		output = empty,
-	},
-	touch = Core.operation<<Values.Touch, nil>> {
-		kind = "action",
-		name = "input.touch",
-		input = Parse.touch,
-		output = empty,
-	},
-	gamepad = Core.operation<<Values.Control, nil>> {
-		kind = "action",
-		name = "input.gamepad",
-		input = Parse.gamepad,
-		output = empty,
-	},
-	stick = Core.operation<<Values.Stick, nil>> {
-		kind = "action",
-		name = "input.stick",
-		input = Parse.stick,
-		output = empty,
-	},
-	trigger = Core.operation<<Values.Trigger, nil>> {
-		kind = "action",
-		name = "input.trigger",
-		input = Parse.trigger,
-		output = empty,
-	},
+	key = op("key", Parse.key),
+	pointer = op("pointer", Parse.pointer),
+	text = op("text", Parse.text),
+	move = op("move", Parse.move),
+	wheel = op("wheel", Parse.wheel),
+	touch = op("touch", Parse.touch),
+	gamepad = op("gamepad", Parse.gamepad),
+	stick = op("stick", Parse.stick),
+	trigger = op("trigger", Parse.trigger),
 }
 
 local function registry(backend: Values.Backend): Native.Registry
@@ -64,9 +33,8 @@ local function registry(backend: Values.Backend): Native.Registry
 		if run == nil then
 			return
 		end
-		local perform = run
 		actions[operation.name] = Core.bindOperation(operation, function(value: T): nil
-			perform(value)
+			run(value)
 			return nil
 		end)
 	end
