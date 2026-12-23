@@ -94,12 +94,19 @@ local function behavior(name: string, options: BehaviorOptions?): Behavior
 	}
 	local meta: { [string]: unknown } = {
 		__index = function(self: unknown, key: unknown): unknown
+			local stored = fieldStore[self]
+			if type(key) == "string" then
+				local direct = stored[key]
+				if direct ~= nil then
+					return direct
+				end
+			end
 			local lookup = fieldMeta.__index
 			if type(lookup) == "function" then
 				rawBox[1] = lookup
 				local fn: (Fields, unknown) -> unknown = makeBox[1]
 				rawBox[1] = nil
-				return fn(fieldStore[self], key)
+				return fn(stored, key)
 			end
 			return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
 		end,
