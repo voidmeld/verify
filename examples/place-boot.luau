@@ -3,9 +3,7 @@
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 
-local bridge = Lute.fixture.bridge()
-local host = Lute.fixture.host
-
+local bridge, host = Lute.fixture.bridge(), Lute.fixture.host
 local boot = Roblox.bootPlace({
 	projectPath = "examples/place-boot/default.project.json",
 	identity = { universeId = 0, placeId = 0, placeVersion = 0 },
@@ -29,9 +27,7 @@ local ok, failure = pcall(function()
 	assert(#boot.lines == 0, "boot diagnostics:\n" .. table.concat(boot.lines, "\n"))
 	assert(table.find(boot.roots, "Hud") ~= nil, "the client script did not mount its interface")
 	local hud = assert(boot.playerGui:FindFirstChild "Hud", "missing Hud")
-	local label = assert(hud:FindFirstChild "Welcome", "missing label")
-	assert(label.Text == "Welcome, Visitor", "unexpected label text")
-
+	assert(assert(hud:FindFirstChild "Welcome", "missing label").Text == "Welcome, Visitor", "unexpected label text")
 	boot.step()
 	assert(boot.player:GetAttribute "Welcomed" == "Welcome, Visitor", "the server did not receive the client event")
 end)
@@ -43,7 +39,6 @@ bridge.close()
 if not ok then
 	error(tostring(failure), 0)
 end
-
 print("server scripts: " .. table.concat(boot.serverScripts, ", "))
 print("client scripts: " .. table.concat(boot.clientScripts, ", "))
 print("interface roots: " .. table.concat(boot.roots, ", "))

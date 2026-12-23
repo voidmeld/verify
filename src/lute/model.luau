@@ -3,7 +3,6 @@
 local Xml = require "../codec/xml"
 
 export type Property = { type: string, value: string }
-
 export type Instance = {
 	className: string,
 	name: string,
@@ -17,21 +16,21 @@ local function instance(item: Xml.Element, prefix: string): Instance
 	local properties: { [string]: Property } = {}
 	local declared = Xml.first(item, "Properties")
 	if declared ~= nil then
-		for _, property in declared.children do
-			local key = property.attributes.name
+		for _, prop in declared.children do
+			local key = prop.attributes.name
 			if key ~= nil then
-				properties[key] = { type = property.tag, value = property.text }
+				properties[key] = { type = prop.tag, value = prop.text }
 			end
 		end
 	end
-	local nameProperty = properties.Name
-	local name = if nameProperty ~= nil and nameProperty.value ~= "" then nameProperty.value else className
+	local nameProp = properties.Name
+	local name = if nameProp ~= nil and nameProp.value ~= "" then nameProp.value else className
 	local path = if prefix == "" then name else prefix .. "/" .. name
-	local built: Instance = { className = className, name = name, path = path, properties = properties, children = {} }
+	local children: { Instance } = {}
 	for _, child in Xml.children(item, "Item") do
-		table.insert(built.children, instance(child, path))
+		children[#children + 1] = instance(child, path)
 	end
-	return built
+	return { className = className, name = name, path = path, properties = properties, children = children }
 end
 
 local function read(text: string): { Instance }
@@ -39,7 +38,7 @@ local function read(text: string): { Instance }
 	assert(root.tag == "roblox", "the document is not a Roblox XML model or place")
 	local roots: { Instance } = {}
 	for _, item in Xml.children(root, "Item") do
-		table.insert(roots, instance(item, ""))
+		roots[#roots + 1] = instance(item, "")
 	end
 	return roots
 end
@@ -48,7 +47,7 @@ local function descendants(roots: { Instance }): { Instance }
 	local found: { Instance } = {}
 	local function visit(list: { Instance })
 		for _, item in list do
-			table.insert(found, item)
+			found[#found + 1] = item
 			visit(item.children)
 		end
 	end
@@ -65,8 +64,4 @@ local function find(roots: { Instance }, path: string): Instance?
 	return nil
 end
 
-return table.freeze {
-	read = read,
-	descendants = descendants,
-	find = find,
-}
+return table.freeze { read = read, descendants = descendants, find = find }

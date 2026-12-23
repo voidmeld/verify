@@ -4,6 +4,7 @@
 local Case = require "./case"
 local Order = require "./order"
 local Probe = require "./probe"
+local Core = require "../../src/core"
 local Entry = require "../../src/roblox/case-entry"
 local Multi = require "../../src/roblox/multiplayer"
 
@@ -11,340 +12,255 @@ local show = Probe.show
 
 local factory: Entry.Factory = function(host)
 	assert(host == "simulator" or host == "studio", "this entry runs inside a simulated place or Studio")
-	local simulated = host == "simulator"
-	local globals = getfenv(0)
-	local game, task, Instance = globals.game, globals.task, globals.Instance
-	local storage = game:GetService "ReplicatedStorage"
-	local players, workspace = game:GetService "Players", game:GetService "Workspace"
+	local simulated, g = host == "simulator", getfenv(0)
+	local game, task, new = g.game, g.task, g.Instance.new
+	local storage, ws, players =
+		game:GetService "ReplicatedStorage", game:GetService "Workspace", game:GetService "Players"
+	local ss, rf = game:GetService "ServerStorage", game:GetService "ReplicatedFirst"
 	local lobby = storage:WaitForChild "Lobby"
-	local received: { string } = {}
-	local origins: { [string]: number } = {}
-	local departures = 0
-	local deaths = 0
-	local crate, parcel = globals.nothing, globals.nothing
-	local body = globals.nothing
-	local orders = Order.steps()
+	local received: { string }, origins: { [string]: number } = {}, {}
+	local departures, deaths, orders = 0, 0, Order.steps()
+	local crate, parcel, body = g.nothing, g.nothing, g.nothing
+	local function mk(c: string, n: string, p: unknown)
+		local item = new(c)
+		item.Name, item.Parent = n, p
+		return item
+	end
+	local function named(v: unknown)
+		return assert(players:FindFirstChild(v), "missing player " .. tostring(v))
+	end
+	local function rootOf(v: unknown)
+		return named(v).Character:WaitForChild "HumanoidRootPart"
+	end
 
 	players.RespawnTime = 1
-	players.PlayerRemoving:Connect(function(player)
+	players.PlayerRemoving:Connect(function(p)
 		departures += 1
-		local character = player.Character
+		local c = p.Character
 		Probe.write(
-			player,
+			p,
 			("PlayerRemoving with parent %s and %s"):format(
-				show(player.Parent),
-				if character then "a character in " .. show(character.Parent) else "no character"
+				show(p.Parent),
+				if c then "a character in " .. show(c.Parent) else "no character"
 			)
 		)
 	end)
-	lobby.Event.OnServerEvent:Connect(function(player, value)
-		table.insert(received, tostring(player.Name) .. " sent " .. show(value))
+	lobby.Event.OnServerEvent:Connect(function(p, v)
+		table.insert(received, tostring(p.Name) .. " sent " .. show(v))
 		lobby:SetAttribute("Score", 1)
-		lobby.Event:FireClient(player, "reply")
+		lobby.Event:FireClient(p, "reply")
 		lobby:SetAttribute("Score", 2)
 	end)
-	lobby.Ask.OnServerInvoke = function(player, value, argument)
-		if value == "fail" then
+	lobby.Ask.OnServerInvoke = function(p, v, arg)
+		if v == "fail" then
 			error("the server refused", 0)
-		end
-		if value == "glance" then
-			lobby.Shy:FireClient(player, "seen")
+		elseif v == "glance" then
+			lobby.Shy:FireClient(p, "seen")
 			return "sent"
+		elseif v ~= "describe" then
+			return "answers " .. show(v)
+		elseif type(arg) ~= "table" then
+			return if arg == nil then "nil" else show { typeof(arg), arg == p }
 		end
-		if value ~= "describe" then
-			return "answers " .. show(value)
-		end
-		if type(argument) ~= "table" then
-			return if argument == nil then "nil" else show { typeof(argument), argument == player }
-		end
-		local rows: { [string]: unknown } = { inherited = argument.inherited == nil }
-		for key, item in argument do
-			rows[typeof(key) .. " " .. tostring(key)] = item
+		local rows: { [string]: unknown } = { inherited = arg.inherited == nil }
+		for k, item in arg do
+			rows[typeof(k) .. " " .. tostring(k)] = item
 		end
 		return show(rows)
 	end
-	local function named(value: unknown)
-		local player = players:FindFirstChild(value)
-		assert(player, "missing player " .. tostring(value))
-		return player
-	end
-	local function rootOf(value: unknown)
-		return named(value).Character:WaitForChild "HumanoidRootPart"
-	end
 
-	local probes: { [string]: (value: unknown) -> unknown } = {
-		containers = function(value: unknown): unknown
-			local player = named(value)
-			return {
-				scripts = player:FindFirstChildOfClass "PlayerScripts" ~= nil,
-				gui = player:FindFirstChildOfClass "PlayerGui" ~= nil,
-				copied = player.PlayerGui:FindFirstChild "Kept" ~= nil,
-			}
-		end,
-		received = function(): unknown
+	local function dispatch(name: string, v: unknown): unknown
+		if name == "containers" then
+			local p = named(v)
+			local r: { [string]: unknown } = { scripts = p:FindFirstChildOfClass "PlayerScripts" ~= nil }
+			r.gui, r.copied = p:FindFirstChildOfClass "PlayerGui" ~= nil, p.PlayerGui:FindFirstChild "Kept" ~= nil
+			return r
+		elseif name == "received" then
 			return table.concat(received, "; ")
-		end,
-		announce = function(value: unknown): unknown
-			lobby.Event:FireAllClients(value)
+		elseif name == "announce" then
+			lobby.Event:FireAllClients(v)
 			return "sent"
-		end,
-		["announce gap"] = function(value: unknown): unknown
-			local item = Instance.new "Folder"
-			item.Parent = if value == "stored" then game:GetService "ServerStorage" else workspace
+		elseif name == "announce gap" then
+			local item = mk("Folder", "Folder", if v == "stored" then ss else ws)
 			lobby.Event:FireAllClients { 1, item, 3 }
 			lobby.Event:FireAllClients { 1, 2, item }
-			lobby.Event:FireAllClients { "after", value }
-			if value == "destroyed" then
+			lobby.Event:FireAllClients { "after", v }
+			if v == "destroyed" then
 				item:Destroy()
 			end
 			return "sent"
-		end,
-		order = function(value: unknown): unknown
-			assert(type(value) == "string")
-			orders[value]()
+		elseif name == "order" then
+			assert(type(v) == "string")
+			orders[v]()
 			return "done"
-		end,
-		["add script"] = function(value: unknown): unknown
-			local starterPlayer = game:GetService "StarterPlayer"
-			local client = starterPlayer.StarterPlayerScripts:FindFirstChildWhichIsA("LocalScript", true)
-			client = client or storage:FindFirstChildWhichIsA("LocalScript", true)
-			local source = if value == "client"
-				then client
+		elseif name == "add script" then
+			local sp = game:GetService "StarterPlayer"
+			local src = if v == "client"
+				then sp.StarterPlayerScripts:FindFirstChildWhichIsA("LocalScript", true) or storage:FindFirstChildWhichIsA(
+					"LocalScript",
+					true
+				)
 				else game:GetService("ServerScriptService"):FindFirstChildWhichIsA("Script", true)
-			local copy = source:Clone()
-			copy.Name = Order.BEATER
-			copy.Parent = if value == "client" then starterPlayer.StarterCharacterScripts else workspace
-			body = copy
+			body = src:Clone()
+			body.Name, body.Parent = Order.BEATER, if v == "client" then sp.StarterCharacterScripts else ws
 			return "added"
-		end,
-		["script beats"] = function(): unknown
-			return Order.beating(workspace)
-		end,
-		["take script"] = function(value: unknown): unknown
-			body = named(value).Character[Order.BEATER]
+		elseif name == "script beats" then
+			return Order.beating(ws)
+		elseif name == "take script" then
+			body = named(v).Character[Order.BEATER]
 			return "taken"
-		end,
-		["move script"] = function(value: unknown): unknown
-			if value == "nil" then
-				body.Parent = nil
-			elseif value == "out and back" then
-				local parent = body.Parent
-				body.Parent = nil
-				body.Parent = parent
-			elseif value == "Workspace" or value == "ServerStorage" then
-				body.Parent = game:GetService(value)
-			else
-				body.Parent = named(value).Character
-			end
-			return value
-		end,
-		where = function(name: unknown): unknown
-			return ("%.2f"):format(rootOf(name).Position.X)
-		end,
-		teleport = function(value: unknown): unknown
-			local character = named(value).Character
-			character:PivotTo(character:GetPivot() + globals.Vector3.new(1000, 0, 0))
+		elseif name == "move script" then
+			return Order.move(body, v, function(t)
+				return if t == "nil"
+					then nil
+					elseif t == "Workspace" or t == "ServerStorage" then game:GetService(t)
+					else named(t).Character
+			end)
+		elseif name == "where" then
+			return ("%.2f"):format(rootOf(v).Position.X)
+		elseif name == "teleport" then
+			local c = named(v).Character
+			c:PivotTo(c:GetPivot() + g.Vector3.new(1000, 0, 0))
 			return "teleported"
-		end,
-		["home again"] = function(value: unknown): unknown
-			local character = named(value).Character
-			assert(type(value) == "string")
-			character:PivotTo(globals.CFrame.new(origins[value] + 30, 5, 0))
+		elseif name == "home again" then
+			assert(type(v) == "string")
+			named(v).Character:PivotTo(g.CFrame.new(origins[v] + 30, 5, 0))
 			return "home"
-		end,
-		properties = function(value: unknown): unknown
-			local Vector3 = globals.Vector3
-			if value == "create" then
-				local block = Instance.new "Part"
-				block.Name, block.Anchored = "Block", true
-				block.Position = Vector3.new(0, 80, 80)
-				for _, class in { "Attachment", "Decal", "Sound" } do
-					Instance.new(class, block).Name = class
+		elseif name == "properties" then
+			local V = g.Vector3
+			if v == "create" then
+				local b = mk("Part", "Block", nil)
+				b.Anchored, b.Position = true, V.new(0, 80, 80)
+				for _, cls in { "Attachment", "Decal", "Sound" } do
+					mk(cls, cls, b)
 				end
-				block.Parent = workspace
-				return value
+				b.Parent = ws
+				return v
 			end
-			local block = workspace.Block
-			block.Position = Vector3.new(4, 80, 80)
-			block.Orientation = Vector3.new(0, 90, 0)
-			block.Attachment.Position = Vector3.new(1, 2, 3)
-			block.Attachment.Orientation = Vector3.new(0, 45, 0)
-			block.Transparency = 0.5
-			block.LocalTransparencyModifier = 0.5
-			block.Decal.LocalTransparencyModifier = 0.5
-			block.Archivable = false
-			block.Sound.Volume = 0.25
-			block.Sound.TimePosition = 3
-			workspace.CurrentCamera.FieldOfView = 33
-			players.RespawnTime = 0.75
-			for _, player in players:GetPlayers() do
-				player.Character.Humanoid.WalkSpeed = 21
+			local b = ws.Block
+			b.Position, b.Orientation = V.new(4, 80, 80), V.new(0, 90, 0)
+			b.Attachment.Position, b.Attachment.Orientation = V.new(1, 2, 3), V.new(0, 45, 0)
+			b.Transparency, b.LocalTransparencyModifier, b.Archivable = 0.5, 0.5, false
+			b.Decal.LocalTransparencyModifier, b.Sound.Volume, b.Sound.TimePosition = 0.5, 0.25, 3
+			ws.CurrentCamera.FieldOfView, players.RespawnTime = 33, 0.75
+			for _, p in players:GetPlayers() do
+				p.Character.Humanoid.WalkSpeed = 21
 			end
-			return value
-		end,
-		invoke = function(value: unknown): unknown
-			assert(type(value) == "table")
-			local fields = value
-			local target, payload = nil, nil
-			for key, item in fields do
-				if key == "name" then
-					target = item
-				elseif key == "value" then
-					payload = item
-				end
-			end
-			local ok, answer = pcall(lobby.Ask.InvokeClient, lobby.Ask, named(target), payload)
-			return { ok, if ok then answer else (string.find(tostring(answer), "the client refused", 1, true) ~= nil) }
-		end,
-		["answer later"] = function(): unknown
+			return v
+		elseif name == "invoke" then
+			local f = Core.shape.record(v, "invoke")
+			return Probe.invoke("the client refused", lobby.Ask.InvokeClient, lobby.Ask, named(f.name), f.value)
+		elseif name == "answer later" then
 			task.delay(1, function()
 				lobby.Late.OnServerInvoke = function(): string
 					return "finally"
 				end
 			end)
 			return "scheduled"
-		end,
-		queue = function(): unknown
-			for index = 1, 3 do
-				lobby.Queue:FireAllClients(index)
-				lobby.Loose:FireAllClients(index)
+		elseif name == "queue" then
+			for i = 1, 3 do
+				lobby.Queue:FireAllClients(i)
+				lobby.Loose:FireAllClients(i)
 			end
 			return "sent"
-		end,
-		drop = function(value: unknown): unknown
-			local name, count = string.match(tostring(value), "^(%a+) (%d+)$")
-			for index = 1, tonumber(count) or 0 do
-				lobby:FindFirstChild(name):FireAllClients(index)
+		elseif name == "drop" then
+			local rn, count = string.match(tostring(v), "^(%a+) (%d+)$")
+			for i = 1, tonumber(count) or 0 do
+				lobby:FindFirstChild(rn):FireAllClients(i)
 			end
 			return "sent"
-		end,
-		dropped = function(name: unknown): unknown
-			return Probe.dropped(game, name)
-		end,
-		copies = function(value: unknown): unknown
-			return Probe.copies(named(value))
-		end,
-		["tag copies"] = function(value: unknown): unknown
-			for _, name in { "Kept", "Reset" } do
-				local gui = named(value).PlayerGui:FindFirstChild(name)
-				if gui then
-					gui:SetAttribute("Server", true)
+		elseif name == "dropped" then
+			return Probe.dropped(game, v)
+		elseif name == "copies" then
+			return Probe.copies(named(v))
+		elseif name == "tag copies" then
+			local gui = named(v).PlayerGui
+			for _, key in { "Kept", "Reset" } do
+				local item = gui:FindFirstChild(key)
+				if item then
+					item:SetAttribute("Server", true)
 				end
 			end
 			return "tagged"
-		end,
-		parcel = function(value: unknown): unknown
-			if value == "create" then
+		elseif name == "parcel" then
+			if v == "create" then
 				if parcel then
 					parcel:Destroy()
 				end
-				parcel = Instance.new "StringValue"
-				parcel.Name = "Parcel"
+				parcel = mk("StringValue", "Parcel", nil)
 				parcel.Value = "server"
 				parcel:SetAttribute("Version", 1)
-				for _, name in { "Inside", "Doomed", "Leaver" } do
-					local inside = Instance.new "StringValue"
-					inside.Name = name
-					inside.Value = "server"
-					inside.Parent = parcel
+				for _, key in { "Inside", "Doomed", "Leaver" } do
+					mk("StringValue", key, parcel).Value = "server"
 				end
-				parcel.Parent = workspace
-			elseif value == "store" then
-				parcel.Parent = game:GetService "ServerStorage"
-			elseif value == "change" then
+				parcel.Parent = ws
+			elseif v == "store" or v == "return" then
+				parcel.Parent = if v == "store" then ss else ws
+			elseif v == "change" then
 				parcel:SetAttribute("Version", 2)
 				parcel.Doomed:Destroy()
 				parcel.Leaver.Parent = nil
-				Instance.new("Folder", parcel).Name = "Newcomer"
-			elseif value == "return" then
-				parcel.Parent = workspace
+				mk("Folder", "Newcomer", parcel)
 			end
-			return value
-		end,
-		["spawn order"] = Probe.journaled,
-		first = function(): unknown
-			local late = Instance.new "Folder"
-			late.Name = "LateFirst"
-			late.Parent = game:GetService "ReplicatedFirst"
-			local early = game:GetService("ReplicatedFirst").Early
-			early:SetAttribute("Changed", true)
-			Instance.new("Folder", early).Name = "Child"
+			return v
+		elseif name == "spawn order" then
+			return Probe.journaled(v)
+		elseif name == "first" then
+			mk("Folder", "LateFirst", rf)
+			rf.Early:SetAttribute("Changed", true)
+			mk("Folder", "Child", rf.Early)
 			return "made"
-		end,
-		nest = function(): unknown
-			local lid, box = Instance.new "Folder", Instance.new "Folder"
-			lid.Name, box.Name = "NestedLid", "NestedBox"
-			lid.Parent = workspace
-			box.Parent = workspace
-			lid.Parent = box
+		elseif name == "nest" then
+			mk("Folder", "NestedLid", ws).Parent = mk("Folder", "NestedBox", ws)
 			return "nested"
-		end,
-		score = function(): unknown
+		elseif name == "score" then
 			return lobby:GetAttribute "Score"
-		end,
-		["set score"] = function(value: unknown): unknown
-			lobby:SetAttribute("Score", value)
+		elseif name == "set score" then
+			lobby:SetAttribute("Score", v)
 			return "set"
-		end,
-		crate = function(value: unknown): unknown
-			if value == "create" then
-				crate = Instance.new "Model"
-				crate.Name = "Crate"
-				local lid = Instance.new "Part"
-				lid.Name, lid.Anchored = "Lid", true
-				lid.Position = globals.Vector3.new(0, 50, 40)
-				lid.Parent = crate
-				crate.Parent = workspace
-			elseif value == "store" then
-				crate.Parent = game:GetService "ServerStorage"
-			elseif value == "return" then
-				crate.Parent = workspace
+		elseif name == "crate" then
+			if v == "create" then
+				crate = mk("Model", "Crate", nil)
+				local lid = mk("Part", "Lid", crate)
+				lid.Anchored, lid.Position, crate.Parent = true, g.Vector3.new(0, 50, 40), ws
+			elseif v == "store" or v == "return" then
+				crate.Parent = if v == "store" then ss else ws
 			else
 				crate:Destroy()
 			end
-			return value
-		end,
-		interface = function(value: unknown): unknown
-			local gui = Instance.new "ScreenGui"
-			gui.Name = "FromServer"
-			gui.ResetOnSpawn = false
-			gui.Parent = named(value).PlayerGui
+			return v
+		elseif name == "interface" then
+			local gui = mk("ScreenGui", "FromServer", nil)
+			gui.ResetOnSpawn, gui.Parent = false, named(v).PlayerGui
 			return "made"
-		end,
-		shifted = function(value: unknown): unknown
-			local x = rootOf(value).Position.X
-			assert(type(value) == "string")
-			local origin = origins[value] or x
-			origins[value] = origin
-			return ("%d tens"):format(math.round((x - origin) / 10))
-		end,
-		["respawn with changes"] = function(value: unknown): unknown
-			Order.respawn(named(value))
+		elseif name == "shifted" then
+			local x = rootOf(v).Position.X
+			assert(type(v) == "string")
+			origins[v] = origins[v] or x
+			return ("%d tens"):format(math.round((x - origins[v]) / 10))
+		elseif name == "respawn with changes" then
+			Order.respawn(named(v))
 			return "respawned"
-		end,
-		respawn = function(value: unknown): unknown
-			named(value):LoadCharacterAsync()
+		elseif name == "respawn" then
+			named(v):LoadCharacterAsync()
 			return "respawned"
-		end,
-		kill = function(value: unknown): unknown
-			local humanoid = named(value).Character:WaitForChild "Humanoid"
-			humanoid.Died:Connect(function()
+		elseif name == "kill" then
+			local hum = named(v).Character:WaitForChild "Humanoid"
+			hum.Died:Connect(function()
 				deaths += 1
 			end)
-			humanoid.Health = 0
+			hum.Health = 0
 			return "killed"
-		end,
-		deaths = function(): unknown
+		elseif name == "deaths" then
 			return deaths
-		end,
-		kick = function(value: unknown): unknown
-			named(value):Kick "the example removes this client"
+		elseif name == "kick" then
+			named(v):Kick "the example removes this client"
 			return "kicked"
-		end,
-		departures = function(): unknown
+		elseif name == "departures" then
 			return departures
-		end,
-	}
+		end
+		error("unknown probe " .. name, 0)
+	end
 
 	local sleep: (number) -> () = task.wait
 	return {
@@ -361,9 +277,7 @@ local factory: Entry.Factory = function(host)
 		options = {
 			executor = if simulated then "simulated-multiplayer" else "roblox-studio",
 			bind = function(context)
-				local remote = Instance.new "RemoteEvent"
-				remote.Name = "VerifyActors"
-				remote.Parent = storage
+				local remote = mk("RemoteEvent", "VerifyActors", storage)
 				context:defer(function()
 					remote:Destroy()
 				end)
@@ -371,17 +285,17 @@ local factory: Entry.Factory = function(host)
 					remote = remote,
 					runId = "multiplayer-place",
 					clients = 2,
-					authorize = function(player)
-						return player.Parent == players
+					authorize = function(p)
+						return p.Parent == players
 					end,
-					registry = { actions = {}, queries = { probe = Probe.endpoint(probes) } },
+					registry = { actions = {}, queries = { probe = Probe.endpoint(dispatch) } },
 					engine = {
 						studio = not simulated,
 						simulated = simulated,
 						context = "server",
 						placeId = game.PlaceId,
 						gameId = game.GameId,
-						version = if simulated then "simulated" else globals.version(),
+						version = if simulated then "simulated" else g.version(),
 						now = os.clock,
 					},
 					sleep = sleep,

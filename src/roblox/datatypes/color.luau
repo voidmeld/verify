@@ -55,21 +55,39 @@ export type BrickColorConstructor = {
 local Color3Kind = Names.behavior "Color3"
 local BrickColorKind = Names.behavior("BrickColor", { quoted = true })
 
-local values: { [unknown]: Color3Value? } = {}
-Names.weak(values)
-
 local function make(r: number, g: number, b: number): Color3Value
-	local made: Color3Value = Names.make(Color3Kind, { R = f32(r), G = f32(g), B = f32(b) })
-	values[made] = made
-	return made
+	return Names.make(Color3Kind, { f32(r), f32(g), f32(b) })
 end
 
+local function rgb(value: unknown): (number, number, number)
+	local f = Names.fields(value)
+	local r, g, b = f[1], f[2], f[3]
+	assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
+	return r, g, b
+end
+
+local colorSlot: unknown
+local colorBox: { Color3Value } = setmetatable({}, {
+	__index = function(): unknown
+		return colorSlot
+	end,
+})
+
 local function expect(value: unknown, position: number): Color3Value
-	local found = values[value]
-	if found == nil then
+	if not Names.is(value, Color3Kind) then
 		return Names.argument(position, "Color3", value)
 	end
-	return found
+	colorSlot = value
+	local out = colorBox[1]
+	colorSlot = nil
+	return out
+end
+
+local function expectRgb(value: unknown, position: number): (number, number, number)
+	if not Names.is(value, Color3Kind) then
+		Names.argument(position, "Color3", value)
+	end
+	return rgb(value)
 end
 
 local function fromHSV(hue: number, saturation: number, value: number): Color3Value
@@ -150,36 +168,37 @@ end
 
 local methods: { [unknown]: unknown } = {
 	Lerp = function(self: Color3Value, goal: unknown, alpha: number): Color3Value
-		local target = expect(goal, 1)
+		local sr, sg, sb = rgb(self)
+		local tr, tg, tb = expectRgb(goal, 1)
 		local t = f32(alpha)
-		return make(
-			self.R + f32(f32(target.R - self.R) * t),
-			self.G + f32(f32(target.G - self.G) * t),
-			self.B + f32(f32(target.B - self.B) * t)
-		)
+		return make(sr + f32(f32(tr - sr) * t), sg + f32(f32(tg - sg) * t), sb + f32(f32(tb - sb) * t))
 	end,
 	ToHSV = toHSV,
 	ToHex = toHex,
 }
 
-Color3Kind.fields.__index = function(color: Color3Value, key: unknown): unknown
+Color3Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+	if key == "R" or key == "r" then
+		return fields[1]
+	elseif key == "G" or key == "g" then
+		return fields[2]
+	elseif key == "B" or key == "b" then
+		return fields[3]
+	end
 	local method = methods[key]
 	if method ~= nil then
 		return method
-	elseif key == "r" then
-		return color.R
-	elseif key == "g" then
-		return color.G
-	elseif key == "b" then
-		return color.B
 	end
 	return Names.invalid(key, "Color3")
 end
 Color3Kind.meta.__eq = function(a: Color3Value, b: Color3Value): boolean
-	return a.R == b.R and a.G == b.G and a.B == b.B
+	local ar, ag, ab = rgb(a)
+	local br, bg, bb = rgb(b)
+	return ar == br and ag == bg and ab == bb
 end
 Color3Kind.meta.__tostring = function(color: Color3Value): string
-	return Float.general(color.R, 6) .. ", " .. Float.general(color.G, 6) .. ", " .. Float.general(color.B, 6)
+	local r, g, b = rgb(color)
+	return Float.general(r, 6) .. ", " .. Float.general(g, 6) .. ", " .. Float.general(b, 6)
 end
 
 local Color3 = {
@@ -187,12 +206,16 @@ local Color3 = {
 		return make(Float.coerce(r, 1), Float.coerce(g, 2), Float.coerce(b, 3))
 	end,
 	fromRGB = function(r: unknown?, g: unknown?, b: unknown?): Color3Value
+		if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+			return make(r / 255, g / 255, b / 255)
+		end
 		return make(Float.coerce(r, 1) / 255, Float.coerce(g, 2) / 255, Float.coerce(b, 3) / 255)
 	end,
 	fromHSV = fromHSV,
 	fromHex = fromHex,
 	toHSV = function(color: unknown): (number, number, number)
-		return toHSV(expect(color, 1))
+		local r, g, b = expectRgb(color, 1)
+		return toHSV(make(r, g, b))
 	end,
 }
 
@@ -272,8 +295,8 @@ local function brickColor(catalog: BrickColorCatalog?): BrickColorConstructor
 			require_()
 			return byName[first] or numbered(DEFAULT_NUMBER)
 		elseif Names.is(first, Color3Kind) then
-			local color = expect(first, 1)
-			return closest(color.R, color.G, color.B)
+			local r, g, b = expectRgb(first, 1)
+			return closest(r, g, b)
 		elseif first == nil then
 			return closest(0, 0, 0)
 		end

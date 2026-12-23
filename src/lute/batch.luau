@@ -18,44 +18,35 @@ local function encode(batch: PlanBatch): string
 	}
 end
 
-local function requiredString(value: unknown, label: string): string
-	if type(value) ~= "string" or value == "" then
+local function reqStr(v: unknown, label: string): string
+	if type(v) ~= "string" or v == "" then
 		error(("batch wire %s must be a non-empty string"):format(label), 3)
 	end
-	return value
+	return v
 end
-
-local function optionalString(value: unknown, label: string): string?
-	if value == nil then
-		return nil
-	end
-	if type(value) ~= "string" then
+local function optStr(v: unknown, label: string): string?
+	if v ~= nil and type(v) ~= "string" then
 		error(("batch wire %s must be a string"):format(label), 3)
 	end
-	return value
+	return v
 end
-
-local function optionalNumber(value: unknown, label: string): number?
-	if value == nil then
-		return nil
-	end
-	if type(value) ~= "number" then
+local function optNum(v: unknown, label: string): number?
+	if v ~= nil and type(v) ~= "number" then
 		error(("batch wire %s must be a number"):format(label), 3)
 	end
-	return value
+	return v
 end
-
-local function strings(value: unknown): { string }
-	if value == nil then
+local function strings(v: unknown): { string }
+	if v == nil then
 		return {}
 	end
-	if type(value) ~= "table" then
+	if type(v) ~= "table" then
 		error("batch wire string list must be an array", 3)
 	end
 	local result: { string } = {}
-	for _, item in value do
+	for _, item in v do
 		if type(item) == "string" then
-			table.insert(result, item)
+			result[#result + 1] = item
 		end
 	end
 	return result
@@ -81,25 +72,22 @@ local function decode(encoded: string): PlanBatch
 	for _, rawUnit in raw.units do
 		assert(type(rawUnit) == "table", "batch unit must be a table")
 		local item = Wire.record(rawUnit)
-		table.insert(units, {
-			id = requiredString(item.id, "unit id"),
-			locator = requiredString(item.locator, "unit locator"),
-			group = optionalString(item.group, "unit group"),
+		units[#units + 1] = {
+			id = reqStr(item.id, "unit id"),
+			locator = reqStr(item.locator, "unit locator"),
+			group = optStr(item.group, "unit group"),
 			tags = strings(item.tags),
 			requires = strings(item.requires),
-			deadlineSeconds = optionalNumber(item.deadlineSeconds, "unit deadlineSeconds"),
+			deadlineSeconds = optNum(item.deadlineSeconds, "unit deadlineSeconds"),
 			weight = if type(item.weight) == "number" then item.weight else 1,
-		})
+		}
 	end
 	return {
-		id = requiredString(raw.id, "id"),
+		id = reqStr(raw.id, "id"),
 		index = raw.index,
 		units = units,
-		deadlineSeconds = optionalNumber(raw.deadlineSeconds, "deadlineSeconds"),
+		deadlineSeconds = optNum(raw.deadlineSeconds, "deadlineSeconds"),
 	}
 end
 
-return {
-	encode = encode,
-	decode = decode,
-}
+return { encode = encode, decode = decode }

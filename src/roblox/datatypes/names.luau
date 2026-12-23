@@ -16,16 +16,25 @@ end
 
 local registered: { [unknown]: string } = {}
 weak(registered)
-local behaviors: { [unknown]: Behavior } = {}
-local storage: { [unknown]: Fields } = {}
-weak(behaviors)
-weak(storage)
+local registeredMeta: { [unknown]: string } = {}
+local kindByMeta: { [unknown]: Behavior } = {}
 
 local function behaviorOf(value: unknown): Behavior?
-	if type(value) ~= "userdata" then
+	if type(value) ~= "table" then
 		return nil
 	end
-	return behaviors[value]
+	return kindByMeta[proxyMetatable(value)]
+end
+
+local function registeredOf(value: unknown): string?
+	local direct = registered[value]
+	if direct ~= nil then
+		return direct
+	end
+	if type(value) == "table" then
+		return registeredMeta[proxyMetatable(value)]
+	end
+	return nil
 end
 
 local function invalid(member: unknown, owner: string): never
@@ -38,7 +47,7 @@ end
 
 local function kindOf(value: unknown): string
 	local found = behaviorOf(value)
-	return if found ~= nil then found.name else registered[value] or typeof(value)
+	return if found ~= nil then found.name else registeredOf(value) or typeof(value)
 end
 
 local function arithmetic(operation: string, left: unknown, right: unknown): never
@@ -63,46 +72,71 @@ end
 
 export type BehaviorOptions = { owner: string?, quoted: boolean? }
 
+local rawBox: { unknown } = {}
+local initSlot: unknown = rawBox
+local initMeta: { { typeof(newproxy(false)) } } = setmetatable({}, {
+	__index = function(): unknown
+		return initSlot
+	end,
+})
+local makeBox = initMeta[1]
+initSlot = nil
+
 local function behavior(name: string, options: BehaviorOptions?): Behavior
 	local settings: BehaviorOptions = options or {}
 	local label = settings.owner or name
 	local quoted = settings.quoted == true
-	return {
+	local fieldMeta: { [string]: unknown } = {
+		__index = function(_: unknown, key: unknown): unknown
+			return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
+		end,
+	}
+	local meta: { [string]: unknown } = {
+		__index = function(self: Fields, key: unknown): unknown
+			local lookup = fieldMeta.__index
+			if type(lookup) == "function" then
+				rawBox[1] = lookup
+				local fn: (Fields, unknown) -> unknown = makeBox[1]
+				rawBox[1] = nil
+				return fn(self, key)
+			end
+			return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
+		end,
+		__newindex = function(_: unknown, key: unknown, _value: unknown)
+			readOnly(key, label)
+		end,
+		__add = arithmeticDefault "add",
+		__sub = arithmeticDefault "sub",
+		__mul = arithmeticDefault "mul",
+		__div = arithmeticDefault "div",
+		__idiv = arithmeticDefault "idiv",
+		__mod = arithmeticDefault "mod",
+		__pow = arithmeticDefault "pow",
+		__unm = function(value: unknown): never
+			return arithmetic("unm", value, value)
+		end,
+		__lt = compareDefault "<",
+		__le = compareDefault "<=",
+		__concat = function(left: unknown, right: unknown): never
+			error(("attempt to concatenate %s with %s"):format(kindOf(left), kindOf(right)), 2)
+		end,
+		__len = function(value: unknown): never
+			error(("attempt to get length of a %s value"):format(kindOf(value)), 2)
+		end,
+		__call = function(value: unknown): never
+			error(("attempt to call a %s value"):format(kindOf(value)), 2)
+		end,
+	}
+	local made: Behavior = {
 		name = name,
 		label = label,
 		quoted = quoted,
-		fields = {
-			__index = function(_: unknown, key: unknown): unknown
-				return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
-			end,
-		},
-		meta = {
-			__newindex = function(_: unknown, key: unknown, _value: unknown)
-				readOnly(key, label)
-			end,
-			__add = arithmeticDefault "add",
-			__sub = arithmeticDefault "sub",
-			__mul = arithmeticDefault "mul",
-			__div = arithmeticDefault "div",
-			__idiv = arithmeticDefault "idiv",
-			__mod = arithmeticDefault "mod",
-			__pow = arithmeticDefault "pow",
-			__unm = function(value: unknown): never
-				return arithmetic("unm", value, value)
-			end,
-			__lt = compareDefault "<",
-			__le = compareDefault "<=",
-			__concat = function(left: unknown, right: unknown): never
-				error(("attempt to concatenate %s with %s"):format(kindOf(left), kindOf(right)), 2)
-			end,
-			__len = function(value: unknown): never
-				error(("attempt to get length of a %s value"):format(kindOf(value)), 2)
-			end,
-			__call = function(value: unknown): never
-				error(("attempt to call a %s value"):format(kindOf(value)), 2)
-			end,
-		},
+		fields = fieldMeta,
+		meta = meta,
 	}
+	meta.__metatable = made
+	kindByMeta[made] = made
+	return made
 end
 
 local function missing(kind: Behavior, key: unknown): never
@@ -116,19 +150,18 @@ local function missing(kind: Behavior, key: unknown): never
 end
 
 local function make(kind: Behavior, fields: Fields)
-	local proxy = newproxy(true)
-	local metatable: Fields = proxyMetatable(proxy)
-	for key, method in kind.meta do
-		metatable[key] = method
-	end
-	behaviors[proxy] = kind
-	storage[proxy] = fields
-	metatable.__index = setmetatable(fields, kind.fields)
-	return proxy
+	rawBox[1] = setmetatable(fields, kind.meta)
+	local out = makeBox[1]
+	rawBox[1] = nil
+	return out
 end
 
 local function fields(value: unknown): Fields
-	return storage[value]
+	assert(type(value) == "table")
+	rawBox[1] = value
+	local out: Fields = makeBox[1]
+	rawBox[1] = nil
+	return out
 end
 
 local function of(value: unknown): string?
@@ -150,11 +183,12 @@ end
 
 return {
 	weak = weak,
-	registered = function(value: unknown): string?
-		return registered[value]
-	end,
+	registered = registeredOf,
 	register = function(value: unknown, name: string)
 		registered[value] = name
+	end,
+	registerMeta = function(meta: unknown, name: string)
+		registeredMeta[meta] = name
 	end,
 	behavior = behavior,
 	make = make,

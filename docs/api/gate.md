@@ -1,120 +1,45 @@
 # Gate API
 
-`Gate` declares producers and turns their results into one verdict.
+`Gate` declares producers and turns their results into one verdict ([execution guide](../execution.md#declarative-gates)).
 
 ## Declarative gates
-
-A gate accounts for its declared producers and returns an acceptance verdict.
-The [execution guide](../execution.md#declarative-gates) describes the procedure.
 
 ### `Gate.SCHEMA_VERSION`
 
 Source: [src/gate/gate-define.luau](../../src/gate/gate-define.luau).
-
-`SCHEMA_VERSION: number`
-
-Returns: `1`, the gate definition schema version.
-
-Failures: Reading the version never raises.
-
-```luau
-assert(Gate.SCHEMA_VERSION == 1)
-```
+`SCHEMA_VERSION: number` — `1`, the gate definition schema version.
 
 ### `Gate.define`
 
 Source: [src/gate/gate-define.luau](../../src/gate/gate-define.luau).
-
-`define(draft: Draft) -> Definition`
-
-Returns: A normalized gate with ordered producers, validated dependencies, policy and digest.
-
-Failures: Invalid producers, cycles, duplicate IDs and invalid policy bounds raise.
-
-```luau
-local gate = Gate.define { id = "checks", producers = { { id = "unit", kind = "command", argv = { "lute", "run", "check.luau" } } } }
-```
+`define(draft) -> Definition` — normalizes producers, dependencies, policy, and digest; invalid producers, cycles, duplicates, or policy bounds raise.
 
 ### `Gate.run`
 
 Source: [src/gate/gate.luau](../../src/gate/gate.luau).
-
-`run(gate: Definition, executor: Executor, options: RunOptions) -> Outcome`
-
-Returns: Execution records, report, build identity, scope and acceptance verdict.
-
-Failures: Invalid selection raises. Producer failures stay in the outcome and affect acceptance.
-
-```luau
-local outcome = Gate.run(gate, gateExecutor, gateOptions)
-```
+`run(gate, executor, options) -> Outcome` — returns execution records, report, build identity, scope, and acceptance verdict (invalid selection raises; producer failures stay in outcome).
 
 ### `Gate.format`
 
 Source: [src/gate/gate-format.luau](../../src/gate/gate-format.luau).
-
-`format(outcome: Outcome) -> string`
-
-Returns: A readable gate verdict and producer results.
-
-Failures: It expects a valid outcome.
-
-```luau
-print(Gate.format(outcome))
-```
+`format(outcome) -> string` — renders gate verdict and producer results.
 
 ### `Gate.explain`
 
 Source: [src/gate/gate-format.luau](../../src/gate/gate-format.luau).
-
-`explain(outcome: Outcome, id: string) -> string?`
-
-Returns: The producer or case explanation, or nil for an unknown ID.
-
-Failures: It expects a valid outcome.
-
-```luau
-local explanation = Gate.explain(outcome, "unit")
-```
+`explain(outcome, id) -> string?` — explains a producer or case outcome (`nil` for unknown ID).
 
 ### `Gate.list`
 
 Source: [src/gate/gate-format.luau](../../src/gate/gate-format.luau).
-
-`list(gate: Definition) -> string`
-
-Returns: A readable producer list with kinds, tiers and dependencies.
-
-Failures: It expects a defined gate.
-
-```luau
-print(Gate.list(gate))
-```
+`list(gate) -> string` — lists producers with kinds, tiers, and dependencies.
 
 ### `Gate.rerun`
 
 Source: [src/gate/gate.luau](../../src/gate/gate.luau).
-
-`rerun(outcome: Outcome) -> Selection?`
-
-Returns: Selection for unsuccessful work, or nil when there is none.
-
-Failures: It expects a valid outcome.
-
-```luau
-local selection = Gate.rerun(outcome)
-```
+`rerun(outcome) -> Selection?` — returns selection for non-passing work, or `nil` when none failed.
 
 ### `Gate.testCases`
 
 Source: [src/gate/gate.luau](../../src/gate/gate.luau).
-
-`testCases(outcome: Outcome) -> Report`
-
-Returns: The execution report without test-producer summary rows. Individual case results remain.
-
-Failures: It expects a valid gate outcome. It removes test-producer summary rows from the execution report.
-
-```luau
-print(Core.format(Gate.testCases(outcome)))
-```
+`testCases(outcome) -> Report` — returns the execution report with test-producer summary rows removed (keeping individual case results).

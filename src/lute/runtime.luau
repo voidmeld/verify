@@ -14,7 +14,6 @@ export type Fs = {
 	createDirectory: (path: string) -> (),
 	remove: (path: string) -> (),
 }
-
 export type ProcessResult = {
 	ok: boolean,
 	exitcode: number,
@@ -23,90 +22,59 @@ export type ProcessResult = {
 	read signal: string?,
 	read timedOut: boolean?,
 }
-
-export type RunOptions = {
-	env: { [string]: string }?,
-	cwd: string?,
-}
-
+export type RunOptions = { env: { [string]: string }?, cwd: string? }
 export type Process = {
 	arguments: { string },
 	exit: (code: number) -> (),
 	run: (argv: { string }, options: RunOptions?) -> ProcessResult,
 }
-
-export type Time = {
-	clock: () -> number,
-	spawn: (task: () -> ()) -> (),
-	wait: (seconds: number) -> (),
-}
-
-export type Stdio = {
-	print: (line: string) -> (),
-}
-
+export type Time = { clock: () -> number, spawn: (task: () -> ()) -> (), wait: (seconds: number) -> () }
+export type Stdio = { print: (line: string) -> () }
 export type BoundedMechanism = "auto" | "job" | "setsid" | "perl" | "tree" | "none"
+export type BoundedSettings = { shell: string?, mechanism: BoundedMechanism?, watchdog: { string }? }
+export type Runtime = { fs: Fs, process: Process, time: Time, stdio: Stdio, bounded: BoundedSettings? }
 
-export type BoundedSettings = {
-	shell: string?,
-	mechanism: BoundedMechanism?,
-	watchdog: { string }?,
-}
+local args: { string } = {}
+table.move(process.args, 2, #process.args, 1, args)
 
-export type Runtime = {
-	fs: Fs,
-	process: Process,
-	time: Time,
-	stdio: Stdio,
-	bounded: BoundedSettings?,
-}
-
-local function arguments(): { string }
-	local result: { string } = {}
-	for index = 2, #process.args do
-		table.insert(result, process.args[index])
-	end
-	return result
-end
-
-local function bounded(): BoundedSettings?
-	if not system.win32 then
-		return nil
-	end
-	local directory = path.dirname(path.resolve(debug.info(1, "s")))
-	local watchdog = path.format(path.join(directory, "tree-watchdog.luau"))
-	return { mechanism = "tree", watchdog = { path.format(process.execPath()), "run", watchdog } }
-end
+local bounded: BoundedSettings? = if system.win32
+	then {
+		mechanism = "tree",
+		watchdog = {
+			path.format(process.execPath()),
+			"run",
+			path.format(path.join(path.dirname(path.resolve(debug.info(1, "s"))), "tree-watchdog.luau")),
+		},
+	}
+	else nil
 
 local runtime: Runtime = {
 	fs = {
 		read = fs.readFileToString,
 		write = fs.writeStringToFile,
 		exists = fs.exists,
-		createDirectory = function(path: string)
-			fs.createDirectory(path)
+		createDirectory = function(p: string)
+			fs.createDirectory(p)
 		end,
 		remove = fs.remove,
 	},
 	process = {
-		arguments = arguments(),
+		arguments = args,
 		exit = function(code: number)
 			process.exit(code)
 		end,
 		run = function(argv: { string }, options: RunOptions?): ProcessResult
-			local settings: process.ProcessRunOptions = { cwd = nil, stdio = nil, env = nil, timeout = nil }
-			if options ~= nil then
-				settings.cwd = options.cwd
-				if options.env ~= nil then
-					local merged: { [string]: string } = {}
-					for key, value in process.env do
-						merged[key] = value
-					end
-					for key, value in options.env do
-						merged[key] = value
-					end
-					settings.env = merged
+			local settings: process.ProcessRunOptions =
+				{ cwd = if options then options.cwd else nil, stdio = nil, env = nil, timeout = nil }
+			if options and options.env then
+				local merged: { [string]: string } = {}
+				for k, v in process.env do
+					merged[k] = v
 				end
+				for k, v in options.env do
+					merged[k] = v
+				end
+				settings.env = merged
 			end
 			local ended = process.run(argv, settings)
 			return { ok = ended.ok, exitcode = ExitStatus.code(ended), stdout = ended.stdout, stderr = ended.stderr }
@@ -126,7 +94,7 @@ local runtime: Runtime = {
 			print(line)
 		end,
 	},
-	bounded = bounded(),
+	bounded = bounded,
 }
 
 return runtime

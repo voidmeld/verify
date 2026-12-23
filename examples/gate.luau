@@ -2,12 +2,10 @@
 
 local process = require "@std/process"
 local system = require "@std/system"
-
-local Lute = require "../src/lute"
 local Gate = require "../src/gate"
+local Lute = require "../src/lute"
 
 local checksum = 0
-
 local function echo(text: string): { string }
 	return if system.win32 then { "cmd", "/c", "echo " .. text } else { "/bin/echo", text }
 end
@@ -15,13 +13,7 @@ end
 local gate = Gate.define {
 	id = "example-gate",
 	producers = {
-		{
-			id = "prepare",
-			kind = "build",
-			argv = echo "prepared",
-			tier = "fast",
-			why = "stages the inputs",
-		},
+		{ id = "prepare", kind = "build", argv = echo "prepared", tier = "fast", why = "stages the inputs" },
 		{
 			id = "specs",
 			kind = "tests",
@@ -70,10 +62,7 @@ local ids: { string } = {}
 for index = 2, #process.args do
 	table.insert(ids, process.args[index])
 end
-local outcome = Lute.gate.run(gate, {
-	selection = if #ids > 0 then { ids = ids } else nil,
-	capabilities = {},
-})
+local outcome = Lute.gate.run(gate, { selection = if #ids > 0 then { ids = ids } else nil, capabilities = {} })
 print(Gate.format(outcome))
 print(
 	("%d case(s); the report is outcome.execution.report; logs are under %s"):format(
@@ -81,7 +70,6 @@ print(
 		Lute.gate.DEFAULT_DIRECTORY
 	)
 )
-local verdict = outcome.acceptance.verdict
-if verdict == "failed" then
+if outcome.acceptance.verdict == "failed" then
 	process.exit(1)
 end

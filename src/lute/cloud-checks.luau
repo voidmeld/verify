@@ -13,13 +13,11 @@ export type Journey = Planner.Journey
 export type Registry = Planner.Registry
 export type Build = Bundle.Options
 export type Project = Bundle.Project
-export type Plan = {
-	batches: { Batch },
-	covered: { [string]: { Group } },
-	paths: { string },
-}
+export type Plan = { batches: { Batch }, covered: { [string]: { Group } }, paths: { string } }
 export type Observation = { source: string, spec: string, journey: string?, report: Core.Report, seconds: number }
 type Results = { [string]: Observation }
+type Host = (Cloud.BundleInput) -> { Cloud.BatchResult }
+type Receive = (number, Cloud.BatchResult) -> ()
 
 local function trial(
 	id: string,
@@ -43,9 +41,12 @@ local function plan(groups: { Group }, commit: string, limits: Limits): Plan
 	local pending, covered = Planner.coalesce(groups)
 	local batches = Planner.pack(pending, commit, limits)
 	local paths: { string } = {}
+	local seen: { [string]: boolean } = {}
 	for _, group in pending do
-		if not table.find(paths, group.paths[1]) then
-			table.insert(paths, group.paths[1])
+		local p = group.paths[1]
+		if not seen[p] then
+			seen[p] = true
+			paths[#paths + 1] = p
 		end
 	end
 	return { batches = batches, covered = covered, paths = paths }
@@ -53,26 +54,19 @@ end
 
 local function observe(batch: Batch, report: Core.Report): Results
 	local checked = Core.decode(report)
+	local env = checked.environment
 	assert(
-		checked.executor == "cloud"
-			and checked.environment.commit == batch.commit
-			and checked.environment.runId
-			and checked.environment.runner,
+		checked.executor == "cloud" and env.commit == batch.commit and env.runId and env.runner,
 		"wrong cloud candidate"
 	)
 	local parts = Planner.split(checked, #batch.groups)
 	local results: Results = {}
 	for index, group in batch.groups do
 		local part = parts[index]
-		local seconds = tonumber(checked.environment[group.id])
+		local seconds = tonumber(env[group.id])
 		assert(seconds and seconds >= 0 and seconds < math.huge, "invalid cloud duration for " .. group.id)
 		assert(part.total > 0 and not results[group.id], "missing or duplicate cloud group " .. group.id)
-		part.environment = {
-			commit = batch.commit,
-			runtime = "roblox",
-			runner = checked.environment.runner,
-			runId = checked.environment.runId,
-		}
+		part.environment = { commit = batch.commit, runtime = "roblox", runner = env.runner, runId = env.runId }
 		results[group.id] = {
 			source = group.proof.source,
 			spec = group.paths[1],
@@ -101,11 +95,8 @@ local function register(
 		"expected passing local comparison"
 	)
 	assert(not baseline.environment.commit or baseline.environment.commit == commit, "wrong local candidate")
-	local expected = Planner.signature(baseline, true)
-	local source = Planner.source(spec, journey)
-	local bytes = 0
-	local seconds = 0
-	local prior: string? = nil
+	local expected, source = Planner.signature(baseline, true), Planner.source(spec, journey)
+	local bytes, seconds, prior: string? = 0, 0, nil
 	for _, sample in { first, second } do
 		assert(
 			sample.source == source and sample.spec == spec and sample.journey == journey,
@@ -127,23 +118,18 @@ local function register(
 		seconds = math.max(seconds, sample.seconds)
 		bytes = math.max(bytes, #Wire.encode(sample.report))
 	end
-	registry[name] = {
-		source = source,
-		ids = Planner.signature(baseline, false),
-		seconds = seconds,
-		bytes = bytes,
-	}
+	registry[name] = { source = source, ids = Planner.signature(baseline, false), seconds = seconds, bytes = bytes }
 end
 
 local function serialize(registry: Registry): string
 	local lines: { string } = {}
 	for name, proof in registry do
-		table.insert(
-			lines,
-			table.concat(
-				{ name, proof.source, proof.ids, ("%.3f"):format(math.ceil(proof.seconds * 1000) / 1000), proof.bytes },
-				"\t"
-			)
+		lines[#lines + 1] = ("%s\t%s\t%s\t%.3f\t%d"):format(
+			name,
+			proof.source,
+			proof.ids,
+			math.ceil(proof.seconds * 1000) / 1000,
+			proof.bytes
 		)
 	end
 	assert(#lines > 0, "empty cloud registry")
@@ -158,8 +144,8 @@ local function reports(batch: Batch, report: Core.Report, covered: { [string]: {
 		local part = samples[group.id].report
 		assert(Planner.signature(part, false) == group.proof.ids, "unexpected cloud cases for " .. group.id)
 		results[group.id] = part
-		if covered then
-			for _, journey in covered[group.id] or {} do
+		if covered and covered[group.id] then
+			for _, journey in covered[group.id] do
 				results[journey.id] = Planner.selector(part, journey)
 			end
 		end
@@ -188,9 +174,6 @@ local function deliver(batch: Core.PlanBatch, group: Group, report: Core.Report,
 	return checked
 end
 
-type Host = (Cloud.BundleInput) -> { Cloud.BatchResult }
-type Receive = (number, Cloud.BatchResult) -> ()
-
 local function dispatch(
 	host: Host,
 	places: { Cloud.Place },
@@ -208,14 +191,12 @@ local function dispatch(
 	local input: Cloud.BundleInput = { entry = "Checks", bundle = bundle, batches = {} }
 	for index, batch in batches do
 		assert(batch.commit == batches[1].commit and #batch.groups > 0, "inconsistent cloud plan")
-		local groups: { unknown } = {}
-		for _, group in batch.groups do
-			table.insert(groups, { id = group.id, paths = group.paths, journey = group.journey, cases = group.cases })
+		local groups: { unknown } = table.create(#batch.groups)
+		for j, g in batch.groups do
+			groups[j] = { id = g.id, paths = g.paths, journey = g.journey, cases = g.cases }
 		end
-		table.insert(
-			input.batches,
+		input.batches[index] =
 			{ runId = runId .. "-" .. index, payload = { commit = batch.commit, versions = versions, groups = groups } }
-		)
 	end
 	input.onBatch = function(index: number, result: Cloud.BatchResult)
 		local outcome = result.outcome

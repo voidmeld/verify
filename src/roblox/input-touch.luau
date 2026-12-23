@@ -34,24 +34,32 @@ export type Controller = {
 	close: () -> (),
 }
 
+local WEAK_K = { __mode = "ks" }
+
+local function toSet(list: { Instance }): { [Instance]: boolean }
+	local set: { [Instance]: boolean } = {}
+	for _, item in list do
+		set[item] = true
+	end
+	return set
+end
+
 local function create(env: Environment.Environment, options: Options): Controller
-	local library, service = options.library, options.service
-	local states = library.Enum.UserInputState
-	local contact: Instance? = nil
+	local library, service, states = options.library, options.service, options.library.Enum.UserInputState
+	local contact: Instance?, detector: Instance? = nil, nil
 	local previous: Point = { X = 0, Y = 0 }
 	local origin: Point = previous
-	local hovered: { Instance } = {}
-	local reached: { Instance } = {}
-	local pressed: { Instance } = {}
-	local cancelled = false
-	local detector: Instance? = nil
-	local scrollHits: { Instance } = {}
-	local longTargets: { Instance } = {}
-	local longPending, longActive, longSunk = false, false, false
+	local hovered: { Instance }, reached: { Instance }, pressed: { Instance }, scrollHits: { Instance }, longTargets: { Instance } =
+		{}, {}, {}, {}, {}
+	local cancelled, longPending, longActive, longSunk = false, false, false, false
 	local activations: Activations = options.activations or {}
 	do
 		local weak = activations
-		setmetatable(weak, { __mode = "ks" })
+		setmetatable(weak, WEAK_K)
+	end
+	local function firePair(a: string, b: string, object: Instance, consumed: boolean)
+		env.fire(service, a, object, consumed)
+		env.fire(service, b, object, consumed)
 	end
 	local function update(object: Instance, at: Point, state: unknown, moving: boolean)
 		env.poke(object, "UserInputState", state)
@@ -59,9 +67,7 @@ local function create(env: Environment.Environment, options: Options): Controlle
 		env.poke(
 			object,
 			"Delta",
-			if moving
-				then library.Vector3.new(at.X - previous.X, at.Y - previous.Y, 0)
-				else library.Vector3.new(0, 0, 0)
+			if moving then library.Vector3.new(at.X - previous.X, at.Y - previous.Y, 0) else library.Vector3.zero
 		)
 		previous = at
 	end
@@ -79,25 +85,27 @@ local function create(env: Environment.Environment, options: Options): Controlle
 		object: Instance,
 		ending: boolean
 	)
+		local hoveredSet, targetSet, reachedSet, receivedSet =
+			toSet(hovered), toSet(targets), toSet(reached), toSet(received)
 		if not detector then
 			for _, target in received do
-				if table.find(hovered, target) then
+				if hoveredSet[target] then
 					env.fire(target, "InputChanged", object)
 				end
 			end
 		end
 		for _, old in hovered do
-			if env.isAlive(old) and not table.find(targets, old) then
+			if env.isAlive(old) and not targetSet[old] then
 				env.fire(old, "MouseLeave", at.X, at.Y)
-				if table.find(reached, old) and (not detector or ending) then
+				if reachedSet[old] and (not detector or ending) then
 					env.fire(old, "InputEnded", object)
 				end
 			end
 		end
 		for _, target in targets do
-			if not table.find(hovered, target) then
+			if not hoveredSet[target] then
 				env.fire(target, "MouseEnter", at.X, at.Y)
-				if table.find(received, target) then
+				if receivedSet[target] then
 					env.fire(target, "InputBegan", object)
 				end
 			end
@@ -109,21 +117,9 @@ local function create(env: Environment.Environment, options: Options): Controlle
 			env.fire(target, event, at.X, at.Y)
 		end
 	end
-	local function click(target: Instance, object: Instance)
-		if options.read(target, "Active") == true then
-			local prior = activations[target]
-			local released = env.now()
-			local count = if prior and released - prior.released < options.activationWindowSeconds
-				then prior.count + 1
-				else 0
-			activations[target] = { released = released, count = count }
-			env.fire(target, "Activated", object, count)
-		end
-		env.fire(target, "MouseButton1Click")
-	end
 	local function longPress(at: Point, state: unknown)
-		local screen = options.toScreen(at)
-		local points = { library.Vector2.new(screen.X, screen.Y) }
+		local s = options.toScreen(at)
+		local points = { library.Vector2.new(s.X, s.Y) }
 		for _, target in longTargets do
 			if env.isAlive(target) then
 				env.fire(target, "TouchLongPress", points, state)
@@ -132,19 +128,16 @@ local function create(env: Environment.Environment, options: Options): Controlle
 		env.fire(service, "TouchLongPress", { library.Vector2.new(at.X, at.Y) }, state, longSunk)
 	end
 	return {
-		move = function(at: Point)
+		move = function(at)
 			local object = contact
 			if not object or at.X == previous.X and at.Y == previous.Y then
 				return
 			end
-			local reach = options.targets(at)
-			local dx, dy = at.X - origin.X, at.Y - origin.Y
-			if dx * dx + dy * dy >= 25 then
-				longPending = false
-			end
-			if not detector and options.scroll(scrollHits, previous.X - at.X, previous.Y - at.Y) then
-				cancelled = true
-			end
+			local reach, dx, dy = options.targets(at), at.X - origin.X, at.Y - origin.Y
+			longPending = if dx * dx + dy * dy >= 25 then false else longPending
+			cancelled = if not detector and options.scroll(scrollHits, previous.X - at.X, previous.Y - at.Y)
+				then true
+				else cancelled
 			update(object, at, states.Change, true)
 			drag(at, "DragContinue")
 			for _, target in reach.hovered do
@@ -154,11 +147,9 @@ local function create(env: Environment.Environment, options: Options): Controlle
 			if longActive then
 				longPress(at, states.Change)
 			end
-			local consumed = detector ~= nil or reach.sunk
-			env.fire(service, "InputChanged", object, consumed)
-			env.fire(service, "TouchMoved", object, consumed)
+			firePair("InputChanged", "TouchMoved", object, detector ~= nil or reach.sunk)
 		end,
-		press = function(at: Point, down: boolean)
+		press = function(at, down)
 			assert(down == (contact == nil), "VirtualInput::SendMouseButton: duplicate button state.")
 			local reach = options.targets(at)
 			local received = reach.received
@@ -166,7 +157,7 @@ local function create(env: Environment.Environment, options: Options): Controlle
 			update(object, at, if down then states.Begin else states.End, false)
 			options.changed()
 			if down then
-				contact, origin, pressed, cancelled = object, at, received, false
+				contact, origin, pressed, cancelled, scrollHits = object, at, received, false, reach.objects
 				longTargets = if reach.sunk then { received[#received] } else received
 				longPending, longActive, longSunk = true, false, reach.sunk
 				env.scheduler.delay(0.5, function()
@@ -175,7 +166,6 @@ local function create(env: Environment.Environment, options: Options): Controlle
 						longPress(previous, states.Begin)
 					end
 				end)
-				scrollHits = reach.objects
 				detector = options.detector(received)
 				if detector then
 					drag(at, "DragStart")
@@ -184,40 +174,46 @@ local function create(env: Environment.Environment, options: Options): Controlle
 				end
 				transition(at, reach.hovered, received, object, false)
 				options.focus(received[1], object)
-				local consumed = detector ~= nil or reach.sunk
-				env.fire(service, "InputBegan", object, consumed)
-				env.fire(service, "TouchStarted", object, consumed)
+				firePair("InputBegan", "TouchStarted", object, detector ~= nil or reach.sunk)
 			else
 				local consumed = detector ~= nil or reach.sunk
 				longPending = false
 				drag(at, "DragEnd")
 				if not detector and not cancelled then
 					signalButton(reach.button, "MouseButton1Up", at)
+					local receivedSet = toSet(received)
 					for _, target in pressed do
-						if target:IsA "GuiButton" and table.find(received, target) and env.isAlive(target) then
-							click(target, object)
+						if target:IsA "GuiButton" and receivedSet[target] and env.isAlive(target) then
+							if options.read(target, "Active") == true then
+								local prior, released = activations[target], env.now()
+								local count = if prior
+										and released - prior.released < options.activationWindowSeconds
+									then prior.count + 1
+									else 0
+								activations[target] = { released = released, count = count }
+								env.fire(target, "Activated", object, count)
+							end
+							env.fire(target, "MouseButton1Click")
 						end
 					end
 				end
 				transition(at, {}, {}, object, true)
-				env.fire(service, "InputEnded", object, consumed)
-				env.fire(service, "TouchEnded", object, consumed)
+				firePair("InputEnded", "TouchEnded", object, consumed)
 				if longActive then
 					longActive = false
 					longPress(at, states.End)
 				end
-				contact, detector = nil, nil
-				pressed, longTargets, scrollHits = {}, {}, {}
+				contact, detector, pressed, longTargets, scrollHits = nil, nil, {}, {}, {}
 			end
 		end,
 		scrolls = function(): { Instance }
-			local found: { Instance } = {}
+			local found: { Instance }, seen: { [Instance]: boolean } = {}, {}
 			for _, object in scrollHits do
 				local frame = if object:IsA "ScrollingFrame"
 					then object
 					else object:FindFirstAncestorWhichIsA "ScrollingFrame"
-				if frame and not table.find(found, frame) then
-					table.insert(found, frame)
+				if frame and not seen[frame] then
+					seen[frame], found[#found + 1] = true, frame
 				end
 			end
 			return found
@@ -227,8 +223,7 @@ local function create(env: Environment.Environment, options: Options): Controlle
 			if contact then
 				env.poke(contact, "UserInputState", states.Cancel)
 			end
-			contact, detector = nil, nil
-			hovered, reached, pressed, longTargets, scrollHits = {}, {}, {}, {}, {}
+			contact, detector, hovered, reached, pressed, longTargets, scrollHits = nil, nil, {}, {}, {}, {}, {}
 			table.clear(activations)
 		end,
 	}

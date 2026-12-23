@@ -5,7 +5,6 @@ local Values = require "./ui-values"
 local Style = require "./ui-style"
 local Enum = require "./datatypes/enum"
 local Datatypes = require "./datatypes"
-
 local Hidden = require "./hidden-state"
 
 type Instance = Environment.Instance
@@ -68,153 +67,110 @@ export type Selection = {
 	rejected: { Rejection },
 }
 
-local instanceMethods: { [string]: unknown } = { GetStyled = true, GetStyledPropertyChangedSignal = true }
-local textBoxProperties: { [string]: unknown } = { Text = "", ClearTextOnFocus = true }
-local textBoxMethods: { [string]: unknown } = { CaptureFocus = true, ReleaseFocus = true, IsFocused = true }
-local userInputServiceMethods: { [string]: unknown } = { GetFocusedTextBox = true }
-local guiServiceProperties: { [string]: unknown } = { SelectedObject = false }
-local guiServiceMethods: { [string]: unknown } = { GetGuiInset = true }
-local textServiceMethods: { [string]: unknown } = { GetTextSize = true, GetTextBoundsAsync = true }
-local styleRuleProperties: { [string]: unknown } = { Selector = "", Priority = 0 }
-local styleRuleMethods: { [string]: unknown } = {
-	GetProperties = true,
-	SetProperties = true,
-	GetProperty = true,
-	SetProperty = true,
-	GetPropertyTransitions = true,
-	SetPropertyTransitions = true,
-	SetPropertyTransition = true,
-	GetDefaultPropertyTransition = true,
-	SetDefaultPropertyTransition = true,
-}
-local styleLinkProperties: { [string]: unknown } = { StyleSheet = false }
-local styleSheetMethods: { [string]: unknown } = { GetDerives = true, SetDerives = true }
-local videoFrameProperties: { [string]: unknown } = { Playing = false, TimePosition = 0 }
-local videoFrameMethods: { [string]: unknown } = { Play = true, Pause = true }
-local path2DMethods: { [string]: unknown } = {
-	GetControlPoints = true,
-	SetControlPoints = true,
-	GetControlPoint = true,
-	InsertControlPoint = true,
-	RemoveControlPoint = true,
-	UpdateControlPoint = true,
-	GetLength = true,
-	GetPositionOnCurve = true,
-	GetPositionOnCurveArcLength = true,
-	GetTangentOnCurve = true,
-	GetTangentOnCurveArcLength = true,
-	GetBoundingRect = true,
-	GetMaxControlPoints = true,
-}
-local uiPageLayoutProperties: { [string]: unknown } = { CurrentPage = false, Animated = false }
-local uiPageLayoutMethods: { [string]: unknown } = { JumpTo = true, JumpToIndex = true, Next = true, Previous = true }
+local function flagSet(names: string): { [string]: unknown }
+	local out: { [string]: unknown } = {}
+	for name in names:gmatch "%S+" do
+		out[name] = true
+	end
+	return out
+end
 
 local classes: { [string]: Environment.ClassSpec } = {
-	Instance = { methods = instanceMethods },
+	Instance = { methods = flagSet "GetStyled GetStyledPropertyChangedSignal" },
 	TextBox = {
 		super = "GuiObject",
-		properties = textBoxProperties,
+		properties = { Text = "", ClearTextOnFocus = true },
 		events = { "Focused", "FocusLost" },
-		methods = textBoxMethods,
+		methods = flagSet "CaptureFocus ReleaseFocus IsFocused",
 	},
-	UserInputService = { super = "Instance", creatable = true, methods = userInputServiceMethods },
+	UserInputService = { super = "Instance", creatable = true, methods = flagSet "GetFocusedTextBox" },
 	GuiService = {
 		super = "Instance",
 		creatable = true,
-		properties = guiServiceProperties,
-		methods = guiServiceMethods,
+		properties = { SelectedObject = false },
+		methods = flagSet "GetGuiInset",
 	},
-	TextService = {
-		super = "Instance",
-		creatable = true,
-		methods = textServiceMethods,
-	},
+	TextService = { super = "Instance", creatable = true, methods = flagSet "GetTextSize GetTextBoundsAsync" },
 	StyleRule = {
 		super = "Instance",
-		properties = styleRuleProperties,
-		methods = styleRuleMethods,
+		properties = { Selector = "", Priority = 0 },
+		methods = flagSet "GetProperties SetProperties GetProperty SetProperty GetPropertyTransitions SetPropertyTransitions SetPropertyTransition GetDefaultPropertyTransition SetDefaultPropertyTransition",
 	},
-	StyleLink = { super = "Instance", properties = styleLinkProperties },
-	StyleSheet = { super = "Instance", methods = styleSheetMethods },
+	StyleLink = { super = "Instance", properties = { StyleSheet = false } },
+	StyleSheet = { super = "Instance", methods = flagSet "GetDerives SetDerives" },
 	VideoFrame = {
 		super = "GuiObject",
-		properties = videoFrameProperties,
+		properties = { Playing = false, TimePosition = 0 },
 		events = { "Played", "Paused" },
-		methods = videoFrameMethods,
+		methods = flagSet "Play Pause",
 	},
 	Path2D = {
 		super = "Instance",
 		events = { "ControlPointChanged" },
-		methods = path2DMethods,
+		methods = flagSet "GetControlPoints SetControlPoints GetControlPoint InsertControlPoint RemoveControlPoint UpdateControlPoint GetLength GetPositionOnCurve GetPositionOnCurveArcLength GetTangentOnCurve GetTangentOnCurveArcLength GetBoundingRect GetMaxControlPoints",
 	},
 	UIPageLayout = {
 		super = "Instance",
-		properties = uiPageLayoutProperties,
+		properties = { CurrentPage = false, Animated = false },
 		events = { "PageEnter", "PageLeave", "Stopped" },
-		methods = uiPageLayoutMethods,
+		methods = flagSet "JumpTo JumpToIndex Next Previous",
 	},
 }
 
 local function visible(object: Instance): boolean
-	local current: Instance? = object
-	while current ~= nil do
-		local node: Instance = current
-		local parent = node.Parent
-		if node:IsA "GuiObject" and node.Visible == false then
+	local cur: Instance? = object
+	while cur ~= nil do
+		if cur:IsA "GuiObject" and cur.Visible == false or cur:IsA "ScreenGui" and cur.Enabled == false then
 			return false
 		end
-		if node:IsA "ScreenGui" and node.Enabled == false then
-			return false
-		end
-		current = parent
+		cur = cur.Parent
 	end
 	return true
 end
 
 local function selection(options: Options?): Selection
 	local settings: Options = options or {}
-	local ignoring = settings.selection == "ignore"
-	local native = settings.selection == "native"
+	local ignoring, native = settings.selection == "ignore", settings.selection == "native"
 	assert(
 		settings.selection == nil or settings.selection == "raise" or ignoring or native,
 		'selection must be "raise", "ignore" or "native"'
 	)
 	local rejected: { Rejection } = {}
-	local function validate(_className: string, property: string, value: unknown, _operation: "set" | "poke"): boolean?
-		if property ~= "SelectedObject" or value == nil then
-			return nil
-		end
-		assert(Environment.isInstance(value), "SelectedObject requires a simulated instance")
-		local object = Environment.assertInstance(value)
-		assert(object:IsA "GuiObject", "SelectedObject requires a GuiObject")
-		if native or settings.requirePlayerGui == true then
-			assert(
-				object:FindFirstAncestorWhichIsA "PlayerGui" ~= nil,
-				"SelectedObject requires a descendant of a PlayerGui"
-			)
-		end
-		if native then
-			return nil
-		end
-		local reason: string? = nil
-		if not visible(object) then
-			reason = "SelectedObject cannot select a hidden control"
-		else
-			local ok, selectable = pcall(function(): unknown
-				return object.Selectable
-			end)
-			if ok and selectable == false then
-				reason = "SelectedObject requires a selectable control"
+	return {
+		rejected = rejected,
+		validate = function(_className: string, property: string, value: unknown, _operation: "set" | "poke"): boolean?
+			if property ~= "SelectedObject" or value == nil then
+				return nil
 			end
-		end
-		if reason == nil then
-			return nil
-		end
-		assert(ignoring, reason)
-		table.insert(rejected, { target = object, reason = reason })
-		return false
-	end
-	return { validate = validate, rejected = rejected }
+			assert(Environment.isInstance(value), "SelectedObject requires a simulated instance")
+			local object = Environment.assertInstance(value)
+			assert(object:IsA "GuiObject", "SelectedObject requires a GuiObject")
+			if native or settings.requirePlayerGui == true then
+				assert(
+					object:FindFirstAncestorWhichIsA "PlayerGui" ~= nil,
+					"SelectedObject requires a descendant of a PlayerGui"
+				)
+			end
+			if native then
+				return nil
+			end
+			local reason: string? = if not visible(object) then "SelectedObject cannot select a hidden control" else nil
+			if reason == nil then
+				local ok, selectable = pcall(function(): unknown
+					return object.Selectable
+				end)
+				if ok and selectable == false then
+					reason = "SelectedObject requires a selectable control"
+				end
+			end
+			if reason == nil then
+				return nil
+			end
+			assert(ignoring, reason)
+			table.insert(rejected, { target = object, reason = reason })
+			return false
+		end,
+	}
 end
 
 local function validateProperty(className: string, property: string, value: unknown, operation: "set" | "poke")
@@ -224,8 +180,7 @@ end
 local function attach(env: Environment.Environment, options: Options?, rule: Selection?): Controller
 	local settings: Options = options or {}
 	local selected = rule or selection(options)
-	local focused: Instance? = nil
-	local focusConnection: Environment.Connection? = nil
+	local focused: Instance?, focusConnection: Environment.Connection? = nil, nil
 	local function focusEvent(object: Instance, event: string)
 		local root = object:FindFirstAncestorWhichIsA "DataModel"
 		local input = if root then root:FindFirstChildOfClass "UserInputService" else nil
@@ -264,8 +219,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		if object.ClearTextOnFocus == true then
 			object.Text = ""
 		end
-		local text = tostring(object.Text)
-		pcall(env.poke, object, "CursorPosition", #text + 1)
+		pcall(env.poke, object, "CursorPosition", #tostring(object.Text) + 1)
 		env.fire(object, "Focused")
 		focusEvent(object, "TextBoxFocused")
 	end)
@@ -277,37 +231,27 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 	env.fake("TextBox.IsFocused", function(object: Instance): boolean
 		return focused == object
 	end)
-	env.fake("ScrollingFrame.GetScrollVelocity", function(_object: Instance): Datatypes.Vector2Value
+	env.fake("ScrollingFrame.GetScrollVelocity", function(): Datatypes.Vector2Value
 		return Datatypes.Vector2.zero
 	end)
-	env.fake("ScrollingFrame.ResetScrollVelocity", function(_object: Instance) end)
-	env.fake("UserInputService.GetFocusedTextBox", function(_object: Instance): Instance?
+	env.fake("ScrollingFrame.ResetScrollVelocity", function() end)
+	env.fake("UserInputService.GetFocusedTextBox", function(): Instance?
 		return focused
 	end)
 	if settings.measureText then
 		local measure = settings.measureText
 		env.fake(
 			"TextService.GetTextSize",
-			function(_object: Instance, text: string, size: number, font: Enum.EnumItem, bounds: Values.Vector): unknown
+			function(_obj: Instance, text: string, size: number, font: Enum.EnumItem, bounds: Values.Vector): unknown
 				return measure(text, size, font, bounds)
 			end
 		)
 	end
 	if settings.measureBounds then
 		local measure = settings.measureBounds
-		env.fake(
-			"TextService.GetTextBoundsAsync",
-			function(_object: Instance, parameters: Values.TextParameters): unknown
-				local bounds = measure {
-					Text = parameters.Text,
-					Font = parameters.Font,
-					Size = parameters.Size,
-					Width = parameters.Width,
-					RichText = parameters.RichText,
-				}
-				return bounds
-			end
-		)
+		env.fake("TextService.GetTextBoundsAsync", function(_obj: Instance, p: Values.TextParameters): unknown
+			return (measure { Text = p.Text, Font = p.Font, Size = p.Size, Width = p.Width, RichText = p.RichText })
+		end)
 	end
 	local invalidateStyle: (Instance?) -> () = function() end
 	local function restyled(object: Instance)
@@ -315,53 +259,45 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 	end
 	local properties: Style.Properties = attachProperties(env, restyled)
 	local transitions: Style.Properties = attachTransitions(env, restyled)
-	local derives = attachDerives(env, restyled)
-	local function mapMethods(
-		prefix: string,
-		store: { [Instance]: { [string]: unknown } },
-		getter: string,
-		setter: string
-	)
-		env.fake(prefix .. "." .. getter, function(object: Instance): { [string]: unknown }
+	local derives, points = attachDerives(env, restyled), attachPoints(env)
+	local function mapStore(store: Style.Properties, tag: string, getter: string, setter: string, setOne: string)
+		env.fake("StyleRule." .. getter, function(object: Instance): { [string]: unknown }
 			return table.clone(store[object] or {})
 		end)
-		env.fake(prefix .. "." .. setter, function(object: Instance, values: { [string]: unknown })
+		env.fake("StyleRule." .. setter, function(object: Instance, values: { [string]: unknown })
 			invalidateStyle(object)
 			store[object] = table.clone(values)
 			invalidateStyle(object)
-			env.hiddenChanged(object, if store == properties then "style properties" else "style transitions")
+			env.hiddenChanged(object, tag)
+		end)
+		env.fake("StyleRule." .. setOne, function(object: Instance, name: string, value: unknown)
+			invalidateStyle(object)
+			local values = store[object] or {}
+			store[object], values[name] = values, value
+			invalidateStyle(object)
+			env.hiddenChanged(object, tag)
 		end)
 	end
-	mapMethods("StyleRule", properties, "GetProperties", "SetProperties")
-	mapMethods("StyleRule", transitions, "GetPropertyTransitions", "SetPropertyTransitions")
-	env.fake("StyleRule.GetProperty", function(object: Instance, name: string): unknown
-		return (properties[object] or {})[name]
-	end)
-	local function setValue(
-		store: { [Instance]: { [string]: unknown } },
-		object: Instance,
-		name: string,
-		value: unknown
+	mapStore(properties, "style properties", "GetProperties", "SetProperties", "SetProperty")
+	mapStore(
+		transitions,
+		"style transitions",
+		"GetPropertyTransitions",
+		"SetPropertyTransitions",
+		"SetPropertyTransition"
 	)
-		invalidateStyle(object)
-		local values = store[object] or {}
-		store[object] = values
-		values[name] = value
-		invalidateStyle(object)
-		env.hiddenChanged(object, if store == properties then "style properties" else "style transitions")
-	end
-	env.fake("StyleRule.SetProperty", function(object: Instance, name: string, value: unknown)
-		setValue(properties, object, name, value)
-	end)
-	env.fake("StyleRule.SetPropertyTransition", function(object: Instance, name: string, value: unknown)
-		setValue(transitions, object, name, value)
+	env.fake("StyleRule.GetProperty", function(object: Instance, name: string): unknown
+		return if properties[object] then properties[object][name] else nil
 	end)
 	env.fake("StyleRule.GetDefaultPropertyTransition", function(object: Instance): unknown
-		local values = transitions[object]
-		return if values then values["*"] else nil
+		return if transitions[object] then transitions[object]["*"] else nil
 	end)
 	env.fake("StyleRule.SetDefaultPropertyTransition", function(object: Instance, value: unknown)
-		setValue(transitions, object, "*", value)
+		invalidateStyle(object)
+		local values = transitions[object] or {}
+		transitions[object], values["*"] = values, value
+		invalidateStyle(object)
+		env.hiddenChanged(object, "style transitions")
 	end)
 	env.fake("StyleSheet.GetDerives", function(object: Instance): { Instance }
 		return table.clone(derives[object] or {})
@@ -375,15 +311,14 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		invalidateStyle(object)
 		env.hiddenChanged(object, "style derives")
 	end)
-	env.fake("VideoFrame.Play", function(object: Instance)
-		env.poke(object, "Playing", true)
-		env.fire(object, "Played", env.propertyOf(object, "Video"))
-	end)
-	env.fake("VideoFrame.Pause", function(object: Instance)
-		env.poke(object, "Playing", false)
-		env.fire(object, "Paused", env.propertyOf(object, "Video"))
-	end)
-	local points = attachPoints(env)
+	local function videoState(playing: boolean, event: string)
+		return function(object: Instance)
+			env.poke(object, "Playing", playing)
+			env.fire(object, event, env.propertyOf(object, "Video"))
+		end
+	end
+	env.fake("VideoFrame.Play", videoState(true, "Played"))
+	env.fake("VideoFrame.Pause", videoState(false, "Paused"))
 	env.fake("Path2D.SetControlPoints", function(object: Instance, values: { unknown })
 		points[object] = table.clone(values)
 		env.hiddenChanged(object, "path points")
@@ -409,18 +344,15 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		env.fire(object, "PageEnter", page)
 	end)
 	env.onClone(function(source: Instance, copy: Instance, remap: (Instance) -> Instance)
-		local function copyTable(store: { [Instance]: { [string]: unknown } })
+		for _, store in { properties, transitions } do
 			if store[source] ~= nil then
 				store[copy] = table.clone(store[source])
 			end
 		end
-		copyTable(properties)
-		copyTable(transitions)
-		local derived = derives[source]
-		if derived ~= nil then
+		if derives[source] ~= nil then
 			local mapped: { Instance } = {}
-			for _, value in derived do
-				table.insert(mapped, remap(value))
+			for i, value in derives[source] do
+				mapped[i] = remap(value)
 			end
 			derives[copy] = mapped
 		end
@@ -438,8 +370,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		return style.styled(object, property, selector)
 	end)
 	env.fake("Instance.GetStyledPropertyChangedSignal", style.signal)
-	local methods: { [string]: Environment.Method } = settings.methods or {}
-	for member, handler in methods do
+	for member, handler in settings.methods or {} do
 		env.fake(member, handler)
 	end
 	return {

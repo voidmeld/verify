@@ -1,19 +1,9 @@
 --!strict
-local CallScanner = require "../checks/call-scanner"
-local SourceScan = require "../checks/source-scan"
-export type Hit = {
-	path: string,
-	line: number,
-	rule: string,
-	snippet: string,
-}
+local CS = require "../checks/call-scanner"
+local SS = require "../checks/source-scan"
 
-export type Entry = {
-	path: string,
-	snippet: string,
-	reason: string,
-}
-
+export type Hit = { path: string, line: number, rule: string, snippet: string }
+export type Entry = { path: string, snippet: string, reason: string }
 export type Carried = { names: { [string]: boolean }, constants: { [string]: boolean } }
 export type Policy = {
 	stringLimit: number,
@@ -22,230 +12,178 @@ export type Policy = {
 	protectedNames: { [string]: boolean },
 	excludedPaths: { [string]: boolean },
 }
+
+local READ_NEEDLES = { ":GetAttribute(", ":GetAttributeChangedSignal(" }
+local LITERALS: { [string]: boolean } = { ["nil"] = true, ["true"] = true, ["false"] = true }
+local MIXED = { "%f[%w_]if%f[^%w_]", "%f[%w_]and%f[^%w_]", "%f[%w_]or%f[^%w_]" }
+local function keyOf(x: { path: string, snippet: string }): string
+	return x.path .. "\0" .. x.snippet
+end
+local function byPathLine(a: Hit, b: Hit): boolean
+	return if a.path ~= b.path then a.path < b.path else a.line < b.line
+end
+local function trim(s: string): string
+	return s:match "^%s*(.-)%s*$" or ""
+end
+
 local function configure(policy: Policy)
-	local function normalize(text: string): string
-		return SourceScan.normalize(text, 160)
-	end
-
-	local function mixesKinds(top: string): boolean
-		return string.find(top, "%f[%w_]if%f[^%w_]") ~= nil
-			or string.find(top, "%f[%w_]and%f[^%w_]") ~= nil
-			or string.find(top, "%f[%w_]or%f[^%w_]") ~= nil
-			or string.find(top, "..", 1, true) ~= nil
-	end
-
-	local function isProvablyBounded(expression: string): boolean
-		local text = string.match(expression, "^%s*(.-)%s*$") or ""
-		if text == "nil" or text == "true" or text == "false" then
+	local function isProvablyBounded(expr: string): boolean
+		local t = trim(expr)
+		if LITERALS[t] or t:match "^%-?%d[%d%._]*$" or t:match "^0[xX]%x+$" then
 			return true
 		end
-		if string.match(text, "^%-?%d[%d%._]*$") ~= nil or string.match(text, "^0[xX]%x+$") ~= nil then
-			return true
-		end
-		local quoted = string.match(text, '^"(.*)"$') or string.match(text, "^'(.*)'$")
-		if quoted ~= nil and string.find(quoted, '[^\\]"') == nil and string.find(text, "^'") == nil then
-			return CallScanner.literalBytes(quoted) <= policy.stringLimit
-		end
-		if quoted ~= nil and CallScanner.skipQuoted(text, 1) == #text + 1 then
-			return CallScanner.literalBytes(quoted) <= policy.stringLimit
+		local q = t:match '^"(.*)"$' or t:match "^'(.*)'$"
+		if q and ((not q:find '[^\\]"' and not t:find "^'") or CS.skipQuoted(t, 1) == #t + 1) then
+			return CS.literalBytes(q) <= policy.stringLimit
 		end
 		for _, callee in policy.boundedCalls do
-			if CallScanner.wholeCall(text, callee) ~= nil then
+			if CS.wholeCall(t, callee) then
 				return true
 			end
 		end
-		local sub = CallScanner.wholeCall(text, "string.sub(")
-		if sub ~= nil and #sub == 3 then
-			local first = string.match(sub[2], "^%s*(.-)%s*$")
-			local last = tonumber(string.match(sub[3], "^%s*(.-)%s*$") or "")
-			if first == "1" and last ~= nil and last >= 0 and last <= policy.stringLimit then
+		local sub = CS.wholeCall(t, "string.sub(")
+		if sub and #sub == 3 then
+			local last = tonumber(trim(sub[3]))
+			if trim(sub[2]) == "1" and last and last >= 0 and last <= policy.stringLimit then
 				return true
 			end
 		end
-		local mathCall = string.match(text, "^math%.%a+%(")
-		if mathCall ~= nil and CallScanner.wholeCall(text, mathCall) ~= nil then
+		local mc = t:match "^math%.%a+%("
+		if mc and CS.wholeCall(t, mc) then
 			return true
 		end
-		local top = CallScanner.topLevel(text)
-		if mixesKinds(top) then
+		local top = CS.topLevel(t)
+		if top:find("..", 1, true) then
 			return false
 		end
-		if string.sub(text, 1, 1) == "#" or string.match(text, "^not%s") ~= nil then
-			return true
+		for _, pat in MIXED do
+			if top:find(pat) then
+				return false
+			end
 		end
-		if string.find(top, "[=~<>]=") ~= nil or string.find(top, "[<>]") ~= nil then
-			return true
-		end
-		if string.find(top, "[%+%-%*/%%%^]") ~= nil then
-			return true
-		end
-		return false
+		return t:sub(1, 1) == "#"
+			or t:match "^not%s" ~= nil
+			or top:find "[=~<>]=" ~= nil
+			or top:find "[<>]" ~= nil
+			or top:find "[%+%-%*/%%%^]" ~= nil
 	end
-
-	local function receiverOf(source: string, position: number): string
-		local before = string.sub(source, math.max(1, position - 80), position - 1)
-		return string.match(before, "([%w_%.%[%]]+)%s*$") or ""
-	end
-
-	local function playerReceiver(receiver: string): boolean
-		local last = string.lower(string.match(receiver, "([%w_]+)[%]%[]*$") or "")
+	local function playerReceiver(src: string, pos: number): boolean
+		local recv = src:sub(math.max(1, pos - 80), pos - 1):match "([%w_%.%[%]]+)%s*$" or ""
+		local last = (recv:match "([%w_]+)[%]%[]*$" or ""):lower()
 		for _, word in policy.protectedReceivers do
-			if string.find(last, word, 1, true) ~= nil then
+			if last:find(word, 1, true) then
 				return true
 			end
 		end
 		return false
 	end
-
-	local function carriedArgument(argument: string, carried: Carried, localConstants: { [string]: boolean }): boolean
-		local text = string.match(argument, "^%s*(.-)%s*$") or ""
-		local literal = string.match(text, '^"([^"]*)"$') or string.match(text, "^'([^']*)'$")
-		if literal ~= nil then
-			return carried.names[literal] == true
+	local function carriedArgument(arg: string, carried: Carried, locals: { [string]: boolean }): boolean
+		local t = trim(arg)
+		local lit = t:match '^"([^"]*)"$' or t:match "^'([^']*)'$"
+		if lit then
+			return carried.names[lit] == true
+		elseif t:match "^[%w_]+$" then
+			return locals[t] == true
 		end
-		if string.match(text, "^[%w_]+$") ~= nil then
-			return localConstants[text] == true
-		end
-		local field = string.match(text, "^[%w_]+%.([%w_]+)$")
-		return field ~= nil and string.find(field, "_", 1, true) ~= nil and carried.constants[field] == true
+		local field = t:match "^[%w_]+%.([%w_]+)$"
+		return field ~= nil and field:find("_", 1, true) ~= nil and carried.constants[field] == true
 	end
-
 	local function carriedConstants(sources: { string }): { [string]: boolean }
 		local out: { [string]: boolean } = {}
-		for _, source in sources do
-			for name, value in string.gmatch(source, '%f[%w_]([%w_]+)%s*=%s*"([^"\n]*)"') do
-				if value ~= nil and name ~= nil and policy.protectedNames[value] then
+		for _, src in sources do
+			for name, val in src:gmatch '%f[%w_]([%w_]+)%s*=%s*"([^"\n]*)"' do
+				if val and name and policy.protectedNames[val] then
 					out[name] = true
 				end
 			end
 		end
 		return out
 	end
-
 	local function lintFile(path: string, contents: string, carried: Carried?): { Hit }
 		local hits: { Hit } = {}
-		if policy.excludedPaths[path] or string.match(path, "%.verify%.luau$") ~= nil then
+		if policy.excludedPaths[path] or path:match "%.verify%.luau$" then
 			return hits
 		end
-		local readers = carried or { names = policy.protectedNames, constants = {} }
-		local localConstants = carriedConstants { contents }
-		for _, needle in { ":GetAttribute(", ":GetAttributeChangedSignal(" } do
-			for _, call in CallScanner.findCalls(contents, needle) do
-				if #call.args == 1 and carriedArgument(call.args[1], readers, localConstants) then
-					table.insert(hits, {
-						path = path,
-						line = CallScanner.lineOf(contents, call.start),
-						rule = "raw-carried-read",
-						snippet = normalize(string.sub(contents, call.start, call.stop)),
-					})
+		local function add(pos: number, stop: number, rule: string)
+			hits[#hits + 1] = {
+				path = path,
+				line = CS.lineOf(contents, pos),
+				rule = rule,
+				snippet = SS.normalize(contents:sub(pos, stop), 160),
+			}
+		end
+		local readers, locals =
+			carried or { names = policy.protectedNames, constants = {} }, carriedConstants { contents }
+		for _, needle in READ_NEEDLES do
+			for _, c in CS.findCalls(contents, needle) do
+				if #c.args == 1 and carriedArgument(c.args[1], readers, locals) then
+					add(c.start, c.stop, "raw-carried-read")
 				end
 			end
 		end
-		for _, call in CallScanner.findCalls(contents, ":SetAttribute(") do
-			local snippet = normalize(string.sub(contents, call.start, call.stop))
-			if playerReceiver(receiverOf(contents, call.start)) then
-				table.insert(hits, {
-					path = path,
-					line = CallScanner.lineOf(contents, call.start),
-					rule = "raw-player-attribute-write",
-					snippet = snippet,
-				})
-			elseif #call.args ~= 2 then
-				table.insert(hits, {
-					path = path,
-					line = CallScanner.lineOf(contents, call.start),
-					rule = "attribute-write-shape",
-					snippet = snippet,
-				})
-			elseif not isProvablyBounded(call.args[2]) then
-				table.insert(hits, {
-					path = path,
-					line = CallScanner.lineOf(contents, call.start),
-					rule = "unbounded-attribute-write",
-					snippet = snippet,
-				})
+		for _, c in CS.findCalls(contents, ":SetAttribute(") do
+			local rule = if playerReceiver(contents, c.start)
+				then "raw-player-attribute-write"
+				elseif #c.args ~= 2 then "attribute-write-shape"
+				elseif not isProvablyBounded(c.args[2]) then "unbounded-attribute-write"
+				else nil
+			if rule then
+				add(c.start, c.stop, rule)
 			end
 		end
-		for _, position in CallScanner.findReferences(contents, "SetAttribute") do
-			local stop = string.find(contents, "\n", position, true) or #contents
-			table.insert(hits, {
-				path = path,
-				line = CallScanner.lineOf(contents, position),
-				rule = "raw-attribute-reference",
-				snippet = normalize(string.sub(contents, position, stop)),
-			})
+		for _, pos in CS.findReferences(contents, "SetAttribute") do
+			add(pos, contents:find("\n", pos, true) or #contents, "raw-attribute-reference")
 		end
 		return hits
 	end
-
-	local function hitKey(hit: Hit): string
-		return hit.path .. "\0" .. hit.snippet
-	end
-
-	local function entryKey(entry: Entry): string
-		return entry.path .. "\0" .. entry.snippet
-	end
-
 	local function lint(files: { string }, entries: { Entry }, read: (string) -> string): ({ Hit }, { Entry })
-		local sources: { string } = {}
-		for _, path in files do
-			table.insert(sources, read(path))
+		local sources: { string }, found: { Hit } = {}, {}
+		for _, p in files do
+			sources[#sources + 1] = read(p)
 		end
 		local carried: Carried = { names = policy.protectedNames, constants = carriedConstants(sources) }
-		local found: { Hit } = {}
-		for index, path in files do
-			for _, hit in lintFile(path, sources[index], carried) do
-				table.insert(found, hit)
+		for i, p in files do
+			for _, h in lintFile(p, sources[i], carried) do
+				found[#found + 1] = h
 			end
 		end
-		local reconciled = SourceScan.reconcile(found, entries, hitKey, entryKey)
-		local hits = reconciled.hits
-		table.sort(hits, function(left: Hit, right: Hit): boolean
-			if left.path ~= right.path then
-				return left.path < right.path
-			end
-			return left.line < right.line
-		end)
-		return hits, reconciled.stale
+		local rec = SS.reconcile(found, entries, keyOf, keyOf)
+		table.sort(rec.hits, byPathLine)
+		return rec.hits, rec.stale
 	end
-
 	local function unreasoned(entries: { Entry }): { Entry }
 		local out: { Entry } = {}
-		for _, entry in entries do
-			local reason = string.match(entry.reason, "^%s*(.-)%s*$") or ""
-			if #reason < 20 then
-				table.insert(out, entry)
+		for _, e in entries do
+			if #trim(e.reason) < 20 then
+				out[#out + 1] = e
 			end
 		end
 		return out
 	end
-
 	local function check(
 		paths: { string },
 		entries: { Entry },
 		read: (string) -> string,
 		report: (string) -> ()
 	): number
-		local missing = unreasoned(entries)
-		if #missing > 0 then
-			report(("check-attribute-writes: %d allowlist entry(s) carry no reason"):format(#missing))
-			for _, entry in missing do
-				report(("  %s %s"):format(entry.path, entry.snippet))
+		local function rep(hdr: string, list: { Entry }): number
+			report(hdr:format(#list))
+			for _, e in list do
+				report(("  %s %s"):format(e.path, e.snippet))
 			end
 			return 1
+		end
+		local missing = unreasoned(entries)
+		if #missing > 0 then
+			return rep("check-attribute-writes: %d allowlist entry(s) carry no reason", missing)
 		end
 		local hits, stale = lint(paths, entries, read)
 		if #stale > 0 then
-			report(("check-attribute-writes: %d allowlist entry(s) match nothing"):format(#stale))
-			for _, entry in stale do
-				report(("  %s %s"):format(entry.path, entry.snippet))
-			end
-			return 1
-		end
-		if #hits > 0 then
+			return rep("check-attribute-writes: %d allowlist entry(s) match nothing", stale)
+		elseif #hits > 0 then
 			report(("check-attribute-writes: %d attribute write(s) outside the safe writer"):format(#hits))
-			for _, hit in hits do
-				report(("  %s:%d [%s] %s"):format(hit.path, hit.line, hit.rule, hit.snippet))
+			for _, h in hits do
+				report(("  %s:%d [%s] %s"):format(h.path, h.line, h.rule, h.snippet))
 			end
 			return 1
 		end

@@ -1,13 +1,8 @@
 --!strict
 
-export type Entry = {
-	read path: string,
-	read reason: string,
-	read category: string?,
-	read limit: number?,
-}
+export type Entry = { read path: string, read reason: string, read category: string?, read limit: number? }
 
-local function exemptions(entries: { read [number]: Entry }, minimum: number): { [string]: number }
+return function(entries: { read [number]: Entry }, minimum: number): { [string]: number }
 	assert(minimum > 0 and minimum % 1 == 0, "expected a positive integer minimum reason length")
 	local limits: { [string]: number } = {}
 	for _, entry in entries do
@@ -18,8 +13,7 @@ local function exemptions(entries: { read [number]: Entry }, minimum: number): {
 			key ..= ":" .. entry.category
 		end
 		assert(limits[key] == nil, key .. ": duplicate exemption")
-		local reason = entry.reason
-		local trimmed = if type(reason) == "string" then reason:match "^%s*(.-)%s*$" else nil
+		local trimmed = if type(entry.reason) == "string" then entry.reason:match "^%s*(.-)%s*$" else nil
 		assert(trimmed and (utf8.len(trimmed) or 0) >= minimum, `{key}: give a reason of at least {minimum} characters`)
 		local limit = entry.limit
 		assert(limit == nil or (limit > 0 and limit % 1 == 0), key .. ": expected a positive integer limit")
@@ -27,5 +21,3 @@ local function exemptions(entries: { read [number]: Entry }, minimum: number): {
 	end
 	return limits
 end
-
-return exemptions

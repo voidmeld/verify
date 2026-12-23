@@ -257,17 +257,21 @@ export type State = {
 	worldPivotSet: boolean?,
 	className: string,
 	class: Resolved,
-	values: { [string]: unknown },
-	children: { Instance },
+	classDefaults: { [string]: unknown },
+	values: { [string]: unknown }?,
+	children: { Instance }?,
 	parent: Instance?,
-	ancestryOrders: { [Instance]: number },
-	attributes: { [string]: unknown },
-	tags: { [string]: boolean },
-	signals: { [string]: Signal },
-	signalFires: { [string]: number },
+	parentOrder: number?,
+	hotFires: number?,
+	layoutStamp: number?,
+	ancestryOrders: { [Instance]: number }?,
+	attributes: { [string]: unknown }?,
+	tags: { [string]: boolean }?,
+	signals: { [string]: Signal }?,
+	signalFires: { [string]: number }?,
 	withheld: { [string]: string }?,
-	extras: { [string]: boolean },
-	doubles: { [string]: Override },
+	extras: { [string]: boolean }?,
+	doubles: { [string]: Override }?,
 	defaults: { [string]: InstanceMethod }?,
 	bound: { [string]: unknown }?,
 	destroyed: boolean,
@@ -275,4 +279,37 @@ export type State = {
 	removing: boolean,
 }
 
-return { CALLBACK_GONE = "Script that implemented this callback has been destroyed while calling async callback" }
+local NIL_OVERRIDE = {}
+
+local function readProp(state: State, key: string): unknown
+	local overrides = state.values
+	if overrides ~= nil then
+		local value = overrides[key]
+		if value ~= nil then
+			return if value == NIL_OVERRIDE then nil else value
+		end
+	end
+	return state.classDefaults[key]
+end
+
+local function writeProp(state: State, key: string, value: unknown)
+	local overrides = state.values
+	if overrides == nil then
+		local created: { [string]: unknown } = {}
+		state.values = created
+		overrides = created
+	end
+	assert(overrides ~= nil)
+	if value == nil and state.classDefaults[key] ~= nil then
+		overrides[key] = NIL_OVERRIDE
+	else
+		overrides[key] = value
+	end
+end
+
+return {
+	CALLBACK_GONE = "Script that implemented this callback has been destroyed while calling async callback",
+	NIL_OVERRIDE = NIL_OVERRIDE,
+	readProp = readProp,
+	writeProp = writeProp,
+}

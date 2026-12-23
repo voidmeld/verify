@@ -1,5 +1,4 @@
 --!strict
-
 local Shape = require "../core/shape"
 local Core = require "../core"
 local Native = require "./experience-host"
@@ -48,7 +47,6 @@ local function undeliverable(storage: DeliveryStorage, reason: DeliveryReason, d
 	channel:FireServer(reason, detail)
 	return true
 end
-
 local function record(value: unknown): { [string]: unknown }
 	assert(type(value) == "table", "session message must be a record")
 	return Shape.record(value, "session message")
@@ -58,22 +56,7 @@ local function strings(value: unknown): { string }
 	local result: { string } = {}
 	for _, item in value do
 		assert(type(item) == "string" and item ~= "", "invalid capability")
-		table.insert(result, item)
-	end
-	return result
-end
-local function artifacts(value: unknown): { Core.Artifact }
-	assert(type(value) == "table", "expected capture artifacts")
-	local result: { Core.Artifact } = {}
-	for _, item in value do
-		local fields = record(item)
-		assert(type(fields.name) == "string" and type(fields.reference) == "string", "invalid capture")
-		assert(fields.mediaType == nil or type(fields.mediaType) == "string", "invalid capture media type")
-		table.insert(result, {
-			name = fields.name,
-			reference = fields.reference,
-			mediaType = if type(fields.mediaType) == "string" then fields.mediaType else nil,
-		})
+		result[#result + 1] = item
 	end
 	return result
 end
@@ -84,15 +67,10 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 		options.runId ~= "" and options.clients >= 1 and options.clients <= 8 and options.clients % 1 == 0,
 		"invalid session identity or client count"
 	)
-	local players: { [string]: Player } = {}
-	local assigned: { [Player]: string } = {}
-	local ready: { [string]: { string } } = {}
-	local pending: { [string]: { actor: string, response: unknown } } = {}
-	local sequence, joined = 0, 0
-	local closed = false
-	local closing = false
-	local acknowledgments: { [string]: string } = {}
-	local connection: Connection? = nil
+	local players: { [string]: Player }, assigned: { [Player]: string }, ready: { [string]: { string } } = {}, {}, {}
+	local pending: { [string]: { actor: string, response: unknown } }, acks: { [string]: string } = {}, {}
+	local sequence, joined, closed, closing, connection: Connection? = 0, 0, false, false, nil
+
 	local function close()
 		if closed or closing then
 			return
@@ -101,31 +79,27 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 		local failures: { string } = {}
 		for actor, player in players do
 			if player.Parent ~= nil then
-				local ok, reason = pcall(function(): unknown
-					options.remote:FireClient(player, { runId = options.runId, kind = "close" })
-					return nil
-				end)
+				local ok, reason =
+					pcall(options.remote.FireClient, options.remote, player, { runId = options.runId, kind = "close" })
 				if not ok then
-					acknowledgments[actor] = tostring(reason)
+					acks[actor] = tostring(reason)
 				end
 			end
 		end
 		local limit = options.engine.now() + math.min(3, context:remainingSeconds())
 		while options.engine.now() < limit do
 			local waiting = false
-			for actor in players do
-				if players[actor].Parent ~= nil and acknowledgments[actor] == nil then
-					waiting = true
-				end
+			for actor, player in players do
+				waiting = waiting or (player.Parent ~= nil and acks[actor] == nil)
 			end
 			if not waiting then
 				break
 			end
 			options.sleep(0.01)
 		end
-		for actor in players do
-			if players[actor].Parent ~= nil and acknowledgments[actor] ~= "" then
-				table.insert(failures, actor .. ": " .. (acknowledgments[actor] or "cleanup acknowledgment timed out"))
+		for actor, player in players do
+			if player.Parent ~= nil and acks[actor] ~= "" then
+				failures[#failures + 1] = actor .. ": " .. (acks[actor] or "cleanup acknowledgment timed out")
 			end
 		end
 		closed = true
@@ -144,28 +118,29 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 		if fields.runId ~= options.runId then
 			return
 		end
-		if fields.kind == "closed" and closing and assigned[player] ~= nil then
-			acknowledgments[assigned[player]] = if fields.ok == true then "" else tostring(fields.error)
+		local actor = assigned[player]
+		if fields.kind == "closed" and closing and actor ~= nil then
+			acks[actor] = if fields.ok == true then "" else tostring(fields.error)
 		elseif closing then
 			return
 		elseif fields.kind == "hello" then
-			if assigned[player] == nil then
+			if actor == nil then
 				if joined >= options.clients then
 					return
 				end
 				joined += 1
-				local actor = "client-" .. tostring(joined)
+				actor = "client-" .. tostring(joined)
 				assigned[player], players[actor] = actor, player
 			end
-			options.remote:FireClient(player, { runId = options.runId, kind = "welcome", actor = assigned[player] })
-		elseif fields.kind == "ready" and assigned[player] ~= nil then
-			local ok, capabilities = pcall(strings, fields.capabilities)
+			options.remote:FireClient(player, { runId = options.runId, kind = "welcome", actor = actor })
+		elseif fields.kind == "ready" and actor ~= nil then
+			local ok, caps = pcall(strings, fields.capabilities)
 			if ok then
-				ready[assigned[player]] = capabilities
+				ready[actor] = caps
 			end
 		elseif fields.kind == "response" and type(fields.id) == "string" then
 			local waiting = pending[fields.id]
-			if waiting and waiting.actor == assigned[player] and waiting.response == nil then
+			if waiting and waiting.actor == actor and waiting.response == nil then
 				waiting.response = fields.response
 			end
 		end
@@ -191,9 +166,9 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 	for actor, caps in ready do
 		actorContexts[actor] = "client"
 		for _, cap in caps do
-			table.insert(capabilities, actor .. ":" .. cap)
+			capabilities[#capabilities + 1] = actor .. ":" .. cap
 			if not table.find(capabilities, cap) then
-				table.insert(capabilities, cap)
+				capabilities[#capabilities + 1] = cap
 			end
 		end
 	end
@@ -220,7 +195,7 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 		end
 		return result
 	end
-	local host = Native.create {
+	return Native.create {
 		engine = options.engine,
 		actor = "server",
 		actors = actorContexts,
@@ -231,8 +206,9 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 		capture = function(actor, checkpoint)
 			assert(ready[actor] ~= nil and table.find(ready[actor], "capture") ~= nil, "capture unavailable: " .. actor)
 			sequence += 1
+			local id = "capture:" .. tostring(sequence)
 			local response = record(exchange {
-				id = "capture:" .. tostring(sequence),
+				id = id,
 				request = {
 					actor = actor,
 					kind = "query",
@@ -242,31 +218,39 @@ local function server(context: Core.Context, options: ServerOptions): Core.CaseH
 				},
 			})
 			assert(
-				response.id == "capture:" .. tostring(sequence)
+				response.id == id
 					and response.actor == actor
 					and response.kind == "query"
 					and response.name == "verify.capture",
 				"capture response identity mismatch"
 			)
 			assert(response.ok == true, tostring(response.error))
-			return artifacts(response.value)
+			assert(type(response.value) == "table", "expected capture artifacts")
+			local result: { Core.Artifact } = {}
+			for _, item in response.value do
+				local f = record(item)
+				assert(type(f.name) == "string" and type(f.reference) == "string", "invalid capture")
+				assert(f.mediaType == nil or type(f.mediaType) == "string", "invalid capture media type")
+				result[#result + 1] = {
+					name = f.name,
+					reference = f.reference,
+					mediaType = if type(f.mediaType) == "string" then f.mediaType else nil,
+				}
+			end
+			return result
 		end,
 	}
-	return host
 end
 
 local function client(options: ClientOptions): () -> ()
 	assert(options.runId ~= "", "client requires a run identity")
-	local actor: string? = nil
-	local closed = false
-	local mismatched = false
-	local connection: Connection? = nil
+	local actor: string?, closed, mismatched, connection: Connection? = nil, false, false, nil
 	local capabilities = table.clone(options.capabilities)
 	local registry: Native.Registry =
 		{ actions = table.clone(options.registry.actions), queries = table.clone(options.registry.queries) }
 	local capture = options.capture
 	if capture then
-		table.insert(capabilities, "capture")
+		capabilities[#capabilities + 1] = "capture"
 		registry.queries["verify.capture"] = Native.endpoint(function(value): string
 			assert(type(value) == "string" and value ~= "", "capture requires checkpoint")
 			return value
@@ -309,10 +293,7 @@ local function client(options: ClientOptions): () -> ()
 			actor = fields.actor
 			options.remote:FireServer { runId = options.runId, kind = "ready", capabilities = capabilities }
 		elseif fields.kind == "close" then
-			local ok, reason = pcall(function(): unknown
-				close()
-				return nil
-			end)
+			local ok, reason = pcall(close)
 			options.remote:FireServer {
 				runId = options.runId,
 				kind = "closed",

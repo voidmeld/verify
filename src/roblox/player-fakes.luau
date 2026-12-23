@@ -1,21 +1,22 @@
 --!strict
-
 local Environment = require "./environment-types"
 local Vm = require "./value"
 
 type Instance = Environment.Instance
 
 local function defaults(assertInstance: (unknown) -> Instance): { [string]: unknown }
-	local function listed(service: Instance): { Instance }
+	local function findBy(service: Instance, byUserId: boolean, target: unknown): unknown
 		local method = Vm.value(service.GetPlayers)
 		assert(type(method) == "function", "GetPlayers must be a method")
 		local found = method(service)
 		assert(type(found) == "table", "GetPlayers must return a table")
-		local out: { Instance } = {}
 		for _, candidate in found do
-			out[#out + 1] = assertInstance(candidate)
+			local player = assertInstance(candidate)
+			if (if byUserId then player.UserId else player.Character) == target then
+				return player
+			end
 		end
-		return out
+		return nil
 	end
 	return {
 		["Players.GetPlayers"] = function(service: Instance): { Instance }
@@ -28,24 +29,12 @@ local function defaults(assertInstance: (unknown) -> Instance): { [string]: unkn
 			return out
 		end,
 		["Players.GetPlayerFromCharacter"] = function(service: Instance, character: Instance): unknown
-			for _, player in listed(service) do
-				if player.Character == character then
-					return player
-				end
-			end
-			return nil
+			return findBy(service, false, character)
 		end,
 		["Players.GetPlayerByUserId"] = function(service: Instance, userId: number): unknown
-			for _, player in listed(service) do
-				if player.UserId == userId then
-					return player
-				end
-			end
-			return nil
+			return findBy(service, true, userId)
 		end,
 	}
 end
 
-return {
-	defaults = defaults,
-}
+return { defaults = defaults }

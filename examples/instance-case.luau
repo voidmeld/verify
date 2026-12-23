@@ -1,8 +1,7 @@
 --!strict
 
 local Verify = require "../src/core"
-local Roblox = require "../src/roblox"
-local Instances = Roblox.instanceHost
+local Instances = require("../src/roblox").instanceHost
 
 local visible = Instances.property(function(value: unknown): boolean
 	assert(type(value) == "boolean", "Visible must be boolean")
@@ -12,6 +11,7 @@ local progress = Instances.attribute(function(value: unknown): number
 	assert(type(value) == "number", "progress must be numeric")
 	return value
 end)
+
 local case: Verify.NamedCase = {
 	id = "instance-state",
 	name = "state and hierarchy changes remain observable",

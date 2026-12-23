@@ -2,39 +2,29 @@
 
 local fs = require "@std/fs"
 
-export type File = {
-	path: string,
-	contents: string,
-}
-
+export type File = { path: string, contents: string }
 export type Skip = (relative: string, kind: string) -> boolean
 
-local function listSorted(root: string): ({ string }, { [string]: string })
+local function collectPaths(root: string, relRoot: string, suffixes: { string }, skip: Skip?, found: { string })
 	local names: { string } = {}
 	local kinds: { [string]: string } = {}
 	for _, entry in fs.listDirectory(root) do
-		table.insert(names, entry.name)
+		names[#names + 1] = entry.name
 		kinds[entry.name] = entry.type
 	end
 	table.sort(names)
-	return names, kinds
-end
-
-local function collectPaths(root: string, relativeRoot: string, suffixes: { string }, skip: Skip?, found: { string })
-	local names, kinds = listSorted(root)
 	for _, name in names do
 		local child = root .. "/" .. name
-		local relative = if relativeRoot == "" then name else relativeRoot .. "/" .. name
+		local relative = if relRoot == "" then name else relRoot .. "/" .. name
 		local kind = kinds[name]
 		if skip ~= nil and skip(relative, kind) then
 			continue
-		end
-		if kind == "dir" then
+		elseif kind == "dir" then
 			collectPaths(child, relative, suffixes, skip, found)
 		else
 			for _, suffix in suffixes do
 				if suffix == "" or string.sub(name, -#suffix) == suffix then
-					table.insert(found, child)
+					found[#found + 1] = child
 					break
 				end
 			end
@@ -43,11 +33,10 @@ local function collectPaths(root: string, relativeRoot: string, suffixes: { stri
 end
 
 local function paths(root: string, suffixes: { string }, found: { string }?): { string }
-	local collected = if found ~= nil then found else {}
-	if not fs.exists(root) then
-		return collected
+	local collected = found or {}
+	if fs.exists(root) then
+		collectPaths(root, "", suffixes, nil, collected)
 	end
-	collectPaths(root, "", suffixes, nil, collected)
 	return collected
 end
 
@@ -59,36 +48,33 @@ local function pathsSkipping(root: string, suffixes: { string }, skip: Skip): { 
 	return collected
 end
 
-local function files(root: string, suffixes: { string }): { File }
+local function readAll(list: { string }): { File }
 	local collected: { File } = {}
-	for _, path in paths(root, suffixes) do
-		table.insert(collected, { path = path, contents = fs.readFileToString(path) })
+	for i, path in list do
+		collected[i] = { path = path, contents = fs.readFileToString(path) }
 	end
 	return collected
+end
+
+local function files(root: string, suffixes: { string }): { File }
+	return readAll(paths(root, suffixes))
 end
 
 local function filesSkipping(root: string, suffixes: { string }, skip: Skip): { File }
-	local collected: { File } = {}
-	for _, path in pathsSkipping(root, suffixes, skip) do
-		table.insert(collected, { path = path, contents = fs.readFileToString(path) })
-	end
-	return collected
+	return readAll(pathsSkipping(root, suffixes, skip))
 end
 
 local function lineOf(contents: string, offset: number): number
-	local line = 1
-	for index = 1, offset - 1 do
-		if string.byte(contents, index) == 10 then
-			line += 1
+	local line, cursor = 1, 1
+	while cursor < offset do
+		local found = string.find(contents, "\n", cursor, true)
+		if found == nil or found >= offset then
+			break
 		end
+		line += 1
+		cursor = found + 1
 	end
 	return line
 end
 
-return {
-	paths = paths,
-	pathsSkipping = pathsSkipping,
-	files = files,
-	filesSkipping = filesSkipping,
-	lineOf = lineOf,
-}
+return { paths = paths, pathsSkipping = pathsSkipping, files = files, filesSkipping = filesSkipping, lineOf = lineOf }

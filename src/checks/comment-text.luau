@@ -7,28 +7,27 @@ end
 
 local function hashComments(source: string): { number }
 	local found: { number } = {}
-	local index = 1
-	while index <= #source do
-		local byte = string.byte(source, index)
-		if byte == string.byte "'" or byte == string.byte '"' then
-			local quote = byte
+	local index, len = 1, #source
+	while index <= len do
+		local b = string.byte(source, index)
+		if b == 39 or b == 34 then
 			index += 1
-			while index <= #source do
-				local current = string.byte(source, index)
-				if current == string.byte "\\" then
+			while index <= len do
+				local c = string.byte(source, index)
+				if c == 92 then
 					index += 2
-				elseif current == quote then
+				elseif c == b then
 					index += 1
 					break
-				elseif current == string.byte "\n" then
+				elseif c == 10 then
 					break
 				else
 					index += 1
 				end
 			end
-		elseif byte == string.byte "#" then
-			if index ~= 1 or string.byte(source, index + 1) ~= string.byte "!" then
-				table.insert(found, index)
+		elseif b == 35 then
+			if index ~= 1 or string.byte(source, 2) ~= 33 then
+				found[#found + 1] = index
 			end
 			index = lineEnd(source, index)
 		else
@@ -43,20 +42,20 @@ local function withoutHashComments(source: string, starts: { number }): string
 	local cursor = 1
 	for _, start in starts do
 		local lineStart = start
-		while lineStart > 1 and string.byte(source, lineStart - 1) ~= string.byte "\n" do
+		while lineStart > 1 and string.byte(source, lineStart - 1) ~= 10 do
 			lineStart -= 1
 		end
 		local prefix = string.sub(source, lineStart, start - 1)
 		local finish = lineEnd(source, start)
 		if string.match(prefix, "^[ \t]*$") ~= nil then
-			table.insert(pieces, string.sub(source, cursor, lineStart - 1))
+			pieces[#pieces + 1] = string.sub(source, cursor, lineStart - 1)
 			cursor = math.min(finish + 1, #source + 1)
 		else
-			table.insert(pieces, string.sub(source, cursor, lineStart - 1) .. (string.gsub(prefix, "%s+$", "")))
+			pieces[#pieces + 1] = string.sub(source, cursor, lineStart - 1) .. (string.gsub(prefix, "%s+$", ""))
 			cursor = finish
 		end
 	end
-	table.insert(pieces, string.sub(source, cursor))
+	pieces[#pieces + 1] = string.sub(source, cursor)
 	return table.concat(pieces)
 end
 

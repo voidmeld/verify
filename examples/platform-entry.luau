@@ -8,11 +8,9 @@ return function(host: Roblox.CaseHostName): Roblox.CaseEntry
 	local environment: { [string]: string } = { runtime = host }
 	if host ~= "simulator" then
 		local engine = Roblox.experienceHost.nativeEngine()
-		environment.context = engine.context
-		environment.placeId = tostring(engine.placeId)
-		environment.gameId = tostring(engine.gameId)
-		environment.version = engine.version
-		environment.studio = tostring(engine.studio)
+		environment.context, environment.version = engine.context, engine.version
+		environment.placeId, environment.gameId, environment.studio =
+			tostring(engine.placeId), tostring(engine.gameId), tostring(engine.studio)
 	end
 	return {
 		cases = { case },
@@ -22,9 +20,9 @@ return function(host: Roblox.CaseHostName): Roblox.CaseEntry
 			capabilities = case.requires,
 			environment = environment,
 			bind = function(_context: Core.Context): Core.CaseHost
-				return if host == "simulator"
-					then Roblox.instanceHost.simulated("server").host
-					else Roblox.instanceHost.native("server").host
+				return (if host == "simulator" then Roblox.instanceHost.simulated else Roblox.instanceHost.native)(
+					"server"
+				).host
 			end,
 		},
 	}

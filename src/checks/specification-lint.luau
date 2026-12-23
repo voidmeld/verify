@@ -6,25 +6,18 @@ local syntax = require "@std/syntax"
 local utils = require "@std/syntax/utils"
 local visitor = require "@std/syntax/visitor"
 local Consumer = require "../consumer"
+local LintFinding = require "./lint-finding"
 
-local ERROR: "error" = "error"
-type Finding = { lintname: string, location: syntax.Span, message: string, sourcepath: path.Path?, severity: "error" }
 local helpers: { [string]: boolean } = { it = true, describe = true, expect = true }
 
 return function(ruleset: Consumer.Ruleset, compact: boolean)
-	local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
-		local findings: { Finding } = {}
+	local function lint(root: syntax.CstStatBlock, file: path.Path?): { LintFinding.Finding }
+		local findings: { LintFinding.Finding } = {}
 		if not file or not tostring(file):match "%.verify%.luau$" then
 			return findings
 		end
 		local function report(location: syntax.Span, message: string)
-			table.insert(findings, {
-				lintname = "specification_policy",
-				location = location,
-				message = message,
-				sourcepath = file,
-				severity = ERROR,
-			})
+			findings[#findings + 1] = LintFinding.make("specification_policy", location, message, "error", file)
 		end
 		local source = fs.readFileToString(tostring(file))
 		for _, finding in Consumer.scan(source, tostring(file), ruleset) do

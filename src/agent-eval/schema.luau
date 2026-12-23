@@ -4,22 +4,52 @@ local Shape = require "../core/shape"
 
 export type Record = { [string]: unknown }
 
-local checkedString = Shape.checkedString
-
-local function absent(value: unknown): boolean
-	return value == nil or type(value) == "userdata"
+local text, finite, sortedKeys = Shape.requiredString, Shape.finite, Shape.sortedKeys
+local function absent(v: unknown): boolean
+	return v == nil or type(v) == "userdata"
 end
-
 local function fail(label: string, message: string): never
 	error(("%s %s"):format(label, message), 0)
 end
-
-local function record(value: unknown, label: string): Record
-	if type(value) ~= "table" then
+local function expect(ok: boolean, label: string, message: string)
+	if not ok then
+		fail(label, message)
+	end
+end
+local function field(v: unknown, key: string): unknown
+	if type(v) == "table" then
+		for name, item in v do
+			if name == key then
+				return if type(item) == "userdata" then nil else item
+			end
+		end
+	end
+	return nil
+end
+local function textOf(v: unknown): string?
+	return if type(v) == "string" then v else nil
+end
+local function nonneg(v: unknown): number
+	return if type(v) == "number" and finite(v) and v >= 0 then v else 0
+end
+local function finiteOf(v: unknown, divisor: number?): number?
+	return if type(v) == "number" and finite(v) then (if divisor ~= nil then v / divisor else v) else nil
+end
+local function items(v: unknown): { unknown }
+	local out: { unknown } = {}
+	if type(v) == "table" then
+		for _, item in v do
+			table.insert(out, item)
+		end
+	end
+	return out
+end
+local function record(v: unknown, label: string): Record
+	if type(v) ~= "table" then
 		return fail(label, "must be an object")
 	end
 	local fields: Record = {}
-	for key, item in value do
+	for key, item in v do
 		if type(key) ~= "string" then
 			return fail(label, "must be an object with string keys")
 		end
@@ -27,163 +57,131 @@ local function record(value: unknown, label: string): Record
 	end
 	return fields
 end
-
-local function only(value: Record, label: string, fields: { string }): ()
+local function optRecord(v: unknown, label: string): Record
+	return if absent(v) then {} else record(v, label)
+end
+local function only(v: Record, label: string, fields: { string })
 	local allowed: { [string]: boolean } = {}
-	for _, field in fields do
-		allowed[field] = true
+	for _, name in fields do
+		allowed[name] = true
 	end
-	for key in value do
-		if not allowed[key] then
-			fail(label, ("has an unknown field %q"):format(key))
-		end
+	for key in v do
+		expect(allowed[key] == true, label, ("has an unknown field %q"):format(key))
 	end
 end
-
-local text = Shape.requiredString
-
-local function optionalText(value: unknown, label: string): string?
-	if absent(value) then
-		return nil
-	end
-	return text(value, label)
+local function optionalText(v: unknown, label: string): string?
+	return if absent(v) then nil else text(v, label)
 end
-
-local function identifier(value: unknown, label: string): string
-	local candidate = text(value, label)
-	if #candidate > 64 or string.match(candidate, "^[A-Za-z0-9][A-Za-z0-9._-]*$") == nil then
-		return fail(label, "must be an identifier of letters, digits, '.', '_' or '-' (at most 64 characters)")
-	end
-	return candidate
+local function identifier(v: unknown, label: string): string
+	local s = text(v, label)
+	expect(
+		#s <= 64 and string.match(s, "^[A-Za-z0-9][A-Za-z0-9._-]*$") ~= nil,
+		label,
+		"must be an identifier of letters, digits, '.', '_' or '-' (at most 64 characters)"
+	)
+	return s
 end
-
-local finite = Shape.finite
-
-local function number(value: unknown, label: string, minimum: number?, integer: boolean?): number
-	if type(value) ~= "number" or not finite(value) then
+local function number(v: unknown, label: string, minimum: number?, integer: boolean?): number
+	if type(v) ~= "number" or not finite(v) then
 		return fail(label, "must be a finite number")
 	end
-	local result = value
-	if minimum ~= nil and result < minimum then
-		return fail(label, ("must be at least %s"):format(tostring(minimum)))
-	end
-	if integer == true and result % 1 ~= 0 then
-		return fail(label, "must be an integer")
-	end
-	return result
+	expect(minimum == nil or v >= minimum, label, ("must be at least %s"):format(tostring(minimum)))
+	expect(integer ~= true or v % 1 == 0, label, "must be an integer")
+	return v
 end
-
-local function optionalNumber(value: unknown, label: string, minimum: number?, integer: boolean?): number?
-	if absent(value) then
-		return nil
-	end
-	return number(value, label, minimum, integer)
+local function optionalNumber(v: unknown, label: string, minimum: number?, integer: boolean?): number?
+	return if absent(v) then nil else number(v, label, minimum, integer)
 end
-
-local function flag(value: unknown, label: string, default: boolean): boolean
-	if absent(value) then
+local function flag(v: unknown, label: string, default: boolean): boolean
+	if absent(v) then
 		return default
 	end
-	if type(value) ~= "boolean" then
-		return fail(label, "must be a boolean")
-	end
-	return value
+	return if type(v) == "boolean" then v else fail(label, "must be a boolean")
 end
-
-local function list(value: unknown, label: string): { unknown }
-	if absent(value) then
+local function list(v: unknown, label: string): { unknown }
+	if absent(v) then
 		return {}
 	end
-	if type(value) ~= "table" then
+	if type(v) ~= "table" then
 		return fail(label, "must be an array")
 	end
-	local result: { unknown } = {}
-	for key, item in value do
+	local out: { unknown }, count, maxKey = {}, 0, 0
+	for key, item in v do
 		if type(key) ~= "number" or key % 1 ~= 0 or key < 1 then
 			return fail(label, "must be an array")
 		end
-		result[key] = item
+		out[key], count, maxKey = item, count + 1, math.max(maxKey, key)
 	end
-	for index = 1, #result do
-		if result[index] == nil then
-			return fail(label, "must be a dense array")
+	expect(count == maxKey, label, "must be a dense array")
+	return out
+end
+local function texts(v: unknown, label: string): { string }
+	local out: { string } = {}
+	for i, item in list(v, label) do
+		out[i] = text(item, ("%s[%d]"):format(label, i))
+	end
+	return out
+end
+local function optionalTexts(v: unknown, label: string): { string }?
+	return if absent(v) then nil else texts(v, label)
+end
+local function dictionary(v: unknown, label: string): { [string]: string }
+	local out: { [string]: string } = {}
+	if not absent(v) then
+		for key, item in record(v, label) do
+			out[key] = if type(item) == "string" then item else fail(("%s.%s"):format(label, key), "must be a string")
 		end
 	end
-	local count = 0
-	for _ in result do
-		count += 1
-	end
-	if count ~= #result then
-		return fail(label, "must be a dense array")
-	end
-	return result
+	return out
 end
-
-local function texts(value: unknown, label: string): { string }
-	local result: { string } = {}
-	for index, item in list(value, label) do
-		table.insert(result, text(item, ("%s[%d]"):format(label, index)))
-	end
-	return result
-end
-
-local function optionalTexts(value: unknown, label: string): { string }?
-	if absent(value) then
-		return nil
-	end
-	return texts(value, label)
-end
-
-local function dictionary(value: unknown, label: string): { [string]: string }
-	if absent(value) then
-		return {}
-	end
-	local result: { [string]: string } = {}
-	for key, item in record(value, label) do
-		if type(item) ~= "string" then
-			return fail(("%s.%s"):format(label, key), "must be a string")
+local function scores(v: unknown, label: string): { [string]: number }
+	local out: { [string]: number } = {}
+	if not absent(v) then
+		for key, item in record(v, label) do
+			out[key] = number(item, label .. "." .. key)
 		end
-		result[key] = item
 	end
-	return result
+	return out
 end
-
-local function unique(values: { string }, label: string): ()
-	local seen: { [string]: boolean } = {}
-	for _, value in values do
-		if seen[value] then
-			fail(label, ("repeats %q"):format(value))
+local function enum<T>(v: unknown, label: string, allowed: { [string]: T }, message: string): T
+	local matched = allowed[text(v, label)]
+	return if matched ~= nil then matched else fail(label, message)
+end
+local function uniqueKey<T>(seen: { [T]: boolean }, key: T, label: string, detail: string?)
+	expect(not seen[key], label, detail or ("repeats %q"):format(tostring(key)))
+	seen[key] = true
+end
+local function each<T>(v: unknown, label: string, allowed: { string }?, build: (Record, string, number) -> T): { T }
+	local out: { T } = {}
+	for i, item in list(v, label) do
+		local w = ("%s[%d]"):format(label, i)
+		local entry = record(item, w)
+		if allowed ~= nil then
+			only(entry, w, allowed)
 		end
-		seen[value] = true
+		out[i] = build(entry, w, i)
 	end
+	return out
 end
-
-local sortedKeys = Shape.sortedKeys
-
-local function canonical(value: unknown): string
-	local kind = type(value)
-	if kind == "string" then
-		return string.format("%q", checkedString(value))
-	elseif kind == "number" or kind == "boolean" then
-		return tostring(value)
-	elseif kind ~= "table" then
+local function canonical(v: unknown): string
+	if type(v) == "string" then
+		return string.format("%q", v)
+	elseif type(v) == "number" or type(v) == "boolean" then
+		return tostring(v)
+	elseif type(v) ~= "table" then
 		return "null"
 	end
-	assert(type(value) == "table")
-	local items = value
-	local count = 0
-	for _ in items do
+	local count, pieces: { string } = 0, {}
+	for _ in v do
 		count += 1
 	end
-	if count > 0 and #items == count then
-		local pieces: { string } = {}
-		for _, item in items do
+	if count > 0 and #v == count then
+		for _, item in v do
 			table.insert(pieces, canonical(item))
 		end
 		return "[" .. table.concat(pieces, ",") .. "]"
 	end
-	local pieces: { string } = {}
-	for key, item in items do
+	for key, item in v do
 		table.insert(pieces, canonical(tostring(key)) .. ":" .. canonical(item))
 	end
 	table.sort(pieces)
@@ -193,7 +191,14 @@ end
 return {
 	absent = absent,
 	fail = fail,
+	expect = expect,
+	field = field,
+	textOf = textOf,
+	nonneg = nonneg,
+	finiteOf = finiteOf,
+	items = items,
 	record = record,
+	optRecord = optRecord,
 	only = only,
 	text = text,
 	optionalText = optionalText,
@@ -206,7 +211,10 @@ return {
 	texts = texts,
 	optionalTexts = optionalTexts,
 	dictionary = dictionary,
-	unique = unique,
+	scores = scores,
+	enum = enum,
+	uniqueKey = uniqueKey,
+	each = each,
 	sortedKeys = sortedKeys,
 	canonical = canonical,
 }

@@ -2,479 +2,363 @@
 
 local Benchmark = require "../benchmark"
 local Capability = require "../core/capability"
+local Plan = require "../core/plan"
+local Shape = require "../core/shape"
+local Types = require "../core/types"
 local GateJob = require "./gate-job"
 local GateTypes = require "./gate-types"
-local Plan = require "../core/plan"
-local Types = require "../core/types"
-local Shape = require "../core/shape"
 
 type Producer = GateTypes.Producer
-type ProducerRecord = GateTypes.ProducerRecord
 type Gate = GateTypes.Gate
-type Status = GateTypes.Status
-type Report = Types.Report
 
 local SCHEMA_VERSION = 1
 local DEFAULT_COMMAND_DEADLINE = 300
 local DEFAULT_LOG_BYTES = 65536
 local ID_PATTERN = "^[%w][%w%-_%.]*$"
+local KINDS: { [string]: boolean } = { tests = true, command = true, build = true, native = true, benchmark = true }
+local EXIT_CLASSES: { [string]: boolean } = { passed = true, failed = true, deferred = true, unsupported = true }
 
-local positiveWhole = Shape.positiveInteger
-local positiveSeconds = Shape.positiveFinite
-
-local function strings(values: { string }?, label: string): { string }
-	return Capability.sorted(values, label)
+local function must(ok: boolean, msg: string, level: number?)
+	if not ok then
+		error(msg, level or 4)
+	end
 end
 
-local function ordered(values: { string }?, label: string): { string }
-	local source: { string } = if values ~= nil then values else {}
-	local result: { string } = {}
+local function hasAny(...: unknown): boolean
+	for i = 1, select("#", ...) do
+		if select(i, ...) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function ordered(vals: { string }?, lbl: string): { string }
+	local out: { string } = {}
+	if vals == nil then
+		return out
+	end
 	local seen: { [string]: boolean } = {}
-	for _, value in source do
-		if type(value) ~= "string" or value == "" then
-			error(label .. " must contain only non-empty strings", 3)
-		end
-		if seen[value] then
-			error(("%s names %q more than once"):format(label, value), 3)
-		end
-		seen[value] = true
-		table.insert(result, value)
+	for _, v in vals do
+		must(type(v) == "string" and v ~= "", lbl .. " must contain only non-empty strings")
+		must(not seen[v], ("%s names %q more than once"):format(lbl, v))
+		seen[v] = true
+		table.insert(out, v)
 	end
-	return result
+	return out
 end
 
-local function arguments(values: { string }?, label: string): { string }
-	local result: { string } = {}
-	local source: { string } = if values ~= nil then values else {}
-	for _, value in source do
-		if type(value) ~= "string" then
-			error(label .. " must contain only strings", 3)
-		end
-		table.insert(result, value)
+local function arguments(vals: { string }?, lbl: string): { string }
+	local out: { string } = {}
+	if vals == nil then
+		return out
 	end
-	return result
+	for _, v in vals do
+		must(type(v) == "string", lbl .. " must contain only strings")
+		table.insert(out, v)
+	end
+	return out
 end
 
-local function normalizeProducer(draft: GateTypes.ProducerDraft, defaultDeadline: number): Producer
-	local id = draft.id
-	if type(id) ~= "string" or string.match(id, ID_PATTERN) == nil then
-		error(
-			("producer id %q must start with a letter or digit and use only letters, digits, '-', '_' and '.'"):format(
-				tostring(id)
-			),
-			3
+local function normalizeProducer(d: GateTypes.ProducerDraft, defaultDeadline: number): Producer
+	local id = d.id
+	must(
+		type(id) == "string" and string.match(id, ID_PATTERN) ~= nil,
+		("producer id %q must start with a letter or digit and use only letters, digits, '-', '_' and '.'"):format(
+			tostring(id)
 		)
-	end
-	local label = ("producer %q"):format(id)
-	local kind = draft.kind
-	if kind ~= "tests" and kind ~= "command" and kind ~= "build" and kind ~= "native" and kind ~= "benchmark" then
-		error(label .. " has an unknown kind", 3)
-	end
-	if
-		kind ~= "tests"
-		and (
-			draft.isolate ~= nil
-			or draft.workers ~= nil
-			or draft.sourceDeadlineSeconds ~= nil
-			or draft.args ~= nil
-			or draft.cases ~= nil
-			or draft.command ~= nil
-		)
-	then
-		error(
-			label .. " takes isolate, workers, sourceDeadlineSeconds, args, cases and command only as a tests producer",
-			3
-		)
-	end
-	local workers = 1
-	local cases: { string }? = nil
-	local argv: { string } = {}
-	local locators: { string } = {}
-	local silent: { string } = {}
-	local exit: { [number]: GateTypes.ExitClass } = {}
+	)
+	local lbl, kind = ("producer %q"):format(id), d.kind
+	must(KINDS[kind] == true, lbl .. " has an unknown kind")
+	must(
+		kind == "tests" or not hasAny(d.isolate, d.workers, d.sourceDeadlineSeconds, d.args, d.cases, d.command),
+		lbl .. " takes isolate, workers, sourceDeadlineSeconds, args, cases and command only as a tests producer"
+	)
+	local workers, cases: { string }?, cmd: { string }? = 1, nil, nil
+	local argv: { string }, locators: { string }, silent: { string }, exit: { [number]: GateTypes.ExitClass } =
+		{}, {}, {}, {}
 	if kind == "tests" then
-		if type(draft.worker) ~= "string" or draft.worker == "" then
-			error(label .. " needs a worker module", 3)
+		must(type(d.worker) == "string" and d.worker ~= "", lbl .. " needs a worker module")
+		locators = ordered(d.locators, lbl .. ".locators")
+		must(#locators > 0, lbl .. " lists no test module")
+		silent = ordered(d.silent, lbl .. ".silent")
+		if d.workers ~= nil then
+			workers = Shape.positiveInteger(d.workers, 1, lbl .. ".workers")
 		end
-		locators = ordered(draft.locators, label .. ".locators")
-		if #locators == 0 then
-			error(label .. " lists no test module", 3)
+		must(d.sourceDeadlineSeconds == nil or d.isolate == true, lbl .. ".sourceDeadlineSeconds needs isolate = true")
+		if d.command ~= nil then
+			cmd = arguments(d.command, lbl .. ".command")
+			must(#cmd > 0, lbl .. ".command must name the program that starts the worker")
 		end
-		silent = ordered(draft.silent, label .. ".silent")
-		if draft.workers ~= nil then
-			workers = positiveWhole(draft.workers, 1, label .. ".workers")
+		if d.cases ~= nil then
+			cases = ordered(d.cases, lbl .. ".cases")
+			must(#cases > 0, lbl .. ".cases must declare at least one case")
 		end
-		if draft.sourceDeadlineSeconds ~= nil and draft.isolate ~= true then
-			error(label .. ".sourceDeadlineSeconds needs isolate = true", 3)
+		for _, loc in silent do
+			must(table.find(locators, loc) ~= nil, `{lbl}.silent names {loc}, which is not one of its locators`)
 		end
-		if draft.command ~= nil and #arguments(draft.command, label .. ".command") == 0 then
-			error(label .. ".command must name the program that starts the worker", 3)
-		end
-		if draft.cases ~= nil then
-			local declared = ordered(draft.cases, label .. ".cases")
-			cases = declared
-			if #declared == 0 then
-				error(label .. ".cases must declare at least one case", 3)
-			end
-		end
-		for _, locator in silent do
-			if table.find(locators, locator) == nil then
-				error(("%s.silent names %s, which is not one of its locators"):format(label, locator), 3)
-			end
-		end
-		if
-			draft.argv ~= nil
-			or draft.exit ~= nil
-			or draft.report ~= nil
-			or draft.benchmark ~= nil
-			or draft.collection ~= nil
-			or draft.env ~= nil
-			or draft.cwd ~= nil
-		then
-			error(label .. " is a tests producer and takes only worker and locators", 3)
-		end
+		must(
+			not hasAny(d.argv, d.exit, d.report, d.benchmark, d.collection, d.env, d.cwd),
+			lbl .. " is a tests producer and takes only worker and locators"
+		)
 	elseif kind == "benchmark" then
-		if (draft.benchmark == nil) == (draft.collection == nil) then
-			error(label .. " needs one benchmark specification or one benchmark collection", 3)
+		must(
+			(d.benchmark == nil) ~= (d.collection == nil),
+			lbl .. " needs one benchmark specification or one benchmark collection"
+		)
+		if d.benchmark ~= nil then
+			Benchmark.check(d.benchmark)
+		elseif d.collection ~= nil then
+			Benchmark.checkCollection(d.collection)
 		end
-		if draft.benchmark ~= nil then
-			Benchmark.check(draft.benchmark)
-		elseif draft.collection ~= nil then
-			Benchmark.checkCollection(draft.collection)
-		end
-		if
-			draft.argv ~= nil
-			or draft.exit ~= nil
-			or draft.report ~= nil
-			or draft.worker ~= nil
-			or draft.locators ~= nil
-			or draft.silent ~= nil
-			or draft.env ~= nil
-			or draft.cwd ~= nil
-		then
-			error(label .. " is a benchmark producer and takes only a benchmark specification or collection", 3)
-		end
+		must(
+			not hasAny(d.argv, d.exit, d.report, d.worker, d.locators, d.silent, d.env, d.cwd),
+			lbl .. " is a benchmark producer and takes only a benchmark specification or collection"
+		)
 	else
-		argv = arguments(draft.argv, label .. ".argv")
-		if #argv == 0 then
-			error(label .. " needs a command", 3)
-		end
-		if
-			draft.worker ~= nil
-			or draft.locators ~= nil
-			or draft.silent ~= nil
-			or draft.benchmark ~= nil
-			or draft.collection ~= nil
-		then
-			error(label .. " is a command producer and takes argv, env, cwd, exit and report", 3)
-		end
-		local declaredExit: { [number]: GateTypes.ExitClass } = if draft.exit ~= nil then draft.exit else {}
-		local declaredEnv: { [string]: string } = if draft.env ~= nil then draft.env else {}
-		for key, value in declaredEnv do
-			if type(key) ~= "string" or key == "" or type(value) ~= "string" then
-				error(label .. ".env must map non-empty names to strings", 3)
+		argv = arguments(d.argv, lbl .. ".argv")
+		must(#argv > 0, lbl .. " needs a command")
+		must(
+			not hasAny(d.worker, d.locators, d.silent, d.benchmark, d.collection),
+			lbl .. " is a command producer and takes argv, env, cwd, exit and report"
+		)
+		if d.env ~= nil then
+			for k, v in d.env do
+				must(
+					type(k) == "string" and k ~= "" and type(v) == "string",
+					lbl .. ".env must map non-empty names to strings"
+				)
 			end
 		end
-		if draft.cwd ~= nil and draft.cwd == "" then
-			error(label .. ".cwd must not be empty", 3)
-		end
-		for code, class in declaredExit do
-			if type(code) ~= "number" or code % 1 ~= 0 then
-				error(label .. ".exit must be keyed by whole exit codes", 3)
+		must(d.cwd == nil or d.cwd ~= "", lbl .. ".cwd must not be empty")
+		if d.exit ~= nil then
+			for code, cls in d.exit do
+				must(type(code) == "number" and code % 1 == 0, lbl .. ".exit must be keyed by whole exit codes")
+				must(EXIT_CLASSES[cls] == true, `{lbl}.exit[{code}] must be passed, failed, deferred or unsupported`)
+				exit[code] = cls
 			end
-			if class ~= "passed" and class ~= "failed" and class ~= "deferred" and class ~= "unsupported" then
-				error(("%s.exit[%d] must be passed, failed, deferred or unsupported"):format(label, code), 3)
-			end
-			exit[code] = class
 		end
 	end
-	local expectation = draft.report
-	if expectation ~= nil then
-		if expectation.minimum ~= nil then
-			positiveWhole(expectation.minimum, 1, label .. ".report.minimum")
+	local exp = d.report
+	if exp ~= nil then
+		if exp.minimum ~= nil then
+			Shape.positiveInteger(exp.minimum, 1, lbl .. ".report.minimum")
 		end
-		if expectation.cases ~= nil then
-			ordered(expectation.cases, label .. ".report.cases")
+		if exp.cases ~= nil then
+			ordered(exp.cases, lbl .. ".report.cases")
 		end
-		if expectation.exact == true and expectation.cases == nil then
-			error(label .. ".report.exact needs report.cases", 3)
-		end
+		must(exp.exact ~= true or exp.cases ~= nil, lbl .. ".report.exact needs report.cases")
 	end
-	local requires = strings(draft.requires, label .. ".requires")
-	if kind == "native" and #requires == 0 then
-		error(label .. " is native and must name the host capability it requires", 3)
-	end
-	if draft.why ~= nil and (type(draft.why) ~= "string" or string.find(draft.why, "%S") == nil) then
-		error(label .. ".why must be a non-empty explanation", 3)
-	end
-	if draft.tier ~= nil and draft.tier == "" then
-		error(label .. ".tier must not be empty", 3)
-	end
-	local environment: { [string]: string } = draft.env or {}
+	local reqs = Capability.sorted(d.requires, lbl .. ".requires")
+	must(kind ~= "native" or #reqs > 0, lbl .. " is native and must name the host capability it requires")
+	must(
+		d.why == nil or (type(d.why) == "string" and string.find(d.why, "%S") ~= nil),
+		lbl .. ".why must be a non-empty explanation"
+	)
+	must(d.tier == nil or d.tier ~= "", lbl .. ".tier must not be empty")
+	local env: { [string]: string } = d.env or {}
 	return {
 		id = id,
 		kind = kind,
-		after = ordered(draft.after, label .. ".after"),
-		tier = draft.tier,
-		why = draft.why,
-		tags = strings(draft.tags, label .. ".tags"),
-		requires = requires,
-		deadlineSeconds = positiveSeconds(draft.deadlineSeconds, label .. ".deadlineSeconds") or defaultDeadline,
-		exclusive = if draft.exclusive ~= nil then draft.exclusive else kind == "benchmark",
+		after = ordered(d.after, lbl .. ".after"),
+		tier = d.tier,
+		why = d.why,
+		tags = Capability.sorted(d.tags, lbl .. ".tags"),
+		requires = reqs,
+		deadlineSeconds = Shape.positiveFinite(d.deadlineSeconds, lbl .. ".deadlineSeconds") or defaultDeadline,
+		exclusive = if d.exclusive ~= nil then d.exclusive else kind == "benchmark",
 		argv = argv,
 		exit = exit,
-		env = table.clone(environment),
-		cwd = draft.cwd,
-		report = expectation,
-		worker = draft.worker,
-		command = if draft.command ~= nil then arguments(draft.command, label .. ".command") else nil,
+		env = table.clone(env),
+		cwd = d.cwd,
+		report = exp,
+		worker = d.worker,
+		command = cmd,
 		locators = locators,
 		silent = silent,
-		isolate = draft.isolate == true,
+		isolate = d.isolate == true,
 		workers = workers,
-		sourceDeadlineSeconds = positiveSeconds(draft.sourceDeadlineSeconds, label .. ".sourceDeadlineSeconds"),
-		args = arguments(draft.args, label .. ".args"),
+		sourceDeadlineSeconds = Shape.positiveFinite(d.sourceDeadlineSeconds, lbl .. ".sourceDeadlineSeconds"),
+		args = arguments(d.args, lbl .. ".args"),
 		cases = cases,
-		benchmark = draft.benchmark,
-		collection = draft.collection,
+		benchmark = d.benchmark,
+		collection = d.collection,
 	}
 end
 
-local function checkGraph(producers: { Producer })
+local function checkGraph(producers: { Producer }): { [string]: Producer }
 	local byId: { [string]: Producer } = {}
-	for _, producer in producers do
-		if byId[producer.id] ~= nil then
-			error("duplicate producer id: " .. producer.id, 3)
-		end
-		byId[producer.id] = producer
+	for _, p in producers do
+		must(byId[p.id] == nil, "duplicate producer id: " .. p.id)
+		byId[p.id] = p
 	end
-	for _, producer in producers do
-		for _, dependency in producer.after do
-			if dependency == producer.id then
-				error(("producer %q cannot run after itself"):format(producer.id), 3)
-			end
-			if byId[dependency] == nil then
-				error(("producer %q runs after unknown producer %q"):format(producer.id, dependency), 3)
-			end
+	for _, p in producers do
+		for _, dep in p.after do
+			must(dep ~= p.id, ("producer %q cannot run after itself"):format(p.id))
+			must(byId[dep] ~= nil, ("producer %q runs after unknown producer %q"):format(p.id, dep))
 		end
 	end
-	local visiting: { [string]: boolean } = {}
-	local done: { [string]: boolean } = {}
-	local function visit(producer: Producer, path: { string })
-		if done[producer.id] then
+	local visiting: { [string]: boolean }, done: { [string]: boolean }, path: { string } = {}, {}, {}
+	local function visit(p: Producer)
+		if done[p.id] then
 			return
 		end
-		if visiting[producer.id] then
-			error("producer dependencies form a cycle: " .. table.concat(path, " -> ") .. " -> " .. producer.id, 4)
-		end
-		visiting[producer.id] = true
-		table.insert(path, producer.id)
-		for _, dependency in producer.after do
-			visit(byId[dependency], path)
+		must(not visiting[p.id], `producer dependencies form a cycle: {table.concat(path, " -> ")} -> {p.id}`, 5)
+		visiting[p.id] = true
+		table.insert(path, p.id)
+		for _, dep in p.after do
+			visit(byId[dep])
 		end
 		table.remove(path)
-		visiting[producer.id] = nil
-		done[producer.id] = true
+		visiting[p.id], done[p.id] = nil, true
 	end
-	for _, producer in producers do
-		visit(producer, {})
+	for _, p in producers do
+		visit(p)
 	end
+	return byId
 end
 
-local fingerprint = Shape.fingerprint
-
-local function digestOf(id: string, producers: { Producer }, policy: GateTypes.Policy): string
-	local pieces: { string } = {
-		("v%d"):format(SCHEMA_VERSION),
-		id,
-		("concurrency=%d"):format(policy.concurrency),
-		("deadline=%s"):format(tostring(policy.deadlineSeconds)),
-		("commandDeadline=%d"):format(policy.commandDeadlineSeconds),
-		("failFast=%s"):format(tostring(policy.failFast)),
-		("reuse=%s"):format(table.concat(policy.reuse, ",")),
-		("requires=%s"):format(table.concat(policy.requires, ",")),
-	}
-	local deferred: { string } = {}
-	for key, reason in policy.deferrals do
-		table.insert(deferred, key .. "=" .. reason)
+local function sortedPairs(map: { [string]: string }, sep: string): string
+	local out: { string } = {}
+	for k, v in map do
+		table.insert(out, `{k}={v}`)
 	end
-	table.sort(deferred)
-	table.insert(pieces, "deferrals=" .. table.concat(deferred, ";"))
-	for _, producer in producers do
+	table.sort(out)
+	return table.concat(out, sep)
+end
+
+local function specDigest(s: Benchmark.Spec): string
+	local b: Benchmark.Budget = s.budget or {}
+	return `{s.name}|{s.unit}|{s.warmup}|{s.samples}|{b.p50}{b.p95}{b.p99}{b.maximum}|{s.environment.observed}`
+end
+
+local function digestOf(id: string, producers: { Producer }, pol: GateTypes.Policy): string
+	local pieces: { string } = {
+		`v{SCHEMA_VERSION}`,
+		id,
+		`concurrency={pol.concurrency}`,
+		`deadline={pol.deadlineSeconds}`,
+		`commandDeadline={pol.commandDeadlineSeconds}`,
+		`failFast={pol.failFast}`,
+		"reuse=" .. table.concat(pol.reuse, ","),
+		"requires=" .. table.concat(pol.requires, ","),
+		"deferrals=" .. sortedPairs(pol.deferrals, ";"),
+	}
+	for _, p in producers do
 		local codes: { string } = {}
-		for code, class in producer.exit do
-			table.insert(codes, ("%d=%s"):format(code, class))
+		for code, cls in p.exit do
+			table.insert(codes, `{code}={cls}`)
 		end
 		table.sort(codes)
-		local report = producer.report
-		local spec = producer.benchmark
-		local budget: Benchmark.Budget = if spec ~= nil and spec.budget ~= nil then spec.budget else {}
+		local r, bench = p.report, ""
+		if p.benchmark ~= nil then
+			bench = specDigest(p.benchmark)
+		elseif p.collection ~= nil then
+			local col, members: { string } = p.collection, {}
+			for _, m in col.benchmarks do
+				table.insert(members, specDigest(m))
+			end
+			local ca = if (col.calibrationAttempts or 1) > 1
+				then `:calibrationAttempts={col.calibrationAttempts}`
+				else ""
+			bench = `{col.name}:{table.concat(members, ",")}{ca}`
+		end
 		table.insert(
 			pieces,
 			table.concat({
-				producer.id,
-				producer.kind,
-				table.concat(producer.after, ","),
-				tostring(producer.tier),
-				table.concat(producer.tags, ","),
-				table.concat(producer.requires, ","),
-				tostring(producer.deadlineSeconds),
-				tostring(producer.exclusive),
-				table.concat(producer.argv, "\0"),
-				(function(): string
-					local entries: { string } = {}
-					for key, value in producer.env do
-						table.insert(entries, key .. "=" .. value)
-					end
-					table.sort(entries)
-					return table.concat(entries, "\0") .. "@" .. tostring(producer.cwd)
-				end)(),
+				p.id,
+				p.kind,
+				table.concat(p.after, ","),
+				tostring(p.tier),
+				table.concat(p.tags, ","),
+				table.concat(p.requires, ","),
+				tostring(p.deadlineSeconds),
+				tostring(p.exclusive),
+				table.concat(p.argv, "\0"),
+				`{sortedPairs(p.env, "\0")}@{p.cwd}`,
 				table.concat(codes, ","),
-				if report ~= nil
-					then ("%s|%s|%s"):format(
-						tostring(report.minimum),
-						table.concat(if report.cases ~= nil then report.cases else {}, ","),
-						tostring(report.exact == true)
-					)
-					else "",
-				("%s|%d|%s|%s|%s"):format(
-					tostring(producer.isolate),
-					producer.workers,
-					tostring(producer.sourceDeadlineSeconds),
-					table.concat(producer.args, "\0"),
-					table.concat(if producer.cases ~= nil then producer.cases else {}, ",")
-				),
-				tostring(producer.worker),
-				table.concat(if producer.command ~= nil then producer.command else {}, "\0"),
-				table.concat(producer.locators, ","),
-				table.concat(producer.silent, ","),
-				if spec ~= nil
-					then ("%s|%s|%d|%d|%s|%s"):format(
-						spec.name,
-						spec.unit,
-						spec.warmup,
-						spec.samples,
-						tostring(budget.p50) .. tostring(budget.p95) .. tostring(budget.p99) .. tostring(budget.maximum),
-						spec.environment.observed
-					)
-					elseif producer.collection ~= nil then (function(): string
-						local members: { string } = {}
-						for _, member in producer.collection.benchmarks do
-							local limits: Benchmark.Budget = if member.budget ~= nil then member.budget else {}
-							table.insert(
-								members,
-								("%s|%s|%d|%d|%s|%s"):format(
-									member.name,
-									member.unit,
-									member.warmup,
-									member.samples,
-									tostring(limits.p50)
-										.. tostring(limits.p95)
-										.. tostring(limits.p99)
-										.. tostring(limits.maximum),
-									member.environment.observed
-								)
-							)
-						end
-						return producer.collection.name
-							.. ":"
-							.. table.concat(members, ",")
-							.. (
-								if (producer.collection.calibrationAttempts or 1) > 1
-									then `:calibrationAttempts={producer.collection.calibrationAttempts}`
-									else ""
-							)
-					end)()
-					else "",
+				if r ~= nil then `{r.minimum}|{table.concat(r.cases or {}, ",")}|{r.exact == true}` else "",
+				`{p.isolate}|{p.workers}|{p.sourceDeadlineSeconds}|{table.concat(p.args, "\0")}|{table.concat(
+					p.cases or {},
+					","
+				)}`,
+				tostring(p.worker),
+				table.concat(p.command or {}, "\0"),
+				table.concat(p.locators, ","),
+				table.concat(p.silent, ","),
+				bench,
 			}, "|")
 		)
 	end
-	return fingerprint(table.concat(pieces, "\n"))
+	return Shape.fingerprint(table.concat(pieces, "\n"))
 end
 
 local function define(draft: GateTypes.GateDraft): Gate
-	if type(draft) ~= "table" or type(draft.id) ~= "string" or draft.id == "" then
-		error("a gate needs a non-empty id", 2)
-	end
-	local source: GateTypes.PolicyDraft = if draft.policy ~= nil then draft.policy else {}
-	local commandDeadline = positiveSeconds(source.commandDeadlineSeconds, "gate policy commandDeadlineSeconds")
+	must(type(draft) == "table" and type(draft.id) == "string" and draft.id ~= "", "a gate needs a non-empty id", 3)
+	local src: GateTypes.PolicyDraft = draft.policy or {}
+	local cmdDeadline = Shape.positiveFinite(src.commandDeadlineSeconds, "gate policy commandDeadlineSeconds")
 		or DEFAULT_COMMAND_DEADLINE
 	local producers: { Producer } = {}
-	for index, entry in draft.producers do
-		if type(index) ~= "number" or index ~= #producers + 1 then
-			error("gate producers must be a dense array", 2)
-		end
-		table.insert(producers, normalizeProducer(entry, commandDeadline))
+	for i, entry in draft.producers do
+		must(type(i) == "number" and i == #producers + 1, "gate producers must be a dense array", 3)
+		table.insert(producers, normalizeProducer(entry, cmdDeadline))
 	end
-	checkGraph(producers)
-	local known: { [string]: boolean } = {}
-	for _, producer in producers do
-		known[producer.id] = true
-	end
+	local byId = checkGraph(producers)
 	local deferrals: { [string]: string } = {}
-	local declaredDeferrals: { [string]: string } = if source.deferrals ~= nil then source.deferrals else {}
-	for id, reason in declaredDeferrals do
-		if not known[id] then
-			error(("gate policy defers unknown producer %q"):format(id), 2)
+	if src.deferrals ~= nil then
+		for id, reason in src.deferrals do
+			must(byId[id] ~= nil, ("gate policy defers unknown producer %q"):format(id), 3)
+			must(
+				type(reason) == "string" and string.find(reason, "%S") ~= nil,
+				("gate policy deferral for %q needs a reason"):format(id),
+				3
+			)
+			deferrals[id] = reason
 		end
-		if type(reason) ~= "string" or string.find(reason, "%S") == nil then
-			error(("gate policy deferral for %q needs a reason"):format(id), 2)
-		end
-		deferrals[id] = reason
 	end
-	local reuse = strings(source.reuse, "gate policy reuse")
+	local reuse = Capability.sorted(src.reuse, "gate policy reuse")
 	for _, id in reuse do
-		if not known[id] then
-			error(("gate policy allows reuse of unknown producer %q"):format(id), 2)
-		end
+		must(byId[id] ~= nil, ("gate policy allows reuse of unknown producer %q"):format(id), 3)
 	end
-	local policy: GateTypes.Policy = {
-		concurrency = positiveWhole(source.concurrency, 1, "gate policy concurrency"),
-		deadlineSeconds = positiveSeconds(source.deadlineSeconds, "gate policy deadlineSeconds"),
-		commandDeadlineSeconds = commandDeadline,
-		failFast = source.failFast == true,
+	local pol: GateTypes.Policy = {
+		concurrency = Shape.positiveInteger(src.concurrency, 1, "gate policy concurrency"),
+		deadlineSeconds = Shape.positiveFinite(src.deadlineSeconds, "gate policy deadlineSeconds"),
+		commandDeadlineSeconds = cmdDeadline,
+		failFast = src.failFast == true,
 		deferrals = deferrals,
 		reuse = reuse,
-		requires = strings(source.requires, "gate policy requires"),
+		requires = Capability.sorted(src.requires, "gate policy requires"),
 	}
 	local units: { Types.PlanUnitDraft } = {}
-	for _, producer in producers do
-		local tags = table.clone(producer.tags)
-		table.insert(tags, "kind:" .. producer.kind)
-		if producer.tier ~= nil then
-			table.insert(tags, "tier:" .. producer.tier)
+	for _, p in producers do
+		local tags = table.clone(p.tags)
+		table.insert(tags, "kind:" .. p.kind)
+		if p.tier ~= nil then
+			table.insert(tags, "tier:" .. p.tier)
 		end
 		table.insert(units, {
-			id = producer.id,
-			locator = GateJob.locator(producer),
+			id = p.id,
+			locator = GateJob.locator(p),
 			tags = tags,
-			requires = producer.requires,
-			deadlineSeconds = producer.deadlineSeconds,
+			requires = p.requires,
+			deadlineSeconds = p.deadlineSeconds,
 		})
 	end
 	local planDraft: Types.PlanDraft = {
 		id = draft.id,
-		requires = policy.requires,
-		policy = {
-			maxParallelBatches = 1,
-			batchCount = 1,
-			runDeadlineSeconds = policy.deadlineSeconds,
-		},
+		requires = pol.requires,
+		policy = { maxParallelBatches = 1, batchCount = 1, runDeadlineSeconds = pol.deadlineSeconds },
 		units = units,
 	}
 	local plan = Plan.validate(planDraft)
 	return {
 		schemaVersion = SCHEMA_VERSION,
 		id = draft.id,
-		digest = digestOf(draft.id, producers, policy),
+		digest = digestOf(draft.id, producers, pol),
 		producers = producers,
-		policy = policy,
+		policy = pol,
 		plan = plan,
 	}
 end
 
-return {
-	SCHEMA_VERSION = SCHEMA_VERSION,
-	DEFAULT_LOG_BYTES = DEFAULT_LOG_BYTES,
-	define = define,
-}
+return { SCHEMA_VERSION = SCHEMA_VERSION, DEFAULT_LOG_BYTES = DEFAULT_LOG_BYTES, define = define }

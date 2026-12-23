@@ -1,150 +1,133 @@
 --!strict
-
 local D = require "./datatypes"
-local Environment = require "./environment-types"
+local Env = require "./environment-types"
 local Transition = require "./ui-style-transition"
 
-type Instance = Environment.Instance
-
-local destroyed: Environment.ObserveFilter = { operations = { "destroy" } }
-type Info = D.TweenInfoValue
+type Inst = Env.Instance
 type Entry = {
-	target: Instance,
+	target: Inst,
 	goal: { [string]: unknown },
 	origins: { [string]: unknown },
 	timing: Transition.Timing,
 	elapsed: number,
 }
 
+local DESTROYED: Env.ObserveFilter = { operations = { "destroy" } }
+local WEAK = { __mode = "ks" }
 local SETTLED = 1e-6
 
-local function attach(environment: Environment.Environment)
+local function attach(env: Env.Environment)
 	local State = D.Enum.PlaybackState
-	environment.fake(
-		"TweenService.GetValue",
-		function(_service: Instance, alpha: number, style: D.EnumMember, direction: D.EnumMember): number
-			assert(style:IsA "EasingStyle", "TweenService:GetValue requires EasingStyle")
-			assert(direction:IsA "EasingDirection", "TweenService:GetValue requires EasingDirection")
-			return Transition.ease(alpha, style.Name, direction.Name)
-		end
-	)
-	local entries: { [Instance]: Entry } = {}
-	setmetatable(entries, { __mode = "ks" })
-	local active: { [Instance]: boolean } = {}
-	local heartbeat: Environment.Connection? = nil
+	env.fake("TweenService.GetValue", function(_: Inst, alpha: number, style: D.EnumMember, dir: D.EnumMember): number
+		assert(style:IsA "EasingStyle", "TweenService:GetValue requires EasingStyle")
+		assert(dir:IsA "EasingDirection", "TweenService:GetValue requires EasingDirection")
+		return Transition.ease(alpha, style.Name, dir.Name)
+	end)
+	local entries: { [Inst]: Entry }, active: { [Inst]: boolean } = setmetatable({}, WEAK), {}
+	local hb: Env.Connection?, observing = nil, false
 	local function idle()
-		if next(active) == nil and heartbeat then
-			heartbeat:Disconnect()
-			heartbeat = nil
+		if next(active) == nil and hb then
+			hb:Disconnect()
+			hb = nil
 		end
 	end
-	local observing = false
-	local function settle(tween: Instance, state: unknown)
-		active[tween] = nil
-		environment.poke(tween, "PlaybackState", state)
-		environment.fire(tween, "Completed", state)
+	local function settle(tw: Inst, state: unknown)
+		active[tw] = nil
+		env.poke(tw, "PlaybackState", state)
+		env.fire(tw, "Completed", state)
 	end
-	local function advance(seconds: number)
-		for tween in table.clone(active) do
-			local entry = entries[tween]
-			if entry == nil or not environment.isAlive(tween) or not environment.isAlive(entry.target) then
-				active[tween] = nil
+	local function advance(dt: number)
+		for tw in table.clone(active) do
+			local e = entries[tw]
+			if e == nil or not env.isAlive(tw) or not env.isAlive(e.target) then
+				active[tw] = nil
 				continue
 			end
-			entry.elapsed += seconds
-			local timing = entry.timing
-			local delay, duration = timing.delay, timing.time
-			if entry.elapsed + SETTLED >= delay + duration then
-				for key, value in entry.goal do
-					entry.target[key] = value
+			e.elapsed += dt
+			local t = e.timing
+			if e.elapsed + SETTLED >= t.delay + t.time then
+				for k, v in e.goal do
+					e.target[k] = v
 				end
-				settle(tween, State.Completed)
-			elseif entry.elapsed + SETTLED >= delay then
-				environment.poke(tween, "PlaybackState", State.Playing)
-				local alpha =
-					Transition.ease(math.max(0, entry.elapsed - delay) / duration, timing.style, timing.direction)
-				for key, value in entry.goal do
-					local nextValue = Transition.interpolate(entry.origins[key], value, alpha)
-					if entry.target[key] ~= nextValue then
-						entry.target[key] = nextValue
+				settle(tw, State.Completed)
+			elseif e.elapsed + SETTLED >= t.delay then
+				env.poke(tw, "PlaybackState", State.Playing)
+				local a = Transition.ease(math.max(0, e.elapsed - t.delay) / t.time, t.style, t.direction)
+				for k, v in e.goal do
+					local nv = Transition.interpolate(e.origins[k], v, a)
+					if e.target[k] ~= nv then
+						e.target[k] = nv
 					end
 				end
 			end
 		end
 		idle()
 	end
-	environment.fake(
+	env.fake(
 		"TweenService.Create",
-		function(_service: Instance, target: Instance, info: Info, goal: { [string]: unknown }): Instance
+		function(_: Inst, target: Inst, info: D.TweenInfoValue, goal: { [string]: unknown }): Inst
 			assert(D.typeName(info) == "TweenInfo", "TweenService:Create requires TweenInfo")
 			assert(type(goal) == "table", "TweenService:Create requires a goal table")
 			assert(
 				info.RepeatCount == 0 and not info.Reverses,
 				"the double supports tweens without repeats or reversal"
 			)
-			for key in goal do
-				assert(type(key) == "string", "TweenService:Create goal keys must be property names")
+			for k in goal do
+				assert(type(k) == "string", "TweenService:Create goal keys must be property names")
 			end
-			local tween = environment.createEngineInstance "Tween"
-			environment.poke(tween, "Instance", target)
-			environment.poke(tween, "TweenInfo", info)
-			entries[tween] = {
+			local tw = env.createEngineInstance "Tween"
+			env.poke(tw, "Instance", target)
+			env.poke(tw, "TweenInfo", info)
+			entries[tw] = {
 				target = target,
 				goal = table.clone(goal),
 				origins = {},
 				timing = assert(Transition.timing(info)),
 				elapsed = 0,
 			}
-			return tween
+			return tw
 		end
 	)
-	environment.fake("TweenBase.Play", function(tween: Instance)
-		local entry = assert(entries[tween], "the tween was not created by TweenService:Create")
-		if active[tween] then
+	env.fake("TweenBase.Play", function(tw: Inst)
+		local e = assert(entries[tw], "the tween was not created by TweenService:Create")
+		if active[tw] then
 			return
 		end
-		if tween.PlaybackState == State.Completed or tween.PlaybackState == State.Cancelled then
-			entry.elapsed = 0
+		if tw.PlaybackState == State.Completed or tw.PlaybackState == State.Cancelled then
+			e.elapsed = 0
 		end
-		if tween.PlaybackState ~= State.Paused then
-			for key in entry.goal do
-				entry.origins[key] = entry.target[key]
+		if tw.PlaybackState ~= State.Paused then
+			for k in e.goal do
+				e.origins[k] = e.target[k]
 			end
 		end
 		if not observing then
 			observing = true
-			environment.observe(function(event)
-				if active[event.object] then
-					active[event.object] = nil
+			env.observe(function(ev)
+				if active[ev.object] then
+					active[ev.object] = nil
 					idle()
 				end
-			end, destroyed)
+			end, DESTROYED)
 		end
-		active[tween] = true
-		environment.poke(
-			tween,
-			"PlaybackState",
-			if entry.elapsed + SETTLED < entry.timing.delay then State.Delayed else State.Playing
-		)
-		if heartbeat == nil then
-			heartbeat = environment.tweens:Connect(advance)
-		end
+		active[tw] = true
+		env.poke(tw, "PlaybackState", if e.elapsed + SETTLED < e.timing.delay then State.Delayed else State.Playing)
+		hb = hb or env.tweens:Connect(advance)
 	end)
-	environment.fake("TweenBase.Pause", function(tween: Instance)
-		if active[tween] and tween.PlaybackState == State.Playing then
-			active[tween] = nil
-			environment.poke(tween, "PlaybackState", State.Paused)
+	env.fake("TweenBase.Pause", function(tw: Inst)
+		if active[tw] and tw.PlaybackState == State.Playing then
+			active[tw] = nil
+			env.poke(tw, "PlaybackState", State.Paused)
 			idle()
 		end
 	end)
-	environment.fake("TweenBase.Cancel", function(tween: Instance)
-		local entry = entries[tween]
-		if entry == nil or not (active[tween] or tween.PlaybackState == State.Paused) then
-			return
+	env.fake("TweenBase.Cancel", function(tw: Inst)
+		local e = entries[tw]
+		if e ~= nil and (active[tw] or tw.PlaybackState == State.Paused) then
+			e.elapsed = 0
+			settle(tw, State.Cancelled)
+			idle()
 		end
-		entry.elapsed = 0
-		settle(tween, State.Cancelled)
-		idle()
 	end)
 end
 

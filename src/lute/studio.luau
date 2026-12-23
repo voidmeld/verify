@@ -1,29 +1,26 @@
 --!strict
 
 local fs = require "@std/fs"
-local process = require "@std/process"
-local system = require "@std/system"
 local json = require "@std/json"
+local process = require "@std/process"
 local Core = require "../core"
-local Attach = require "./studio-attach"
-local Checkpoints = require "./studio-checkpoints"
 local Bounded = require "./bounded"
-local Detached = require "./studio-detached"
 local ExitStatus = require "./exit-status"
 local Files = require "./files"
-local Wire = require "./wire"
-local Processes = require "./studio-processes"
-local Reply = require "./studio-reply"
+local Attach = require "./studio-attach"
+local Checkpoints = require "./studio-checkpoints"
+local Common = require "./studio-common"
+local Detached = require "./studio-detached"
+local Device = require "./studio-device"
+local Identity = require "./studio-identity"
 local Install = require "./studio-install"
 local Launch = require "./studio-launch"
-local Device = require "./studio-device"
 local Logs = require "./studio-logs"
-local Identity = require "./studio-identity"
+local Processes = require "./studio-processes"
+local Reply = require "./studio-reply"
+local Wire = require "./wire"
 
 export type Identity = Identity.Identity
-
-local CALL_SECONDS = 30
-
 export type Options = {
 	finalCapture: boolean?,
 	players: number?,
@@ -41,6 +38,22 @@ export type Options = {
 	identity: Identity?,
 	device: string?,
 }
+export type HostOptions = {
+	finalCapture: boolean?,
+	players: number?,
+	place: string?,
+	worker: string?,
+	attach: Attach.Options?,
+	context: ("Server" | "Client")?,
+	studioExecutable: string?,
+	mcpExecutable: string?,
+	deadlineSeconds: number?,
+	directory: string?,
+	capabilities: { string },
+	codeForBatch: (Core.PlanBatch) -> string,
+}
+
+local fault = Common.fault
 
 local function worker(path: string)
 	local fields = Wire.record(Wire.parse(fs.readFileToString(path)))
@@ -49,8 +62,7 @@ local function worker(path: string)
 		assert(type(value) == "string" and value ~= "", "native worker missing " .. name)
 		return value
 	end
-	local directory, runId = textField "directory", textField "runId"
-	local seconds = fields.deadlineSeconds
+	local dir, runId, seconds = textField "directory", textField "runId", fields.deadlineSeconds
 	assert(type(seconds) == "number" and seconds > 0, "native worker requires a deadline")
 	local deadline = os.clock() + seconds
 	local launched, failure = Launch.open({
@@ -58,52 +70,42 @@ local function worker(path: string)
 		studioExecutable = textField "studioExecutable",
 		mcpExecutable = textField "mcpExecutable",
 		runSeconds = seconds,
-		callSeconds = CALL_SECONDS,
-	}, directory, textField "place", textField "placeName", deadline)
-	assert(launched ~= nil, failure)
-	local owner = launched
+		callSeconds = 30,
+	}, dir, textField "place", textField "placeName", deadline)
+	local owner = assert(launched, failure)
 	local session = owner.session
-	local function call(tool: string, arguments: { [string]: unknown }): unknown
-		local response = session.call(tool, Wire.encode(arguments))
-		assert(response.ok, response.detail)
-		return response.result
+	local function call(tool: string, args: { [string]: unknown }): unknown
+		local r = session.call(tool, Wire.encode(args))
+		assert(r.ok, r.detail)
+		return r.result
 	end
 	local ok, reason = pcall(function()
-		local id = session.studio.id
-		local token = string.format("%q", runId)
-		local runToken = Detached.tokenFor(runId)
-		local attribute = string.format("%q", runToken)
-		local runner = fields.runner == true
-		local request = if runner
-			then "local RS = game:GetService('ReplicatedStorage'); local stale = RS:FindFirstChild(" .. string.format(
-				"%q",
-				Detached.REQUEST
-			) .. "); if stale then stale:Destroy() end; local holder = Instance.new('StringValue'); holder.Name = " .. string.format(
-				"%q",
-				Detached.REQUEST
-			) .. "; holder.Value = " .. string.format(
-				"%q",
+		local id, runToken, runner = session.studio.id, Detached.tokenFor(runId), fields.runner == true
+		local req = if runner
+			then ("local RS=game:GetService('ReplicatedStorage') local s=RS:FindFirstChild(%q) if s then s:Destroy() end local h=Instance.new('StringValue') h.Name=%q h.Value=%q h.Parent=RS "):format(
+				Detached.REQUEST,
+				Detached.REQUEST,
 				Detached.request(
 					runId,
 					if fields.players ~= nil then "Multiplayer" else textField "context",
 					if type(fields.progressFile) == "string" then runToken else nil
 				)
-			) .. "; holder.Parent = RS; "
+			)
 			else ""
 		local edit = Reply.texts(call("execute_luau", {
 			studio_id = id,
 			datamodel_type = "Edit",
-			code = request
-				.. "game:GetService('ReplicatedStorage'):SetAttribute('VerifyRun', "
-				.. attribute
-				.. "); return game:GetService('ReplicatedStorage'):GetAttribute('VerifyRun')",
+			code = req
+				.. ("game:GetService('ReplicatedStorage'):SetAttribute('VerifyRun',%q) return game:GetService('ReplicatedStorage'):GetAttribute('VerifyRun')"):format(
+					runToken
+				),
 		}))
 		assert(string.find(edit, runToken, 1, true) ~= nil, "Studio did not acknowledge run identity")
 		if fields.identity ~= nil then
-			local configured = session.execute("Edit", Identity.source(Identity.read(fields.identity)))
-			assert(configured.ok, configured.detail)
+			local cfg = session.execute("Edit", Identity.source(Identity.read(fields.identity)))
+			assert(cfg.ok, cfg.detail)
 			assert(
-				string.find(Reply.texts(configured.result), "verify-studio-identity-ok", 1, true),
+				string.find(Reply.texts(cfg.result), "verify-studio-identity-ok", 1, true),
 				"Studio did not acknowledge place identity"
 			)
 		end
@@ -111,49 +113,40 @@ local function worker(path: string)
 			Device.apply(session, fields.device)
 		end
 		if not runner then
-			local installedLogs = session.execute("Edit", Logs.install)
-			assert(installedLogs.ok, installedLogs.detail)
+			local logs = session.execute("Edit", Logs.install)
+			assert(logs.ok, logs.detail)
 		end
-		local players = fields.players
-		local datamodel = textField "context"
-		local code: string
+		local players, datamodel = fields.players, textField "context"
+		local code = ""
 		if type(players) == "number" then
-			assert(players >= 1 and players <= 8 and players % 1 == 0, "Studio multiplayer supports 1 to 8 clients")
+			assert(Common.validPlayers(players), "Studio multiplayer supports 1 to 8 clients")
 			if not runner then
-				local source = "game:GetService('ReplicatedStorage'):SetAttribute('VerifyRun', "
-					.. attribute
-					.. "); local runId = "
-					.. token
-					.. "; local progressToken = "
-					.. string.format("%q", runToken)
-					.. "; local ok, result = pcall(function() "
-					.. textField "code"
-					.. " end); game:GetService('StudioTestService'):EndTest(if ok then result else {error = tostring(result)})"
+				local src = ("game:GetService('ReplicatedStorage'):SetAttribute('VerifyRun',%q) local runId,progressToken=%q,%q local ok,res=pcall(function()\n%s\nend) game:GetService('StudioTestService'):EndTest(if ok then res else {error=tostring(res)})"):format(
+					runToken,
+					runId,
+					runToken,
+					textField "code"
+				)
 				call("execute_luau", {
 					studio_id = id,
 					datamodel_type = "Edit",
-					code = "local runner = Instance.new('Script'); runner.Name = 'VerifyServer'; runner.Source = "
-						.. string.format("%q", source)
-						.. "; runner.Parent = game:GetService('ServerScriptService')",
+					code = ("local r=Instance.new('Script') r.Name='VerifyServer' r.Source=%q r.Parent=game:GetService('ServerScriptService')"):format(
+						src
+					),
 				})
 			end
 			datamodel = "Edit"
-			code = "return game:GetService('StudioTestService'):ExecuteMultiplayerTestAsync("
-				.. tostring(players)
-				.. ", {})"
+			code = ("return game:GetService('StudioTestService'):ExecuteMultiplayerTestAsync(%d,{})"):format(players)
 		else
 			call("start_stop_play", { studio_id = id, is_start = true })
-			datamodel = textField "context"
-			local reachable = session.ready(datamodel, 30)
-			assert(reachable.ok, "Studio " .. datamodel .. " datamodel did not start: " .. tostring(reachable.detail))
-			code = "assert(game:GetService('ReplicatedStorage'):GetAttribute('VerifyRun') == "
-				.. attribute
-				.. ", 'wrong Verify run'); local runId = "
-				.. token
-				.. "; local progressToken = "
-				.. string.format("%q", runToken)
-				.. "; "
-				.. textField "code"
+			local ready = session.ready(datamodel, 30)
+			assert(ready.ok, "Studio " .. datamodel .. " datamodel did not start: " .. tostring(ready.detail))
+			local pfx = ("assert(game:GetService('ReplicatedStorage'):GetAttribute('VerifyRun')==%q,'wrong Verify run') local runId,progressToken=%q,%q "):format(
+				runToken,
+				runId,
+				runToken
+			)
+			code = pfx .. textField "code"
 		end
 		local outcome = Attach.runSession(session, {
 			code = code,
@@ -161,10 +154,9 @@ local function worker(path: string)
 			progressFile = if type(fields.progressFile) == "string" then fields.progressFile else nil,
 			finalCapture = fields.finalCapture == true,
 			runner = runner and type(players) ~= "number",
-		}, directory, runId)
+		}, dir, runId)
 		assert(outcome.status == "returned", outcome.detail)
-		local report = outcome.report
-		fs.writeStringToFile(directory .. "/report", Wire.encode(report))
+		fs.writeStringToFile(dir .. "/report", Wire.encode(outcome.report))
 	end)
 	if fields.players ~= nil then
 		pcall(
@@ -175,7 +167,7 @@ local function worker(path: string)
 	end
 	local cleanup = owner.close()
 	fs.writeStringToFile(
-		directory .. "/cleanup",
+		dir .. "/cleanup",
 		json.serialize { terminated = cleanup.terminated, survivors = cleanup.survivors }
 	)
 	if not ok then
@@ -211,41 +203,33 @@ local function run(options: Options): Core.BatchOutcome
 		"Studio run requires place, code and worker"
 	)
 	if options.players ~= nil then
-		assert(
-			options.players >= 1 and options.players <= 8 and options.players % 1 == 0,
-			"Studio requires one to eight clients"
-		)
+		assert(Common.validPlayers(options.players), "Studio requires one to eight clients")
 		assert(options.context == nil or options.context == "Server", "multiplayer code runs on the server")
 	end
 	assert(not options.finalCapture or options.players == nil, "final capture requires a single active Studio client")
 	local seconds = options.deadlineSeconds or 90
-	assert(seconds > 0 and seconds < math.huge, "Studio deadline must be finite and positive")
+	assert(Common.positiveFinite(seconds), "Studio deadline must be finite and positive")
 	local installed, missing = Install.locate()
-	local studioExecutable = options.studioExecutable or if installed ~= nil then installed.studio else nil
-	local mcpExecutable = options.mcpExecutable or if installed ~= nil then installed.mcp else nil
-	if studioExecutable == nil or mcpExecutable == nil then
-		return { status = "faulted", detail = "Roblox Studio was not found: " .. tostring(missing) }
+	local studioExe = options.studioExecutable or if installed ~= nil then installed.studio else nil
+	local mcpExe = options.mcpExecutable or if installed ~= nil then installed.mcp else nil
+	if studioExe == nil or mcpExe == nil then
+		return fault("Roblox Studio was not found: " .. tostring(missing))
 	end
-	local directory = Files.claimDirectory(options.directory or Files.temporary "verify-studio")
-	local input = directory .. "/request"
-	local source = fs.readFileToString(place)
-	local extension = assert(Launch.extension(source), "Studio launcher requires a Roblox XML or binary place")
-	local placeName = "Verify-"
-		.. tostring(process.pid())
-		.. "-"
-		.. (string.match(directory, if system.win32 then "[^/\\]+$" else "[^/]+$"))
-		.. extension
-	local placePath = directory .. "/" .. placeName
+	local dir = Files.claimDirectory(options.directory or Files.temporary "verify-studio")
+	local input, source = dir .. "/request", fs.readFileToString(place)
+	local ext = assert(Launch.extension(source), "Studio launcher requires a Roblox XML or binary place")
+	local placeName = Common.placeName(dir, ext)
+	local placePath = dir .. "/" .. placeName
 	fs.writeStringToFile(placePath, source)
 	fs.writeStringToFile(
 		input,
 		json.serialize {
 			finalCapture = options.finalCapture,
 			players = options.players,
-			directory = directory,
+			directory = dir,
 			identity = options.identity,
 			device = options.device,
-			runId = directory,
+			runId = dir,
 			place = placePath,
 			placeName = placeName,
 			code = options.code,
@@ -253,64 +237,34 @@ local function run(options: Options): Core.BatchOutcome
 			context = options.context or "Server",
 			deadlineSeconds = seconds,
 			progressFile = options.progressFile,
-			studioExecutable = studioExecutable,
-			mcpExecutable = mcpExecutable,
+			studioExecutable = studioExe,
+			mcpExecutable = mcpExe,
 		}
 	)
 	local before = Processes.snapshot()
 	local result = Bounded.run({ "lute", "run", workerPath, input }, seconds + 1)
-	local parentCleanup = Processes.reap(before, { markers = { placeName } })
-	local survivors = parentCleanup.survivors
-	local recorded = Processes.read(directory .. "/cleanup")
+	local survivors = Processes.reap(before, { markers = { placeName } }).survivors
+	local recorded = Processes.read(dir .. "/cleanup")
 	if recorded ~= nil then
-		for _, pid in recorded.survivors do
-			table.insert(survivors, pid)
-		end
+		table.move(recorded.survivors, 1, #recorded.survivors, #survivors + 1, survivors)
 	end
-	local leftover = if #survivors > 0
-		then ("; Studio processes survived cleanup and need a manual kill: %s"):format(table.concat(survivors, ","))
-		else ""
+	local leftover = Common.survivorNotice(survivors)
 	if result.timedOut or result.exitcode == ExitStatus.TIMED_OUT then
-		return {
-			status = "timed_out",
-			detail = "isolated Studio run exceeded its process deadline; diagnostics: " .. directory .. leftover,
-		}
-	end
-	if not result.ok then
-		return {
-			status = "faulted",
-			detail = result.stderr .. result.stdout .. "; diagnostics: " .. directory .. leftover,
-		}
+		return fault("isolated Studio run exceeded its process deadline; diagnostics: " .. dir .. leftover, true)
+	elseif not result.ok then
+		return fault(result.stderr .. result.stdout .. "; diagnostics: " .. dir .. leftover)
 	end
 	local decoded, report = pcall(function()
-		return Wire.decode(fs.readFileToString(directory .. "/report"))
+		return Wire.decode(fs.readFileToString(dir .. "/report"))
 	end)
 	if not decoded then
-		return { status = "faulted", detail = "invalid or missing engine report: " .. tostring(report) }
+		return fault("invalid or missing engine report: " .. tostring(report))
 	end
-	if #survivors > 0 then
-		local first = (report).results[1]
-		if first ~= nil then
-			table.insert(first.limitations, leftover:sub(3))
-		end
+	if #survivors > 0 and report.results[1] ~= nil then
+		table.insert(report.results[1].limitations, leftover:sub(3))
 	end
 	return { status = "returned", report = report }
 end
-
-export type HostOptions = {
-	finalCapture: boolean?,
-	players: number?,
-	place: string?,
-	worker: string?,
-	attach: Attach.Options?,
-	context: ("Server" | "Client")?,
-	studioExecutable: string?,
-	mcpExecutable: string?,
-	deadlineSeconds: number?,
-	directory: string?,
-	capabilities: { string },
-	codeForBatch: (Core.PlanBatch) -> string,
-}
 
 local function host(options: HostOptions): Core.Host
 	return {
@@ -319,7 +273,7 @@ local function host(options: HostOptions): Core.Host
 		environment = { runtime = "roblox-studio" },
 		now = os.clock,
 		runBatch = function(batch)
-			local settings: Options = {
+			return run {
 				finalCapture = options.finalCapture,
 				players = options.players,
 				place = options.place,
@@ -332,7 +286,6 @@ local function host(options: HostOptions): Core.Host
 				code = options.codeForBatch(batch),
 				deadlineSeconds = batch.deadlineSeconds or options.deadlineSeconds,
 			}
-			return run(settings)
 		end,
 	}
 end

@@ -29,16 +29,11 @@ local function alignment(value: string, available: number, used: number): number
 end
 
 local function distribute(items: { Flex }, available: number): boolean
-	local total = 0
+	local total, active: { Flex } = 0, table.clone(items)
 	for _, item in items do
 		total += item.value
 	end
-	local growing = available > total
-	local active: { Flex } = {}
-	for _, item in items do
-		table.insert(active, item)
-	end
-	local changed = false
+	local growing, changed = available > total, false
 	while #active > 0 do
 		local remaining, weight = available, 0
 		for _, item in items do
@@ -51,22 +46,21 @@ local function distribute(items: { Flex }, available: number): boolean
 			break
 		end
 		local clamped = false
-		for index = #active, 1, -1 do
-			local item = active[index]
-			local ratio = if growing then item.grow else item.shrink * item.basis
-			local value = item.value + remaining * ratio / weight
+		for i = #active, 1, -1 do
+			local item = active[i]
+			local value = item.value + remaining * (if growing then item.grow else item.shrink * item.basis) / weight
 			local bounded = math.clamp(value, item.minimum, item.maximum)
 			if bounded ~= value then
 				changed = changed or bounded ~= item.value
 				item.value = bounded
-				table.remove(active, index)
+				table.remove(active, i)
 				clamped = true
 			end
 		end
 		if not clamped then
 			for _, item in active do
-				local ratio = if growing then item.grow else item.shrink * item.basis
-				local value = item.value + remaining * ratio / weight
+				local value = item.value
+					+ remaining * (if growing then item.grow else item.shrink * item.basis) / weight
 				changed = changed or value ~= item.value
 				item.value = value
 			end
@@ -84,8 +78,8 @@ local function heightFollowsWidth(object: Instance, read: (Instance, string) -> 
 	then
 		return false
 	end
-	local automatic = tostring(read(object, "AutomaticSize")):match "([^%.]+)$"
-	return automatic == "Y" or automatic == "XY"
+	local auto = tostring(read(object, "AutomaticSize")):match "([^%.]+)$"
+	return auto == "Y" or auto == "XY"
 end
 
 local function measure(
@@ -99,50 +93,50 @@ local function measure(
 		local value = read(object, property)
 		return if value == nil then fallback else tostring(value):match "([^%.]+)$" or fallback
 	end
-	local function number(object: Instance, property: string): number
+	local function num(object: Instance, property: string): number
 		local value = read(object, property)
 		return if type(value) == "number" then value else 0
 	end
-	local function bounds(object: Instance, horizontal: boolean): (number, number)
+	local function bounds(object: Instance, horiz: boolean): (number, number)
 		local constraint = object:FindFirstChildWhichIsA "UISizeConstraint"
 		if constraint == nil then
 			return 0, math.huge
 		end
-		local minimum, maximum = Values.vector(read(constraint, "MinSize")), Values.vector(read(constraint, "MaxSize"))
-		return (if horizontal then minimum.X else minimum.Y) * content.scale,
-			(if horizontal then maximum.X else maximum.Y) * content.scale
+		local mn, mx = Values.vector(read(constraint, "MinSize")), Values.vector(read(constraint, "MaxSize"))
+		return (if horiz then mn.X else mn.Y) * content.scale, (if horiz then mx.X else mx.Y) * content.scale
 	end
 	local horizontal = enum(list, "FillDirection", "Vertical") == "Horizontal"
 	local crossFlex = enum(list, if horizontal then "VerticalFlex" else "HorizontalFlex", "None")
+	local listAlign = enum(list, "ItemLineAlignment", "Automatic")
 	local wrapped = read(list, "Wraps") == true
+	local function lineAlignOf(flexItem: Instance?): string
+		local align = if flexItem then enum(flexItem, "ItemLineAlignment", "Automatic") else "Automatic"
+		return if align == "Automatic" then listAlign else align
+	end
 	local items: { Item } = {}
 	for index, child in assert(list.Parent):GetChildren() do
 		if child:IsA "GuiObject" and read(child, "Visible") ~= false then
-			local item = child:FindFirstChildWhichIsA "UIFlexItem"
-			local itemAlignment = if item then enum(item, "ItemLineAlignment", "Automatic") else "Automatic"
-			if itemAlignment == "Automatic" then
-				itemAlignment = enum(list, "ItemLineAlignment", "Automatic")
-			end
-			local rectangle: Rectangle
+			local align = lineAlignOf(child:FindFirstChildWhichIsA "UIFlexItem")
+			local rect: Rectangle
 			if
 				not horizontal
 				and not wrapped
 				and crossFlex == "Fill"
 				and reflow
-				and (itemAlignment == "Automatic" or itemAlignment == "Stretch")
+				and (align == "Automatic" or align == "Stretch")
 			then
-				local minimum, maximum = bounds(child, true)
-				rectangle = reflow(child, content, math.clamp(content.width, minimum, maximum))
+				local mn, mx = bounds(child, true)
+				rect = reflow(child, content, math.clamp(content.width, mn, mx))
 			else
-				rectangle = size(child, content)
+				rect = size(child, content)
 			end
-			table.insert(items, { object = child, rectangle = rectangle, index = index })
+			table.insert(items, { object = child, rectangle = rect, index = index })
 		end
 	end
 	local order = enum(list, "SortOrder", "Name")
 	table.sort(items, function(left: Item, right: Item): boolean
 		if order == "LayoutOrder" then
-			local a, b = number(left.object, "LayoutOrder"), number(right.object, "LayoutOrder")
+			local a, b = num(left.object, "LayoutOrder"), num(right.object, "LayoutOrder")
 			return if a == b then left.index < right.index else a < b
 		end
 		local a, b = tostring(left.object.Name), tostring(right.object.Name)
@@ -166,98 +160,86 @@ local function measure(
 	local crossGap = padding.Scale * availableCross + padding.Offset * content.scale
 	local flexAvailable = (if horizontal then content.flexWidth else content.flexHeight) or available
 	local function preferredCross(item: Item): number
-		local dimensions = Values.dimensions(read(item.object, "Size"))
-		local unit = if horizontal then dimensions.Y else dimensions.X
-		local parentExtent = if horizontal then content.height else content.width
+		local dims = Values.dimensions(read(item.object, "Size"))
+		local unit = if horizontal then dims.Y else dims.X
 		local factor = if content.scale == 0 then 0 else item.rectangle.scale / content.scale
-		local minimum, maximum = bounds(item.object, not horizontal)
-		return math.clamp(unit.Scale * parentExtent + unit.Offset * content.scale, minimum, maximum) * factor
+		local mn, mx = bounds(item.object, not horizontal)
+		return math.clamp(unit.Scale * availableCross + unit.Offset * content.scale, mn, mx) * factor
 	end
 	local function aspectSize(object: Instance, main: number, cross: number, scale: number): (number, number)
 		local aspect = object:FindFirstChildWhichIsA "UIAspectRatioConstraint"
 		if aspect == nil then
 			return main, cross
 		end
-		local ratio = number(aspect, "AspectRatio")
+		local ratio = num(aspect, "AspectRatio")
 		ratio = if horizontal then ratio else 1 / ratio
 		local factor = if content.scale == 0 then 0 else scale / content.scale
-		local maximumMain = available * factor
-		local maximumCross = (if horizontal then content.height else content.width) * factor
+		local maxMain, maxCross = available * factor, availableCross * factor
 		if enum(aspect, "AspectType", "FitWithinMaxSize") == "FitWithinMaxSize" then
 			main = math.min(main, cross * ratio)
 		elseif (enum(aspect, "DominantAxis", "Width") == "Width") == horizontal then
-			main = math.min(main, maximumMain, maximumCross * ratio)
+			main = math.min(main, maxMain, maxCross * ratio)
 		else
-			cross = math.min(cross, maximumCross, maximumMain / ratio)
+			cross = math.min(cross, maxCross, maxMain / ratio)
 			main = cross * ratio
 		end
 		return main, main / ratio
 	end
-	local function measureLine(items: { Item }, availableCross: number): (number, number)
-		local gap = gap
-		local gaps = math.max(0, #items - 1) * gap
-		local flex: { Flex } = {}
-		local cross = 0
-		local enabled = mainFlex ~= "None"
-			or crossFlex ~= "None"
-			or enum(list, "ItemLineAlignment", "Automatic") ~= "Automatic"
-			or wrapped
-		for _, item in items do
+	local function measureLine(lineItems: { Item }, lineAvailCross: number): (number, number)
+		local lineGap, gaps = gap, math.max(0, #lineItems - 1) * gap
+		local flex: { Flex }, cross = {}, 0
+		local enabled = mainFlex ~= "None" or crossFlex ~= "None" or listAlign ~= "Automatic" or wrapped
+		for _, item in lineItems do
 			cross = math.max(cross, if horizontal then item.rectangle.height else item.rectangle.width)
 		end
-		local line = if crossFlex == "Fill" then availableCross else cross
-		for _, item in items do
+		local line = if crossFlex == "Fill" then lineAvailCross else cross
+		for i, item in lineItems do
 			local basis = if horizontal then item.rectangle.width else item.rectangle.height
 			local child = item.object:FindFirstChildWhichIsA "UIFlexItem"
 			enabled = enabled or child ~= nil
 			local mode = if child then enum(child, "FlexMode", "None") elseif mainFlex == "Fill" then "Fill" else "None"
-			local minimum, maximum = bounds(item.object, horizontal)
+			local mn, mx = bounds(item.object, horizontal)
 			local aspect = item.object:FindFirstChildWhichIsA "UIAspectRatioConstraint"
 			if aspect then
-				local itemAlignment = if child then enum(child, "ItemLineAlignment", "Automatic") else "Automatic"
-				if itemAlignment == "Automatic" then
-					itemAlignment = enum(list, "ItemLineAlignment", "Automatic")
-				end
-				local extent = preferredCross(item)
-				local maximumMain = math.huge
-				if itemAlignment == "Stretch" or (itemAlignment == "Automatic" and crossFlex == "Fill") then
+				local align = lineAlignOf(child)
+				local extent, maxMain = preferredCross(item), math.huge
+				if align == "Stretch" or (align == "Automatic" and crossFlex == "Fill") then
 					extent = line
-					maximumMain = if content.scale == 0 then 0 else available * item.rectangle.scale / content.scale
-					basis = aspectSize(item.object, maximumMain, extent, item.rectangle.scale)
-					basis = math.clamp(basis, minimum, maximum)
+					maxMain = if content.scale == 0 then 0 else available * item.rectangle.scale / content.scale
+					basis = math.clamp((aspectSize(item.object, maxMain, extent, item.rectangle.scale)), mn, mx)
 				end
-				local limit = aspectSize(item.object, maximumMain, extent, item.rectangle.scale)
+				local limit = aspectSize(item.object, maxMain, extent, item.rectangle.scale)
 				if
 					enum(aspect, "AspectType", "FitWithinMaxSize") == "ScaleWithParentSize"
 					and (enum(aspect, "DominantAxis", "Width") == "Width") ~= horizontal
 				then
-					minimum, maximum, basis = limit, limit, limit
+					mn, mx, basis = limit, limit, limit
 				else
-					maximum = math.min(maximum, limit)
-					minimum = math.min(minimum, maximum)
+					mx = math.min(mx, limit)
+					mn = math.min(mn, mx)
 				end
 			end
-			table.insert(flex, {
+			flex[i] = {
 				basis = basis,
 				value = basis,
-				minimum = minimum,
-				maximum = maximum,
+				minimum = mn,
+				maximum = mx,
 				grow = if mode == "Fill" or mode == "Grow"
 					then 1
-					elseif mode == "Custom" and child then number(child, "GrowRatio")
+					elseif mode == "Custom" and child then num(child, "GrowRatio")
 					else 0,
 				shrink = if mode == "Fill" or mode == "Shrink"
 					then 1
-					elseif mode == "Custom" and child then number(child, "ShrinkRatio")
+					elseif mode == "Custom" and child then num(child, "ShrinkRatio")
 					else 0,
-			})
+			}
 		end
 		local changed = distribute(flex, flexAvailable - gaps)
 		if horizontal and reflow then
 			local reflowed = false
-			for index, item in items do
-				if flex[index].value ~= flex[index].basis and heightFollowsWidth(item.object, read) then
-					local measured = reflow(item.object, content, flex[index].value)
+			for i, item in lineItems do
+				if flex[i].value ~= flex[i].basis and heightFollowsWidth(item.object, read) then
+					local measured = reflow(item.object, content, flex[i].value)
 					item.rectangle = table.clone(item.rectangle)
 					item.rectangle.height = measured.height
 					reflowed = true
@@ -265,7 +247,7 @@ local function measure(
 			end
 			if reflowed and crossFlex ~= "Fill" then
 				line = 0
-				for _, item in items do
+				for _, item in lineItems do
 					line = math.max(line, item.rectangle.height)
 				end
 			end
@@ -275,74 +257,66 @@ local function measure(
 			main += item.value
 		end
 		local cursor = alignment(mainAlignment, available, main)
-		local spacing = mainFlex == "SpaceBetween" or mainFlex == "SpaceAround" or mainFlex == "SpaceEvenly"
-		if spacing and not changed and #items > 0 then
-			cursor = 0
+		if
+			(mainFlex == "SpaceBetween" or mainFlex == "SpaceAround" or mainFlex == "SpaceEvenly")
+			and not changed
+			and #lineItems > 0
+		then
 			local spaces = if mainFlex == "SpaceBetween"
-				then #items - 1
-				elseif mainFlex == "SpaceAround" then #items
-				else #items + 1
+				then #lineItems - 1
+				elseif mainFlex == "SpaceAround" then #lineItems
+				else #lineItems + 1
 			if main > available then
 				cursor = if mainFlex == "SpaceBetween" then 0 else (available - main) / 2
 			else
-				local extra = math.max(0, available - main + gaps)
-				gap = if spaces > 0 then extra / spaces else 0
-				cursor = if mainFlex == "SpaceAround" then gap / 2 elseif mainFlex == "SpaceEvenly" then gap else 0
+				lineGap = if spaces > 0 then math.max(0, available - main + gaps) / spaces else 0
+				cursor = if mainFlex == "SpaceAround"
+					then lineGap / 2
+					elseif mainFlex == "SpaceEvenly" then lineGap
+					else 0
 			end
 		end
 		local alignments: { string } = {}
-		for index, item in items do
-			local rectangle = item.rectangle
+		for i, item in lineItems do
+			local rect = item.rectangle
 			local aspect = item.object:FindFirstChildWhichIsA "UIAspectRatioConstraint"
-			local extent = if aspect
-				then preferredCross(item)
-				elseif horizontal then rectangle.height
-				else rectangle.width
-			local child = item.object:FindFirstChildWhichIsA "UIFlexItem"
-			local itemAlignment = if child then enum(child, "ItemLineAlignment", "Automatic") else "Automatic"
-			if itemAlignment == "Automatic" then
-				itemAlignment = enum(list, "ItemLineAlignment", "Automatic")
+			local extent = if aspect then preferredCross(item) elseif horizontal then rect.height else rect.width
+			local align = lineAlignOf(item.object:FindFirstChildWhichIsA "UIFlexItem")
+			if align == "Automatic" then
+				align = if crossFlex == "Fill" then "Stretch" else crossAlignment
 			end
-			if itemAlignment == "Automatic" then
-				itemAlignment = if crossFlex == "Fill" then "Stretch" else crossAlignment
-			end
-			if itemAlignment == "Stretch" then
+			if align == "Stretch" then
 				extent = line
 			end
 			local mainExtent
-			mainExtent, extent = aspectSize(item.object, flex[index].value, extent, rectangle.scale)
+			mainExtent, extent = aspectSize(item.object, flex[i].value, extent, rect.scale)
 			local mainDominant = aspect ~= nil
 				and enum(aspect, "AspectType", "FitWithinMaxSize") == "ScaleWithParentSize"
 				and (enum(aspect, "DominantAxis", "Width") == "Width") == horizontal
-			if itemAlignment == "Stretch" and not mainDominant then
-				local minimum, maximum = bounds(item.object, not horizontal)
-				extent = math.clamp(extent, minimum, maximum)
+			if align == "Stretch" and not mainDominant then
+				local mn, mx = bounds(item.object, not horizontal)
+				extent = math.clamp(extent, mn, mx)
 			end
-			rectangle.width = if horizontal then mainExtent else extent
-			rectangle.height = if horizontal then extent else mainExtent
-			alignments[index] = itemAlignment
+			rect.width = if horizontal then mainExtent else extent
+			rect.height = if horizontal then extent else mainExtent
+			alignments[i] = align
 			if crossFlex ~= "Fill" then
 				line = math.max(line, extent)
 			end
 		end
-		local lineOffset = alignment(crossAlignment, availableCross, line)
-		if crossFlex == "SpaceAround" or crossFlex == "SpaceEvenly" then
-			lineOffset = (availableCross - line) / 2
-		elseif crossFlex == "SpaceBetween" then
-			lineOffset = 0
-		end
-		if wrapped then
-			lineOffset = 0
-		end
-		for index, item in items do
-			local rectangle = item.rectangle
-			local extent = if horizontal then rectangle.height else rectangle.width
+		local lineOffset = if wrapped or crossFlex == "SpaceBetween"
+			then 0
+			elseif crossFlex == "SpaceAround" or crossFlex == "SpaceEvenly" then (lineAvailCross - line) / 2
+			else alignment(crossAlignment, lineAvailCross, line)
+		for i, item in lineItems do
+			local rect = item.rectangle
+			local extent = if horizontal then rect.height else rect.width
 			local offset = if enabled
-				then lineOffset + alignment(alignments[index], line, extent)
-				else alignment(crossAlignment, availableCross, extent)
-			rectangle.x = content.x + (if horizontal then cursor else offset)
-			rectangle.y = content.y + (if horizontal then offset else cursor)
-			cursor += flex[index].value + gap
+				then lineOffset + alignment(alignments[i], line, extent)
+				else alignment(crossAlignment, lineAvailCross, extent)
+			rect.x = content.x + (if horizontal then cursor else offset)
+			rect.y = content.y + (if horizontal then offset else cursor)
+			cursor += flex[i].value + lineGap
 		end
 		return main, line
 	end
@@ -351,27 +325,22 @@ local function measure(
 		return { items = items, width = if horizontal then main else cross, height = if horizontal then cross else main }
 	end
 	type Line = { items: { Item }, main: number, cross: number }
-	local lines: { Line } = {}
-	local current: Line = { items = {}, main = 0, cross = 0 }
+	local lines: { Line }, current: Line = {}, { items = {}, main = 0, cross = 0 }
 	for _, item in items do
 		local aspect = item.object:FindFirstChildWhichIsA "UIAspectRatioConstraint"
-		local flexItem = item.object:FindFirstChildWhichIsA "UIFlexItem"
-		local itemAlignment = if flexItem then enum(flexItem, "ItemLineAlignment", "Automatic") else "Automatic"
-		if itemAlignment == "Automatic" then
-			itemAlignment = enum(list, "ItemLineAlignment", "Automatic")
-		end
+		local align = lineAlignOf(item.object:FindFirstChildWhichIsA "UIFlexItem")
 		if
 			aspect
 			and enum(aspect, "AspectType", "FitWithinMaxSize") == "ScaleWithParentSize"
 			and (enum(aspect, "DominantAxis", "Width") == "Width") == horizontal
-			and (itemAlignment == "Stretch" or (itemAlignment == "Automatic" and crossFlex == "Fill"))
+			and (align == "Stretch" or (align == "Automatic" and crossFlex == "Fill"))
 		then
 			local main = aspectSize(item.object, math.huge, availableCross, item.rectangle.scale)
-			local minimum, maximum = bounds(item.object, horizontal)
-			local adjustedMain, adjustedCross =
-				aspectSize(item.object, math.clamp(main, minimum, maximum), availableCross, item.rectangle.scale)
-			item.rectangle.width = if horizontal then adjustedMain else adjustedCross
-			item.rectangle.height = if horizontal then adjustedCross else adjustedMain
+			local mn, mx = bounds(item.object, horizontal)
+			local adjMain, adjCross =
+				aspectSize(item.object, math.clamp(main, mn, mx), availableCross, item.rectangle.scale)
+			item.rectangle.width = if horizontal then adjMain else adjCross
+			item.rectangle.height = if horizontal then adjCross else adjMain
 		end
 		local main = if horizontal then item.rectangle.width else item.rectangle.height
 		local cross = if horizontal then item.rectangle.height else item.rectangle.width
@@ -390,21 +359,18 @@ local function measure(
 	for _, line in lines do
 		total += line.cross
 	end
-	local extra = math.max(0, availableCross - total)
-	local main = 0
+	local extra, main = math.max(0, availableCross - total), 0
 	total = math.max(0, #lines - 1) * crossGap
 	for _, line in lines do
-		local cross = line.cross + (if crossFlex == "Fill" and #lines > 0 then extra / #lines else 0)
-		local measuredMain, measuredCross = measureLine(line.items, cross)
-		line.cross = measuredCross
-		main = math.max(main, measuredMain)
-		total += measuredCross
+		local mMain, mCross =
+			measureLine(line.items, line.cross + (if crossFlex == "Fill" and #lines > 0 then extra / #lines else 0))
+		line.cross = mCross
+		main = math.max(main, mMain)
+		total += mCross
 	end
 	extra = math.max(0, availableCross - total)
-	local cursor = alignment(crossAlignment, availableCross, total)
-	local lineGap = crossGap
-	local spacing = crossFlex == "SpaceBetween" or crossFlex == "SpaceAround" or crossFlex == "SpaceEvenly"
-	if spacing then
+	local cursor, lineGap = alignment(crossAlignment, availableCross, total), crossGap
+	if crossFlex == "SpaceBetween" or crossFlex == "SpaceAround" or crossFlex == "SpaceEvenly" then
 		local spaces = if crossFlex == "SpaceBetween"
 			then #lines - 1
 			elseif crossFlex == "SpaceAround" then #lines

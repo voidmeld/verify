@@ -6,13 +6,15 @@ export type Unit = "seconds" | "milliseconds" | "microseconds"
 export type Clock = () -> number
 export type Metric = "p50" | "p95" | "p99" | "mean"
 export type HeapReading = { before: number, after: number, growth: number, unit: string }
-
-export type Budget = {
-	p50: number?,
-	p95: number?,
-	p99: number?,
-	maximum: number?,
-}
+export type Budget = { p50: number?, p95: number?, p99: number?, maximum: number? }
+export type DriftBase = "first" | "mean"
+export type YardstickStatistic = "median" | "p95"
+export type Floor = { limit: number, metric: Metric?, recorded: number? }
+export type Heap = { probe: () -> number?, unit: string, maximumGrowth: number? }
+export type HostLoad = { average: number, cores: number }
+export type Host = { load: () -> HostLoad?, maximumLoadPerCore: number? }
+export type Sampler = { series: (name: string, values: { number }) -> () }
+export type WarmupScope = "workload" | "sample"
 
 export type Yardstick = {
 	run: () -> (),
@@ -24,8 +26,6 @@ export type Yardstick = {
 	driftStatistic: YardstickStatistic?,
 	driftBase: DriftBase?,
 }
-
-export type DriftBase = "first" | "mean"
 
 export type Baseline = {
 	identity: string,
@@ -40,27 +40,6 @@ export type Baseline = {
 	floor: Floor?,
 }
 
-export type YardstickStatistic = "median" | "p95"
-
-export type Floor = {
-	limit: number,
-	metric: Metric?,
-	recorded: number?,
-}
-
-export type Heap = {
-	probe: () -> number?,
-	unit: string,
-	maximumGrowth: number?,
-}
-
-export type HostLoad = { average: number, cores: number }
-
-export type Host = {
-	load: () -> HostLoad?,
-	maximumLoadPerCore: number?,
-}
-
 export type Judgment = {
 	phase: string?,
 	samples: { number },
@@ -73,12 +52,6 @@ export type Judgment = {
 	yardstickAfterSummary: Performance.Summary,
 	heap: HeapReading?,
 }
-
-export type Sampler = {
-	series: (name: string, values: { number }) -> (),
-}
-
-export type WarmupScope = "workload" | "sample"
 
 export type Phase = {
 	name: string,

@@ -3,42 +3,33 @@ local Vm = require "./value"
 
 local function encode(value: Vm.Value, primitive: (unknown) -> string, typeName: (unknown) -> string): string
 	local active: { [unknown]: boolean } = {}
-	local visit: (Vm.Value) -> string
-	visit = function(current: Vm.Value): string
-		local kind = typeName(current)
+	local function visit(cur: Vm.Value): string
+		local kind = typeName(cur)
 		if kind == "string" or kind == "number" or kind == "boolean" or kind == "buffer" then
-			return primitive(current)
-		end
-		if kind ~= "table" then
+			return primitive(cur)
+		elseif kind ~= "table" then
 			return "null"
 		end
-		assert(not active[current], "tables cannot be cyclic")
-		active[current] = true
-		assert(type(current) == "table", "expected JSON table")
-		local values = current
-		local count = rawlen(values)
-		local parts: { string } = {}
-		local result: string
-		if count > 0 or next(values) == nil then
-			for index = 1, count do
-				table.insert(parts, visit(rawget(values, index)))
+		assert(not active[cur], "tables cannot be cyclic")
+		assert(type(cur) == "table", "expected JSON table")
+		active[cur] = true
+		local count, parts: { string }, result = rawlen(cur), {}, ""
+		if count > 0 or next(cur) == nil then
+			for i = 1, count do
+				parts[i] = visit(rawget(cur, i))
 			end
 			result = "[" .. table.concat(parts, ",") .. "]"
 		else
-			for key, item in next, values do
-				local name: string
-				if type(key) == "string" then
-					name = key
-				elseif type(key) == "number" then
-					name = string.format("%d", key)
-				else
-					error("unsupported_json_key: " .. typeName(key), 0)
-				end
-				table.insert(parts, primitive(name) .. ":" .. visit(item))
+			for k, item in next, cur do
+				local name = if type(k) == "string"
+					then k
+					elseif type(k) == "number" then string.format("%d", k)
+					else error("unsupported_json_key: " .. typeName(k), 0)
+				parts[#parts + 1] = primitive(name) .. ":" .. visit(item)
 			end
 			result = "{" .. table.concat(parts, ",") .. "}"
 		end
-		active[current] = nil
+		active[cur] = nil
 		return result
 	end
 	return visit(value)

@@ -13,9 +13,17 @@ type Object = {
 	PlayerAdded: { Connect: (unknown, (Player) -> ()) -> () },
 }
 type Player = Probe.Spawner & { FindFirstChildOfClass: (Player, string) -> Object? }
-type Globals = {
-	game: { GetService: (unknown, string) -> Object },
-	Instance: { new: (string) -> Object },
+type Globals = { game: { GetService: (unknown, string) -> Object }, Instance: { new: (string) -> Object } }
+
+local REMOTES: { [string]: string } = {
+	Event = "RemoteEvent",
+	Trace = "RemoteEvent",
+	Loose = "UnreliableRemoteEvent",
+	Ask = "RemoteFunction",
+	Late = "RemoteFunction",
+	Queue = "RemoteEvent",
+	Flood = "RemoteEvent",
+	Shy = "UnreliableRemoteEvent",
 }
 
 return function(own: { read Name: string }?)
@@ -23,57 +31,37 @@ return function(own: { read Name: string }?)
 		return
 	end
 	local globals: Globals = getfenv(0)
-	local storage = globals.game:GetService "ReplicatedStorage"
-	local folder = globals.Instance.new "Folder"
-	folder.Name = "Lobby"
-	folder:SetAttribute("Score", 0)
-	local remotes: { [string]: string } = {
-		Event = "RemoteEvent",
-		Trace = "RemoteEvent",
-		Loose = "UnreliableRemoteEvent",
-		Ask = "RemoteFunction",
-		Late = "RemoteFunction",
-		Queue = "RemoteEvent",
-		Flood = "RemoteEvent",
-		Shy = "UnreliableRemoteEvent",
-	}
-	for name, class in remotes do
-		local remote = globals.Instance.new(class)
-		remote.Name = name
-		remote.Parent = folder
+	local game, new = globals.game, globals.Instance.new
+	local function mk(class: string, name: string, parent: unknown): Object
+		local item = new(class)
+		item.Name, item.Parent = name, parent
+		return item
 	end
-	local starter = globals.game:GetService "StarterGui"
+	local folder = mk("Folder", "Lobby", nil)
+	folder:SetAttribute("Score", 0)
+	for name, class in REMOTES do
+		mk(class, name, folder)
+	end
+	local starter = game:GetService "StarterGui"
 	local interfaces: { [string]: boolean } = { Kept = false, Reset = true }
 	for name, resets in interfaces do
-		local gui = globals.Instance.new "ScreenGui"
-		gui.Name = name
-		gui.ResetOnSpawn = resets
-		gui.Parent = starter
+		local gui = mk("ScreenGui", name, nil)
+		gui.ResetOnSpawn, gui.Parent = resets, starter
 	end
-	local tool = globals.Instance.new "Tool"
-	tool.Name = "Wand"
-	tool.Parent = globals.game:GetService "StarterPack"
-	local early = globals.Instance.new "Folder"
-	early.Name = "Early"
-	early.Parent = globals.game:GetService "ReplicatedFirst"
+	mk("Tool", "Wand", game:GetService "StarterPack")
+	local first = game:GetService "ReplicatedFirst"
+	mk("Folder", "Early", first)
 	for index = 1, 3 do
-		local item, child = globals.Instance.new "Folder", globals.Instance.new "Folder"
-		item.Name, child.Name = "OrderEarly" .. index, "OrderChild"
-		child.Parent = item
-		item.Parent = early.Parent
+		local item = mk("Folder", "OrderEarly" .. index, nil)
+		mk("Folder", "OrderChild", item)
+		item.Parent = first
 	end
-	local marker = globals.Instance.new "Folder"
-	marker.Name = "Marker"
-	marker.Parent = globals.game:GetService("StarterPlayer"):FindFirstChildOfClass "StarterCharacterScripts"
-	local players = globals.game:GetService "Players"
-	local function greet(player: Player)
+	mk("Folder", "Marker", game:GetService("StarterPlayer"):FindFirstChildOfClass "StarterCharacterScripts")
+	game:GetService("Players").PlayerAdded:Connect(function(player: Player)
 		Probe.journal(player)
 		player.CharacterAdded:Connect(function()
-			local gui = globals.Instance.new "ScreenGui"
-			gui.Name = "Greeting"
-			gui.Parent = player:FindFirstChildOfClass "PlayerGui"
+			mk("ScreenGui", "Greeting", player:FindFirstChildOfClass "PlayerGui")
 		end)
-	end
-	players.PlayerAdded:Connect(greet)
-	folder.Parent = storage
+	end)
+	folder.Parent = game:GetService "ReplicatedStorage"
 end

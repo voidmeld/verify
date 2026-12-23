@@ -1,5 +1,4 @@
 --!strict
-
 local Assembly = require "./multiplayer-assembly"
 local Environment = require "./environment"
 local Every = require "./every"
@@ -9,26 +8,26 @@ local Types = require "./place-types"
 type Instance = Environment.Instance
 type Sources = { [Instance]: string }
 type Stamps = { [string]: number }
+type Change = "property" | "attribute" | "tag" | "hidden"
+type Kind = Change | "create" | "parent" | "remove" | "message"
+type Scope = Instance | "everyone" | "first"
 type Operation = {
 	kind: Kind,
 	object: Instance,
-	member: string,
+	scope: Scope,
+	member: string?,
 	value: unknown,
 	parent: Instance?,
 	facts: Environment.Facts?,
 	stamps: Stamps?,
-	stamp: number,
+	stamp: number?,
 	restore: Environment.Restore?,
-	subtree: { Instance },
-	destroyed: boolean,
-	scope: Scope,
+	subtree: { Instance }?,
+	destroyed: boolean?,
 	except: Instance?,
-	dropped: boolean,
+	dropped: boolean?,
 	run: (() -> ())?,
 }
-type Change = "property" | "attribute" | "tag" | "hidden"
-type Kind = Change | "create" | "parent" | "remove" | "message"
-type Scope = Instance | "everyone" | "first"
 export type Side = { engine: Types.Engine, sources: Sources, refuse: (message: string) -> never }
 export type Hooks = {
 	created: (object: Instance) -> (),
@@ -67,82 +66,76 @@ export type Tracker = {
 	close: () -> (),
 }
 
-local FIRST = "ReplicatedFirst"
-local CERTAIN_SECONDS = 1
-local LIVE = {
-	"Players",
-	"Workspace",
-	"Lighting",
-	"MaterialService",
-	"ReplicatedStorage",
-	"StarterGui",
-	"StarterPack",
-	"StarterPlayer",
-	"Teams",
-	"SoundService",
-	"TextChatService",
-	"LocalizationService",
-}
+local FIRST, CERTAIN_SECONDS = "ReplicatedFirst", 1
+local WEAK_K, WEAK_KV = { __mode = "ks" }, { __mode = "kvs" }
+local LIVE = string.split(
+	"Players Workspace Lighting MaterialService ReplicatedStorage StarterGui StarterPack StarterPlayer Teams SoundService TextChatService LocalizationService",
+	" "
+)
 local LOCAL_CLASSES: { [string]: boolean } = { Camera = true, PlayerScripts = true }
-local LOCAL_PROPERTIES: { [string]: { string } } = {
-	Instance = { "Parent", "archivable", "Sandboxed", "IsInSandbox", "UniqueId" },
-	Object = { "ClassName", "className" },
-	Players = {
-		"BubbleChat",
-		"CharacterAutoLoads",
-		"ClassicChat",
-		"LocalPlayer",
-		"localPlayer",
-		"NumPlayers",
-		"numPlayers",
-		"PreferredPlayers",
-	},
-	Player = { "DataComplexity", "DataReady", "FollowUserId", "LocaleId" },
-	Workspace = { "CurrentCamera", "DistributedGameTime", "InsertPoint", "Terrain" },
-	BasePart = {
-		"Position",
-		"Orientation",
-		"Rotation",
-		"LocalTransparencyModifier",
-		"ReceiveAge",
-		"AssemblyCenterOfMass",
-		"AssemblyMass",
-		"AssemblyRootPart",
-		"Mass",
-	},
-	Attachment = { "Position", "Orientation", "WorldCFrame", "WorldPosition", "WorldOrientation" },
-	Humanoid = { "FloorMaterial", "Jump", "MoveDirection", "RootPart", "SeatPart" },
-	Sound = { "IsLoaded", "IsPaused", "IsPlaying", "isPlaying", "PlaybackLoudness", "TimeLength" },
-	GuiBase2d = { "AbsolutePosition", "AbsoluteRotation", "AbsoluteSize" },
-	GuiObject = { "GuiState" },
-	UIGridStyleLayout = { "AbsoluteContentSize" },
-	UIGridLayout = { "AbsoluteCellCount", "AbsoluteCellSize" },
-	ScrollingFrame = { "AbsoluteCanvasSize", "AbsoluteWindowSize" },
-	TextLabel = { "ContentText", "TextBounds", "TextFits" },
-	TextButton = { "ContentText", "TextBounds", "TextFits" },
-	TextBox = { "ContentText", "TextBounds", "TextFits" },
-	BasePlayerGui = { "CurrentScreenOrientation" },
-	ParticleEmitter = { "LocalTransparencyModifier" },
-	Beam = { "LocalTransparencyModifier" },
-	Trail = { "LocalTransparencyModifier" },
-	Decal = { "LocalTransparencyModifier" },
+local TEXT_LOCAL, MOD_LOCAL = "ContentText TextBounds TextFits", "LocalTransparencyModifier"
+local LOCAL_PROPERTIES: { [string]: string } = {
+	Instance = "Parent archivable Sandboxed IsInSandbox UniqueId",
+	Object = "ClassName className",
+	Players = "BubbleChat CharacterAutoLoads ClassicChat LocalPlayer localPlayer NumPlayers numPlayers PreferredPlayers",
+	Player = "DataComplexity DataReady FollowUserId LocaleId",
+	Workspace = "CurrentCamera DistributedGameTime InsertPoint Terrain",
+	BasePart = "Position Orientation Rotation LocalTransparencyModifier ReceiveAge AssemblyCenterOfMass AssemblyMass AssemblyRootPart Mass",
+	Attachment = "Position Orientation WorldCFrame WorldPosition WorldOrientation",
+	Humanoid = "FloorMaterial Jump MoveDirection RootPart SeatPart",
+	Sound = "IsLoaded IsPaused IsPlaying isPlaying PlaybackLoudness TimeLength",
+	GuiBase2d = "AbsolutePosition AbsoluteRotation AbsoluteSize",
+	GuiObject = "GuiState",
+	UIGridStyleLayout = "AbsoluteContentSize",
+	UIGridLayout = "AbsoluteCellCount AbsoluteCellSize",
+	ScrollingFrame = "AbsoluteCanvasSize AbsoluteWindowSize",
+	TextLabel = TEXT_LOCAL,
+	TextButton = TEXT_LOCAL,
+	TextBox = TEXT_LOCAL,
+	BasePlayerGui = "CurrentScreenOrientation",
+	ParticleEmitter = MOD_LOCAL,
+	Beam = MOD_LOCAL,
+	Trail = MOD_LOCAL,
+	Decal = MOD_LOCAL,
 }
-local PHYSICS: { [string]: boolean } = {
-	AssemblyAngularVelocity = true,
-	AssemblyLinearVelocity = true,
-	CFrame = true,
-}
-local CARRIED = { "Accoutrement", "BackpackItem", "BasePart", "Constraint", "JointInstance", "WeldConstraint" }
+local PHYSICS: { [string]: boolean } = { AssemblyAngularVelocity = true, AssemblyLinearVelocity = true, CFrame = true }
+local CARRIED = string.split("Accoutrement BackpackItem BasePart Constraint JointInstance WeldConstraint", " ")
 
-local function localProperties(environment: Environment.Environment): (Instance, string) -> boolean
+local function weakKeys(list: { unknown })
+	for _, t in list do
+		assert(type(t) == "table")
+		setmetatable(t, WEAK_K)
+	end
+end
+local function bucket<K, V>(map: { [K]: { [string]: V } }, key: K): { [string]: V }
+	local t = map[key]
+	if t == nil then
+		t = {}
+		map[key] = t
+	end
+	return t
+end
+local function pushEntry<K, V>(map: { [K]: { V } }, key: K, value: V)
+	local list = map[key]
+	if list == nil then
+		list = {}
+		map[key] = list
+	end
+	list[#list + 1] = value
+end
+local function stampOf(map: { [Instance]: Stamps }, object: Instance, member: string): number
+	local stamps = map[object]
+	return if stamps then stamps[member] or 0 else 0
+end
+local function localProperties(env: Environment.Environment): (Instance, string) -> boolean
 	local known: { [string]: { [string]: boolean } } = {}
 	return function(object: Instance, member: string): boolean
 		local names = known[object.ClassName]
 		if names == nil then
 			names = {}
 			for className, members in LOCAL_PROPERTIES do
-				if environment.isA(object, className) then
-					for _, name in members do
+				if env.isA(object, className) then
+					for name in string.gmatch(members, "%S+") do
 						names[name] = true
 					end
 				end
@@ -152,24 +145,22 @@ local function localProperties(environment: Environment.Environment): (Instance,
 		return names[member] == true
 	end
 end
-
-local function runsOnClient(object: Instance): boolean
-	return object.ClassName == "ModuleScript"
-		or object.ClassName == "LocalScript"
-		or object.ClassName == "Script" and tostring(object.RunContext) == "Enum.RunContext.Client"
+local function reaches(scope: Scope, player: Instance): boolean
+	return scope == "everyone" or scope == "first" or scope == player
+end
+local function rethrow(ok: boolean, failure: unknown)
+	if not ok then
+		error(failure, 0)
+	end
 end
 
 local function track(server: Side): Tracker
-	local engine = server.engine
-	local environment = engine.environment
-	local isLocal = localProperties(environment)
+	local engine, env = server.engine, server.engine.environment
+	local isLocal = localProperties(env)
 	local services: { [Instance]: Scope } = { [engine.service(FIRST)] = "first" }
-	local scopes: { [Instance]: Scope } = {}
-	local places: { [Instance]: Instance } = {}
-	local destroyed: { [Instance]: number } = {}
-	setmetatable(scopes, { __mode = "ks" })
-	setmetatable(places, { __mode = "ks" })
-	setmetatable(destroyed, { __mode = "ks" })
+	local scopes: { [Instance]: Scope }, places: { [Instance]: Instance } = {}, {}
+	local destroyed: { [Instance]: number }, writes: { [Instance]: Stamps } = {}, {}
+	weakKeys { scopes, places, destroyed, writes }
 	for _, name in LIVE do
 		services[engine.service(name)] = "everyone"
 	end
@@ -177,11 +168,8 @@ local function track(server: Side): Tracker
 		if LOCAL_CLASSES[object.ClassName] then
 			return
 		end
-		scopes[object] = scope
-		if parent then
-			places[object] = parent
-		end
-		for _, child in environment.childrenOf(object) do
+		scopes[object], places[object] = scope, parent
+		for _, child in env.childrenOf(object) do
 			follow(child, object, scope)
 		end
 	end
@@ -190,138 +178,78 @@ local function track(server: Side): Tracker
 			follow(service, nil, scope)
 		end
 	end
-	scopes[environment.root] = "everyone"
-	local channels: { Channel } = {}
-	local journal: { Operation } = {}
-	local fresh: { [Instance]: boolean } = {}
-	local dirty: { [Instance]: { [string]: Operation } } = {}
+	scopes[env.root] = "everyone"
+	local channels: { Channel }, journal: { Operation } = {}, {}
+	local fresh: { [Instance]: boolean }, dirty: { [Instance]: { [string]: Operation } } = {}, {}
 	local relaying: { object: Instance, member: string, player: Instance }? = nil
-	local writes: { [Instance]: Stamps } = {}
-	setmetatable(writes, { __mode = "ks" })
-
 	local function wrote(object: Instance, member: string)
-		local stamps = writes[object] or {}
-		writes[object] = stamps
-		local count: number = stamps[member] or 0
-		stamps[member] = count + 1
+		local s = bucket(writes, object)
+		s[member] = (s[member] or 0) + 1
 	end
-
-	local function scopeOf(object: Instance): Scope?
-		local owner: Instance? = nil
-		local walk: Instance? = object
-		while walk do
-			local scope = services[walk]
-			if scope then
-				return owner or scope
-			end
-			if LOCAL_CLASSES[walk.ClassName] then
-				return nil
-			end
-			local parent = environment.parentOf(walk)
-			if walk.ClassName == "PlayerGui" then
-				owner = parent
-			end
-			walk = parent
-		end
-		return nil
-	end
-
 	local function ownScope(object: Instance, scope: Scope): Scope
-		local parent = environment.parentOf(object)
+		local parent = env.parentOf(object)
 		return if object.ClassName == "PlayerGui" and parent ~= nil then parent else scope
 	end
-
-	local function operation(kind: Kind, object: Instance, scope: Scope): Operation
-		return {
-			kind = kind,
-			object = object,
-			member = "",
-			value = nil,
-			parent = nil,
-			facts = nil,
-			stamps = nil,
-			stamp = 0,
-			restore = nil,
-			subtree = {},
-			destroyed = false,
-			scope = scope,
-			except = nil,
-			dropped = false,
-			run = nil,
-		}
-	end
-
 	local function note(kind: Kind, object: Instance, scope: Scope): Operation
-		local made = operation(kind, object, scope)
-		table.insert(journal, made)
+		local made: Operation = { kind = kind, object = object, scope = scope }
+		journal[#journal + 1] = made
 		return made
 	end
-
 	local function mark(kind: Change, object: Instance, member: string)
 		local scope = scopes[object]
 		if scope == nil or kind == "property" and isLocal(object, member) then
 			return
 		end
-		local relay = relaying
-		local except: Instance? = nil
+		local relay, except: Instance? = relaying, nil
 		if relay and relay.object == object and relay.member == member then
-			except = relay.player
-			relaying = nil
-		elseif kind == "property" and PHYSICS[member] and environment.isA(object, "BasePart") then
+			except, relaying = relay.player, nil
+		elseif kind == "property" and PHYSICS[member] and env.isA(object, "BasePart") then
 			wrote(object, member)
 		end
 		if fresh[object] then
 			return
 		end
-		local marks = dirty[object]
-		if marks == nil then
-			marks = {}
-			dirty[object] = marks
-		end
-		local key = kind .. ":" .. member
+		local marks, key = bucket(dirty, object), kind .. ":" .. member
 		local existing = marks[key]
 		if existing then
-			if existing.except ~= except then
-				existing.except = nil
-			end
+			existing.except = if existing.except == except then except else nil
 			return
 		end
 		local made = note(kind, object, scope)
-		made.member, made.except = member, except
-		marks[key] = made
+		made.member, made.except, marks[key] = member, except, made
 	end
-
 	local function forget(object: Instance, gone: { Instance })
 		scopes[object], places[object], fresh[object] = nil, nil, nil
-		local marks: { [string]: Operation } = dirty[object] or {}
-		dirty[object] = nil
-		for _, made in marks do
-			made.dropped = true
+		local marks = dirty[object]
+		if marks then
+			dirty[object] = nil
+			for _, made in marks do
+				made.dropped = true
+			end
 		end
-		if environment.isA(object, "BasePart") then
+		if env.isA(object, "BasePart") then
 			for member in PHYSICS do
 				wrote(object, member)
 			end
 		end
-		table.insert(gone, object)
-		for _, child in environment.childrenOf(object) do
+		gone[#gone + 1] = object
+		for _, child in env.childrenOf(object) do
 			if places[child] == object then
 				forget(child, gone)
 			end
 		end
 	end
-
 	local function place(object: Instance)
 		if services[object] ~= nil or LOCAL_CLASSES[object.ClassName] then
 			return
 		end
-		local parent = environment.parentOf(object)
+		local parent = env.parentOf(object)
 		local around = if parent then scopes[parent] else nil
 		local before, after = scopes[object], if around then ownScope(object, around) else nil
 		if before ~= nil and before ~= after then
-			local made = note("remove", object, before)
-			made.destroyed = destroyed[object] ~= nil
-			forget(object, made.subtree)
+			local subtree: { Instance }, made = {}, note("remove", object, before)
+			made.destroyed, made.subtree = destroyed[object] ~= nil, subtree
+			forget(object, subtree)
 		end
 		if after == nil or parent == nil then
 			return
@@ -331,24 +259,22 @@ local function track(server: Side): Tracker
 		if scopes[object] == nil then
 			scopes[object], fresh[object] = after, true
 			note("create", object, after).parent = parent
-			for _, child in environment.childrenOf(object) do
+			for _, child in env.childrenOf(object) do
 				place(child)
 			end
 		elseif previous ~= parent then
 			note("parent", object, after).parent = parent
 		end
 	end
-
-	local connection = environment.onMutation(function(object, mutation, member)
+	local connection = env.onMutation(function(object, mutation, member)
 		if mutation == "parent" then
 			place(object)
 		elseif mutation == "destroy" then
-			destroyed[object] = environment.now()
+			destroyed[object] = env.now()
 		else
 			mark(mutation, object, member)
 		end
 	end)
-
 	local function portable(object: Instance, member: string, value: unknown): boolean
 		if Names.kind(value) ~= "Content" or Names.fields(value).Object == nil then
 			return true
@@ -359,89 +285,34 @@ local function track(server: Side): Tracker
 		)
 		return false
 	end
-
 	local function describe(made: Operation)
 		local object = made.object
-		local facts = environment.factsOf(object)
+		local facts, stamps = env.factsOf(object), writes[object]
 		for name, value in table.clone(facts.properties) do
 			if isLocal(object, name) or not portable(object, name, value) then
 				facts.properties[name] = nil
 			end
 		end
-		made.facts = facts
-		local stamps = writes[object]
-		made.stamps = if stamps then table.clone(stamps) else nil
+		made.facts, made.stamps = facts, if stamps then table.clone(stamps) else nil
 	end
-
 	local function present(object: Instance, scope: Scope): Operation
-		local made = operation("create", object, scope)
-		made.parent = environment.parentOf(object)
+		local made: Operation = { kind = "create", object = object, scope = scope, parent = env.parentOf(object) }
 		describe(made)
 		return made
 	end
-
-	local function reaches(scope: Scope, player: Instance): boolean
-		return scope == "everyone" or scope == "first" or scope == player
-	end
-
 	local function survey(object: Instance, scope: Scope, player: Instance, batch: { Operation })
 		local own = ownScope(object, scope)
 		if LOCAL_CLASSES[object.ClassName] or not reaches(own, player) then
 			return
 		end
-		table.insert(batch, present(object, own))
-		for _, child in environment.childrenOf(object) do
+		batch[#batch + 1] = present(object, own)
+		for _, child in env.childrenOf(object) do
 			survey(child, own, player, batch)
 		end
 	end
-
-	local function complete(made: Operation): boolean
-		local object, member = made.object, made.member
-		if made.dropped then
-			return false
-		elseif made.kind == "create" then
-			describe(made)
-		elseif made.kind == "property" then
-			made.value = environment.propertyOf(object, member)
-			made.stamp = (writes[object] or {})[member] or 0
-			return portable(object, member, made.value)
-		elseif made.kind == "attribute" then
-			made.value = environment.attributeOf(object, member)
-		elseif made.kind == "tag" then
-			made.value = environment.hasTag(object, member)
-		elseif made.kind == "hidden" then
-			made.restore = environment.hiddenOf(object, member)
-		end
-		return true
-	end
-
-	local function collect(): { Operation }
-		local pending = journal
-		journal = {}
-		table.clear(fresh)
-		table.clear(dirty)
-		local batch: { Operation } = {}
-		for _, made in pending do
-			if complete(made) then
-				table.insert(batch, made)
-			end
-		end
-		return batch
-	end
-
-	local function wanted(item: Operation, channel: Channel): boolean
-		if item.except == channel.player or not reaches(item.scope, channel.player) then
-			return false
-		end
-		return channel.loaded
-			or item.kind == "message"
-			or item.object == channel.player
-			or item.object.ClassName == "PlayerGui"
-	end
-
 	return {
 		attach = function(channel: Channel)
-			table.insert(channels, channel)
+			channels[#channels + 1] = channel
 		end,
 		destroyedAt = function(object: Instance): number?
 			return destroyed[object]
@@ -456,25 +327,31 @@ local function track(server: Side): Tracker
 		end,
 		loaded = function(player: Instance)
 			for _, channel in channels do
-				if channel.player == player then
-					channel.loaded = true
-				end
+				channel.loaded = channel.loaded or channel.player == player
 			end
 		end,
 		visible = function(object: Instance, player: Instance): boolean
-			local scope = scopeOf(object)
-			return scope ~= nil and reaches(scope, player)
+			local owner: Instance?, walk: Instance? = nil, object
+			while walk do
+				local scope = services[walk]
+				if scope then
+					return reaches(owner or scope, player)
+				elseif LOCAL_CLASSES[walk.ClassName] then
+					return false
+				end
+				local parent = env.parentOf(walk)
+				owner, walk = if walk.ClassName == "PlayerGui" then parent else owner, parent
+			end
+			return false
 		end,
 		relay = function(object: Instance, member: string, value: unknown, player: Instance, stamp: number)
-			if stamp < ((writes[object] or {})[member] or 0) then
+			if stamp < stampOf(writes, object, member) then
 				return
 			end
 			relaying = { object = object, member = member, player = player }
-			local ok, failure = pcall(environment.poke, object, member, value)
+			local ok, failure = pcall(env.poke, object, member, value)
 			relaying = nil
-			if not ok then
-				error(failure, 0)
-			end
+			rethrow(ok, failure)
 		end,
 		resend = function(object: Instance, member: string)
 			mark("property", object, member)
@@ -483,21 +360,25 @@ local function track(server: Side): Tracker
 			return #journal
 		end,
 		lead = function(object: Instance, since: number)
-			local leading: { Operation }, following: { Operation } = {}, {}
-			local seen: { [Instance]: "led" | "kept" } = {}
+			local leading: { Operation }, following: { Operation }, seen: { [Instance]: "led" | "kept" } = {}, {}, {}
 			for index = since + 1, #journal do
 				local made = journal[index]
 				local parent = made.parent
-				local own = made.object == object or parent ~= nil and seen[parent] == "led"
-				if made.kind == "create" and own and seen[made.object] == nil then
+				if
+					made.kind == "create"
+					and (made.object == object or parent ~= nil and seen[parent] == "led")
+					and seen[made.object] == nil
+				then
 					seen[made.object] = "led"
-					table.insert(leading, made)
+					leading[#leading + 1] = made
 				else
 					seen[made.object] = "kept"
-					for _, descendant in made.subtree do
-						seen[descendant] = "kept"
+					if made.subtree then
+						for _, descendant in made.subtree do
+							seen[descendant] = "kept"
+						end
 					end
-					table.insert(following, made)
+					following[#following + 1] = made
 				end
 			end
 			table.move(leading, 1, #leading, since + 1, journal)
@@ -515,30 +396,61 @@ local function track(server: Side): Tracker
 		snapshot = function(player: Instance, part: Snapshot): { Operation }
 			local batch: { Operation } = {}
 			if part == "first" then
-				table.insert(batch, present(player, "everyone"))
-				local gui = environment.childWhichIsA(player, "PlayerGui")
+				batch[1] = present(player, "everyone")
+				local gui = env.childWhichIsA(player, "PlayerGui")
 				if gui then
-					table.insert(batch, present(gui, player))
+					batch[2] = present(gui, player)
 				end
 				survey(engine.service(FIRST), "first", player, batch)
 				return batch
 			end
-			table.insert(batch, present(environment.root, "everyone"))
+			batch[1] = present(env.root, "everyone")
 			for _, name in LIVE do
 				survey(engine.service(name), "everyone", player, batch)
 			end
 			return batch
 		end,
 		flush = function()
-			local batch = collect()
+			local pending, batch: { Operation } = journal, {}
+			journal = {}
+			table.clear(fresh)
+			table.clear(dirty)
+			for _, made in pending do
+				local object, kind, keep = made.object, made.kind, not made.dropped
+				if keep and kind == "create" then
+					describe(made)
+				elseif keep and kind == "property" then
+					local member = assert(made.member)
+					made.value, made.stamp = env.propertyOf(object, member), stampOf(writes, object, member)
+					keep = portable(object, member, made.value)
+				elseif keep and kind == "attribute" then
+					made.value = env.attributeOf(object, assert(made.member))
+				elseif keep and kind == "tag" then
+					made.value = env.hasTag(object, assert(made.member))
+				elseif keep and kind == "hidden" then
+					made.restore = env.hiddenOf(object, assert(made.member))
+				end
+				if keep then
+					batch[#batch + 1] = made
+				end
+			end
 			if #batch == 0 then
 				return
 			end
 			for _, channel in channels do
 				local selected: { Operation } = {}
 				for _, item in batch do
-					if wanted(item, channel) then
-						table.insert(selected, item)
+					if
+						item.except ~= channel.player
+						and reaches(item.scope, channel.player)
+						and (
+							channel.loaded
+							or item.kind == "message"
+							or item.object == channel.player
+							or item.object.ClassName == "PlayerGui"
+						)
+					then
+						selected[#selected + 1] = item
 					end
 				end
 				if #selected > 0 then
@@ -556,43 +468,27 @@ local function track(server: Side): Tracker
 end
 
 local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
-	local engine = client.engine
-	local environment = engine.environment
-	local tag = {}
-	local forward: { [Instance]: Instance } = {}
-	local backward: { [Instance]: Instance } = {}
-	local former: { [Instance]: boolean } = {}
-	setmetatable(former, { __mode = "ks" })
-	local origins: { [Instance]: Instance } = {}
-	setmetatable(origins, { __mode = "kvs" })
-	local certain: { { source: Instance, copy: Instance, at: number } } = {}
+	local engine, env, tag = client.engine, client.engine.environment, {}
+	local forward: { [Instance]: Instance }, backward: { [Instance]: Instance } = {}, {}
+	local former: { [Instance]: boolean }, origins: { [Instance]: Instance } = {}, {}
+	local certain: { { source: Instance, copy: Instance, at: number } }, certainHead = {}, 1
 	local waiting: { [Instance]: { { object: Instance, member: string } } } = {}
-	local awaited: { [Instance]: { [string]: Instance } } = {}
-	setmetatable(awaited, { __mode = "ks" })
-	local made: { [Instance]: boolean } = {}
-	setmetatable(made, { __mode = "ks" })
-	local stored: { [Instance]: Instance } = {}
-	setmetatable(stored, { __mode = "ks" })
+	local awaited: { [Instance]: { [string]: Instance } }, made: { [Instance]: boolean } = {}, {}
+	local stored: { [Instance]: Instance }, applied: { [Instance]: Stamps } = {}, {}
 	local concealed: { [Instance]: { [string]: Environment.Restore } } = {}
-	setmetatable(concealed, { __mode = "ks" })
-	local applied: { [Instance]: Stamps } = {}
-	setmetatable(applied, { __mode = "ks" })
 	local unseen: { [Instance]: { { object: Instance, name: string } } } = {}
-	local isLocal = localProperties(environment)
-
-	local function toClient(object: Instance): Instance?
-		return forward[object]
-	end
+	weakKeys { former, awaited, made, stored, concealed, applied }
+	setmetatable(origins, WEAK_KV)
+	local isLocal = localProperties(env)
 	local function pair(source: Instance, copy: Instance)
 		forward[source], backward[copy] = copy, source
 	end
-	pair(server.engine.environment.root, environment.root)
+	pair(server.engine.environment.root, env.root)
 	pair(server.engine.game, engine.game)
 	pair(server.engine.service(FIRST), engine.service(FIRST))
 	for _, name in LIVE do
 		pair(server.engine.service(name), engine.service(name))
 	end
-
 	local function translate(object: Instance, member: string, value: unknown): unknown
 		local expected = awaited[object]
 		if expected then
@@ -604,70 +500,51 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 		local target = Environment.assertInstance(value)
 		local copy = forward[target]
 		if copy == nil then
-			local entries = waiting[target] or {}
-			waiting[target] = entries
-			table.insert(entries, { object = object, member = member })
-			local pending = expected or {}
-			awaited[object] = pending
-			pending[member] = target
+			pushEntry(waiting, target, { object = object, member = member })
+			bucket(awaited, object)[member] = target
 		end
 		return copy
 	end
-
 	local function attribute(value: unknown): unknown
 		return if Environment.isInstance(value) then forward[Environment.assertInstance(value)] else value
 	end
-
 	local function assign(object: Instance, member: string, value: unknown)
 		if not hooks.property(object, member, value) then
-			environment.poke(object, member, value)
+			env.poke(object, member, value)
 		end
 	end
-
 	local function reveal(object: Instance, name: string, restore: Environment.Restore)
-		local latest = concealed[object] or {}
-		concealed[object] = latest
-		latest[name] = restore
-		restore(environment, object, function(target: Instance): Instance?
+		bucket(concealed, object)[name] = restore
+		restore(env, object, function(target: Instance): Instance?
 			local counterpart = forward[target]
 			if counterpart == nil then
-				local missing = unseen[target] or {}
-				unseen[target] = missing
-				table.insert(missing, { object = object, name = name })
+				pushEntry(unseen, target, { object = object, name = name })
 			end
 			return counterpart
 		end)
 	end
-
-	local function settle(target: Instance, copy: Instance)
-		local missing: { { object: Instance, name: string } } = unseen[target] or {}
-		unseen[target] = nil
-		for _, entry in missing do
-			local latest = concealed[entry.object]
-			if latest and environment.isAlive(entry.object) then
-				reveal(entry.object, entry.name, latest[entry.name])
+	local function syncFacts(copy: Instance, facts: Environment.Facts, fullReset: boolean)
+		if fullReset then
+			local current = env.factsOf(copy)
+			for name in current.properties do
+				if facts.properties[name] == nil and not isLocal(copy, name) then
+					assign(copy, name, env.defaultPropertyOf(copy, name))
+				end
 			end
-		end
-		local entries = waiting[target]
-		if entries == nil then
-			return
-		end
-		waiting[target] = nil
-		for _, entry in entries do
-			local expected = awaited[entry.object]
-			if expected and expected[entry.member] == target then
-				expected[entry.member] = nil
-				if environment.isAlive(entry.object) then
-					assign(entry.object, entry.member, copy)
+			for name in current.attributes do
+				if facts.attributes[name] == nil then
+					copy:SetAttribute(name, nil)
+				end
+			end
+			for _, name in current.tags do
+				if not table.find(facts.tags, name) then
+					env.setTag(copy, name, false)
 				end
 			end
 		end
-	end
-
-	local function refresh(copy: Instance, facts: Environment.Facts)
 		for name, value in facts.properties do
 			local mapped = translate(copy, name, value)
-			if environment.propertyOf(copy, name) ~= mapped then
+			if env.propertyOf(copy, name) ~= mapped then
 				assign(copy, name, mapped)
 			end
 		end
@@ -675,66 +552,12 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 			copy:SetAttribute(name, attribute(value))
 		end
 		for _, name in facts.tags do
-			environment.setTag(copy, name, true)
+			env.setTag(copy, name, true)
 		end
 		for name, restore in facts.hidden do
 			reveal(copy, name, restore)
 		end
 	end
-
-	local function reset(copy: Instance, facts: Environment.Facts)
-		local current = environment.factsOf(copy)
-		for name in current.properties do
-			if facts.properties[name] == nil and not isLocal(copy, name) then
-				assign(copy, name, environment.defaultPropertyOf(copy, name))
-			end
-		end
-		for name in current.attributes do
-			if facts.attributes[name] == nil then
-				copy:SetAttribute(name, nil)
-			end
-		end
-		for _, name in current.tags do
-			if not table.find(facts.tags, name) then
-				environment.setTag(copy, name, false)
-			end
-		end
-		refresh(copy, facts)
-	end
-
-	local function make(source: Instance, facts: Environment.Facts): Instance
-		local own = table.clone(facts)
-		own.properties = {}
-		own.attributes = {}
-		for name, value in facts.attributes do
-			own.attributes[name] = attribute(value)
-		end
-		local references: { [string]: unknown } = {}
-		for name, value in facts.properties do
-			if Environment.isInstance(value) then
-				references[name] = value
-			else
-				own.properties[name] = value
-			end
-		end
-		local copy = environment.adopt(own)
-		made[copy] = true
-		pair(source, copy)
-		if runsOnClient(source) then
-			client.sources[copy] = server.sources[source]
-		end
-		for name, value in references do
-			local mapped = translate(copy, name, value)
-			if mapped ~= nil then
-				environment.poke(copy, name, mapped)
-			end
-		end
-		for name, restore in facts.hidden do
-			reveal(copy, name, restore)
-		end
-		return copy
-	end
-
 	local function received(source: Instance?): Instance
 		local copy = if source then forward[source] else nil
 		if copy == nil then
@@ -745,32 +568,22 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 		end
 		return copy
 	end
-
 	local function create(item: Operation)
-		local facts = assert(item.facts)
-		local source = item.object
+		local facts, source = assert(item.facts), item.object
 		applied[source] = item.stamps
-		local existing = forward[source]
-		local owner = if item.parent then forward[item.parent] else nil
-		local moved = existing ~= nil and made[existing] and owner ~= nil and environment.parentOf(existing) ~= owner
-		if existing and (not moved or not environment.isAlive(existing)) then
-			if environment.isAlive(existing) then
-				if made[existing] then
-					reset(existing, facts)
-				else
-					refresh(existing, facts)
-				end
+		local existing, owner = forward[source], if item.parent then forward[item.parent] else nil
+		local moved = existing ~= nil and made[existing] and owner ~= nil and env.parentOf(existing) ~= owner
+		if existing and (not moved or not env.isAlive(existing)) then
+			if env.isAlive(existing) then
+				syncFacts(existing, facts, made[existing] == true)
 			end
 			return
 		end
-		local parent = received(item.parent)
-		local kept = existing or stored[source]
-		local copy: Instance
-		if kept and environment.isAlive(kept) then
-			copy = kept
-			stored[source], former[kept], origins[kept] = nil, nil, nil
+		local parent, kept, copy: Instance = received(item.parent), existing or stored[source], env.root
+		if kept and env.isAlive(kept) then
+			copy, stored[source], former[kept], origins[kept] = kept, nil, nil, nil
 			pair(source, kept)
-			for _, child in environment.childrenOf(kept) do
+			for _, child in env.childrenOf(kept) do
 				if former[child] or existing and backward[child] then
 					child.Parent = nil
 				end
@@ -779,51 +592,72 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 			for name, value in facts.attributes do
 				attributes[name] = attribute(value)
 			end
-			environment.replaceAttributes(kept, attributes)
-			reset(kept, facts)
+			env.replaceAttributes(kept, attributes)
+			syncFacts(kept, facts, true)
 		else
-			copy = make(source, facts)
+			local own, references: { [string]: unknown } = table.clone(facts), {}
+			own.properties, own.attributes = {}, {}
+			for name, value in facts.attributes do
+				own.attributes[name] = attribute(value)
+			end
+			for name, value in facts.properties do
+				if Environment.isInstance(value) then
+					references[name] = value
+				else
+					own.properties[name] = value
+				end
+			end
+			copy = env.adopt(own)
+			made[copy] = true
+			pair(source, copy)
+			local cls = source.ClassName
+			if
+				cls == "ModuleScript"
+				or cls == "LocalScript"
+				or cls == "Script" and tostring(source.RunContext) == "Enum.RunContext.Client"
+			then
+				client.sources[copy] = server.sources[source]
+			end
+			for name, value in references do
+				local mapped = translate(copy, name, value)
+				if mapped ~= nil then
+					env.poke(copy, name, mapped)
+				end
+			end
+			for name, restore in facts.hidden do
+				reveal(copy, name, restore)
+			end
 		end
-		if environment.isAlive(parent) then
+		if env.isAlive(parent) then
 			copy.Parent = parent
 		end
 		if copy.ClassName == "Terrain" then
-			environment.poke(engine.service "Workspace", "Terrain", copy)
+			env.poke(engine.service "Workspace", "Terrain", copy)
 		end
-		settle(source, copy)
+		local missing, entries = unseen[source], waiting[source]
+		if missing then
+			unseen[source] = nil
+			for _, entry in missing do
+				local latest = concealed[entry.object]
+				if latest and env.isAlive(entry.object) then
+					reveal(entry.object, entry.name, latest[entry.name])
+				end
+			end
+		end
+		if entries then
+			waiting[source] = nil
+			for _, entry in entries do
+				local expected = awaited[entry.object]
+				if expected and expected[entry.member] == source then
+					expected[entry.member] = nil
+					if env.isAlive(entry.object) then
+						assign(entry.object, entry.member, copy)
+					end
+				end
+			end
+		end
 		hooks.created(copy)
 	end
-
-	local function remove(item: Operation)
-		local copy = forward[item.object]
-		if copy and environment.isAlive(copy) then
-			hooks.removing(copy)
-		end
-		for _, source in item.subtree do
-			local counterpart = forward[source]
-			if counterpart then
-				forward[source], backward[counterpart] = nil, nil
-				former[counterpart] = true
-				stored[source], origins[counterpart] = counterpart, source
-				table.insert(certain, { source = source, copy = counterpart, at = environment.now() })
-			end
-		end
-		if copy and environment.isAlive(copy) then
-			if item.destroyed then
-				copy:Destroy()
-			else
-				copy.Parent = nil
-			end
-		end
-	end
-
-	local function expire()
-		local now = environment.now()
-		while #certain > 0 and certain[1].at + CERTAIN_SECONDS < now do
-			table.remove(certain, 1)
-		end
-	end
-
 	local function refuseUncertain(side: Side, object: Instance): never
 		return side.refuse(
 			("unsupported_remote_argument: %s was destroyed more than %d second ago, so only the garbage collector of the engine decides whether it arrives; send its name instead"):format(
@@ -832,82 +666,82 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 			)
 		)
 	end
-
 	local function uncertain(source: Instance): boolean
 		local at = hooks.destroyedAt(source)
-		return at ~= nil and environment.now() - at > CERTAIN_SECONDS
+		return at ~= nil and env.now() - at > CERTAIN_SECONDS
 	end
-
 	local function perform(item: Operation)
-		if item.kind == "create" then
+		local kind = item.kind
+		if kind == "create" then
 			create(item)
 			return
-		elseif item.kind == "remove" then
-			remove(item)
+		elseif kind == "remove" then
+			local copy = forward[item.object]
+			if copy and env.isAlive(copy) then
+				hooks.removing(copy)
+			end
+			if item.subtree then
+				local now = env.now()
+				for _, source in item.subtree do
+					local counterpart = forward[source]
+					if counterpart then
+						forward[source], backward[counterpart], former[counterpart] = nil, nil, true
+						stored[source], origins[counterpart] = counterpart, source
+						certain[#certain + 1] = { source = source, copy = counterpart, at = now }
+					end
+				end
+			end
+			if copy and env.isAlive(copy) then
+				if item.destroyed then
+					copy:Destroy()
+				else
+					copy.Parent = nil
+				end
+			end
 			return
 		end
 		local copy = received(item.object)
-		if not environment.isAlive(copy) then
+		if not env.isAlive(copy) then
 			return
 		end
-		if item.kind == "property" then
-			if item.stamp > 0 then
-				local stamps = applied[item.object] or {}
-				applied[item.object] = stamps
-				stamps[item.member] = item.stamp
+		if kind == "property" then
+			local member = assert(item.member)
+			if item.stamp and item.stamp > 0 then
+				bucket(applied, item.object)[member] = item.stamp
 			end
-			assign(copy, item.member, translate(copy, item.member, item.value))
-		elseif item.kind == "attribute" then
-			copy:SetAttribute(item.member, attribute(item.value))
-		elseif item.kind == "tag" then
-			environment.setTag(copy, item.member, item.value == true)
-		elseif item.kind == "hidden" then
-			if item.restore then
-				reveal(copy, item.member, item.restore)
-			end
-		else
+			assign(copy, member, translate(copy, member, item.value))
+		elseif kind == "attribute" then
+			copy:SetAttribute(assert(item.member), attribute(item.value))
+		elseif kind == "tag" then
+			env.setTag(copy, assert(item.member), item.value == true)
+		elseif kind == "hidden" and item.restore then
+			reveal(copy, assert(item.member), item.restore)
+		elseif kind == "parent" then
 			local parent = received(item.parent)
-			copy.Parent = if environment.isAlive(parent) then parent else nil
+			copy.Parent = if env.isAlive(parent) then parent else nil
 		end
 	end
-
-	local function carried(object: Instance): boolean
-		for _, className in CARRIED do
-			if environment.isA(object, className) then
-				return true
-			end
-		end
-		return false
-	end
-
 	local assemblies = Assembly.create(engine)
 	local function push(object: Instance, source: Instance, member: string)
-		hooks.push(source, member, environment.propertyOf(object, member), (applied[source] or {})[member] or 0)
+		hooks.push(source, member, env.propertyOf(object, member), stampOf(applied, source, member))
 	end
-	local function released(object: Instance)
-		if assemblies.grounded(object) then
-			return
-		end
-		for _, part in assemblies.of(object) do
-			local source = backward[part]
-			if source and hooks.owns(source) == "client" then
-				for member in PHYSICS do
-					push(part, source, member)
-				end
-			end
-		end
-	end
-	local connection = environment.onMutation(function(object, mutation, member)
-		if environment.scheduler.context() == tag then
-			return
-		end
-		local source = backward[object]
+	local connection = env.onMutation(function(object, mutation, member)
+		local source = if env.scheduler.context() == tag then nil else backward[object]
 		if source == nil then
 			return
 		end
-		if mutation == "property" and member == "Anchored" and environment.isA(object, "BasePart") then
-			released(object)
-		elseif mutation == "property" and PHYSICS[member] and environment.isA(object, "BasePart") then
+		if mutation == "property" and member == "Anchored" and env.isA(object, "BasePart") then
+			if not assemblies.grounded(object) then
+				for _, part in assemblies.of(object) do
+					local partSource = backward[part]
+					if partSource and hooks.owns(partSource) == "client" then
+						for prop in PHYSICS do
+							push(part, partSource, prop)
+						end
+					end
+				end
+			end
+		elseif mutation == "property" and PHYSICS[member] and env.isA(object, "BasePart") then
 			if not object:IsDescendantOf(engine.service "Workspace") or assemblies.grounded(object) then
 				return
 			end
@@ -915,37 +749,42 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 			if owner == "client" then
 				push(object, source, member)
 			elseif owner == "automatic" then
-				client.refuse(
-					("unsupported_replication: a client set %s of %s, whose network owner is automatic; anchor the part or call SetNetworkOwner on the server"):format(
-						member,
-						object:GetFullName()
-					)
+				local msg = ("unsupported_replication: a client set %s of %s, whose network owner is automatic; anchor the part or call SetNetworkOwner on the server"):format(
+					member,
+					object:GetFullName()
 				)
+				client.refuse(msg)
 			end
-		elseif mutation == "property" and member == "Health" and object.ClassName == "Humanoid" then
-			if hooks.carries(source) then
-				client.refuse(
-					("unsupported_replication: a client set the health of its own character %s; the engine may replicate that and it is not modelled, so change it on the server"):format(
-						object:GetFullName()
-					)
+		elseif
+			mutation == "property"
+			and member == "Health"
+			and object.ClassName == "Humanoid"
+			and hooks.carries(source)
+		then
+			client.refuse(
+				("unsupported_replication: a client set the health of its own character %s; the engine may replicate that and it is not modelled, so change it on the server"):format(
+					object:GetFullName()
 				)
-			end
-		elseif (mutation == "parent" or mutation == "destroy") and carried(object) then
-			if hooks.carries(source) then
-				client.refuse(
-					("unsupported_replication: a client moved or destroyed %s in its own character or Backpack; the engine may replicate that and it is not modelled"):format(
-						object:GetFullName()
+			)
+		elseif (mutation == "parent" or mutation == "destroy") and hooks.carries(source) then
+			for _, className in CARRIED do
+				if env.isA(object, className) then
+					client.refuse(
+						("unsupported_replication: a client moved or destroyed %s in its own character or Backpack; the engine may replicate that and it is not modelled"):format(
+							object:GetFullName()
+						)
 					)
-				)
+				end
 			end
 		end
 	end)
-
 	return {
 		toServer = function(object: Instance): Instance?
 			return backward[object]
 		end,
-		toClient = toClient,
+		toClient = function(object: Instance): Instance?
+			return forward[object]
+		end,
 		receivedByServer = function(object: Instance): Instance?
 			local source = backward[object] or origins[object]
 			if source == nil and former[object] or source ~= nil and uncertain(source) then
@@ -965,15 +804,24 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 		end,
 		pair = pair,
 		apply = function(batch: { Operation })
-			expire()
+			local now = env.now()
+			while certainHead <= #certain and certain[certainHead].at + CERTAIN_SECONDS < now do
+				certainHead += 1
+			end
+			if certainHead > 1 then
+				local kept: { { source: Instance, copy: Instance, at: number } } = {}
+				if certainHead <= #certain then
+					table.move(certain, certainHead, #certain, 1, kept)
+				end
+				certain, certainHead = kept, 1
+			end
 			local steps: { { Operation } } = {}
 			for index, item in batch do
-				local previous = batch[index - 1]
-				local latest = steps[#steps]
+				local previous, latest = batch[index - 1], steps[#steps]
 				if latest and previous.kind ~= "message" and item.kind ~= "message" then
-					table.insert(latest, item)
+					latest[#latest + 1] = item
 				else
-					table.insert(steps, { item })
+					steps[#steps + 1] = { item }
 				end
 			end
 			Every.run(steps, function(step: { Operation })
@@ -983,15 +831,10 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 					return
 				end
 				local ok, failure = false, nil
-				environment.scheduler.spawnTagged(tag, function()
-					ok, failure = pcall(function(): nil
-						Every.run(step, perform)
-						return nil
-					end)
+				env.scheduler.spawnTagged(tag, function()
+					ok, failure = pcall(Every.run, step, perform)
 				end)
-				if not ok then
-					error(failure, 0)
-				end
+				rethrow(ok, failure)
 			end)
 		end,
 		close = function()

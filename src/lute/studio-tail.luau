@@ -8,46 +8,36 @@ local function create(): Tail
 	return { consumed = 0 }
 end
 
-local function fresh(path: string, tail: Tail): string?
+local function lines(path: string, tail: Tail): { string }
 	if not fs.exists(path) then
-		return nil
+		return {}
 	end
-	local size = fs.metadata(path).size
-	if size <= tail.consumed then
-		return nil
+	local wanted = fs.metadata(path).size - tail.consumed
+	if wanted <= 0 then
+		return {}
 	end
-	local wanted = size - tail.consumed
 	local handle = fs.open(path, "r")
 	local buf = buffer.create(wanted)
-	local read, count = pcall(function(): number
-		return fs.readIntoBuffer(handle, buf, tail.consumed, wanted, 0)
-	end)
+	local ok, count = pcall(fs.readIntoBuffer, handle, buf, tail.consumed, wanted, 0)
 	fs.close(handle)
-	if not read then
+	if not ok then
 		error(count, 0)
 	end
 	if count <= 0 then
-		return nil
-	end
-	return buffer.readstring(buf, 0, count)
-end
-
-local function lines(path: string, tail: Tail): { string }
-	local chunk = fresh(path, tail)
-	if chunk == nil then
 		return {}
 	end
+	local chunk = buffer.readstring(buf, 0, count)
 	local complete: { string } = {}
 	local start = 1
 	while true do
-		local newline = string.find(chunk, "\n", start, true)
-		if newline == nil then
+		local nl = string.find(chunk, "\n", start, true)
+		if nl == nil then
 			break
 		end
-		if newline > start then
-			table.insert(complete, string.sub(chunk, start, newline - 1))
+		if nl > start then
+			table.insert(complete, string.sub(chunk, start, nl - 1))
 		end
-		start = newline + 1
+		start = nl + 1
 	end
 	tail.consumed += start - 1
 	return complete

@@ -13,58 +13,56 @@ export type Options = {
 	bottomRight: D.Vector2Value,
 	topbar: D.RectValue,
 }
-
 type Engine = { environment: Environment.Environment, service: (string) -> Environment.Instance }
 
-local function configure(engine: Engine, options: Options)
-	local environment = engine.environment
-	local input, gui = engine.service "UserInputService", engine.service "GuiService"
+local EMPTY_QUERIES = { "GetKeysPressed", "GetMouseButtonsPressed" }
+local FALSE_QUERIES = { "IsKeyDown", "IsMouseButtonPressed", "IsGamepadButtonDown" }
+local function fin(n: number): boolean
+	return n == n and math.abs(n) < math.huge
+end
+local function nonNeg(v: D.Vector2Value): boolean
+	return v.X >= 0 and v.Y >= 0 and v.X < math.huge and v.Y < math.huge
+end
+
+local function configure(engine: Engine, o: Options)
+	local env, input, gui = engine.environment, engine.service "UserInputService", engine.service "GuiService"
+	local tl, br, tb, pref = o.topLeft, o.bottomRight, o.topbar, o.preferredInput
 	assert(
-		D.typeName(options.preferredInput) == "EnumItem" and D.enumType(options.preferredInput) == "PreferredInput",
+		D.typeName(pref) == "EnumItem" and D.enumType(pref) == "PreferredInput",
 		"device requires Enum.PreferredInput"
 	)
+	local caps = type(o.touch) == "boolean"
+		and type(o.keyboard) == "boolean"
+		and type(o.mouse) == "boolean"
+		and type(o.gamepad) == "boolean"
+	assert(caps, "device capabilities must be boolean")
+	assert(D.typeName(tl) == "Vector2" and D.typeName(br) == "Vector2", "device inset requires Vector2")
+	assert(nonNeg(tl) and nonNeg(br), "device insets must be finite and nonnegative")
+	assert(D.typeName(tb) == "Rect", "device topbar requires Rect")
+	assert(fin(tb.Min.X) and fin(tb.Min.Y) and fin(tb.Max.X) and fin(tb.Max.Y), "device topbar must be finite")
+	local p = pref.Name
 	assert(
-		type(options.touch) == "boolean"
-			and type(options.keyboard) == "boolean"
-			and type(options.mouse) == "boolean"
-			and type(options.gamepad) == "boolean",
-		"device capabilities must be boolean"
-	)
-	for _, value in { options.topLeft, options.bottomRight } do
-		assert(D.typeName(value) == "Vector2", "device inset requires Vector2")
-		assert(
-			value.X >= 0 and value.Y >= 0 and value.X < math.huge and value.Y < math.huge,
-			"device insets must be finite and nonnegative"
-		)
-	end
-	assert(D.typeName(options.topbar) == "Rect", "device topbar requires Rect")
-	for _, value in { options.topbar.Min.X, options.topbar.Min.Y, options.topbar.Max.X, options.topbar.Max.Y } do
-		assert(value == value and math.abs(value) < math.huge, "device topbar must be finite")
-	end
-	local preferred = options.preferredInput.Name
-	assert(
-		(preferred ~= "Touch" or options.touch)
-			and (preferred ~= "Gamepad" or options.gamepad)
-			and (preferred ~= "KeyboardAndMouse" or options.keyboard or options.mouse),
+		(p ~= "Touch" or o.touch)
+			and (p ~= "Gamepad" or o.gamepad)
+			and (p ~= "KeyboardAndMouse" or o.keyboard or o.mouse),
 		"preferred input requires an enabled device"
 	)
-	local topLeft, bottomRight = options.topLeft, options.bottomRight
-	environment.fake("GuiService.GetGuiInset", function(): (D.Vector2Value, D.Vector2Value)
-		return topLeft, bottomRight
+	env.fake("GuiService.GetGuiInset", function(): (D.Vector2Value, D.Vector2Value)
+		return tl, br
 	end)
-	environment.publish(gui, "TopbarInset", options.topbar)
-	environment.publish(input, "TouchEnabled", options.touch)
-	environment.publish(input, "KeyboardEnabled", options.keyboard)
-	environment.publish(input, "MouseEnabled", options.mouse)
-	environment.publish(input, "GamepadEnabled", options.gamepad)
-	environment.publish(input, "PreferredInput", options.preferredInput)
-	for _, name in { "GetKeysPressed", "GetMouseButtonsPressed" } do
-		environment.fake("UserInputService." .. name, function(): { unknown }
+	env.publish(gui, "TopbarInset", tb)
+	env.publish(input, "TouchEnabled", o.touch)
+	env.publish(input, "KeyboardEnabled", o.keyboard)
+	env.publish(input, "MouseEnabled", o.mouse)
+	env.publish(input, "GamepadEnabled", o.gamepad)
+	env.publish(input, "PreferredInput", pref)
+	for _, name in EMPTY_QUERIES do
+		env.fake("UserInputService." .. name, function(): { unknown }
 			return {}
 		end)
 	end
-	for _, name in { "IsKeyDown", "IsMouseButtonPressed", "IsGamepadButtonDown" } do
-		environment.fake("UserInputService." .. name, function(): boolean
+	for _, name in FALSE_QUERIES do
+		env.fake("UserInputService." .. name, function(): boolean
 			return false
 		end)
 	end

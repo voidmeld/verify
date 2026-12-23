@@ -22,31 +22,48 @@ local function bounce(t: number): number
 	return 7.5625 * t * t + 0.984375
 end
 
-local function inward(t: number, style: string): number
-	if style == "Linear" then
+local INWARD: { [string]: (number) -> number } = {
+	Linear = function(t)
 		return t
-	elseif style == "Sine" then
+	end,
+	Sine = function(t)
 		return 1 - math.cos(t * math.pi / 2)
-	elseif style == "Quad" then
+	end,
+	Quad = function(t)
 		return t * t
-	elseif style == "Cubic" then
+	end,
+	Cubic = function(t)
 		return t ^ 3
-	elseif style == "Quart" then
+	end,
+	Quart = function(t)
 		return t ^ 4
-	elseif style == "Quint" then
+	end,
+	Quint = function(t)
 		return t ^ 5
-	elseif style == "Exponential" then
+	end,
+	Exponential = function(t)
 		return 2 ^ (10 * (t - 1))
-	elseif style == "Circular" then
+	end,
+	Circular = function(t)
 		return 1 - math.sqrt(1 - t * t)
-	elseif style == "Back" then
+	end,
+	Back = function(t)
 		return t * t * (2.70158 * t - 1.70158)
-	elseif style == "Bounce" then
+	end,
+	Bounce = function(t)
 		return 1 - bounce(1 - t)
-	elseif style == "Elastic" then
+	end,
+	Elastic = function(t)
 		return -(2 ^ (10 * (t - 1))) * math.sin((t - 1.075) * 2 * math.pi / 0.3)
+	end,
+}
+
+local function inward(t: number, style: string): number
+	local fn = INWARD[style]
+	if fn == nil then
+		error("unsupported_ui_style: unknown transition easing style " .. style, 0)
 	end
-	error("unsupported_ui_style: unknown transition easing style " .. style, 0)
+	return fn(t)
 end
 
 local function ease(t: number, style: string, direction: string): number
@@ -61,8 +78,7 @@ local function ease(t: number, style: string, direction: string): number
 	end
 	assert(direction == "InOut", "unsupported_ui_style: unknown transition easing direction " .. direction)
 	if style == "Back" then
-		local s = 1.70158 * 1.525
-		local x = if t < 0.5 then 2 * t else 2 * t - 2
+		local s, x = 1.70158 * 1.525, if t < 0.5 then 2 * t else 2 * t - 2
 		return if t < 0.5 then x * x * ((s + 1) * x - s) / 2 else (x * x * ((s + 1) * x + s) + 2) / 2
 	elseif style == "Elastic" then
 		local x = 2 * t - 1
@@ -78,8 +94,8 @@ local function timing(value: unknown): Timing?
 		return nil
 	end
 	assert(Names.kind(value) == "TweenInfo", "unsupported_ui_style: transition requires TweenInfo or a TweenInfo token")
-	local fields = Names.fields(value)
-	local duration, delay = Values.number(fields.Time), Values.number(fields.DelayTime)
+	local f = Names.fields(value)
+	local duration, delay = Values.number(f.Time), Values.number(f.DelayTime)
 	assert(
 		duration >= 0 and duration < math.huge,
 		"unsupported_ui_style: transition duration must be finite and nonnegative"
@@ -88,8 +104,8 @@ local function timing(value: unknown): Timing?
 	return {
 		time = duration,
 		delay = delay,
-		style = Values.enumName(fields.EasingStyle, "EasingStyle"),
-		direction = Values.enumName(fields.EasingDirection, "EasingDirection"),
+		style = Values.enumName(f.EasingStyle, "EasingStyle"),
+		direction = Values.enumName(f.EasingDirection, "EasingDirection"),
 	}
 end
 
@@ -109,27 +125,27 @@ local function interpolate(a: unknown, b: unknown, t: number): unknown
 		return Frames.expect(a, 1):Lerp(Frames.expect(b, 2), t)
 	end
 	local left, right = Names.fields(a), Names.fields(b)
-	local function component(key: string): number
+	local function c(key: string): number
 		return lerp(Values.number(left[key]), Values.number(right[key]), t)
 	end
 	if kind == "Color3" then
-		return Datatypes.Color3.new(component "R", component "G", component "B")
+		return Datatypes.Color3.new(c "R", c "G", c "B")
 	elseif kind == "Vector2" then
-		return Datatypes.Vector2.new(component "X", component "Y")
+		return Datatypes.Vector2.new(c "X", c "Y")
 	elseif kind == "Vector2int16" then
-		return Datatypes.Vector2int16.new(component "X", component "Y")
+		return Datatypes.Vector2int16.new(c "X", c "Y")
 	elseif kind == "Vector3" then
-		return Datatypes.Vector3.new(component "X", component "Y", component "Z")
+		return Datatypes.Vector3.new(c "X", c "Y", c "Z")
 	elseif kind == "UDim" then
-		return Datatypes.UDim.new(component "Scale", math.round(component "Offset"))
+		return Datatypes.UDim.new(c "Scale", math.round(c "Offset"))
 	elseif kind == "UDim2" then
-		local x = Values.dimension(interpolate(left.X, right.X, t))
-		local y = Values.dimension(interpolate(left.Y, right.Y, t))
+		local x, y =
+			Values.dimension(interpolate(left.X, right.X, t)), Values.dimension(interpolate(left.Y, right.Y, t))
 		return Datatypes.UDim2.new(x.Scale, x.Offset, y.Scale, y.Offset)
 	elseif kind == "Rect" then
-		local minimum = Values.vector(interpolate(left.Min, right.Min, t))
-		local maximum = Values.vector(interpolate(left.Max, right.Max, t))
-		return Datatypes.Rect.new(minimum.X, minimum.Y, maximum.X, maximum.Y)
+		local mn, mx =
+			Values.vector(interpolate(left.Min, right.Min, t)), Values.vector(interpolate(left.Max, right.Max, t))
+		return Datatypes.Rect.new(mn.X, mn.Y, mx.X, mx.Y)
 	end
 	return b
 end
@@ -149,39 +165,34 @@ local INTERPOLATED = {
 }
 
 local function sample(motion: Motion, now: number): unknown
-	local parameters = motion.timing
-	if parameters == nil then
+	local p = motion.timing
+	if p == nil then
 		return motion.target
 	end
-	local elapsed = now - motion.started - parameters.delay
+	local elapsed = now - motion.started - p.delay
 	if elapsed < 0 then
 		return motion.origin
-	elseif elapsed >= parameters.time then
+	elseif elapsed >= p.time then
 		return motion.target
 	end
-	return interpolate(
-		motion.origin,
-		motion.target,
-		ease(elapsed / parameters.time, parameters.style, parameters.direction)
-	)
+	return interpolate(motion.origin, motion.target, ease(elapsed / p.time, p.style, p.direction))
 end
 
-local function retarget(motion: Motion, target: unknown, parameters: Timing?, now: number)
+local function retarget(motion: Motion, target: unknown, p: Timing?, now: number)
 	if target == motion.target then
-		if parameters == nil or parameters.time == 0 and parameters.delay == 0 then
+		if p == nil or p.time == 0 and p.delay == 0 then
 			motion.timing = nil
 		end
 		return
 	end
-	local origin = sample(motion, now)
-	local kind = Names.kind(target)
+	local origin, kind = sample(motion, now), Names.kind(target)
 	motion.origin, motion.target, motion.started = origin, target, now
-	motion.timing = if Names.kind(origin) == kind and INTERPOLATED[kind] then parameters else nil
+	motion.timing = if Names.kind(origin) == kind and INTERPOLATED[kind] then p else nil
 end
 
 local function running(motion: Motion, now: number): boolean
-	local parameters = motion.timing
-	return parameters ~= nil and now - motion.started - parameters.delay < parameters.time
+	local p = motion.timing
+	return p ~= nil and now - motion.started - p.delay < p.time
 end
 
 return {

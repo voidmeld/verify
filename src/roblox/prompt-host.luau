@@ -1,168 +1,146 @@
 --!strict
-
 local Types = require "./place-types"
 local Environment = require "./environment"
 local Vectors = require "./datatypes/vector"
+type Inst = Types.Instance
+type Vec = Vectors.Vector3Value
+export type Options = { player: Inst, visible: (Inst, Vec, Vec) -> boolean }
 
-export type Options = {
-	player: Types.Instance,
-	visible: (Types.Instance, Vectors.Vector3Value, Vectors.Vector3Value) -> boolean,
-}
+local function nonneg(v: unknown, msg: string): number
+	assert(type(v) == "number" and v >= 0 and v < math.huge, msg)
+	return v
+end
 
 local function simulated(engine: Types.Engine, options: Options): Environment.Connection
-	local env = engine.environment
-	local workspace = engine.service "Workspace"
-	local service = engine.service "ProximityPromptService"
-	local prompts: { Types.Instance } = {}
-	local shown: { [Types.Instance]: boolean } = {}
-	local holds: { [Types.Instance]: { triggered: boolean, holding: boolean } } = {}
-	local connected = true
-	local function added(object: Environment.Object)
-		if object:IsA "ProximityPrompt" then
-			table.insert(prompts, env.assertInstance(object))
+	local env, ws, svc = engine.environment, engine.service "Workspace", engine.service "ProximityPromptService"
+	local prompts: { Inst }, shown: { [Inst]: boolean }, holds: { [Inst]: { triggered: boolean, holding: boolean } }, connected =
+		{}, {}, {}, true
+	local function added(obj: Environment.Object)
+		if obj:IsA "ProximityPrompt" then
+			prompts[#prompts + 1] = env.assertInstance(obj)
 		end
 	end
-	for _, object in workspace:GetDescendants() do
-		added(object)
+	for _, obj in ws:GetDescendants() do
+		added(obj)
 	end
 	local created = env.onCreate(added)
-	local function point(object: Types.Instance): Vectors.Vector3Value?
-		if object:IsA "Attachment" then
-			return Vectors.expect3(object.WorldPosition, 1)
-		elseif object:IsA "BasePart" then
-			return Vectors.expect3(object.Position, 1)
-		elseif object:IsA "Model" then
-			local primary = object.PrimaryPart
-			return if primary ~= nil then Vectors.expect3(env.assertInstance(primary).Position, 1) else nil
+	local function point(obj: Inst): Vec?
+		if obj:IsA "Attachment" then
+			return Vectors.expect3(obj.WorldPosition, 1)
+		elseif obj:IsA "BasePart" then
+			return Vectors.expect3(obj.Position, 1)
+		elseif obj:IsA "Model" and obj.PrimaryPart ~= nil then
+			return Vectors.expect3(env.assertInstance(obj.PrimaryPart).Position, 1)
 		end
 		return nil
 	end
-	local function emit(prompt: Types.Instance, event: string)
-		if env.isAlive(prompt) then
-			env.fire(prompt, event, options.player)
+	local function emit(p: Inst, ev: string)
+		if env.isAlive(p) then
+			env.fire(p, ev, options.player)
 		end
-		env.fire(
-			service,
-			if event == "Triggered"
-				then "PromptTriggered"
-				elseif event == "TriggerEnded" then "PromptTriggerEnded"
-				else event,
-			prompt,
-			options.player
-		)
+		local sev = if ev == "Triggered"
+			then "PromptTriggered"
+			elseif ev == "TriggerEnded" then "PromptTriggerEnded"
+			else ev
+		env.fire(svc, sev, p, options.player)
 	end
-	local function cancel(prompt: Types.Instance)
-		local hold = holds[prompt]
+	local function cancel(p: Inst)
+		local hold = holds[p]
 		if hold ~= nil then
-			holds[prompt] = nil
+			holds[p] = nil
 			if hold.holding then
-				emit(prompt, "PromptButtonHoldEnded")
+				emit(p, "PromptButtonHoldEnded")
 			end
 			if hold.triggered then
-				emit(prompt, "TriggerEnded")
+				emit(p, "TriggerEnded")
 			end
 		end
 	end
-	local function eligible(prompt: Types.Instance): boolean
+	local function eligible(p: Inst): boolean
 		if
-			not connected
-			or not env.isAlive(prompt)
-			or not prompt:IsDescendantOf(workspace)
-			or service.Enabled ~= true
-			or prompt.Enabled ~= true
+			not (connected and env.isAlive(p) and p:IsDescendantOf(ws) and svc.Enabled == true and p.Enabled == true)
 		then
 			return false
 		end
-		local characterValue = options.player.Character
-		local character = if characterValue ~= nil then env.assertInstance(characterValue) else nil
-		local root = if character ~= nil then character:FindFirstChild "HumanoidRootPart" else nil
-		local parent = prompt.Parent
-		local origin = if root ~= nil then point(root) else nil
-		local target = if parent ~= nil then point(parent) else nil
-		if origin == nil or target == nil then
+		local cv, par = options.player.Character, p.Parent
+		local root = if cv ~= nil then env.assertInstance(cv):FindFirstChild "HumanoidRootPart" else nil
+		local orig, targ = if root ~= nil then point(root) else nil, if par ~= nil then point(par) else nil
+		if orig == nil or targ == nil then
 			return false
 		end
-		local range = prompt.MaxActivationDistance
-		assert(
-			type(range) == "number" and range >= 0 and range < math.huge,
-			"prompt range must be finite and nonnegative"
-		)
-		local x, y, z = origin.X - target.X, origin.Y - target.Y, origin.Z - target.Z
-		return math.sqrt(x * x + y * y + z * z) <= range and options.visible(prompt, origin, target)
+		local range = nonneg(p.MaxActivationDistance, "prompt range must be finite and nonnegative")
+		local x, y, z = orig.X - targ.X, orig.Y - targ.Y, orig.Z - targ.Z
+		return math.sqrt(x * x + y * y + z * z) <= range and options.visible(p, orig, targ)
 	end
 	local function refresh()
-		for _, prompt in prompts do
-			local available = eligible(prompt)
-			if available and not shown[prompt] then
-				shown[prompt] = true
-				env.fire(prompt, "PromptShown", engine.datatypes.Enum.ProximityPromptInputType.Keyboard)
-				env.fire(service, "PromptShown", prompt, engine.datatypes.Enum.ProximityPromptInputType.Keyboard)
-			elseif not available and shown[prompt] then
-				shown[prompt] = nil
-				cancel(prompt)
-				if env.isAlive(prompt) then
-					env.fire(prompt, "PromptHidden")
+		local kb = engine.datatypes.Enum.ProximityPromptInputType.Keyboard
+		for _, p in prompts do
+			local ok = eligible(p)
+			if ok and not shown[p] then
+				shown[p] = true
+				env.fire(p, "PromptShown", kb)
+				env.fire(svc, "PromptShown", p, kb)
+			elseif not ok and shown[p] then
+				shown[p] = nil
+				cancel(p)
+				if env.isAlive(p) then
+					env.fire(p, "PromptHidden")
 				end
-				env.fire(service, "PromptHidden", prompt)
+				env.fire(svc, "PromptHidden", p)
 			end
 		end
 	end
-	local function begin(prompt: Types.Instance)
+	local function begin(p: Inst)
 		refresh()
-		if not shown[prompt] or holds[prompt] ~= nil then
+		if not shown[p] or holds[p] ~= nil then
 			return
 		end
-		local duration = prompt.HoldDuration
-		assert(
-			type(duration) == "number" and duration >= 0 and duration < math.huge,
-			"prompt hold must be finite and nonnegative"
-		)
-		local started = { triggered = false, holding = duration > 0 }
-		holds[prompt] = started
-		if duration > 0 then
-			emit(prompt, "PromptButtonHoldBegan")
+		local dur = nonneg(p.HoldDuration, "prompt hold must be finite and nonnegative")
+		local started = { triggered = false, holding = dur > 0 }
+		holds[p] = started
+		if dur > 0 then
+			emit(p, "PromptButtonHoldBegan")
 		end
-		env.scheduler.delay(duration, function()
-			if holds[prompt] == started and eligible(prompt) then
+		env.scheduler.delay(dur, function()
+			if holds[p] == started and eligible(p) then
 				started.triggered = true
-				emit(prompt, "Triggered")
+				emit(p, "Triggered")
 			end
 		end)
 	end
 	env.fake("ProximityPrompt.InputHoldBegin", begin)
 	env.fake("ProximityPrompt.InputHoldEnd", cancel)
 	local input = engine.service "UserInputService"
-	local began = env.connectFirst(env.event(input, "InputBegan"), function(value: unknown, processed: unknown)
-		if processed == true then
+	local began = env.connectFirst(env.event(input, "InputBegan"), function(val: unknown, proc: unknown)
+		if proc == true then
 			return
 		end
 		refresh()
-		for _, prompt in prompts do
-			if shown[prompt] and prompt.KeyboardKeyCode == Environment.read(value, "KeyCode") then
-				begin(prompt)
+		local key = Environment.read(val, "KeyCode")
+		for _, p in prompts do
+			if shown[p] and p.KeyboardKeyCode == key then
+				begin(p)
 			end
 		end
 	end)
-
-	local ended = env.connectFirst(env.event(input, "InputEnded"), function(value: unknown)
-		for _, prompt in prompts do
-			if env.isAlive(prompt) and prompt.KeyboardKeyCode == Environment.read(value, "KeyCode") then
-				cancel(prompt)
+	local ended = env.connectFirst(env.event(input, "InputEnded"), function(val: unknown)
+		local key = Environment.read(val, "KeyCode")
+		for _, p in prompts do
+			if env.isAlive(p) and p.KeyboardKeyCode == key then
+				cancel(p)
 			end
 		end
 	end)
-
-	local heartbeat = env.connectFirst(env.event(engine.service "RunService", "Heartbeat"), refresh)
+	local hb = env.connectFirst(env.event(engine.service "RunService", "Heartbeat"), refresh)
 	return {
 		Connected = true,
 		Disconnect = function(self: Environment.Connection)
-			self.Connected = false
-			connected = false
+			self.Connected, connected = false, false
 			refresh()
 			created:Disconnect()
 			began:Disconnect()
 			ended:Disconnect()
-			heartbeat:Disconnect()
+			hb:Disconnect()
 		end,
 	}
 end

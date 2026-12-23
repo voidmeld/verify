@@ -1,5 +1,4 @@
 --!strict
-
 local Datatypes = require "./datatypes"
 local Environment = require "./environment"
 local Scheduler = require "./scheduler"
@@ -43,356 +42,279 @@ export type Options = {
 	functionDoubles: boolean?,
 }
 
-type Fields = { [string]: unknown }
+local SCHEMA_VERSION, ZERO, R, CS = 2, 0, Shape.record, Shape.copyStrings
+local SPECIAL: { [unknown]: number } = { inf = math.huge, ["-inf"] = -math.huge, nan = ZERO / ZERO }
+local WEAK = { __mode = "ks" }
+local libraries: { [Snapshot]: Datatypes.Library } = setmetatable({}, WEAK)
+local databases: { [Snapshot]: Reflection.Database } = setmetatable({}, WEAK)
 
-local SCHEMA_VERSION = 2
-
-local libraries: { [Snapshot]: Datatypes.Library } = {}
-local databases: { [Snapshot]: Reflection.Database } = {}
-setmetatable(libraries, { __mode = "ks" })
-setmetatable(databases, { __mode = "ks" })
-
-local function number(value: unknown): unknown
-	if value == "inf" then
-		return math.huge
-	elseif value == "-inf" then
-		return -math.huge
-	elseif value == "nan" then
-		local zero = 0
-		return zero / zero
-	end
-	return value
+local function num(v: unknown): unknown
+	return if SPECIAL[v] ~= nil then SPECIAL[v] else v
 end
-
-local function check(condition: boolean, message: string)
-	if not condition then
-		error("reflection snapshot " .. message, 3)
+local function check(ok: boolean, msg: string)
+	if not ok then
+		error("reflection snapshot " .. msg, 3)
 	end
 end
-
-local function text(value: unknown): string
-	assert(type(value) == "string", "reflection snapshot requires a string")
-	return value
+local function text(v: unknown): string
+	assert(type(v) == "string", "reflection snapshot requires a string")
+	return v
 end
-
-local function numeric(value: unknown): number
-	assert(type(value) == "number", "reflection snapshot requires a number")
-	return value
+local function numeric(v: unknown): number
+	assert(type(v) == "number", "reflection snapshot requires a number")
+	return v
 end
-
-local function numbers(value: unknown): { number }
-	assert(type(value) == "table", "reflection snapshot requires a number array")
-	local result: { number } = {}
-	for index, item in value do
-		assert(index == #result + 1, "reflection snapshot requires a dense array")
-		table.insert(result, numeric(item))
+local function numbers(v: unknown): { number }
+	assert(type(v) == "table", "reflection snapshot requires a number array")
+	local out: { number } = {}
+	for i, item in v do
+		assert(i == #out + 1, "reflection snapshot requires a dense array")
+		out[#out + 1] = numeric(item)
 	end
-	return result
+	return out
+end
+local function hexByte(pair: string): string
+	return string.char(tonumber(pair, 16) or 0)
 end
 
 local function decode(value: unknown): Snapshot
-	local raw = Shape.record(value, "reflection snapshot")
-	local classes: { [string]: ClassEntry } = {}
-	for name, item in Shape.record(raw.classes, "snapshot classes") do
-		local row = Shape.record(item, "snapshot class")
-		local properties: { [string]: Property } = {}
-		for property, entry in Shape.record(row.properties, "snapshot properties") do
-			local data = Shape.record(entry, "snapshot property")
-			properties[property] = {
-				datatype = text(data.datatype),
-				scriptability = text(data.scriptability),
-				tags = Shape.copyStrings(data.tags, "snapshot property tags"),
+	local raw, classes: { [string]: ClassEntry } = R(value, "reflection snapshot"), {}
+	for name, item in R(raw.classes, "snapshot classes") do
+		local row, props: { [string]: Property } = R(item, "snapshot class"), {}
+		for prop, entry in R(row.properties, "snapshot properties") do
+			local d = R(entry, "snapshot property")
+			props[prop] = {
+				datatype = text(d.datatype),
+				scriptability = text(d.scriptability),
+				tags = CS(d.tags, "snapshot property tags"),
 			}
 		end
-		local superclass, events, methods = row.superclass, row.events, row.methods
 		classes[name] = {
-			superclass = if superclass == nil then nil else text(superclass),
-			tags = Shape.copyStrings(row.tags, "snapshot class tags"),
-			properties = properties,
-			defaults = Shape.record(row.defaults, "snapshot defaults"),
-			events = if events == nil then nil else Shape.copyStrings(events, "snapshot events"),
-			methods = if methods == nil then nil else Shape.copyStrings(methods, "snapshot methods"),
+			superclass = if row.superclass == nil then nil else text(row.superclass),
+			tags = CS(row.tags, "snapshot class tags"),
+			properties = props,
+			defaults = R(row.defaults, "snapshot defaults"),
+			events = if row.events == nil then nil else CS(row.events, "snapshot events"),
+			methods = if row.methods == nil then nil else CS(row.methods, "snapshot methods"),
 		}
 	end
-	local enums: Datatypes.EnumCatalog? = nil
+	local enums: Datatypes.EnumCatalog?, brickColors: Datatypes.BrickColorCatalog?, fonts: Datatypes.FontCatalog? =
+		nil, nil, nil
 	if raw.enums ~= nil then
-		local families: Datatypes.EnumCatalog = {}
-		for name, items in Shape.record(raw.enums, "snapshot enums") do
+		local fam: Datatypes.EnumCatalog = {}
+		for name, items in R(raw.enums, "snapshot enums") do
 			assert(type(items) == "table", "snapshot enum requires an array")
-			local family: { { name: string, value: number } } = {}
+			local list: { { name: string, value: number } } = {}
 			for _, item in items do
-				local row = Shape.record(item, "snapshot enum item")
-				table.insert(family, { name = text(row.name), value = numeric(row.value) })
+				local r = R(item, "snapshot enum item")
+				list[#list + 1] = { name = text(r.name), value = numeric(r.value) }
 			end
-			families[name] = family
+			fam[name] = list
 		end
-		enums = families
+		enums = fam
 	end
-	local brickColors: Datatypes.BrickColorCatalog? = nil
 	if raw.brickColors ~= nil then
-		local row = Shape.record(raw.brickColors, "snapshot brick colors")
-		local colors: { { number: number, name: string, color: { number } } } = {}
-		assert(type(row.colors) == "table", "snapshot brick colors requires an array")
-		for _, item in row.colors do
-			local entry = Shape.record(item, "snapshot brick color")
-			table.insert(
-				colors,
-				{ number = numeric(entry.number), name = text(entry.name), color = numbers(entry.color) }
-			)
+		local r, cols: { { number: number, name: string, color: { number } } } =
+			R(raw.brickColors, "snapshot brick colors"), {}
+		assert(type(r.colors) == "table", "snapshot brick colors requires an array")
+		for _, item in r.colors do
+			local e = R(item, "snapshot brick color")
+			cols[#cols + 1] = { number = numeric(e.number), name = text(e.name), color = numbers(e.color) }
 		end
-		local catalog: Datatypes.BrickColorCatalog = { colors = colors, palette = numbers(row.palette) }
-		brickColors = catalog
+		brickColors = { colors = cols, palette = numbers(r.palette) }
 	end
-	local fonts: Datatypes.FontCatalog? = nil
 	if raw.fonts ~= nil then
-		local catalog: Datatypes.FontCatalog = {}
-		for name, item in Shape.record(raw.fonts, "snapshot fonts") do
-			local row = Shape.record(item, "snapshot font")
-			catalog[name] = { family = text(row.family), weight = text(row.weight), style = text(row.style) }
+		local cat: Datatypes.FontCatalog = {}
+		for name, item in R(raw.fonts, "snapshot fonts") do
+			local r = R(item, "snapshot font")
+			cat[name] = { family = text(r.family), weight = text(r.weight), style = text(r.style) }
 		end
-		fonts = catalog
+		fonts = cat
 	end
-	local engineVersion = raw.engineVersion
-	local snapshot: Snapshot = {
+	local snap: Snapshot = {
 		schemaVersion = numeric(raw.schemaVersion),
-		engineVersion = if engineVersion == nil then nil else text(engineVersion),
+		engineVersion = if raw.engineVersion == nil then nil else text(raw.engineVersion),
 		classes = classes,
 		enums = enums,
 		brickColors = brickColors,
 		fonts = fonts,
 	}
-	check(snapshot.schemaVersion == SCHEMA_VERSION, "has an unsupported schema")
-	return snapshot
+	check(snap.schemaVersion == SCHEMA_VERSION, "has an unsupported schema")
+	return snap
 end
 
-local function validate(snapshot: Snapshot)
-	check(type(snapshot) == "table" and snapshot.schemaVersion == SCHEMA_VERSION, "has an unsupported schema")
-	check(type(snapshot.classes) == "table", "holds no classes")
-	local enums = snapshot.enums
-	if enums ~= nil then
-		check(type(enums) == "table", "enums must be a table")
-		for family, items in enums do
-			check(type(family) == "string" and type(items) == "table", "enum families must be named lists")
-			for _, item in items do
-				local entry = item
+local function library(snap: Snapshot): Datatypes.Library
+	if libraries[snap] ~= nil then
+		return libraries[snap]
+	end
+	check(type(snap) == "table" and snap.schemaVersion == SCHEMA_VERSION, "has an unsupported schema")
+	check(type(snap.classes) == "table", "holds no classes")
+	if snap.enums ~= nil then
+		check(type(snap.enums) == "table", "enums must be a table")
+		for fam, items in snap.enums do
+			check(type(fam) == "string" and type(items) == "table", "enum families must be named lists")
+			for _, it in items do
 				check(
-					type(item) == "table" and type(entry.name) == "string" and type(entry.value) == "number",
-					"enum items need a name and a value: " .. tostring(family)
+					type(it) == "table" and type(it.name) == "string" and type(it.value) == "number",
+					"enum items need a name and a value: " .. tostring(fam)
 				)
 			end
 		end
 	end
-	local colors = snapshot.brickColors
-	if colors ~= nil then
-		local fields = colors
-		check(
-			type(colors) == "table" and type(fields.colors) == "table" and type(fields.palette) == "table",
-			"brickColors need colors and a palette"
-		)
-	end
-	local fonts: unknown = snapshot.fonts
-	if fonts ~= nil then
-		check(type(fonts) == "table", "fonts must be a table")
-	end
-end
-
-local function library(snapshot: Snapshot): Datatypes.Library
-	local cached = libraries[snapshot]
-	if cached ~= nil then
-		return cached
-	end
-	validate(snapshot)
-	local created = Datatypes.create {
-		enums = snapshot.enums,
-		brickColors = snapshot.brickColors,
-		fonts = snapshot.fonts,
-	}
-	libraries[snapshot] = created
+	local bc = snap.brickColors
+	check(
+		bc == nil or (type(bc) == "table" and type(bc.colors) == "table" and type(bc.palette) == "table"),
+		"brickColors need colors and a palette"
+	)
+	check(snap.fonts == nil or type(snap.fonts) == "table", "fonts must be a table")
+	local created = Datatypes.create { enums = snap.enums, brickColors = bc, fonts = snap.fonts }
+	libraries[snap] = created
 	return created
 end
 
-local function components(tagged: Fields): { unknown }
-	local raw = tagged.v
-	assert(type(raw) == "table", "reflection snapshot holds a malformed " .. tostring(tagged["$"]) .. " default")
-	local out: { unknown } = {}
-	for index, item in raw do
-		assert(type(index) == "number", "reflection snapshot components require numeric keys")
-		out[index] = number(item)
+local function enumItem(t: Datatypes.Library, fam: unknown, name: unknown): Datatypes.EnumMember
+	local ok, val = pcall(function(): Datatypes.EnumMember
+		assert(type(fam) == "string" and type(name) == "string")
+		return t.Enum[fam][name]
+	end)
+	check(ok, ("names Enum.%s.%s, which its enums lack"):format(tostring(fam), tostring(name)))
+	return val
+end
+
+local function decodeValue(t: Datatypes.Library, value: unknown): unknown
+	if type(value) ~= "table" then
+		return value
+	end
+	local tag = R(value, "reflection snapshot default")
+	local k = tag["$"]
+	if k == "bytes" then
+		return (string.gsub(text(tag.v), "%x%x", hexByte))
+	elseif k == "number" then
+		return num(tag.v)
+	elseif k == "EnumItem" then
+		return enumItem(t, tag.family, tag.name)
+	elseif k == "BrickColor" then
+		return t.BrickColor.new(tag.v)
+	elseif k == "Font" then
+		return t.Font.new(text(tag.family), enumItem(t, "FontWeight", tag.weight), enumItem(t, "FontStyle", tag.style))
+	elseif k == "Content" then
+		return if type(tag.uri) == "string" then t.Content.fromUri(tag.uri) else t.Content.none
+	end
+	assert(type(tag.v) == "table", "reflection snapshot holds a malformed " .. tostring(k) .. " default")
+	local v: { unknown } = {}
+	for i, item in tag.v do
+		assert(type(i) == "number", "reflection snapshot components require numeric keys")
+		v[i] = num(item)
+	end
+	if k == "NumberSequence" then
+		local kp: { Datatypes.NumberSequenceKeypointValue } = {}
+		for i = 1, #v, 3 do
+			kp[#kp + 1] = t.NumberSequenceKeypoint.new(v[i], v[i + 1], v[i + 2])
+		end
+		return t.NumberSequence.new(kp)
+	elseif k == "ColorSequence" then
+		local kp: { Datatypes.ColorSequenceKeypointValue } = {}
+		for i = 1, #v, 4 do
+			kp[#kp + 1] = t.ColorSequenceKeypoint.new(v[i], t.Color3.new(v[i + 1], v[i + 2], v[i + 3]))
+		end
+		return t.ColorSequence.new(kp)
+	end
+	return if k == "Vector3"
+		then t.Vector3.new(v[1], v[2], v[3])
+		elseif k == "Vector2" then t.Vector2.new(v[1], v[2])
+		elseif k == "Vector3int16" then t.Vector3int16.new(v[1], v[2], v[3])
+		elseif k == "Vector2int16" then t.Vector2int16.new(v[1], v[2])
+		elseif k == "Color3" then t.Color3.new(v[1], v[2], v[3])
+		elseif k == "UDim" then t.UDim.new(v[1], v[2])
+		elseif k == "UDim2" then t.UDim2.new(v[1], v[2], v[3], v[4])
+		elseif k == "CFrame" then t.CFrame.new(table.unpack(v, 1, 12))
+		elseif k == "Rect" then t.Rect.new(v[1], v[2], v[3], v[4])
+		elseif k == "NumberRange" then t.NumberRange.new(v[1], v[2])
+		else error("reflection snapshot holds an unknown value tag: " .. tostring(k), 3)
+end
+
+local function checkStrings(vals: unknown, label: string): { string }
+	assert(type(vals) == "table", label .. " must be a list")
+	local out: { string } = {}
+	for _, v in vals do
+		assert(type(v) == "string", label .. " must contain only strings")
+		out[#out + 1] = v
 	end
 	return out
 end
 
-local function enumItem(types: Datatypes.Library, family: unknown, name: unknown): Datatypes.EnumMember
-	local found, value = pcall(function(): Datatypes.EnumMember
-		assert(type(family) == "string" and type(name) == "string")
-		return types.Enum[family][name]
-	end)
-	check(found, ("names Enum.%s.%s, which its enums lack"):format(tostring(family), tostring(name)))
-	return value
-end
-
-local function decodeValue(types: Datatypes.Library, value: unknown): unknown
-	if type(value) ~= "table" then
-		return value
+local function database(snap: Snapshot): Reflection.Database
+	if databases[snap] ~= nil then
+		return databases[snap]
 	end
-	local tagged = Shape.record(value, "reflection snapshot default")
-	local kind = tagged["$"]
-	if kind == "bytes" then
-		return (
-			string.gsub(text(tagged.v), "%x%x", function(pair: string): string
-				return string.char(tonumber(pair, 16) or 0)
-			end)
-		)
-	elseif kind == "number" then
-		return number(tagged.v)
-	elseif kind == "EnumItem" then
-		return enumItem(types, tagged.family, tagged.name)
-	elseif kind == "BrickColor" then
-		return types.BrickColor.new(tagged.v)
-	elseif kind == "Font" then
-		return types.Font.new(
-			text(tagged.family),
-			enumItem(types, "FontWeight", tagged.weight),
-			enumItem(types, "FontStyle", tagged.style)
-		)
-	elseif kind == "Content" then
-		return if type(tagged.uri) == "string" then types.Content.fromUri(tagged.uri) else types.Content.none
-	end
-	local v = components(tagged)
-	if kind == "Vector3" then
-		return types.Vector3.new(v[1], v[2], v[3])
-	elseif kind == "Vector2" then
-		return types.Vector2.new(v[1], v[2])
-	elseif kind == "Vector3int16" then
-		return types.Vector3int16.new(v[1], v[2], v[3])
-	elseif kind == "Vector2int16" then
-		return types.Vector2int16.new(v[1], v[2])
-	elseif kind == "Color3" then
-		return types.Color3.new(v[1], v[2], v[3])
-	elseif kind == "UDim" then
-		return types.UDim.new(v[1], v[2])
-	elseif kind == "UDim2" then
-		return types.UDim2.new(v[1], v[2], v[3], v[4])
-	elseif kind == "CFrame" then
-		return types.CFrame.new(table.unpack(v, 1, 12))
-	elseif kind == "Rect" then
-		return types.Rect.new(v[1], v[2], v[3], v[4])
-	elseif kind == "NumberRange" then
-		return types.NumberRange.new(v[1], v[2])
-	elseif kind == "NumberSequence" then
-		local keypoints: { Datatypes.NumberSequenceKeypointValue } = {}
-		for index = 1, #v, 3 do
-			table.insert(keypoints, types.NumberSequenceKeypoint.new(v[index], v[index + 1], v[index + 2]))
-		end
-		return types.NumberSequence.new(keypoints)
-	elseif kind == "ColorSequence" then
-		local keypoints: { Datatypes.ColorSequenceKeypointValue } = {}
-		for index = 1, #v, 4 do
-			local color = types.Color3.new(v[index + 1], v[index + 2], v[index + 3])
-			table.insert(keypoints, types.ColorSequenceKeypoint.new(v[index], color))
-		end
-		return types.ColorSequence.new(keypoints)
-	end
-	return error("reflection snapshot holds an unknown value tag: " .. tostring(kind), 3)
-end
-
-local function checkStrings(values: unknown, label: string): { string }
-	assert(type(values) == "table", label .. " must be a list")
-	local result: { string } = {}
-	for _, value in values do
-		assert(type(value) == "string", label .. " must contain only strings")
-		table.insert(result, value)
-	end
-	return result
-end
-
-local function database(snapshot: Snapshot): Reflection.Database
-	local cachedDatabase = databases[snapshot]
-	if cachedDatabase ~= nil then
-		return cachedDatabase
-	end
-	local types = library(snapshot)
-	local names: { string } = {}
-	local built: { [string]: Reflection.Class } = {}
-	for name, entry in snapshot.classes do
-		assert(type(entry) == "table" and type(entry.properties) == "table", "reflection class is malformed: " .. name)
-		table.insert(names, name)
+	local types, names: { string }, built: { [string]: Reflection.Class } = library(snap), {}, {}
+	for name, e in snap.classes do
+		assert(type(e) == "table" and type(e.properties) == "table", "reflection class is malformed: " .. name)
+		names[#names + 1] = name
 	end
 	table.sort(names)
-	local function build(name: string): Reflection.Class?
-		local entry = snapshot.classes[name]
-		if entry == nil then
-			return nil
-		end
-		local properties: { [string]: Reflection.Property } = {}
-		for key, property in entry.properties do
-			assert(type(property.datatype) == "string" and type(property.scriptability) == "string", "bad property")
-			properties[key] = {
-				Name = key,
-				Datatype = property.datatype,
-				Scriptability = property.scriptability,
-				Tags = checkStrings(property.tags, name .. "." .. key .. " tags"),
-			}
-		end
-		local defaults: { [string]: unknown } = {}
-		for key, value in entry.defaults do
-			defaults[key] = decodeValue(types, value)
-		end
-		return {
-			Name = name,
-			Superclass = entry.superclass,
-			Properties = properties,
-			DefaultProperties = defaults,
-			Tags = checkStrings(entry.tags, name .. " tags"),
-			Events = if entry.events ~= nil then checkStrings(entry.events, name .. " events") else nil,
-			Methods = if entry.methods ~= nil then checkStrings(entry.methods, name .. " methods") else nil,
-		}
-	end
-	local self: Reflection.Database
-	self = {
-		GetClassNames = function(_self: Reflection.Database): { string }
+	local self: Reflection.Database = {
+		GetClassNames = function(_: Reflection.Database): { string }
 			return table.clone(names)
 		end,
 		GetClass = function(_: Reflection.Database, name: string): Reflection.Class?
-			local cached = built[name]
-			if cached ~= nil then
-				return cached
+			local e = snap.classes[name]
+			if built[name] ~= nil or e == nil then
+				return built[name]
 			end
-			local fresh = build(name)
-			if fresh ~= nil then
-				built[name] = fresh
+			local props: { [string]: Reflection.Property }, defs: { [string]: unknown } = {}, {}
+			for k, p in e.properties do
+				assert(type(p.datatype) == "string" and type(p.scriptability) == "string", "bad property")
+				props[k] = {
+					Name = k,
+					Datatype = p.datatype,
+					Scriptability = p.scriptability,
+					Tags = checkStrings(p.tags, name .. "." .. k .. " tags"),
+				}
 			end
+			for k, v in e.defaults do
+				defs[k] = decodeValue(types, v)
+			end
+			local fresh: Reflection.Class = {
+				Name = name,
+				Superclass = e.superclass,
+				Properties = props,
+				DefaultProperties = defs,
+				Tags = checkStrings(e.tags, name .. " tags"),
+				Events = if e.events ~= nil then checkStrings(e.events, name .. " events") else nil,
+				Methods = if e.methods ~= nil then checkStrings(e.methods, name .. " methods") else nil,
+			}
+			built[name] = fresh
 			return fresh
 		end,
 	}
-	databases[snapshot] = self
+	databases[snap] = self
 	return self
 end
 
 local function engineLibrary(types: Datatypes.Library): FixtureBridge.Library
 	return { typeName = Environment.typeName, datatypes = types }
 end
-
-local function bridge(snapshot: Snapshot, options: Options?): FixtureBridge.Bridge
-	local settings: Options = options or {}
+local function bridge(snap: Snapshot, options: Options?): FixtureBridge.Bridge
+	local s: Options = options or {}
 	return FixtureBridge.create {
-		scheduler = settings.scheduler,
-		content = settings.content,
-		database = database(snapshot),
+		scheduler = s.scheduler,
+		content = s.content,
+		database = database(snap),
 		typeName = Environment.typeName,
 		enumType = Datatypes.enumType,
-		library = engineLibrary(library(snapshot)),
-		classes = settings.classes,
-		referenceClass = settings.referenceClass,
-		validateProperty = settings.validateProperty,
-		defaultProperty = settings.defaultProperty,
-		handlerErrors = settings.handlerErrors,
-		computed = settings.computed,
-		undeclaredWrites = settings.undeclaredWrites,
-		undeclaredReads = settings.undeclaredReads,
-		functionDoubles = settings.functionDoubles,
-		ui = settings.ui,
-		layout = settings.layout,
+		library = engineLibrary(library(snap)),
+		classes = s.classes,
+		referenceClass = s.referenceClass,
+		validateProperty = s.validateProperty,
+		defaultProperty = s.defaultProperty,
+		handlerErrors = s.handlerErrors,
+		computed = s.computed,
+		undeclaredWrites = s.undeclaredWrites,
+		undeclaredReads = s.undeclaredReads,
+		functionDoubles = s.functionDoubles,
+		ui = s.ui,
+		layout = s.layout,
 	}
 end
 

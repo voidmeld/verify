@@ -25,11 +25,11 @@ local function collect(
 			if not stream then
 				stream = { segments = {}, lines = {} }
 				streams[streamId] = stream
-				table.insert(order, streamId)
+				order[#order + 1] = streamId
 			end
 			local ok, segment = pcall(decodeSegment, encoded)
-			table.insert(stream.segments, if ok then segment else false)
-			table.insert(stream.lines, line)
+			stream.segments[#stream.segments + 1] = if ok then segment else false
+			stream.lines[#stream.lines + 1] = line
 		end
 		observeLine(line)
 	end
@@ -37,10 +37,12 @@ local function collect(
 		local stream = streams[id]
 		local digits = Transport.reassembleSegments(stream.segments)
 		if digits and #digits % 2 == 0 and not digits:find "[^0-9a-f]" then
-			local payload = digits:gsub("..", function(pair)
-				return string.char(assert(tonumber(pair, 16)))
-			end)
-			capture(payload, table.concat(stream.lines, "\n"))
+			capture(
+				digits:gsub("..", function(pair)
+					return string.char(assert(tonumber(pair, 16)))
+				end),
+				table.concat(stream.lines, "\n")
+			)
 		end
 	end
 end

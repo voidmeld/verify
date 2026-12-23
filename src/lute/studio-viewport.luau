@@ -9,7 +9,6 @@ export type CustomDevice = {
 	read PixelDensity: number,
 	read ResolutionScale: number?,
 }
-
 export type Viewport = {
 	name: string,
 	device: string,
@@ -26,88 +25,62 @@ export type Viewport = {
 	hint: string?,
 }
 
-local ANY_DEVICE = "hd_1080"
 local SCALING = "viewport-scaling:"
+local ENSURE_DEVICE =
+	'if bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == "default" then bounded("SetDeviceAsync", function() simulator:SetDeviceAsync("hd_1080") end) end'
 
-local function positive(n: number): number
+local function pos(n: number): number
 	assert(n > 0 and n < math.huge and n % 1 == 0, "viewport requires positive integers")
 	return n
 end
 
 local function header(seconds: number): string
-	return ([[
-local simulator = game:GetService("StudioDeviceSimulatorService")
-local function bounded(label, work)
-	local finished, result, failure = false, nil, nil
-	local thread = task.spawn(function()
-		local ok, value = pcall(work)
-		if ok then result = value else failure = value end
-		finished = true
-	end)
-	local limit = os.clock() + %d
-	while not finished and os.clock() < limit do task.wait(0.1) end
-	if not finished then
-		pcall(task.cancel, thread)
-		error("device_emulation_stalled|" .. label, 0)
-	end
-	if failure ~= nil then error(failure, 0) end
-	return result
-end
-]]):format(positive(seconds))
+	return ('local simulator = game:GetService("StudioDeviceSimulatorService")\nlocal function bounded(label, work) local finished, result, failure = false, nil, nil local thread = task.spawn(function() local ok, value = pcall(work) if ok then result = value else failure = value end finished = true end) local limit = os.clock() + %d while not finished and os.clock() < limit do task.wait(0.1) end if not finished then pcall(task.cancel, thread) error("device_emulation_stalled|" .. label, 0) end if failure ~= nil then error(failure, 0) end return result end'):format(
+		pos(seconds)
+	)
 end
 
 local function check(view: Viewport): string
-	return ([[
-local camera = workspace.CurrentCamera
-local size = if camera then camera.ViewportSize else nil
-assert(size and size.X == %d and size.Y == %d, %q .. (if size then tostring(size.X) .. "x" .. tostring(size.Y) else "missing") .. %q)
-]]):format(
-		positive(view.width),
-		positive(view.height),
-		("viewport_device_mismatch requested %dx%d observed "):format(view.width, view.height),
+	local msg = ("viewport_device_mismatch requested %dx%d observed "):format(view.width, view.height)
+	return ('local camera = workspace.CurrentCamera local size = if camera then camera.ViewportSize else nil assert(size and size.X == %d and size.Y == %d, %q .. (if size then tostring(size.X) .. "x" .. tostring(size.Y) else "missing") .. %q)'):format(
+		pos(view.width),
+		pos(view.height),
+		msg,
 		view.hint or ""
 	)
 end
 
 local function marker(view: Viewport): string
 	assert(view.name ~= "" and view.device ~= "", "viewport requires a name and device")
-	return ("viewport|%s|%dx%d"):format(view.name, positive(view.width), positive(view.height))
+	return ("viewport|%s|%dx%d"):format(view.name, pos(view.width), pos(view.height))
 end
 
 local function source(view: Viewport): string
-	local reply = marker(view)
+	local reply, custom = marker(view), view.create
 	local lines = { header(view.callSeconds or 6), ("local wanted = %q"):format(view.device) }
-	local custom = view.create
 	if custom then
 		assert(custom.Name == view.device, "custom device must match the requested device")
+		local fmt =
+			'local ids = bounded("GetDeviceListAsync", function() return simulator:GetDeviceListAsync() end) if not table.find(ids, wanted) then wanted = bounded("CreateDeviceAsync", function() return simulator:CreateDeviceAsync({Name = wanted, Width = %d, Height = %d, PixelDensity = %d, ResolutionScale = %d}) end) end'
 		table.insert(
 			lines,
-			([[
-local ids = bounded("GetDeviceListAsync", function() return simulator:GetDeviceListAsync() end)
-if not table.find(ids, wanted) then
-	wanted = bounded("CreateDeviceAsync", function()
-		return simulator:CreateDeviceAsync({Name = wanted, Width = %d, Height = %d, PixelDensity = %d, ResolutionScale = %d})
-	end)
-end]]):format(
-				positive(custom.Width),
-				positive(custom.Height),
-				positive(custom.PixelDensity),
-				positive(custom.ResolutionScale or 1)
+			fmt:format(
+				pos(custom.Width),
+				pos(custom.Height),
+				pos(custom.PixelDensity),
+				pos(custom.ResolutionScale or 1)
 			)
 		)
 	end
-	local function setter(method: string, args: string)
-		table.insert(
-			lines,
-			("bounded(%q, function() simulator:%s(%s) end)\ntask.wait(0.2)"):format(method, method, args)
-		)
+	local function set(m: string, args: string)
+		table.insert(lines, ("bounded(%q, function() simulator:%s(%s) end) task.wait(0.2)"):format(m, m, args))
 	end
-	setter("SetDeviceAsync", "wanted")
+	set("SetDeviceAsync", "wanted")
 	if view.orientation then
-		setter("SetOrientationAsync", ("Enum.ScreenOrientation[%q]"):format(view.orientation))
+		set("SetOrientationAsync", ("Enum.ScreenOrientation[%q]"):format(view.orientation))
 	end
 	if view.scalingMode then
-		setter("SetScalingModeAsync", ("Enum.DeviceSimulatorScalingMode[%q]"):format(view.scalingMode))
+		set("SetScalingModeAsync", ("Enum.DeviceSimulatorScalingMode[%q]"):format(view.scalingMode))
 	end
 	if view.deviceResolution then
 		assert(
@@ -115,83 +88,55 @@ end]]):format(
 			"a viewport at its device resolution takes no requested size or custom device"
 		)
 	else
-		local across, down = view.width, view.height
+		local w, h = view.width, view.height
 		if view.orientation == "Portrait" then
-			across, down = down, across
+			w, h = h, w
 		end
-		setter(
-			"SetResolutionAsync",
-			("%d, %d"):format(positive(view.requestWidth or across), positive(view.requestHeight or down))
-		)
+		set("SetResolutionAsync", ("%d, %d"):format(pos(view.requestWidth or w), pos(view.requestHeight or h)))
 	end
-	table.insert(
-		lines,
-		([[
-local deadline = os.clock() + %d
-repeat
-	task.wait(0.1)
-	local camera = workspace.CurrentCamera
-until (camera and camera.ViewportSize.X == %d and camera.ViewportSize.Y == %d) or os.clock() >= deadline
-assert(bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == wanted, "viewport device did not match")
-]]):format(positive(view.settleSeconds or 10), view.width, view.height)
-	)
+	local settle =
+		'local deadline = os.clock() + %d repeat task.wait(0.1) local camera = workspace.CurrentCamera until (camera and camera.ViewportSize.X == %d and camera.ViewportSize.Y == %d) or os.clock() >= deadline assert(bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == wanted, "viewport device did not match")'
+	table.insert(lines, settle:format(pos(view.settleSeconds or 10), view.width, view.height))
 	table.insert(lines, check(view))
 	table.insert(lines, ("return %q"):format(reply))
 	return table.concat(lines, "\n")
 end
 
 local function scaling(view: Viewport): string
-	return header(view.callSeconds or 6)
-		.. ([[
-if bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == "default" then
-	bounded("SetDeviceAsync", function() simulator:SetDeviceAsync(%q) end)
-end
-local mode = bounded("GetScalingModeAsync", function() return simulator:GetScalingModeAsync() end)
-return %q .. mode.Name]]):format(ANY_DEVICE, SCALING)
+	return ('%s\n%s\nlocal mode = bounded("GetScalingModeAsync", function() return simulator:GetScalingModeAsync() end) return %q .. mode.Name'):format(
+		header(view.callSeconds or 6),
+		ENSURE_DEVICE,
+		SCALING
+	)
 end
 
 local function scalingMode(reply: string?): string?
 	local text = reply or ""
-	if string.sub(text, 1, #SCALING) ~= SCALING then
-		return nil
-	end
-	local mode = string.match(text, "^%a+$", #SCALING + 1)
-	return mode
+	return if string.sub(text, 1, #SCALING) == SCALING then string.match(text, "^%a+$", #SCALING + 1) else nil
 end
 
 local function reset(view: Viewport, mode: string?): string
-	local lines = { header(view.callSeconds or 6) }
-	if mode ~= nil then
-		table.insert(
-			lines,
-			([[
-if bounded("GetDeviceAsync", function() return simulator:GetDeviceAsync() end) == "default" then
-	bounded("SetDeviceAsync", function() simulator:SetDeviceAsync(%q) end)
-end
-bounded("SetScalingModeAsync", function() simulator:SetScalingModeAsync(Enum.DeviceSimulatorScalingMode[%q]) end)
-task.wait(0.2)]]):format(ANY_DEVICE, mode)
+	local restore = if mode ~= nil
+		then ('\n%s\nbounded("SetScalingModeAsync", function() simulator:SetScalingModeAsync(Enum.DeviceSimulatorScalingMode[%q]) end) task.wait(0.2)'):format(
+			ENSURE_DEVICE,
+			mode
 		)
-	end
-	table.insert(
-		lines,
-		[[
-bounded("StopSimulationAsync", function() simulator:StopSimulationAsync() end)
-task.wait(0.2)
-return "viewport-reset"]]
-	)
-	return table.concat(lines, "\n")
+		else ""
+	return header(view.callSeconds or 6)
+		.. restore
+		.. '\nbounded("StopSimulationAsync", function() simulator:StopSimulationAsync() end) task.wait(0.2) return "viewport-reset"'
 end
 
 local function profile(name: string): Viewport
-	local named = DeviceProfiles.get(name)
+	local n = DeviceProfiles.get(name)
 	return {
-		name = named.name,
-		device = named.device,
-		width = named.width,
-		height = named.height,
-		orientation = named.orientation,
+		name = n.name,
+		device = n.device,
+		width = n.width,
+		height = n.height,
+		orientation = n.orientation,
 		scalingMode = "ActualResolution",
-		deviceResolution = if named.requestWidth == nil then true else nil,
+		deviceResolution = if n.requestWidth == nil then true else nil,
 	}
 end
 

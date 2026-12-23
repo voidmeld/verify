@@ -238,6 +238,7 @@ local function create(settings: Types.Options)
 		writableComputed = writableComputed,
 		defaultOf = defaultOf,
 		defaultsOf = defaultsOf,
+		sharedDefaults = cachedDefaults,
 		defaultValueOf = defaultValueOf,
 	}
 end

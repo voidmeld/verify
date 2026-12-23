@@ -1,6 +1,7 @@
 --!strict
 
 local Player = require "./player"
+local Shape = require "../core/shape"
 
 export type Event = {
 	read t: number,
@@ -25,157 +26,94 @@ export type Recorder = { device: Player.Device, mark: (name: string) -> (), even
 
 local FORMAT = "verify-input-log"
 local VERSION = 2
-local SINCE: { [string]: number } = {
-	key = 1,
-	gamepad = 1,
-	touch = 1,
-	mark = 1,
-	mouse = 2,
-	move = 2,
-	wheel = 2,
-	stick = 2,
-	trigger = 2,
-	finger = 2,
-}
+local SINCE: { [string]: number } =
+	{ key = 1, gamepad = 1, touch = 1, mark = 1, mouse = 2, move = 2, wheel = 2, stick = 2, trigger = 2, finger = 2 }
+local BUTTONS: { [string]: Player.Button } = { left = "left", right = "right", middle = "middle" }
+local PHASES: { [string]: Player.Phase } = { begin = "begin", move = "move", ["end"] = "end" }
 
 local function record(value: unknown, line: number): { [string]: unknown }
 	if type(value) ~= "table" then
 		error(("input log line %d is not a JSON object"):format(line), 0)
 	end
-	local fields: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			fields[key] = item
-		end
-	end
-	return fields
+	return Shape.stringFields(value)
 end
 
-local function text(fields: { [string]: unknown }, key: string, line: number): string
-	local value = fields[key]
-	if type(value) ~= "string" or value == "" then
-		error(("input log line %d needs a non-empty %s"):format(line, key), 0)
+local function event(f: { [string]: unknown }, line: number, previous: number, version: number): Event
+	local function fail(msg: string): never
+		return error(("input log line %d %s"):format(line, msg), 0)
 	end
-	return value
-end
-
-local function number(fields: { [string]: unknown }, key: string, line: number): number
-	local value = fields[key]
-	if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
-		error(("input log line %d needs a finite %s"):format(line, key), 0)
+	local function s(k: string): string
+		local v = f[k]
+		return if type(v) == "string" and v ~= "" then v else fail("needs a non-empty " .. k)
 	end
-	return value
-end
-
-local function flag(fields: { [string]: unknown }, line: number): boolean
-	local value = fields.down
-	if type(value) ~= "boolean" then
-		error(("input log line %d needs a boolean down"):format(line), 0)
+	local function n(k: string): number
+		local v = f[k]
+		return if type(v) == "number" and v == v and math.abs(v) < math.huge then v else fail("needs a finite " .. k)
 	end
-	return value
-end
-
-local function within(fields: { [string]: unknown }, key: string, line: number, low: number, high: number): number
-	local value = number(fields, key, line)
-	if value < low or value > high then
-		error(("input log line %d needs %s from %d to %d"):format(line, key, low, high), 0)
+	local function b(): boolean
+		return if type(f.down) == "boolean" then f.down else fail "needs a boolean down"
 	end
-	return value
-end
-
-local function button(fields: { [string]: unknown }, line: number): Player.Button
-	local value = fields.button
-	if value ~= "left" and value ~= "right" and value ~= "middle" then
-		error(("input log line %d needs a button of left, right or middle"):format(line), 0)
+	local function w(k: string, lo: number, hi: number): number
+		local v = n(k)
+		return if v >= lo and v <= hi then v else fail(("needs %s from %d to %d"):format(k, lo, hi))
 	end
-	return if value == "left" then "left" elseif value == "right" then "right" else "middle"
-end
-
-local function phase(fields: { [string]: unknown }, line: number): Player.Phase
-	local value = fields.phase
-	if value ~= "begin" and value ~= "move" and value ~= "end" then
-		error(("input log line %d needs a phase of begin, move or end"):format(line), 0)
-	end
-	return if value == "begin" then "begin" elseif value == "move" then "move" else "end"
-end
-
-local function event(fields: { [string]: unknown }, line: number, previous: number, version: number): Event
-	local t = number(fields, "t", line)
+	local t = n "t"
 	if t < previous then
-		error(("input log line %d goes back in time"):format(line), 0)
+		fail "goes back in time"
 	end
-	local kind = fields.kind
+	local kind = f.kind
 	local since = if type(kind) == "string" then SINCE[kind] else nil
 	if since ~= nil and since > version then
-		error(("input log line %d has kind %s, which needs version %d"):format(line, tostring(kind), since), 0)
-	end
-	if kind == "key" then
-		return { t = t, kind = "key", code = text(fields, "code", line), down = flag(fields, line) }
+		fail(("has kind %s, which needs version %d"):format(tostring(kind), since))
+	elseif kind == "key" then
+		return { t = t, kind = "key", code = s "code", down = b() }
 	elseif kind == "gamepad" then
-		return { t = t, kind = "gamepad", button = text(fields, "button", line), down = flag(fields, line) }
+		return { t = t, kind = "gamepad", button = s "button", down = b() }
 	elseif kind == "touch" then
-		return {
-			t = t,
-			kind = "touch",
-			x = number(fields, "x", line),
-			y = number(fields, "y", line),
-			down = flag(fields, line),
-		}
+		return { t = t, kind = "touch", x = n "x", y = n "y", down = b() }
 	elseif kind == "mark" then
-		return { t = t, kind = "mark", name = text(fields, "name", line) }
+		return { t = t, kind = "mark", name = s "name" }
 	elseif kind == "mouse" then
+		local btn = if type(f.button) == "string" then BUTTONS[f.button] else nil
 		return {
 			t = t,
 			kind = "mouse",
-			button = button(fields, line),
-			x = number(fields, "x", line),
-			y = number(fields, "y", line),
-			down = flag(fields, line),
+			button = btn or fail "needs a button of left, right or middle",
+			x = n "x",
+			y = n "y",
+			down = b(),
 		}
 	elseif kind == "move" then
-		return { t = t, kind = "move", x = number(fields, "x", line), y = number(fields, "y", line) }
+		return { t = t, kind = "move", x = n "x", y = n "y" }
 	elseif kind == "wheel" then
-		local delta = number(fields, "delta", line)
-		if delta == 0 then
-			error(("input log line %d needs a nonzero delta"):format(line), 0)
-		end
+		local d = n "delta"
 		return {
 			t = t,
 			kind = "wheel",
-			x = number(fields, "x", line),
-			y = number(fields, "y", line),
-			delta = delta,
+			x = n "x",
+			y = n "y",
+			delta = if d ~= 0 then d else fail "needs a nonzero delta",
 		}
 	elseif kind == "stick" then
-		return {
-			t = t,
-			kind = "stick",
-			stick = text(fields, "stick", line),
-			x = within(fields, "x", line, -1, 1),
-			y = within(fields, "y", line, -1, 1),
-		}
+		return { t = t, kind = "stick", stick = s "stick", x = w("x", -1, 1), y = w("y", -1, 1) }
 	elseif kind == "trigger" then
-		return {
-			t = t,
-			kind = "trigger",
-			trigger = text(fields, "trigger", line),
-			value = within(fields, "value", line, 0, 1),
-		}
+		return { t = t, kind = "trigger", trigger = s "trigger", value = w("value", 0, 1) }
 	elseif kind == "finger" then
-		local id = number(fields, "id", line)
+		local id = n "id"
 		if id < 0 or id % 1 ~= 0 then
-			error(("input log line %d needs a nonnegative whole id"):format(line), 0)
+			fail "needs a nonnegative whole id"
 		end
+		local p = if type(f.phase) == "string" then PHASES[f.phase] else nil
 		return {
 			t = t,
 			kind = "finger",
 			id = id,
-			x = number(fields, "x", line),
-			y = number(fields, "y", line),
-			phase = phase(fields, line),
+			x = n "x",
+			y = n "y",
+			phase = p or fail "needs a phase of begin, move or end",
 		}
 	end
-	error(("input log line %d has unknown kind %s"):format(line, tostring(kind)), 0)
+	return fail("has unknown kind " .. tostring(kind))
 end
 
 local function validate(events: { Event }): { Event }
@@ -184,19 +122,15 @@ local function validate(events: { Event }): { Event }
 	for index, item in events do
 		local entry = event(record(item, index), index, previous, VERSION)
 		previous = entry.t
-		table.insert(checked, entry)
+		checked[index] = entry
 	end
 	return checked
 end
 
 local function decode(source: string, decodeJson: (text: string) -> unknown): { Event }
 	local events: { Event } = {}
-	local previous = 0
-	local line = 0
-	local headed = false
-	local version = VERSION
-	local normalized = string.gsub(string.gsub(source, "\r\n", "\n"), "\r", "\n")
-	for row in string.gmatch(normalized .. "\n", "([^\n]*)\n") do
+	local previous, line, headed, version = 0, 0, false, VERSION
+	for row in string.gmatch(string.gsub(source, "\r\n?", "\n") .. "\n", "([^\n]*)\n") do
 		line += 1
 		if string.match(row, "%S") == nil then
 			continue
@@ -210,23 +144,22 @@ local function decode(source: string, decodeJson: (text: string) -> unknown): { 
 			if fields.format ~= FORMAT then
 				error("input log must start with a " .. FORMAT .. " header", 0)
 			end
-			local declared = fields.version
-			if type(declared) ~= "number" or declared % 1 ~= 0 or declared < 1 or declared > VERSION then
+			local v = fields.version
+			if type(v) ~= "number" or v % 1 ~= 0 or v < 1 or v > VERSION then
 				error(
 					("input log version %s is not supported; this reader reads versions 1 to %d"):format(
-						tostring(declared),
+						tostring(v),
 						VERSION
 					),
 					0
 				)
 			end
-			version = declared
-			headed = true
+			version, headed = v, true
 			continue
 		end
 		local entry = event(fields, line, previous, version)
 		previous = entry.t
-		table.insert(events, entry)
+		events[#events + 1] = entry
 	end
 	if not headed then
 		error("input log must start with a " .. FORMAT .. " header", 0)
@@ -241,8 +174,8 @@ local function encode(events: { Event }, encodeJson: (value: unknown) -> string)
 		version = math.max(version, SINCE[entry.kind])
 	end
 	local lines = { encodeJson { format = FORMAT, version = version } }
-	for _, entry in checked do
-		table.insert(lines, encodeJson(entry))
+	for i, entry in checked do
+		lines[i + 1] = encodeJson(entry)
 	end
 	return table.concat(lines, "\n") .. "\n"
 end
@@ -250,68 +183,56 @@ end
 local function recorder(device: Player.Device, now: () -> number): Recorder
 	local events: { Event } = {}
 	local startedAt = now()
-	local function elapsed(): number
-		return math.max(0, now() - startedAt)
-	end
 	local function push(entry: Event)
-		table.insert(events, entry)
+		events[#events + 1] = entry
+	end
+	local function t(): number
+		return math.max(0, now() - startedAt)
 	end
 	local mouse, move, wheel = device.mouse, device.move, device.wheel
 	local stick, trigger, finger = device.stick, device.trigger, device.finger
 	return {
 		device = {
 			key = function(code: string, down: boolean)
-				push { t = elapsed(), kind = "key", code = code, down = down }
+				push { t = t(), kind = "key", code = code, down = down }
 				device.key(code, down)
 			end,
-			gamepad = function(button: string, down: boolean)
-				push { t = elapsed(), kind = "gamepad", button = button, down = down }
-				device.gamepad(button, down)
+			gamepad = function(b: string, down: boolean)
+				push { t = t(), kind = "gamepad", button = b, down = down }
+				device.gamepad(b, down)
 			end,
 			touch = function(x: number, y: number, down: boolean)
-				push { t = elapsed(), kind = "touch", x = x, y = y, down = down }
+				push { t = t(), kind = "touch", x = x, y = y, down = down }
 				device.touch(x, y, down)
 			end,
-			mouse = if mouse == nil
-				then nil
-				else function(name: Player.Button, x: number, y: number, down: boolean)
-					push { t = elapsed(), kind = "mouse", button = name, x = x, y = y, down = down }
-					mouse(name, x, y, down)
-				end,
-			move = if move == nil
-				then nil
-				else function(x: number, y: number)
-					push { t = elapsed(), kind = "move", x = x, y = y }
-					move(x, y)
-				end,
-			wheel = if wheel == nil
-				then nil
-				else function(x: number, y: number, delta: number)
-					push { t = elapsed(), kind = "wheel", x = x, y = y, delta = delta }
-					wheel(x, y, delta)
-				end,
-			stick = if stick == nil
-				then nil
-				else function(name: string, x: number, y: number)
-					push { t = elapsed(), kind = "stick", stick = name, x = x, y = y }
-					stick(name, x, y)
-				end,
-			trigger = if trigger == nil
-				then nil
-				else function(name: string, value: number)
-					push { t = elapsed(), kind = "trigger", trigger = name, value = value }
-					trigger(name, value)
-				end,
-			finger = if finger == nil
-				then nil
-				else function(id: number, x: number, y: number, state: Player.Phase)
-					push { t = elapsed(), kind = "finger", id = id, x = x, y = y, phase = state }
-					finger(id, x, y, state)
-				end,
+			mouse = mouse and function(b: Player.Button, x: number, y: number, down: boolean)
+				push { t = t(), kind = "mouse", button = b, x = x, y = y, down = down }
+				mouse(b, x, y, down)
+			end,
+			move = move and function(x: number, y: number)
+				push { t = t(), kind = "move", x = x, y = y }
+				move(x, y)
+			end,
+			wheel = wheel and function(x: number, y: number, d: number)
+				push { t = t(), kind = "wheel", x = x, y = y, delta = d }
+				wheel(x, y, d)
+			end,
+			stick = stick and function(name: string, x: number, y: number)
+				push { t = t(), kind = "stick", stick = name, x = x, y = y }
+				stick(name, x, y)
+			end,
+			trigger = trigger and function(name: string, v: number)
+				push { t = t(), kind = "trigger", trigger = name, value = v }
+				trigger(name, v)
+			end,
+			finger = finger and function(id: number, x: number, y: number, p: Player.Phase)
+				push { t = t(), kind = "finger", id = id, x = x, y = y, phase = p }
+				finger(id, x, y, p)
+			end,
 		},
 		mark = function(name: string)
 			assert(name ~= "", "a mark needs a name")
-			push { t = elapsed(), kind = "mark", name = name }
+			push { t = t(), kind = "mark", name = name }
 		end,
 		events = function(): { Event }
 			return table.clone(events)
@@ -319,7 +240,11 @@ local function recorder(device: Player.Device, now: () -> number): Recorder
 	}
 end
 
-local function capable(events: { Event }, device: Player.Device)
+local function replay(events: { Event }, device: Player.Device, clock: Clock, options: ReplayOptions?): Replay
+	local checked = validate(events)
+	local speed = if options and options.speed then options.speed else 1
+	assert(speed > 0 and speed < math.huge, "replay speed must be positive and finite")
+	local onMark = if options then options.onMark else nil
 	local present: { [string]: boolean } = {
 		key = true,
 		gamepad = true,
@@ -332,133 +257,153 @@ local function capable(events: { Event }, device: Player.Device)
 		trigger = device.trigger ~= nil,
 		finger = device.finger ~= nil,
 	}
-	for index, entry in events do
+	for index, entry in checked do
 		if not present[entry.kind] then
 			error(("input log event %d needs a device with %s"):format(index, entry.kind), 0)
 		end
 	end
-end
-
-local function replay(events: { Event }, device: Player.Device, clock: Clock, options: ReplayOptions?): Replay
-	local checked = validate(events)
-	local speed = if options and options.speed then options.speed else 1
-	assert(speed > 0 and speed < math.huge, "replay speed must be positive and finite")
-	local onMark = if options then options.onMark else nil
-	capable(checked, device)
 	local held: { [string]: () -> () } = {}
 	local order: { string } = {}
 	local result: Replay = { dispatched = 0, marks = {}, released = {}, seconds = 0 }
 	local startedAt = clock.now()
-	local cursor: Player.Point = { x = 0, y = 0 }
-
-	local function track(id: string, down: boolean, release: () -> ())
-		if down then
+	local cursorX = 0
+	local cursorY = 0
+	local function track(id: string, down: boolean, release: (() -> ())?)
+		if down and release ~= nil then
 			if held[id] == nil then
-				table.insert(order, id)
+				order[#order + 1] = id
 			end
 			held[id] = release
-		elseif held[id] ~= nil then
+		elseif not down and held[id] ~= nil then
 			held[id] = nil
 			table.remove(order, assert(table.find(order, id)))
 		end
 	end
-
-	local function dispatch(entry: Event)
-		local down = entry.down == true
-		if entry.kind == "key" then
-			local code = assert(entry.code)
-			device.key(code, down)
-			track("key:" .. code, down, function()
-				device.key(code, false)
-			end)
-		elseif entry.kind == "gamepad" then
-			local button = assert(entry.button)
-			device.gamepad(button, down)
-			track("gamepad:" .. button, down, function()
-				device.gamepad(button, false)
-			end)
-		elseif entry.kind == "touch" then
-			local x, y = assert(entry.x), assert(entry.y)
-			device.touch(x, y, down)
-			track("touch", down, function()
-				device.touch(x, y, false)
-			end)
-		elseif entry.kind == "mouse" then
-			local x, y = assert(entry.x), assert(entry.y)
-			local name: Player.Button = if entry.button == "left"
-				then "left"
-				elseif entry.button == "right" then "right"
-				else "middle"
-			local mouse = assert(device.mouse)
-			cursor = { x = x, y = y }
-			mouse(name, x, y, down)
-			track("mouse:" .. name, down, function()
-				mouse(name, cursor.x, cursor.y, false)
-			end)
-		elseif entry.kind == "move" then
-			cursor = { x = assert(entry.x), y = assert(entry.y) }
-			assert(device.move)(cursor.x, cursor.y)
-		elseif entry.kind == "wheel" then
-			assert(device.wheel)(assert(entry.x), assert(entry.y), assert(entry.delta))
-		elseif entry.kind == "stick" then
-			local name, x, y = assert(entry.stick), assert(entry.x), assert(entry.y)
-			local stick = assert(device.stick)
-			stick(name, x, y)
-			track("stick:" .. name, x ~= 0 or y ~= 0, function()
-				stick(name, 0, 0)
-			end)
-		elseif entry.kind == "trigger" then
-			local name, value = assert(entry.trigger), assert(entry.value)
-			local trigger = assert(device.trigger)
-			trigger(name, value)
-			track("trigger:" .. name, value > 0, function()
-				trigger(name, 0)
-			end)
-		elseif entry.kind == "finger" then
-			local id, x, y = assert(entry.id), assert(entry.x), assert(entry.y)
-			local finger = assert(device.finger)
-			finger(id, x, y, assert(entry.phase))
-			track("finger:" .. tostring(id), entry.phase ~= "end", function()
-				finger(id, x, y, "end")
-			end)
-		else
-			local name = assert(entry.name)
-			table.insert(result.marks, name)
-			if onMark then
-				onMark(name, entry.t)
-			end
-		end
-		result.dispatched += 1
-	end
-
 	local ok, failure: unknown = pcall(function()
-		for _, entry in checked do
-			local due = startedAt + entry.t / speed
-			local remaining = due - clock.now()
-			if remaining > 0 then
-				clock.sleep(remaining)
+		for _, e in checked do
+			local rem = startedAt + e.t / speed - clock.now()
+			if rem > 0 then
+				clock.sleep(rem)
 			end
-			dispatch(entry)
+			local k, down = e.kind, e.down == true
+			if k == "key" then
+				local c = assert(e.code)
+				device.key(c, down)
+				track(
+					"key:" .. c,
+					down,
+					if down
+						then function()
+							device.key(c, false)
+						end
+						else nil
+				)
+			elseif k == "gamepad" then
+				local b = assert(e.button)
+				device.gamepad(b, down)
+				track(
+					"gamepad:" .. b,
+					down,
+					if down
+						then function()
+							device.gamepad(b, false)
+						end
+						else nil
+				)
+			elseif k == "touch" then
+				local x, y = assert(e.x), assert(e.y)
+				device.touch(x, y, down)
+				track(
+					"touch",
+					down,
+					if down
+						then function()
+							device.touch(x, y, false)
+						end
+						else nil
+				)
+			elseif k == "mouse" then
+				local x, y, m, b = assert(e.x), assert(e.y), assert(device.mouse), assert(BUTTONS[assert(e.button)])
+				cursorX, cursorY = x, y
+				m(b, x, y, down)
+				track(
+					"mouse:" .. b,
+					down,
+					if down
+						then function()
+							m(b, cursorX, cursorY, false)
+						end
+						else nil
+				)
+			elseif k == "move" then
+				cursorX, cursorY = assert(e.x), assert(e.y)
+				assert(device.move)(cursorX, cursorY)
+			elseif k == "wheel" then
+				assert(device.wheel)(assert(e.x), assert(e.y), assert(e.delta))
+			elseif k == "stick" then
+				local name, x, y, st = assert(e.stick), assert(e.x), assert(e.y), assert(device.stick)
+				st(name, x, y)
+				local active = x ~= 0 or y ~= 0
+				track(
+					"stick:" .. name,
+					active,
+					if active
+						then function()
+							st(name, 0, 0)
+						end
+						else nil
+				)
+			elseif k == "trigger" then
+				local name, v, tr = assert(e.trigger), assert(e.value), assert(device.trigger)
+				tr(name, v)
+				track(
+					"trigger:" .. name,
+					v > 0,
+					if v > 0
+						then function()
+							tr(name, 0)
+						end
+						else nil
+				)
+			elseif k == "finger" then
+				local id, x, y, fn = assert(e.id), assert(e.x), assert(e.y), assert(device.finger)
+				fn(id, x, y, assert(e.phase))
+				local active = e.phase ~= "end"
+				track(
+					"finger:" .. tostring(id),
+					active,
+					if active
+						then function()
+							fn(id, x, y, "end")
+						end
+						else nil
+				)
+			else
+				local name = assert(e.name)
+				result.marks[#result.marks + 1] = name
+				local mark = onMark
+				if mark then
+					mark(name, e.t)
+				end
+			end
+			result.dispatched += 1
 		end
 	end)
 	local problems: { string } = {}
-	for index = #order, 1, -1 do
-		local id = order[index]
+	for i = #order, 1, -1 do
+		local id = order[i]
 		local released, problem: unknown = pcall(held[id])
-		table.insert(result.released, id)
+		result.released[#result.released + 1] = id
 		if not released then
-			table.insert(problems, id .. ": " .. tostring(problem))
+			problems[#problems + 1] = id .. ": " .. tostring(problem)
 		end
 	end
 	result.seconds = clock.now() - startedAt
+	local suffix = if #problems > 0 then "release failed: " .. table.concat(problems, "; ") else nil
 	if not ok then
-		error(
-			tostring(failure) .. (if #problems > 0 then "\nrelease failed: " .. table.concat(problems, "; ") else ""),
-			0
-		)
-	end
-	if #problems > 0 then
-		error("release failed: " .. table.concat(problems, "; "), 0)
+		error(tostring(failure) .. (if suffix then "\n" .. suffix else ""), 0)
+	elseif suffix then
+		error(suffix, 0)
 	end
 	return result
 end

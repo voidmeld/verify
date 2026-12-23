@@ -1,81 +1,45 @@
 --!strict
 
-local WalkArrival = {}
-
-WalkArrival.STALL_WINDOW_SEC = 1.8
-WalkArrival.STALL_PROGRESS_STUDS = 4
-WalkArrival.MAX_RETRIES = 4
-WalkArrival.SIDESTEP_SEC = 0.3
-WalkArrival.STEERING_LOOKAHEAD_STUDS = 6
-WalkArrival.PATH_AGENT_RADIUS_STUDS = 2.5
-WalkArrival.PATH_WAYPOINT_TOLERANCE_STUDS = 0.5
-
-export type Tracker = {
-	windowStartedAtSec: number,
-	windowStartedDistance: number,
-	retriesUsed: number,
+local WalkArrival = {
+	STALL_WINDOW_SEC = 1.8,
+	STALL_PROGRESS_STUDS = 4,
+	MAX_RETRIES = 4,
+	SIDESTEP_SEC = 0.3,
+	STEERING_LOOKAHEAD_STUDS = 6,
+	PATH_AGENT_RADIUS_STUDS = 2.5,
+	PATH_WAYPOINT_TOLERANCE_STUDS = 0.5,
 }
 
-export type ContinueVerdict = {
-	kind: "continue",
-	state: Tracker,
-}
-
-export type RetryVerdict = {
-	kind: "retry",
-	retryIndex: number,
-	state: Tracker,
-}
-
-export type FailVerdict = {
-	kind: "fail",
-	state: Tracker,
-}
-
+export type Tracker = { windowStartedAtSec: number, windowStartedDistance: number, retriesUsed: number }
+export type ContinueVerdict = { kind: "continue", state: Tracker }
+export type RetryVerdict = { kind: "retry", retryIndex: number, state: Tracker }
+export type FailVerdict = { kind: "fail", state: Tracker }
 export type Verdict = ContinueVerdict | RetryVerdict | FailVerdict
+export type Point3 = { X: number, Y: number, Z: number }
+export type Obstacle = { position: Point3, radiusStuds: number }
+export type Stepper = () -> number
+export type Sidestepper = (sign: number) -> ()
 
-local function resetWindow(elapsedSec: number, distanceStuds: number, retriesUsed: number): Tracker
-	return {
-		windowStartedAtSec = elapsedSec,
-		windowStartedDistance = distanceStuds,
-		retriesUsed = retriesUsed,
-	}
+local function reset(elapsedSec: number, distanceStuds: number, retriesUsed: number): Tracker
+	return { windowStartedAtSec = elapsedSec, windowStartedDistance = distanceStuds, retriesUsed = retriesUsed }
 end
 
 function WalkArrival.begin(initialDistanceStuds: number): Tracker
-	return resetWindow(0, initialDistanceStuds, 0)
+	return reset(0, initialDistanceStuds, 0)
 end
 
 function WalkArrival.advance(state: Tracker, elapsedSec: number, distanceStuds: number, progressStuds: number?): Verdict
 	local progress = progressStuds or WalkArrival.STALL_PROGRESS_STUDS
 	assert(progress > 0 and progress < math.huge, "walk progress must be positive and finite")
 	if state.windowStartedDistance - distanceStuds >= progress then
-		return {
-			kind = "continue",
-			state = resetWindow(elapsedSec, distanceStuds, state.retriesUsed),
-		}
+		return { kind = "continue", state = reset(elapsedSec, distanceStuds, state.retriesUsed) }
+	elseif elapsedSec - state.windowStartedAtSec < WalkArrival.STALL_WINDOW_SEC then
+		return { kind = "continue", state = state }
+	elseif state.retriesUsed >= WalkArrival.MAX_RETRIES then
+		return { kind = "fail", state = state }
 	end
-
-	if elapsedSec - state.windowStartedAtSec < WalkArrival.STALL_WINDOW_SEC then
-		return {
-			kind = "continue",
-			state = state,
-		}
-	end
-
-	if state.retriesUsed >= WalkArrival.MAX_RETRIES then
-		return {
-			kind = "fail",
-			state = state,
-		}
-	end
-
 	local retryIndex = state.retriesUsed + 1
-	return {
-		kind = "retry",
-		retryIndex = retryIndex,
-		state = resetWindow(elapsedSec, distanceStuds, retryIndex),
-	}
+	return { kind = "retry", retryIndex = retryIndex, state = reset(elapsedSec, distanceStuds, retryIndex) }
 end
 
 function WalkArrival.sidestepSign(retryIndex: number): number
@@ -93,21 +57,24 @@ end
 function WalkArrival.formatFailure(label: string, remainingStuds: number): string
 	return ("Movement %s stopped %.1f studs short"):format(label, remainingStuds)
 end
-export type Point3 = {
-	X: number,
-	Y: number,
-	Z: number,
-}
+
+local function segment(a: Point3, b: Point3, p: Point3): (number, number, number, number, number)
+	local dx, dz = b.X - a.X, b.Z - a.Z
+	local len = math.sqrt(dx * dx + dz * dz)
+	if len <= 1e-4 then
+		return dx, dz, 0, 0, 0
+	end
+	local hx, hz = p.X - a.X, p.Z - a.Z
+	return dx, dz, len, (hx * dx + hz * dz) / len, math.abs(hx * dz - hz * dx) / len
+end
 
 function WalkArrival.steeringPoint(start: Point3, destination: Point3, here: Point3): Point3
-	local dx, dz = destination.X - start.X, destination.Z - start.Z
-	local length = math.sqrt(dx * dx + dz * dz)
-	if length <= 1e-4 then
+	local dx, dz, len, projected = segment(start, destination, here)
+	if len == 0 then
 		return destination
 	end
-	local projected = ((here.X - start.X) * dx + (here.Z - start.Z) * dz) / length
-	local along = math.clamp(projected + WalkArrival.STEERING_LOOKAHEAD_STUDS, 0, length)
-	return { X = start.X + dx * along / length, Y = destination.Y, Z = start.Z + dz * along / length }
+	local along = math.clamp(projected + WalkArrival.STEERING_LOOKAHEAD_STUDS, 0, len) / len
+	return { X = start.X + dx * along, Y = destination.Y, Z = start.Z + dz * along }
 end
 
 function WalkArrival.segmentRemaining(
@@ -116,44 +83,24 @@ function WalkArrival.segmentRemaining(
 	here: Point3,
 	corridorRadiusStuds: number
 ): (number, boolean)
-	local dx, dz = destination.X - start.X, destination.Z - start.Z
-	local length = math.sqrt(dx * dx + dz * dz)
-	if length <= 1e-4 then
+	local _, _, len, projected, cross = segment(start, destination, here)
+	if len == 0 then
 		return 0, false
 	end
-	local projected = ((here.X - start.X) * dx + (here.Z - start.Z) * dz) / length
-	local crossTrack = math.abs((here.X - start.X) * dz - (here.Z - start.Z) * dx) / length
-	local radius = math.max(0, corridorRadiusStuds)
-	local along = math.max(0, length - projected)
-	return math.max(0, math.sqrt(along * along + crossTrack * crossTrack) - radius),
-		projected >= length + radius and crossTrack > radius
+	local r, along = math.max(0, corridorRadiusStuds), math.max(0, len - projected)
+	return math.max(0, math.sqrt(along * along + cross * cross) - r), projected >= len + r and cross > r
 end
 
-function WalkArrival.passedWaypoint(waypointX: number, waypointZ: number, hereX: number, hereZ: number): boolean
-	local dx, dz = waypointX - hereX, waypointZ - hereZ
-	local reach = WalkArrival.PATH_AGENT_RADIUS_STUDS * 2
+function WalkArrival.passedWaypoint(wx: number, wz: number, hx: number, hz: number): boolean
+	local dx, dz, reach = wx - hx, wz - hz, WalkArrival.PATH_AGENT_RADIUS_STUDS * 2
 	return dx * dx + dz * dz <= reach * reach
 end
 
-export type Obstacle = {
-	position: Point3,
-	radiusStuds: number,
-}
-
-function WalkArrival.standoffPoint(npcPosition: Point3, facingFrom: Point3, standoffDistanceStuds: number): Point3
-	local dx = facingFrom.X - npcPosition.X
-	local dz = facingFrom.Z - npcPosition.Z
-	local magnitude = math.sqrt(dx * dx + dz * dz)
-	local dirX, dirZ = 0, 1
-	if magnitude > 1e-3 then
-		dirX, dirZ = dx / magnitude, dz / magnitude
-	end
-	local distance = math.max(0, standoffDistanceStuds)
-	return {
-		X = npcPosition.X + dirX * distance,
-		Y = npcPosition.Y,
-		Z = npcPosition.Z + dirZ * distance,
-	}
+function WalkArrival.standoffPoint(npc: Point3, facingFrom: Point3, standoff: number): Point3
+	local dx, dz = facingFrom.X - npc.X, facingFrom.Z - npc.Z
+	local mag, d = math.sqrt(dx * dx + dz * dz), math.max(0, standoff)
+	local dirX, dirZ = if mag > 1e-3 then dx / mag else 0, if mag > 1e-3 then dz / mag else 1
+	return { X = npc.X + dirX * d, Y = npc.Y, Z = npc.Z + dirZ * d }
 end
 
 function WalkArrival.arrivalVerticalDifference(
@@ -162,94 +109,72 @@ function WalkArrival.arrivalVerticalDifference(
 	npcY: number,
 	npcFloorY: number?
 ): number
-	if walkerFloorY == nil or npcFloorY == nil then
-		return walkerY - npcY
-	end
-	return (walkerY - walkerFloorY) - (npcY - npcFloorY)
+	return if walkerFloorY == nil or npcFloorY == nil
+		then walkerY - npcY
+		else (walkerY - walkerFloorY) - (npcY - npcFloorY)
 end
 
 function WalkArrival.horizontalStandoffForSphere(
-	promptRangeStuds: number,
-	marginStuds: number,
-	verticalDifferenceStuds: number,
-	explicitStandoffDistanceStuds: number?
+	rangeStuds: number,
+	margin: number,
+	vertDiff: number,
+	explicit: number?
 ): number?
-	local promptRange = math.max(0, promptRangeStuds)
-	local verticalDifference = math.abs(verticalDifferenceStuds)
-	if verticalDifference > promptRange then
+	local r, vd = math.max(0, rangeStuds), math.abs(vertDiff)
+	if vd > r then
 		return nil
 	end
-	local reachableRadius = math.sqrt(math.max(0, promptRange * promptRange - verticalDifference * verticalDifference))
-	if explicitStandoffDistanceStuds ~= nil then
-		return math.clamp(explicitStandoffDistanceStuds, 0, reachableRadius)
-	end
-	return math.clamp(reachableRadius - marginStuds, 0, reachableRadius)
+	local reachable = math.sqrt(math.max(0, r * r - vd * vd))
+	return math.clamp(if explicit ~= nil then explicit else reachable - margin, 0, reachable)
 end
 
 function WalkArrival.slideStandoffClear(
-	standoffPosition: Point3,
-	npcPosition: Point3,
+	standoff: Point3,
+	npc: Point3,
 	obstacles: { Obstacle },
 	stepDegrees: number?
 ): Point3?
 	local function blockedAt(x: number, z: number): boolean
-		for _, obstacle in obstacles do
-			local dx = x - obstacle.position.X
-			local dz = z - obstacle.position.Z
-			if math.sqrt(dx * dx + dz * dz) < obstacle.radiusStuds then
-				return true
+		for _, o in obstacles do
+			local r = o.radiusStuds
+			if r > 0 then
+				local dx, dz = x - o.position.X, z - o.position.Z
+				if dx * dx + dz * dz < r * r then
+					return true
+				end
 			end
 		end
 		return false
 	end
-
-	if not blockedAt(standoffPosition.X, standoffPosition.Z) then
-		return standoffPosition
+	if not blockedAt(standoff.X, standoff.Z) then
+		return standoff
 	end
-
-	local offsetX = standoffPosition.X - npcPosition.X
-	local offsetZ = standoffPosition.Z - npcPosition.Z
-	local radius = math.sqrt(offsetX * offsetX + offsetZ * offsetZ)
-	if radius < 1e-3 then
+	local ox, oz = standoff.X - npc.X, standoff.Z - npc.Z
+	if ox * ox + oz * oz < 1e-6 then
 		return nil
 	end
-
 	local step = math.rad(stepDegrees or 15)
-	local steps = math.ceil((2 * math.pi) / step)
-	for turn = 1, steps do
+	for turn = 1, math.ceil((2 * math.pi) / step) do
 		for sign = -1, 1, 2 do
-			local angle = step * turn * sign
-			local cosA, sinA = math.cos(angle), math.sin(angle)
-			local candidateX = npcPosition.X + (offsetX * cosA - offsetZ * sinA)
-			local candidateZ = npcPosition.Z + (offsetX * sinA + offsetZ * cosA)
-			if not blockedAt(candidateX, candidateZ) then
-				return { X = candidateX, Y = standoffPosition.Y, Z = candidateZ }
+			local cosA, sinA = math.cos(step * turn * sign), math.sin(step * turn * sign)
+			local cx, cz = npc.X + ox * cosA - oz * sinA, npc.Z + ox * sinA + oz * cosA
+			if not blockedAt(cx, cz) then
+				return { X = cx, Y = standoff.Y, Z = cz }
 			end
 		end
 	end
 	return nil
 end
 
-export type Stepper = () -> number
-export type Sidestepper = (sign: number) -> ()
-
-function WalkArrival.run(
-	stepper: Stepper,
-	sidestep: Sidestepper,
-	toleranceStuds: number,
-	nowSec: () -> number
-): (number, number)
-	local startedAt = nowSec()
-	local distance = stepper()
+function WalkArrival.run(stepper: Stepper, sidestep: Sidestepper, tol: number, nowSec: () -> number): (number, number)
+	local startedAt, distance = nowSec(), stepper()
 	local tracker = WalkArrival.begin(distance)
-	while not WalkArrival.reached(distance, toleranceStuds) do
-		local elapsed = nowSec() - startedAt
-		local verdict = WalkArrival.advance(tracker, elapsed, distance)
+	while not WalkArrival.reached(distance, tol) do
+		local verdict = WalkArrival.advance(tracker, nowSec() - startedAt, distance)
 		tracker = verdict.state
 		if verdict.kind == "fail" then
 			break
-		end
-		if verdict.kind == "retry" then
+		elseif verdict.kind == "retry" then
 			sidestep(WalkArrival.sidestepSign(verdict.retryIndex))
 		end
 		distance = stepper()

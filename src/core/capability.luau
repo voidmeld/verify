@@ -1,81 +1,68 @@
 --!strict
+export type Negotiation = { satisfied: boolean, declared: { string }, required: { string }, missing: { string } }
 
-export type Negotiation = {
-	satisfied: boolean,
-	declared: { string },
-	required: { string },
-	missing: { string },
-}
-
-local function sortedUnique(values: { string }?, label: string): { string }
-	local seen: { [string]: boolean } = {}
-	local result: { string } = {}
-	local source: { string } = if values ~= nil then values else {}
-	for _, value in source do
-		if type(value) ~= "string" or value == "" then
-			error(label .. " must contain only non-empty strings", 3)
-		end
-		if not seen[value] then
-			seen[value] = true
-			table.insert(result, value)
+local function collectUnique(values: { string }?, label: string, seen: { [string]: boolean }, out: { string })
+	if values == nil then
+		return
+	end
+	for _, v in values do
+		if type(v) ~= "string" or v == "" then
+			error(label .. " must contain only non-empty strings", 4)
+		elseif not seen[v] then
+			seen[v] = true
+			out[#out + 1] = v
 		end
 	end
-	table.sort(result)
-	return result
 end
-
+local function sortedUnique(values: { string }?, label: string): { string }
+	local out: { string } = {}
+	collectUnique(values, label, {}, out)
+	table.sort(out)
+	return out
+end
 local function intersects(values: { string }, wanted: { [string]: boolean }): boolean
-	for _, value in values do
-		if wanted[value] then
+	for _, v in values do
+		if wanted[v] then
 			return true
 		end
 	end
 	return false
 end
-
 local function setOf(values: { string }?): { [string]: boolean }
-	local result: { [string]: boolean } = {}
-	local supplied: { string } = values or {}
-	for _, value in supplied do
-		result[value] = true
-	end
-	return result
-end
-
-local function negotiate(declared: { string }, required: { string }?): Negotiation
-	local have = sortedUnique(declared, "declared capabilities")
-	local want = sortedUnique(required, "required capabilities")
-	local available = setOf(have)
-	local missing: { string } = {}
-	for _, requirement in want do
-		if not available[requirement] then
-			table.insert(missing, requirement)
+	local out: { [string]: boolean } = {}
+	if values ~= nil then
+		for _, v in values do
+			out[v] = true
 		end
 	end
-	return {
-		satisfied = #missing == 0,
-		declared = have,
-		required = want,
-		missing = missing,
-	}
+	return out
 end
-
-local function union(left: { string }, right: { string }): { string }
-	local combined: { string } = table.clone(left)
-	for _, value in right do
-		table.insert(combined, value)
+local function negotiate(declared: { string }, required: { string }?): Negotiation
+	local have, want = sortedUnique(declared, "declared capabilities"), sortedUnique(required, "required capabilities")
+	local avail, missing: { string } = setOf(have), {}
+	for _, r in want do
+		if not avail[r] then
+			missing[#missing + 1] = r
+		end
 	end
-	return sortedUnique(combined, "capabilities")
+	return { satisfied = #missing == 0, declared = have, required = want, missing = missing }
 end
-
-local function explain(negotiation: Negotiation): string
-	if negotiation.satisfied then
+local function union(left: { string }, right: { string }): { string }
+	local seen: { [string]: boolean }, out: { string } = {}, {}
+	collectUnique(left, "capabilities", seen, out)
+	collectUnique(right, "capabilities", seen, out)
+	table.sort(out)
+	return out
+end
+local function explain(n: Negotiation): string
+	if n.satisfied then
 		return "every declared requirement is available"
 	end
-	local declared = if #negotiation.declared > 0 then table.concat(negotiation.declared, ", ") else "none"
-	return ("missing %s; the host declared %s"):format(table.concat(negotiation.missing, ", "), declared)
+	return ("missing %s; the host declared %s"):format(
+		table.concat(n.missing, ", "),
+		if #n.declared > 0 then table.concat(n.declared, ", ") else "none"
+	)
 end
-
 return {
 	intersects = intersects,
 	negotiate = negotiate,

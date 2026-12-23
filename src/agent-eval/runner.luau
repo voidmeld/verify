@@ -11,15 +11,11 @@ local function load(evidence: string, files: Services.Files, decode: (text: stri
 		error(("no run index at %s"):format(indexPath), 0)
 	end
 	local raw = Schema.record(decode(files.read(indexPath)), "index")
-	local results: { Result.RunResult } = {}
-	for position, item in Schema.list(raw.runs, "index.runs") do
-		local entry = Schema.record(item, ("index.runs[%d]"):format(position))
-		local path = Paths.join(evidence, Schema.text(entry.path, "index.runs.path") .. "/result.json")
-		table.insert(results, Result.decode(decode(files.read(path))))
-	end
-	return results
+	return Schema.each(raw.runs, "index.runs", nil, function(entry): Result.RunResult
+		return Result.decode(
+			decode(files.read(Paths.join(evidence, Schema.text(entry.path, "index.runs.path") .. "/result.json")))
+		)
+	end)
 end
 
-return {
-	load = load,
-}
+return { load = load }

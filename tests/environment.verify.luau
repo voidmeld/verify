@@ -4,8 +4,22 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
-local Environment = require "../src/roblox/environment"
 local Datatypes = require "../src/roblox/datatypes"
+local Environment = require "../src/roblox/environment"
+
+local function noop(...: unknown) end
+
+local function const(value: unknown): (...unknown) -> unknown
+	return function(...: unknown): unknown
+		return value
+	end
+end
+
+local function constNumber(value: number): (...unknown) -> number
+	return function(...: unknown): number
+		return value
+	end
+end
 
 local function invoke(callback: unknown, ...: unknown): ...unknown
 	return Environment.vm.invoke(Environment.vm.value(callback), ...)
@@ -16,29 +30,35 @@ local function record(value: unknown): { [unknown]: unknown }
 	return setmetatable({}, { __index = value, __newindex = value })
 end
 
-local function number(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
-
 local function signal(value: unknown): Environment.Signal
 	assert(type(value) == "table")
-	local view: { Environment.Signal } = setmetatable({}, {
-		__index = function(): unknown
-			return value
-		end,
-	})
+	local view: { Environment.Signal } = setmetatable({}, { __index = const(value) })
 	local result = view[1]
-	assert(type(result.Connect) == "function")
-	assert(type(result.Wait) == "function")
-	assert(type(result.Fire) == "function")
+	assert(type(result.Connect) == "function" and type(result.Wait) == "function" and type(result.Fire) == "function")
 	return result
 end
 
-local function thrown(callback: () -> ...unknown): string
-	local ok, message = pcall(callback)
+local function expectThrow(needle: string, ok: boolean, message: unknown)
 	assert(not ok, "expected the call to raise")
-	return tostring(message)
+	expect(tostring(message)):toContain(needle)
+end
+
+local function readMember(target: unknown, key: string): unknown
+	return record(target)[key]
+end
+
+local function writeMember(target: unknown, key: string, value: unknown)
+	record(target)[key] = value
+end
+
+local function push(list: { string }, tag: string): (...unknown) -> ()
+	return function()
+		table.insert(list, tag)
+	end
+end
+
+local function expectClean(env: Roblox.Environment)
+	assert(env.liveConnections() == 0 and env.scheduler.pending() == 0 and #env.scheduler.failures == 0)
 end
 
 local function environment(): Roblox.Environment
@@ -51,7 +71,9 @@ local function environment(): Roblox.Environment
 				methods = {
 					Ping = true,
 					Double = function(self: Environment.Instance, value: number): number
-						return value * 2 + number(self.Count)
+						local count = self.Count
+						assert(type(count) == "number")
+						return value * 2 + count
 					end,
 				},
 			},
@@ -63,18 +85,22 @@ describe("roblox test environment", function()
 	it("class defaults require declared properties and allocate no instances", function()
 		local env = environment()
 		local before = env.liveObjects()
-		expect(env.defaultClassProperty("Widget", "Count")):toBe(0)
-		expect(env.defaultClassProperty("Widget", "Archivable")):toBe(true)
-		expect(env.liveObjects()):toBe(before)
-		expect((pcall(env.defaultClassProperty, "Missing", "Count"))):toBe(false)
-		expect((pcall(env.defaultClassProperty, "Widget", "Missing"))):toBe(false)
+		assert(
+			env.defaultClassProperty("Widget", "Count") == 0
+				and env.defaultClassProperty("Widget", "Archivable") == true
+				and env.liveObjects() == before
+		)
+		assert(
+			not pcall(env.defaultClassProperty, "Missing", "Count")
+				and not pcall(env.defaultClassProperty, "Widget", "Missing")
+		)
 	end)
+
 	it("checked instance lookup preserves identity and rejects unregistered values", function()
 		local env = environment()
 		local widget = env.createInstance "Widget"
 		local value: unknown = widget
-		expect(rawget(widget, "__state")):toBe(nil)
-		expect(select("#", Roblox.assertInstance(value))):toBe(1)
+		assert(rawget(widget, "__state") == nil and select("#", Roblox.assertInstance(value)) == 1)
 		local instance = Roblox.assertInstance(value)
 		expect(instance):toBe(widget)
 		env.poke(instance, "Count", 7)
@@ -84,237 +110,197 @@ describe("roblox test environment", function()
 		local invalidValues: { unknown } =
 			{ false, 1, "Instance", {}, { ClassName = "Widget" }, Datatypes.Vector2.zero }
 		for _, invalid in invalidValues do
-			expect(thrown(function()
-				Roblox.assertInstance(invalid)
-			end)):toContain "expected a simulated Instance"
+			expectThrow("expected a simulated Instance", pcall(Roblox.assertInstance, invalid))
 		end
-		expect(thrown(function()
-			Roblox.assertInstance(nil)
-		end)):toContain "expected a simulated Instance"
+		expectThrow("expected a simulated Instance", pcall(Roblox.assertInstance, nil))
 	end)
+
 	it("native signal and connection type identity belongs only to authoritative signals", function()
 		local env = environment()
-		local signal = env.newSignal()
-		local connection = signal:Connect(function() end)
-		expect(Environment.typeName(signal)):toBe "RBXScriptSignal"
-		expect(Environment.typeName(connection)):toBe "RBXScriptConnection"
-		expect(Environment.typeName(env.heartbeat)):toBe "RBXScriptSignal"
+		local sig = env.newSignal()
+		local conn = sig:Connect(noop)
 		local widget = env.createInstance "Widget"
-		expect(Environment.typeName(widget.Pinged)):toBe "RBXScriptSignal"
-		expect(Environment.typeName { Connect = function() end, Wait = function() end }):toBe "table"
-		expect(Environment.typeName { Connect = signal.Connect, Wait = signal.Wait }):toBe "table"
-		expect(Environment.typeName { Connected = true, Disconnect = connection.Disconnect }):toBe "table"
-		connection:Disconnect()
-		expect(Environment.typeName(connection)):toBe "RBXScriptConnection"
-		expect(env.liveConnections()):toBe(0)
+		assert(Environment.typeName(sig) == "RBXScriptSignal" and Environment.typeName(conn) == "RBXScriptConnection")
+		assert(
+			Environment.typeName(env.heartbeat) == "RBXScriptSignal"
+				and Environment.typeName(widget.Pinged) == "RBXScriptSignal"
+		)
+		assert(Environment.typeName { Connect = noop, Wait = noop } == "table")
+		assert(Environment.typeName { Connect = sig.Connect, Wait = sig.Wait } == "table")
+		assert(Environment.typeName { Connected = true, Disconnect = conn.Disconnect } == "table")
+		conn:Disconnect()
 		widget:Destroy()
-		expect(Environment.typeName(widget)):toBe "Instance"
-		expect(Environment.isInstance(widget)):toBe(true)
+		assert(Environment.typeName(conn) == "RBXScriptConnection" and env.liveConnections() == 0)
+		assert(Environment.typeName(widget) == "Instance" and Environment.isInstance(widget))
 	end)
+
 	it("Studio 0.744 Objects inherit only Object members and use environment-owned cleanup", function()
-		local options: Environment.Options = {
-			classes = { VirtualInput = { super = "Object", creatable = false } },
-		}
-		local env = Environment.create(options)
+		local env = Environment.create { classes = { VirtualInput = { super = "Object", creatable = false } } }
 		local object = env.createEngineObject "VirtualInput"
-		expect(object.ClassName):toBe "VirtualInput"
-		expect(object:IsA "VirtualInput"):toBe(true)
-		expect(object:IsA "Object"):toBe(true)
-		expect(object:IsA "Instance"):toBe(false)
-		expect(Environment.isInstance(object)):toBe(false)
-		expect(thrown(function()
-			Roblox.assertInstance(object)
-		end)):toContain "expected a simulated Instance"
-		local members = record(object)
+		assert(
+			object.ClassName == "VirtualInput"
+				and object:IsA "VirtualInput"
+				and object:IsA "Object"
+				and not object:IsA "Instance"
+				and not Environment.isInstance(object)
+		)
+		expectThrow("expected a simulated Instance", pcall(Roblox.assertInstance, object))
 		for _, name in { "Name", "Archivable", "Parent", "Destroy", "GetChildren", "ChildAdded", "Destroying" } do
-			expect(thrown(function(): unknown
-				return members[name]
-			end)):toContain "not a valid member"
+			expectThrow("not a valid member", pcall(readMember, object, name))
 		end
-		expect(thrown(function()
-			members.Parent = env.root
-		end)):toContain "not a valid member"
-		expect(thrown(function()
-			env.createInstance "VirtualInput"
-		end)):toContain "Unable to create"
-		expect(thrown(function()
-			env.createEngineInstance "VirtualInput"
-		end)):toContain "requires an Instance class"
-		expect(thrown(function()
-			env.createEngineObject "Missing"
-		end)):toContain "Unable to create"
+		expectThrow("not a valid member", pcall(writeMember, object, "Parent", env.root))
+		expectThrow("Unable to create", pcall(env.createInstance, "VirtualInput", nil))
+		expectThrow("requires an Instance class", pcall(env.createEngineInstance, "VirtualInput", nil))
+		expectThrow("Unable to create", pcall(env.createEngineObject, "Missing", nil))
 		expect(Environment.typeName(object)):toBe "Object"
-		local changed = object.Changed:Connect(function() end)
-		local signal = object:GetPropertyChangedSignal "ClassName"
-		expect(signal):toBe(object:GetPropertyChangedSignal "ClassName")
-		expect(env.liveConnections()):toBe(1)
-		expect(env.liveObjects()):toBe(1)
-		local other = Environment.create()
-		expect(thrown(function()
-			other.releaseObject(object)
-		end)):toContain "must belong to this environment"
+		local changed = object.Changed:Connect(noop)
+		expect(object:GetPropertyChangedSignal "ClassName"):toBe(object:GetPropertyChangedSignal "ClassName")
+		assert(env.liveConnections() == 1 and env.liveObjects() == 1)
+		expectThrow("must belong to this environment", pcall(Environment.create().releaseObject, object))
 		env.releaseObject(object)
 		env.releaseObject(object)
-		expect(Environment.typeName(object)):toBe "Object"
-		expect(Environment.isInstance(object)):toBe(false)
-		expect(changed.Connected):toBe(false)
-		expect(env.liveConnections()):toBe(0)
-		expect(env.liveObjects()):toBe(0)
+		assert(
+			Environment.typeName(object) == "Object"
+				and not Environment.isInstance(object)
+				and not changed.Connected
+				and env.liveConnections() == 0
+				and env.liveObjects() == 0
+		)
 	end)
-	it("scoped method doubles restore active predecessors without resurrecting disposed layers", function()
-		local env = environment()
-		local object = env.createInstance "Folder"
-		local baseline = env.fakeOn(object, "Read", function(): number
-			return 1
-		end)
-		local first = env.fakeOn(object, "Read", function(): number
-			return 2
-		end)
-		local second = env.fakeOn(object, "Read", function(): number
-			return 3
-		end)
-		expect(object.Read == object.Read):toBe(true)
-		local function read(): unknown
-			return (invoke(object.Read, object))
+
+	it(
+		"scoped method doubles restore predecessors, preserve explicit assignments and keep computed precedence",
+		function()
+			local env = environment()
+			local object = env.createInstance "Folder"
+			local baseline = env.fakeOn(object, "Read", constNumber(1))
+			local first = env.fakeOn(object, "Read", constNumber(2))
+			local second = env.fakeOn(object, "Read", constNumber(3))
+			expect(object.Read == object.Read):toBe(true)
+			local function read(): unknown
+				return (invoke(object.Read, object))
+			end
+			expect(read()):toEqual(3)
+			first()
+			expect(read()):toEqual(3)
+			second()
+			expect(read()):toEqual(1)
+			second()
+			first()
+			expect(read()):toEqual(1)
+			baseline()
+			expect((pcall(read))):toEqual(false)
+
+			local dblEnv = Environment.create { functionDoubles = true }
+			local dblObj = dblEnv.createInstance "Folder"
+			dblObj.Read = constNumber(7)
+			local dispose = dblEnv.fakeOn(dblObj, "Read", constNumber(9))
+			dblObj.Read = constNumber(11)
+			dispose()
+			expect(invoke(dblObj.Read, dblObj)):toEqual(11)
+
+			local computed: { [string]: Environment.Computed } = {}
+			local cEnv = Environment.create { computed = computed }
+			local folder = cEnv.createInstance "Folder"
+			folder:SetAttribute("Value", 7)
+			local method = folder.GetAttribute
+			assert(type(method) == "function")
+			expect(method(folder, "Value")):toEqual(7)
+			local release = cEnv.fakeOn(folder, "GetAttribute", constNumber(11))
+			local overridden = folder.GetAttribute
+			assert(type(overridden) == "function")
+			expect(overridden(folder, "Value")):toEqual(11)
+			release()
+			expect(folder.GetAttribute):toBe(method)
+			computed["Folder.GetAttribute"] = const(13)
+			expect(folder.GetAttribute):toEqual(13)
+			computed["Folder.GetAttribute"] = nil
+			assert(folder.GetAttribute == method and method(folder, "Value") == 7)
 		end
-		expect(read()):toEqual(3)
-		first()
-		expect(read()):toEqual(3)
-		second()
-		expect(read()):toEqual(1)
-		second()
-		first()
-		expect(read()):toEqual(1)
-		baseline()
-		expect((pcall(read))):toEqual(false)
-	end)
-	it("scoped method cleanup preserves a later explicit method assignment", function()
-		local env = Environment.create { functionDoubles = true }
-		local object = env.createInstance "Folder"
-		object.Read = function(): number
-			return 7
-		end
-		local dispose = env.fakeOn(object, "Read", function(): number
-			return 9
-		end)
-		object.Read = function(): number
-			return 11
-		end
-		dispose()
-		expect(invoke(object.Read, object)):toEqual(11)
-	end)
-	it("cached native methods retain scoped overrides and computed member precedence", function()
-		local computed: { [string]: Environment.Computed } = {}
-		local env = Environment.create { computed = computed }
-		local object = env.createInstance "Folder"
-		object:SetAttribute("Value", 7)
-		local method = object.GetAttribute
-		assert(type(method) == "function")
-		expect(method(object, "Value")):toEqual(7)
-		local release = env.fakeOn(object, "GetAttribute", function(): number
-			return 11
-		end)
-		local overridden = object.GetAttribute
-		assert(type(overridden) == "function")
-		expect(overridden(object, "Value")):toEqual(11)
-		release()
-		expect(object.GetAttribute):toBe(method)
-		computed["Folder.GetAttribute"] = function(): unknown
-			return 13
-		end
-		expect(object.GetAttribute):toEqual(13)
-		computed["Folder.GetAttribute"] = nil
-		expect(object.GetAttribute):toBe(method)
-		expect(method(object, "Value")):toEqual(7)
-	end)
+	)
+
 	it("yielding signal listeners do not suspend the emitter or other listeners", function()
 		local env = environment()
-		local signal: Environment.Signal<number> = env.newSignal()
-		local waiting: thread? = nil
-		local completed, observed = 0, 0
-		signal:Connect(function(value: number)
+		local sig: Environment.Signal<number> = env.newSignal()
+		local waiting: thread?, completed, observed = nil, 0, 0
+		sig:Connect(function(value: number)
 			env.scheduler.block(function(thread: thread)
 				waiting = thread
 			end)
 			completed = value
 		end)
-		signal:Connect(function(value: number)
+		sig:Connect(function(value: number)
 			observed = value
 		end)
-		signal:Fire(7)
-		expect(observed):toBe(7)
-		expect(completed):toBe(0)
-		signal:DisconnectAll()
+		sig:Fire(7)
+		assert(observed == 7 and completed == 0)
+		sig:DisconnectAll()
 		env.scheduler.resume(assert(waiting))
 		env.scheduler.drain(20)
-		expect(completed):toBe(7)
-		expect(env.scheduler.failures):toHaveLength(0)
+		assert(completed == 7 and #env.scheduler.failures == 0)
 	end)
-	it("Signal.Wait returns the next argument tuple once including nil values", function()
+
+	it("Signal.Wait delivers tuples with nils, releases on cancel and preserves scheduler contexts", function()
 		local env = environment()
-		local signal: Environment.Signal = env.newSignal()
-		signal:Fire "past"
+		local sig: Environment.Signal = env.newSignal()
+		sig:Fire "past"
 		local result: { [number]: unknown, n: number }? = nil
 		local waiter = env.task.spawn(function()
-			result = table.pack(signal:Wait())
+			result = table.pack(sig:Wait())
 		end)
 		env.scheduler.drain(20)
-		expect(result):toEqual(nil)
-		expect(env.liveConnections()):toEqual(1)
-		signal:Fire("next", nil, 3, nil)
-		signal:Fire "later"
+		assert(result == nil and env.liveConnections() == 1)
+		sig:Fire("next", nil, 3, nil)
+		sig:Fire "later"
 		expect(env.liveConnections()):toEqual(0)
 		env.scheduler.drain(20)
-		local values = assert(result)
-		expect(values.n):toEqual(4)
-		expect(values[1]):toEqual "next"
-		expect(values[2]):toEqual(nil)
-		expect(values[3]):toEqual(3)
-		expect(values[4]):toEqual(nil)
-		expect(coroutine.status(waiter)):toEqual "dead"
-		expect(env.scheduler.failures):toHaveLength(0)
-	end)
-	it("canceling Signal.Wait releases its listener before any future event", function()
-		local env = environment()
-		local signal: Environment.Signal = env.newSignal()
+		local v = assert(result)
+		assert(
+			v.n == 4
+				and v[1] == "next"
+				and v[2] == nil
+				and v[3] == 3
+				and v[4] == nil
+				and coroutine.status(waiter) == "dead"
+				and #env.scheduler.failures == 0
+		)
+
 		local resumed = false
-		local waiter = env.task.spawn(function()
-			signal:Wait()
+		local canceled = env.task.spawn(function()
+			sig:Wait()
 			resumed = true
 		end)
 		env.scheduler.drain(20)
 		expect(env.liveConnections()):toEqual(1)
-		env.task.cancel(waiter)
+		env.task.cancel(canceled)
 		expect(env.liveConnections()):toEqual(0)
-		signal:Fire(1)
+		sig:Fire(1)
 		env.scheduler.drain(20)
-		expect(resumed):toEqual(false)
-		expect(env.scheduler.failures):toHaveLength(0)
-		expect(env.scheduler.pending()):toEqual(0)
-	end)
-	it("Signal.Wait resumes all current waiters with their own scheduler context", function()
-		local env = environment()
-		local signal: Environment.Signal = env.newSignal()
+		assert(not resumed)
+		expectClean(env)
+
 		local results: { string } = {}
 		for _, tag in { "first", "second" } do
 			env.scheduler.spawnTagged(tag, function()
-				local value = signal:Wait()
-				table.insert(results, tostring(env.scheduler.context()) .. ":" .. tostring(value))
+				local received = sig:Wait()
+				table.insert(results, tostring(env.scheduler.context()) .. ":" .. tostring(received))
 			end)
 		end
 		env.scheduler.drain(20)
-		signal:Fire(7)
+		sig:Fire(7)
 		expect(results):toEqual { "second:7", "first:7" }
 		expect(env.liveConnections()):toEqual(0)
 	end)
-	it("scheduler block cleanup runs once on resume and cancel", function()
+
+	it("scheduler block cleanup runs once on resume, cancel, sync resume and cleanup failure", function()
 		local env = environment()
 		local cleanups, completed = 0, false
+		local function bump()
+			cleanups += 1
+		end
 		local waiter = env.task.spawn(function()
 			env.scheduler.block(function()
-				return function()
-					cleanups += 1
-				end
+				return bump
 			end)
 			completed = true
 		end)
@@ -324,167 +310,120 @@ describe("roblox test environment", function()
 		expect(completed):toBe(true)
 		env.task.cancel(waiter)
 		expect(cleanups):toBe(1)
+
 		local canceled = env.task.spawn(function()
 			env.scheduler.block(function()
-				return function()
-					cleanups += 1
-				end
+				return bump
 			end)
 		end)
 		env.task.cancel(canceled)
 		env.task.cancel(canceled)
-		expect(cleanups):toBe(2)
-		expect(#env.scheduler.failures):toBe(0)
-	end)
+		assert(cleanups == 2 and #env.scheduler.failures == 0)
 
-	it("scheduler block releases cleanup when registration synchronously queues its waiter", function()
-		local env = environment()
-		local cleanups, completed = 0, false
+		local syncCompleted = false
 		env.task.spawn(function()
-			env.scheduler.block(function(waiter: thread)
-				env.scheduler.resume(waiter)
-				return function()
-					cleanups += 1
-				end
+			env.scheduler.block(function(thread: thread)
+				env.scheduler.resume(thread)
+				return bump
 			end)
-			completed = true
+			syncCompleted = true
 		end)
 		env.step(0)
-		expect(completed):toBe(true)
-		expect(cleanups):toBe(1)
-	end)
+		assert(syncCompleted and cleanups == 3)
 
-	it("scheduler cancellation still closes a waiter when its cleanup fails", function()
-		local env = environment()
-		local waiter = env.task.spawn(function()
+		local broken = env.task.spawn(function()
 			env.scheduler.block(function()
 				return function()
 					error "cleanup fixture failure"
 				end
 			end)
 		end)
-		env.task.cancel(waiter)
-		expect(coroutine.status(waiter)):toBe "dead"
-		expect(#env.scheduler.failures):toBe(1)
+		env.task.cancel(broken)
+		assert(coroutine.status(broken) == "dead" and #env.scheduler.failures == 1)
 		expect(env.scheduler.failures[1]):toContain "cleanup fixture failure"
 	end)
-	it("cancels a delayed task before its timer fires", function()
+
+	it("cancels and releases delayed tasks from the scheduler", function()
 		local env = environment()
-		local ran = false
+		local ran = 0
 		local delayed = env.task.delay(5, function()
-			ran = true
+			ran += 1
 		end)
 		expect(env.scheduler.pending()):toBe(1)
 		env.task.cancel(delayed)
 		expect(env.scheduler.pending()):toBe(0)
 		env.step(10)
-		expect(ran):toBe(false)
-	end)
-	it("releases finished delayed tasks from the scheduler", function()
-		local env = environment()
-		local ran = 0
+		expect(ran):toBe(0)
+
 		for _ = 1, 200 do
 			env.task.delay(1, function()
 				ran += 1
 			end)
 		end
 		env.step(1)
-		expect(ran):toBe(200)
-		expect(env.scheduler.pending()):toBe(0)
+		assert(ran == 200 and env.scheduler.pending() == 0)
 	end)
+
 	it("propertyOf inspects declared callbacks while instance reads remain forbidden", function()
 		local env = environment()
-		local callbackProperties: { [string]: unknown } = { OnInvoke = false }
-		local callbackAccess: { [string]: "read" | "write" | "callback" | "none" } = { OnInvoke = "callback" }
-		local callbackClass: Environment.ClassSpec = {
-			super = "Instance",
-			properties = callbackProperties,
-			access = callbackAccess,
-		}
-		env.defineClass("CallbackFixture", callbackClass)
+		local access: { [string]: "read" | "write" | "callback" | "none" } = { OnInvoke = "callback" }
+		env.defineClass("CallbackFixture", { super = "Instance", properties = { OnInvoke = false }, access = access })
 		local object = env.createInstance "CallbackFixture"
-		local callback = function(): number
-			return 42
-		end
+		local callback = constNumber(42)
 		object.OnInvoke = callback
 		expect(env.propertyOf(object, "OnInvoke") == callback):toBe(true)
-		expect(thrown(function()
-			return object.OnInvoke
-		end)):toContain "you can only set the callback value"
+		expectThrow("you can only set the callback value", pcall(readMember, object, "OnInvoke"))
 		env.fakeOn(object, "Handler", callback)
 		expect(env.propertyOf(object, "Handler")):toBe(nil)
 	end)
-	it("computed lookup honors an empty table with a dynamic getter", function()
-		local computed: { [string]: Environment.Computed } = {}
-		local settings: Environment.Options = { computed = computed }
-		setmetatable(computed, {
-			__index = function(_: unknown, key: string): Environment.Computed?
-				if key == "Folder.Count" then
-					return function(): unknown
-						return 7
-					end
-				end
-				return nil
-			end,
-		})
-		local env = Environment.create(settings)
-		expect(env.createInstance("Folder").Count):toEqual(7)
-	end)
 
-	it("a frozen computed table caches lookups until a class changes inheritance", function()
-		local computed: { [string]: Environment.Computed } = {
-			["Folder.Count"] = function(): unknown
-				return 1
-			end,
-			["Basis.Count"] = function(): unknown
-				return 2
-			end,
-		}
-		local env = Environment.create { computed = table.freeze(computed) }
-		env.defineClass("Basis", { super = "Folder", properties = { Count = 0 } })
-		env.defineClass("Probe", { super = "Folder", properties = { Count = 0 } })
-		local probe = env.createInstance "Probe"
-		expect(probe.Count):toEqual(1)
-		expect(probe.Count):toEqual(1)
-		env.defineClass("Probe", { super = "Basis", properties = { Count = 0 } }, { replace = true })
-		expect(env.createInstance("Probe").Count):toEqual(2)
-	end)
+	it(
+		"computed lookup supports dynamic getters, frozen caching, replacement, removal and inheritance changes",
+		function()
+			local dynamic: { [string]: Environment.Computed } = {}
+			setmetatable(dynamic, {
+				__index = function(_: unknown, key: string): Environment.Computed?
+					return if key == "Folder.Count" then const(7) else nil
+				end,
+			})
+			expect(Environment.create({ computed = dynamic }).createInstance("Folder").Count):toEqual(7)
 
-	it("computed lookup sees replacement, removal and changed inheritance", function()
-		local computed: { [string]: Environment.Computed } = {}
-		local env = Environment.create { computed = computed }
-		env.defineClass("Probe", { super = "Folder", properties = { Count = 0 } })
-		local probe = env.createInstance "Probe"
-		expect(probe.Count):toEqual(0)
-		computed["Folder.Count"] = function(): unknown
-			return 1
-		end
-		expect(probe.Count):toEqual(1)
-		expect(thrown(function()
+			local frozen: { [string]: Environment.Computed } =
+				{ ["Folder.Count"] = const(1), ["Basis.Count"] = const(2) }
+			local fEnv = Environment.create { computed = table.freeze(frozen) }
+			fEnv.defineClass("Basis", { super = "Folder", properties = { Count = 0 } })
+			fEnv.defineClass("Probe", { super = "Folder", properties = { Count = 0 } })
+			local fProbe = fEnv.createInstance "Probe"
+			expect(fProbe.Count):toEqual(1)
+			expect(fProbe.Count):toEqual(1)
+			fEnv.defineClass("Probe", { super = "Basis", properties = { Count = 0 } }, { replace = true })
+			expect(fEnv.createInstance("Probe").Count):toEqual(2)
+
+			local computed: { [string]: Environment.Computed } = {}
+			local env = Environment.create { computed = computed }
+			env.defineClass("Probe", { super = "Folder", properties = { Count = 0 } })
+			local probe = env.createInstance "Probe"
+			expect(probe.Count):toEqual(0)
+			computed["Folder.Count"] = const(1)
+			expect(probe.Count):toEqual(1)
+			expectThrow("read-only", pcall(writeMember, probe, "Count", 2))
+			local entry: { get: (Environment.Instance) -> unknown, writable: boolean? } =
+				{ get = const(nil), writable = true }
+			computed["Folder.Count"] = entry
 			probe.Count = 2
-		end)):toContain "read-only"
-		local entry: { get: (Environment.Instance) -> unknown, writable: boolean? } = {
-			get = function(): unknown
-				return nil
-			end,
-			writable = true,
-		}
-		computed["Folder.Count"] = entry
-		probe.Count = 2
-		expect(probe.Count):toEqual(2)
-		entry.writable = false
-		expect(probe.Count):toEqual(nil)
-		computed["Folder.Count"] = nil
-		probe.Count = 3
-		expect(probe.Count):toEqual(3)
-		computed["Basis.Count"] = function(): unknown
-			return 4
+			expect(probe.Count):toEqual(2)
+			entry.writable = false
+			expect(probe.Count):toEqual(nil)
+			computed["Folder.Count"] = nil
+			probe.Count = 3
+			expect(probe.Count):toEqual(3)
+			computed["Basis.Count"] = const(4)
+			env.defineClass("Probe", { super = "Basis", properties = { Count = 0 } }, { replace = true })
+			expect(probe.Count):toEqual(4)
 		end
-		env.defineClass("Probe", { super = "Basis", properties = { Count = 0 } }, { replace = true })
-		expect(probe.Count):toEqual(4)
-	end)
+	)
 
-	it("retains unobserved fires when signals are first read and connected", function()
+	it("retains unobserved property, attribute, event and hierarchy fires and materializes signals mid-fire", function()
 		local env = environment()
 		local widget = env.createInstance "Widget"
 		widget.Count = 1
@@ -494,17 +433,15 @@ describe("roblox test environment", function()
 		local changed = widget:GetPropertyChangedSignal "Count"
 		local attribute = widget:GetAttributeChangedSignal "Probe"
 		local pinged = signal(widget.Pinged)
-		expect(env.firesOf(changed)):toEqual(2)
-		expect(env.firesOf(attribute)):toEqual(1)
-		expect(env.signalOf(widget, "Pinged").fires()):toEqual(1)
-		expect(env.liveConnections()):toEqual(0)
+		assert(
+			env.firesOf(changed) == 2
+				and env.firesOf(attribute) == 1
+				and env.signalOf(widget, "Pinged").fires() == 1
+				and env.liveConnections() == 0
+		)
 		local calls: { string } = {}
-		changed:Connect(function()
-			table.insert(calls, "property")
-		end)
-		attribute:Connect(function()
-			table.insert(calls, "attribute")
-		end)
+		changed:Connect(push(calls, "property"))
+		attribute:Connect(push(calls, "attribute"))
 		local connection = pinged:Connect(function(value: unknown)
 			table.insert(calls, tostring(value))
 		end)
@@ -515,45 +452,38 @@ describe("roblox test environment", function()
 		expect(calls):toEqual { "property", "attribute", "after" }
 		expect(env.firesOf(changed)):toEqual(3)
 		widget:Destroy()
-		expect(connection.Connected):toEqual(false)
-		expect(env.liveConnections()):toEqual(0)
-		expect(env.signalOf(widget, "Destroying").fires()):toEqual(1)
-	end)
+		assert(
+			not connection.Connected and env.liveConnections() == 0 and env.signalOf(widget, "Destroying").fires() == 1
+		)
 
-	it("materializes a later signal during an earlier notification", function()
-		local env = environment()
-		local widget = env.createInstance "Widget"
-		widget.Count = 1
+		local mid = env.createInstance "Widget"
+		mid.Count = 1
 		local changes: { string } = {}
-		widget.Changed:Connect(function(property: string)
-			expect(env.firesOf(widget:GetPropertyChangedSignal "Count")):toEqual(1)
-			widget:GetPropertyChangedSignal("Count"):Connect(function()
-				table.insert(changes, property)
-			end)
+		mid.Changed:Connect(function(property: string)
+			expect(env.firesOf(mid:GetPropertyChangedSignal "Count")):toEqual(1)
+			mid:GetPropertyChangedSignal("Count"):Connect(push(changes, property))
 		end)
-		widget.Count = 2
+		mid.Count = 2
 		expect(changes):toEqual { "Count" }
-		expect(env.firesOf(widget:GetPropertyChangedSignal "Count")):toEqual(2)
-	end)
+		expect(env.firesOf(mid:GetPropertyChangedSignal "Count")):toEqual(2)
 
-	it("retains unobserved hierarchy fires through removal and destruction", function()
-		local env = environment()
 		local parent = env.createInstance "Folder"
 		local child = env.createInstance("Folder", { Parent = parent })
 		child.Parent = nil
-		expect(env.signalOf(parent, "ChildAdded").fires()):toEqual(1)
-		expect(env.signalOf(parent, "ChildRemoved").fires()):toEqual(1)
-		expect(env.signalOf(parent, "DescendantAdded").fires()):toEqual(1)
-		expect(env.signalOf(parent, "DescendantRemoving").fires()):toEqual(1)
-		expect(env.signalOf(child, "AncestryChanged").fires()):toEqual(2)
-		expect(env.firesOf(child:GetPropertyChangedSignal "Parent")):toEqual(2)
+		assert(
+			env.signalOf(parent, "ChildAdded").fires() == 1
+				and env.signalOf(parent, "ChildRemoved").fires() == 1
+				and env.signalOf(parent, "DescendantAdded").fires() == 1
+				and env.signalOf(parent, "DescendantRemoving").fires() == 1
+				and env.signalOf(child, "AncestryChanged").fires() == 2
+				and env.firesOf(child:GetPropertyChangedSignal "Parent") == 2
+		)
 		child:Destroy()
 		expect(env.signalOf(child, "Destroying").fires()):toEqual(1)
 	end)
 
 	it("lets a class override a builtin with its own method", function()
-		local env = environment()
-		local calls = 0
+		local env, calls = environment(), 0
 		env.defineClass("Probe", {
 			super = "Instance",
 			methods = {
@@ -564,9 +494,7 @@ describe("roblox test environment", function()
 			},
 		})
 		local probe = env.createInstance "Probe"
-		expect(invoke(probe.Clone, probe)):toEqual(1)
-		expect(calls):toEqual(1)
-		expect(env.createInstance("Folder"):Clone() ~= nil):toEqual(true)
+		assert(invoke(probe.Clone, probe) == 1 and calls == 1 and env.createInstance("Folder"):Clone() ~= nil)
 	end)
 
 	it("clones archivable trees and remaps only internal instance references", function()
@@ -581,18 +509,13 @@ describe("roblox test environment", function()
 		root.PrimaryPart = child
 		child:SetAttribute("Count", 3)
 		child:AddTag "selected"
-		local clone = root:Clone()
-		assert(clone)
+		local clone = assert(root:Clone())
 		local children = clone:GetChildren()
-		expect(#children):toEqual(2)
-		expect(clone.Parent == nil and clone.PrimaryPart == children[1]):toEqual(true)
-		expect(children[1].Target == children[2]):toEqual(true)
-		expect(children[2].Target == external):toEqual(true)
-		expect(children[1]:GetAttribute "Count"):toEqual(3)
-		expect(children[1]:HasTag "selected"):toEqual(true)
+		assert(#children == 2 and clone.Parent == nil and clone.PrimaryPart == children[1])
+		assert(children[1].Target == children[2] and children[2].Target == external)
+		assert(children[1]:GetAttribute "Count" == 3 and children[1]:HasTag "selected")
 		children[1]:RemoveTag "selected"
-		expect(child:HasTag "selected"):toEqual(true)
-		expect(excluded:Clone()):toEqual(nil)
+		assert(child:HasTag "selected" and excluded:Clone() == nil)
 		clone:Destroy()
 		expect(env.isAlive(child)):toEqual(true)
 	end)
@@ -603,286 +526,209 @@ describe("roblox test environment", function()
 		local parent = env.createInstance("Special", { Parent = env.root })
 		local folder = env.createInstance("Folder", { Parent = parent })
 		local child = env.createInstance("Special", { Parent = folder })
-		expect(parent:FindFirstChildWhichIsA "Widget"):toEqual(nil)
-		expect(parent:FindFirstChildWhichIsA("Widget", true) == child):toEqual(true)
-		expect(child:FindFirstAncestorWhichIsA "Widget" == parent):toEqual(true)
-		expect(child:FindFirstAncestorOfClass "Widget"):toEqual(nil)
-		expect(child:FindFirstAncestorOfClass "Special" == parent):toEqual(true)
+		assert(parent:FindFirstChildWhichIsA "Widget" == nil and parent:FindFirstChildWhichIsA("Widget", true) == child)
+		assert(
+			child:FindFirstAncestorWhichIsA "Widget" == parent
+				and child:FindFirstAncestorOfClass "Widget" == nil
+				and child:FindFirstAncestorOfClass "Special" == parent
+		)
 	end)
 
-	it("creates declared classes with inherited defaults and refuses undeclared members", function()
+	it("creates declared classes with inherited defaults and resolves child vs member access", function()
 		local env = environment()
-		local widget = (env.createInstance("Widget", { Label = "go" }))
-		expect(widget.ClassName):toEqual "Widget"
-		expect(widget.Name):toEqual "Widget"
-		expect(widget.Label):toEqual "go"
-		expect(widget.Count):toEqual(0)
-		expect(widget:IsA "Instance"):toEqual(true)
-		expect(thrown(function()
-			return env.createInstance "Missing"
-		end)):toContain 'Unable to create an Instance of type "Missing"'
-		expect(thrown(function()
-			return env.createInstance "Instance"
-		end)):toContain 'Unable to create an Instance of type "Instance"'
-		expect(thrown(function()
-			widget.Lable = "x"
-		end)):toContain 'Lable is not a valid member of Widget "Widget"'
-	end)
+		local widget = env.createInstance("Widget", { Label = "go" })
+		assert(
+			widget.ClassName == "Widget"
+				and widget.Name == "Widget"
+				and widget.Label == "go"
+				and widget.Count == 0
+				and widget:IsA "Instance"
+		)
+		expectThrow('Unable to create an Instance of type "Missing"', pcall(env.createInstance, "Missing", nil))
+		expectThrow('Unable to create an Instance of type "Instance"', pcall(env.createInstance, "Instance", nil))
+		expectThrow('Lable is not a valid member of Widget "Widget"', pcall(writeMember, widget, "Lable", "x"))
 
-	it("reading an unknown name returns the first child with that name, as the engine does", function()
-		local env = environment()
-		local parent = (env.createInstance("Widget", { Parent = env.root }))
-		local first = (env.createInstance("Folder", { Name = "Slot", Parent = parent }))
+		local parent = env.createInstance("Widget", { Label = "own", Parent = env.root })
+		local first = env.createInstance("Folder", { Name = "Slot", Parent = parent })
 		env.createInstance("Folder", { Name = "Slot", Parent = parent })
-		local other = (env.createInstance("Folder", { Name = "Other", Parent = parent }))
-		expect(parent.Slot == first):toEqual(true)
-		local key = "Other"
-		expect(parent[key] == other):toEqual(true)
-		expect(parent:FindFirstChild "Slot" == first):toEqual(true)
-		expect(parent:FindFirstChild "Absent"):toEqual(nil)
-		expect(thrown(function()
-			return parent.Absent
-		end)):toContain 'Absent is not a valid member of Widget "Widget"'
-		expect(parent:WaitForChild "Slot" == first):toBe(true)
+		local other = env.createInstance("Folder", { Name = "Other", Parent = parent })
+		assert(
+			parent.Slot == first
+				and parent["Other"] == other
+				and parent:FindFirstChild "Slot" == first
+				and parent:FindFirstChild "Absent" == nil
+				and parent:WaitForChild "Slot" == first
+		)
+		expectThrow('Absent is not a valid member of Widget "Widget"', pcall(readMember, parent, "Absent"))
+		expectThrow(
+			'Slot is not a valid member of Widget "Widget"',
+			pcall(writeMember, parent, "Slot", env.createInstance "Folder")
+		)
+
+		for _, name in { "Label", "Pinged", "Double", "Destroy" } do
+			env.createInstance("Folder", { Name = name, Parent = parent })
+		end
+		assert(
+			parent.Label == "own"
+				and signal(parent.Pinged).Connect ~= nil
+				and invoke(parent.Double, parent, 1) == 2
+				and type(parent.Destroy) == "function"
+				and parent.ClassName == "Widget"
+		)
+
+		local elsewhere = env.createInstance("Widget", { Parent = env.root })
+		local child = env.createInstance("Folder", { Name = "Before", Parent = parent })
+		expect(parent.Before == child):toEqual(true)
+		child.Name = "After"
+		expect(parent.After == child):toEqual(true)
+		expectThrow("Before is not a valid member", pcall(readMember, parent, "Before"))
+		child.Parent = elsewhere
+		expectThrow("After is not a valid member", pcall(readMember, parent, "After"))
+		expect(elsewhere.After == child):toEqual(true)
+		child:Destroy()
+		expectThrow("After is not a valid member", pcall(readMember, elsewhere, "After"))
 	end)
 
-	it("WaitForChild returns an existing direct child without yielding or scheduling", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local child = env.createInstance("Folder", { Name = "Ready", Parent = parent })
-		expect(parent:WaitForChild("Ready", 1) == child):toBe(true)
-		expect(env.scheduler.pending()):toBe(0)
-		expect(env.liveConnections()):toBe(0)
-	end)
-
-	it("matches Studio 0.744 rejection of nonpositive WaitForChild timeouts", function()
+	it("WaitForChild handles immediate hits, timeout validation, renames, arrival, timeout and cancellation", function()
 		local env = environment()
 		local parent = env.createInstance "Folder"
 		for _, timeout in { 0, -1 } do
-			expect(thrown(function()
-				parent:WaitForChild("Ready", timeout)
-			end)):toContain "illegal argument #2 (timeOut must be greater than 0)"
+			expectThrow(
+				"illegal argument #2 (timeOut must be greater than 0)",
+				pcall(parent.WaitForChild, parent, "Ready", timeout)
+			)
 		end
-		env.createInstance("Folder", { Name = "Ready", Parent = parent })
-		expect(thrown(function()
-			parent:WaitForChild("Ready", 0)
-		end)):toContain "illegal argument #2 (timeOut must be greater than 0)"
-		expect(env.liveConnections()):toBe(0)
-	end)
+		local existing = env.createInstance("Folder", { Name = "Ready", Parent = parent })
+		expect(parent:WaitForChild("Ready", 1) == existing):toBe(true)
+		expectThrow(
+			"illegal argument #2 (timeOut must be greater than 0)",
+			pcall(parent.WaitForChild, parent, "Ready", 0)
+		)
+		expectClean(env)
 
-	it("matches Studio 0.744 WaitForChild waking when an existing child is renamed", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local child = env.createInstance("Folder", { Name = "Other", Parent = parent })
-		local result: Environment.Instance?
+		local pRename = env.createInstance "Folder"
+		local renamed = env.createInstance("Folder", { Name = "Other", Parent = pRename })
+		local got: Environment.Instance?
 		env.task.spawn(function()
-			result = parent:WaitForChild("Ready", 2)
+			got = pRename:WaitForChild("Ready", 2)
 		end)
-		child.Name = "Ready"
+		renamed.Name = "Ready"
 		env.step(0)
-		expect(result == child):toBe(true)
-		expect(env.liveConnections()):toBe(0)
-		expect(env.scheduler.pending()):toBe(0)
-	end)
+		expect(got == renamed):toBe(true)
+		expectClean(env)
 
-	it("WaitForChild observes newly added child renames and detaches removed children", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local result: Environment.Instance?
+		local pDetach = env.createInstance "Folder"
+		got = nil
 		env.task.spawn(function()
-			result = parent:WaitForChild("Ready", 2)
+			got = pDetach:WaitForChild("Ready", 2)
 		end)
-		local removed = env.createInstance("Folder", { Name = "Other", Parent = parent })
+		local removed = env.createInstance("Folder", { Name = "Other", Parent = pDetach })
 		removed.Parent = nil
 		removed.Name = "Ready"
 		env.step(0)
-		expect(result):toBe(nil)
-		local child = env.createInstance("Folder", { Name = "Other", Parent = parent })
-		child.Name = "Ready"
+		expect(got):toBe(nil)
+		local added = env.createInstance("Folder", { Name = "Other", Parent = pDetach })
+		added.Name = "Ready"
 		env.step(0)
-		expect(result == child):toBe(true)
-		expect(env.liveConnections()):toBe(0)
-	end)
+		expect(got == added):toBe(true)
+		expectClean(env)
 
-	it("WaitForChild yields for its named direct child and cancels its timeout", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local result: Environment.Instance?
-		local completed = false
+		local pDirect, completed = env.createInstance "Folder", false
+		got = nil
 		env.task.spawn(function()
-			result = parent:WaitForChild("Ready", 10)
+			got = pDirect:WaitForChild("Ready", 10)
 			completed = true
 		end)
-		local other = env.createInstance("Folder", { Name = "Other", Parent = parent })
-		env.createInstance("Folder", { Name = "Ready", Parent = other })
+		local nested = env.createInstance("Folder", { Name = "Other", Parent = pDirect })
+		env.createInstance("Folder", { Name = "Ready", Parent = nested })
 		env.step(1)
 		expect(completed):toBe(false)
-		local child = env.createInstance("Folder", { Name = "Ready", Parent = parent })
+		local direct = env.createInstance("Folder", { Name = "Ready", Parent = pDirect })
 		env.step(0)
-		expect(result == child):toBe(true)
-		expect(completed):toBe(true)
-		expect(env.scheduler.pending()):toBe(0)
-		expect(env.liveConnections()):toBe(0)
-	end)
+		assert(got == direct and completed)
+		expectClean(env)
 
-	it("WaitForChild timeout returns nil once and disconnects its listener", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local result: Environment.Instance? = parent
-		local completions = 0
+		local pTimeout = env.createInstance "Folder"
+		local timedResult: Environment.Instance?, completions = pTimeout, 0
 		env.task.spawn(function()
-			result = parent:WaitForChild("Ready", 2)
+			timedResult = pTimeout:WaitForChild("Ready", 2)
 			completions += 1
 		end)
 		env.step(1)
 		expect(completions):toBe(0)
 		env.step(1)
-		expect(result):toBe(nil)
-		expect(completions):toBe(1)
-		env.createInstance("Folder", { Name = "Ready", Parent = parent })
+		assert(timedResult == nil and completions == 1)
+		env.createInstance("Folder", { Name = "Ready", Parent = pTimeout })
 		env.step(10)
 		expect(completions):toBe(1)
-		expect(env.liveConnections()):toBe(0)
-	end)
+		expectClean(env)
 
-	it("WaitForChild with nil timeout stays suspended until the named child arrives", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local result: Environment.Instance?
+		local pNil = env.createInstance "Folder"
+		got = nil
 		env.task.spawn(function()
-			result = parent:WaitForChild("Ready", nil)
+			got = pNil:WaitForChild("Ready", nil)
 		end)
 		env.step(20)
-		expect(result):toBe(nil)
-		local child = env.createInstance("Folder", { Name = "Ready", Parent = parent })
+		expect(got):toBe(nil)
+		local late = env.createInstance("Folder", { Name = "Ready", Parent = pNil })
 		env.step(0)
-		expect(result == child):toBe(true)
-		expect(env.liveConnections()):toBe(0)
-	end)
+		expect(got == late):toBe(true)
+		expectClean(env)
 
-	it("a canceled WaitForChild is not resumed when its child arrives", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local resumed = false
-		local waiter = env.task.spawn(function()
-			parent:WaitForChild "Ready"
-			resumed = true
-		end)
-		env.task.cancel(waiter)
-		expect(env.liveConnections()):toBe(0)
-		env.createInstance("Folder", { Name = "Ready", Parent = parent })
-		env.step(0)
-		expect(resumed):toBe(false)
-		expect(#env.scheduler.failures):toBe(0)
-		expect(env.liveConnections()):toBe(0)
-		expect(env.scheduler.pending()):toBe(0)
-	end)
-
-	it("a canceled WaitForChild timeout releases its listeners without resuming the thread", function()
-		local env = environment()
-		local parent = env.createInstance "Folder"
-		local resumed = false
-		local waiter = env.task.spawn(function()
-			parent:WaitForChild("Ready", 1)
-			resumed = true
-		end)
-		env.task.cancel(waiter)
-		expect(env.liveConnections()):toBe(0)
-		expect(env.scheduler.pending()):toBe(0)
-		env.step(1)
-		expect(resumed):toBe(false)
-		expect(#env.scheduler.failures):toBe(0)
-		expect(env.liveConnections()):toBe(0)
-		expect(env.scheduler.pending()):toBe(0)
-	end)
-
-	it("a property, event or method wins over a child of the same name", function()
-		local env = environment()
-		local parent = env.createInstance("Widget", { Label = "own", Parent = env.root })
-		env.createInstance("Folder", { Name = "Label", Parent = parent })
-		env.createInstance("Folder", { Name = "Pinged", Parent = parent })
-		env.createInstance("Folder", { Name = "Double", Parent = parent })
-		env.createInstance("Folder", { Name = "Destroy", Parent = parent })
-		expect(parent.Label):toEqual "own"
-		expect(signal(parent.Pinged).Connect ~= nil):toEqual(true)
-		expect(invoke(parent.Double, parent, 1)):toEqual(2)
-		expect(type(parent.Destroy)):toEqual "function"
-		expect(parent.ClassName):toEqual "Widget"
-	end)
-
-	it("a renamed, destroyed or reparented child is found only while it holds that name and parent", function()
-		local env = environment()
-		local parent = (env.createInstance("Widget", { Parent = env.root }))
-		local elsewhere = (env.createInstance("Widget", { Parent = env.root }))
-		local child = (env.createInstance("Folder", { Name = "Before", Parent = parent }))
-		expect(parent.Before == child):toEqual(true)
-		child.Name = "After"
-		expect(parent.After == child):toEqual(true)
-		expect(thrown(function()
-			return parent.Before
-		end)):toContain "Before is not a valid member"
-		child.Parent = elsewhere
-		expect(thrown(function()
-			return parent.After
-		end)):toContain "After is not a valid member"
-		expect(elsewhere.After == child):toEqual(true)
-		child:Destroy()
-		expect(thrown(function()
-			return elsewhere.After
-		end)):toContain "After is not a valid member"
-	end)
-
-	it("writing an unknown name stays an error even when a child has that name", function()
-		local env = environment()
-		local parent = (env.createInstance("Widget", { Parent = env.root }))
-		env.createInstance("Folder", { Name = "Slot", Parent = parent })
-		expect(thrown(function()
-			parent.Slot = env.createInstance "Folder"
-		end)):toContain 'Slot is not a valid member of Widget "Widget"'
+		local timeouts: { number? } = { nil, 1 }
+		for _, timeout in timeouts do
+			local pCancel, resumed = env.createInstance "Folder", false
+			local waiter = env.task.spawn(function()
+				if timeout == nil then
+					pCancel:WaitForChild "Ready"
+				else
+					pCancel:WaitForChild("Ready", timeout)
+				end
+				resumed = true
+			end)
+			env.task.cancel(waiter)
+			expectClean(env)
+			if timeout == nil then
+				env.createInstance("Folder", { Name = "Ready", Parent = pCancel })
+				env.step(0)
+			else
+				env.step(1)
+			end
+			expect(resumed):toBe(false)
+			expectClean(env)
+		end
 	end)
 
 	it("a builtin class is redefined only on explicit request", function()
 		local env = environment()
-		expect(thrown(function()
-			env.defineClass("Frame", { super = "GuiObject", properties = { Extra = 1 } })
-		end)):toContain 'class "Frame" is already defined'
+		local frameSpec: Environment.ClassSpec = { super = "GuiObject", properties = { Extra = 1 } }
+		expectThrow('class "Frame" is already defined', pcall(env.defineClass, "Frame", frameSpec, nil))
 		env.defineClass("Frame", { super = "GuiObject", properties = { Extra = 1 } }, { replace = true })
-		local frame = (env.createInstance "Frame")
-		expect(frame.Extra):toEqual(1)
-		expect(frame.Visible):toEqual(true)
+		local frame = env.createInstance "Frame"
+		assert(frame.Extra == 1 and frame.Visible == true)
 		env.defineClass("Fresh", { super = "Instance" }, { replace = true })
 		expect(env.createInstance("Fresh").ClassName):toEqual "Fresh"
 	end)
 
 	it("a declared method needs a simulation or a configured fake and never invents a result", function()
 		local env = environment()
-		local widget = (env.createInstance "Widget")
+		local widget = env.createInstance "Widget"
 		expect(invoke(widget.Double, widget, 4)):toEqual(8)
 		local ping = widget.Ping
 		expect(type(ping)):toBe "function"
-		expect(thrown(function()
-			return invoke(ping, widget)
-		end)):toContain "unsupported_method: Widget.Ping is declared but has no simulation or configured fake"
-		local restore = env.fakeOn(widget, "Ping", function(): string
-			return "local pong"
-		end)
+		expectThrow(
+			"unsupported_method: Widget.Ping is declared but has no simulation or configured fake",
+			pcall(invoke, ping, widget)
+		)
+		local restore = env.fakeOn(widget, "Ping", const "local pong")
 		expect(invoke(ping, widget)):toEqual "local pong"
 		restore()
-		expect(thrown(function()
-			return invoke(ping, widget)
-		end)):toContain "unsupported_method: Widget.Ping"
-		env.fake("Widget.Ping", function(): string
-			return "pong"
-		end)
-		expect(invoke(ping, widget)):toEqual "pong"
-		expect(invoke(widget.Ping, widget)):toEqual "pong"
+		expectThrow("unsupported_method: Widget.Ping", pcall(invoke, ping, widget))
+		env.fake("Widget.Ping", const "pong")
+		assert(invoke(ping, widget) == "pong" and invoke(widget.Ping, widget) == "pong")
 		local configured = Roblox.testEnvironment {
 			classes = { Widget = { super = "Instance", methods = { Ping = true } } },
-			fakes = {
-				["Widget.Ping"] = function(): number
-					return 7
-				end,
-			},
+			fakes = { ["Widget.Ping"] = const(7) },
 		}
 		local configuredWidget = configured.createInstance "Widget"
 		expect(invoke(configuredWidget.Ping, configuredWidget)):toEqual(7)
@@ -892,20 +738,13 @@ describe("roblox test environment", function()
 		local env = Roblox.testEnvironment {
 			classes = { Record = { super = "Instance", properties = { Data = {} } } },
 			defaultProperty = function(_className: string, property: string, fallback: unknown): unknown
-				if property == "Visible" then
-					return false
-				elseif property == "Data" then
-					return {}
-				end
-				return fallback
+				return if property == "Visible" then false elseif property == "Data" then {} else fallback
 			end,
 		}
 		expect(env.createInstance("Frame").Visible):toEqual(false)
-		local first = env.createInstance "Record"
-		local second = env.createInstance "Record"
+		local first, second = env.createInstance "Record", env.createInstance "Record"
 		record(first.Data).Key = "first"
-		expect(record(second.Data).Key):toEqual(nil)
-		expect(first.Name):toEqual "Record"
+		assert(record(second.Data).Key == nil and first.Name == "Record")
 	end)
 
 	it("opt-in validation rejects writes before mutation and distinguishes engine-side poke", function()
@@ -928,26 +767,16 @@ describe("roblox test environment", function()
 				end
 			end,
 		}
-		local record = (env.createInstance "Record")
-		local changed = 0
-		record.Changed:Connect(function()
+		local item, changed = env.createInstance "Record", 0
+		item.Changed:Connect(function()
 			changed += 1
 		end)
-		expect(thrown(function()
-			(assert(record)).Count = "wrong"
-		end)):toContain "Count requires a number"
-		expect(thrown(function()
-			record.Label = "wrong"
-		end)):toContain "Label is read-only"
-		expect(record.Count):toEqual(0)
-		expect(record.Label):toEqual ""
-		expect(changed):toEqual(0)
-		env.poke(record, "Label", "engine")
-		expect(thrown(function()
-			env.poke(record, "Label", false)
-		end)):toContain "Label requires a string"
-		expect(record.Label):toEqual "engine"
-		expect(changed):toEqual(1)
+		expectThrow("Count requires a number", pcall(writeMember, item, "Count", "wrong"))
+		expectThrow("Label is read-only", pcall(writeMember, item, "Label", "wrong"))
+		assert(item.Count == 0 and item.Label == "" and changed == 0)
+		env.poke(item, "Label", "engine")
+		expectThrow("Label requires a string", pcall(env.poke, item, "Label", false))
+		assert(item.Label == "engine" and changed == 1)
 	end)
 
 	it("Parent validation preserves ancestry safety and rejects a move before its events", function()
@@ -964,24 +793,17 @@ describe("roblox test environment", function()
 				end
 			end,
 		}
-		local previous = (env.createInstance "Folder")
+		local previous = env.createInstance "Folder"
 		forbidden = env.createInstance "Folder"
-		local branch = (env.createInstance("Folder", { Parent = previous }))
-		local events = 0
-		previous.DescendantRemoving:Connect(function()
+		local branch, events = env.createInstance("Folder", { Parent = previous }), 0
+		local function bump()
 			events += 1
-		end)
-		branch.AncestryChanged:Connect(function()
-			events += 1
-		end)
-		expect(thrown(function()
-			branch.Parent = forbidden
-		end)):toContain "destination refused"
-		expect(thrown(function()
-			branch.Parent = branch
-		end)):toContain "own ancestor"
-		expect(branch.Parent == previous):toEqual(true)
-		expect(events):toEqual(0)
+		end
+		previous.DescendantRemoving:Connect(bump)
+		branch.AncestryChanged:Connect(bump)
+		expectThrow("destination refused", pcall(writeMember, branch, "Parent", forbidden))
+		expectThrow("own ancestor", pcall(writeMember, branch, "Parent", branch))
+		assert(branch.Parent == previous and events == 0)
 	end)
 
 	it("explicit fixture methods supply measurement, focus and style behavior", function()
@@ -1008,74 +830,89 @@ describe("roblox test environment", function()
 				end,
 			},
 		})
-		local service = (env.createInstance "TextService")
+		local service = env.createInstance "TextService"
 		expect(invoke(service.GetTextSize, service, "abc", 2) == Roblox.datatypes.Vector2.new(6, 2)):toEqual(true)
-		local control = (env.createInstance("FixtureControl", { Label = "source", CanFocus = false }))
-		expect(thrown(function()
-			invoke(control.CaptureFocus, control)
-		end)):toContain "focus is disabled"
+		local control = env.createInstance("FixtureControl", { Label = "source", CanFocus = false })
+		expectThrow("focus is disabled", pcall(invoke, control.CaptureFocus, control))
 		control.CanFocus = true
-		local focus = control.CaptureFocus
-		local apply = control.ApplyStyle
-		invoke(focus, control)
-		invoke(apply, control, "accent")
+		invoke(control.CaptureFocus, control)
+		invoke(control.ApplyStyle, control, "accent")
 		local copy = assert(control:Clone())
-		expect(control.HasFocus):toEqual(true)
-		expect(copy ~= control and copy.Parent == nil):toEqual(true)
-		expect(copy.Label):toEqual "source"
-		expect(copy.Style):toEqual "accent"
+		assert(
+			control.HasFocus == true
+				and copy ~= control
+				and copy.Parent == nil
+				and copy.Label == "source"
+				and copy.Style == "accent"
+		)
 		copy.Label = "copy"
 		expect(control.Label):toEqual "source"
 	end)
 
-	it("fires the newest handler first and honors a disconnect made during the fire", function()
+	it("signals fire LIFO, honor mid-fire disconnect, isolate errors, DisconnectAll and track counts", function()
 		local env = environment()
-		local signal = env.newSignal()
-		local order: { string } = {}
+		local sig, order: { string } = env.newSignal(), {}
 		local second: Roblox.Connection
-		signal:Connect(function()
-			table.insert(order, "first")
-		end)
-		second = signal:Connect(function()
-			table.insert(order, "second")
-		end)
-		signal:Connect(function()
+		sig:Connect(push(order, "first"))
+		second = sig:Connect(push(order, "second"))
+		sig:Connect(function()
 			table.insert(order, "third")
 			second:Disconnect()
 		end)
-		signal:Fire()
+		sig:Fire()
 		expect(order):toEqual { "third", "first" }
-		expect(second.Connected):toEqual(false)
-		expect(env.liveConnections()):toEqual(2)
-	end)
+		assert(not second.Connected and env.liveConnections() == 2)
 
-	it("a failing handler does not stop later handlers and is recorded", function()
-		local env = environment()
-		local signal = env.newSignal()
-		local reached = false
-		signal:Connect(function()
+		local reached, errSig = false, env.newSignal()
+		errSig:Connect(function()
 			error "handler broke"
 		end)
-		signal:Connect(function()
+		errSig:Connect(function()
 			reached = true
 		end)
-		signal:Fire()
+		errSig:Fire()
 		expect(reached):toEqual(true)
 		expect(env.errors[1]):toContain "handler broke"
+
+		local dSig, fired = env.newSignal(), 0
+		local conn = dSig:Connect(function()
+			fired += 1
+		end)
+		dSig:DisconnectAll()
+		dSig:DisconnectAll()
+		conn:Disconnect()
+		dSig:Fire()
+		assert(not conn.Connected and fired == 0)
+		sig:DisconnectAll()
+		errSig:DisconnectAll()
+		expect(env.liveConnections()):toEqual(0)
+
+		local widget = env.createInstance "Widget"
+		local handle = env.signalOf(widget, "Pinged")
+		expect(handle.connections()):toBe(0)
+		local calls = 0
+		local wConn = signal(widget.Pinged):Connect(function()
+			calls += 1
+		end)
+		handle.fire()
+		handle.fire()
+		assert(calls == 2 and handle.connections() == 1 and handle.fires() == 2)
+		wConn:Disconnect()
+		expect(handle.connections()):toBe(0)
+		expectThrow("not a valid member", pcall(env.signalOf, widget, "Missing"))
 	end)
 
 	it("reparenting reports child events and Destroy locks, disconnects and cascades", function()
 		local env = environment()
-		local parent = (env.createInstance("Folder", { Parent = env.root }))
-		local seen: { string } = {}
+		local parent, seen: { string } = env.createInstance("Folder", { Parent = env.root }), {}
 		parent.ChildAdded:Connect(function(child: Environment.Instance)
 			table.insert(seen, "added " .. tostring(child.Name))
 		end)
 		parent.ChildRemoved:Connect(function(child: Environment.Instance)
 			table.insert(seen, "removed " .. tostring(child.Name))
 		end)
-		local child = (env.createInstance("Widget", { Name = "w", Parent = parent }))
-		local grandchild = (env.createInstance("Folder", { Name = "g", Parent = child }))
+		local child = env.createInstance("Widget", { Name = "w", Parent = parent })
+		local grandchild = env.createInstance("Folder", { Name = "g", Parent = child })
 		local destroyed = 0
 		child.Destroying:Connect(function()
 			destroyed += 1
@@ -1083,30 +920,23 @@ describe("roblox test environment", function()
 		expect(env.liveObjects()).never:toEqual(0)
 		child:Destroy()
 		expect(seen):toEqual { "added w", "removed w" }
-		expect(destroyed):toEqual(1)
-		expect(env.isAlive(child)):toEqual(false)
-		expect(env.isAlive(grandchild)):toEqual(false)
-		expect(child.Parent):toEqual(nil)
-		expect(thrown(function()
-			child.Parent = parent
-		end)):toContain "locked"
+		assert(destroyed == 1 and not env.isAlive(child) and not env.isAlive(grandchild) and child.Parent == nil)
+		expectThrow("locked", pcall(writeMember, child, "Parent", parent))
 		child:Destroy()
 		expect(#parent:GetChildren()):toEqual(0)
 	end)
 
 	it("subtree parenting notifies every gained ancestor after the final parent is visible", function()
 		local env = environment()
-		local destination = (env.createInstance("Folder", { Parent = env.root }))
-		local branch = (env.createInstance "Folder")
-		local child = assert((env.createInstance("Folder", { Parent = branch })))
-		local leaf = assert((env.createInstance("Folder", { Parent = child })))
-		local added: { Environment.Instance } = {}
-		local rootAdded: { Environment.Instance } = {}
+		local destination = env.createInstance("Folder", { Parent = env.root })
+		local branch = env.createInstance "Folder"
+		local child = env.createInstance("Folder", { Parent = branch })
+		local leaf = env.createInstance("Folder", { Parent = child })
+		local added: { Environment.Instance }, rootAdded: { Environment.Instance } = {}, {}
 		local ancestry: { { object: Environment.Instance, moved: Environment.Instance, parent: Environment.Instance? } } =
 			{}
 		destination.DescendantAdded:Connect(function(object: Environment.Instance)
-			expect(branch.Parent == destination):toEqual(true)
-			expect(object:IsDescendantOf(destination)):toEqual(true)
+			assert(branch.Parent == destination and object:IsDescendantOf(destination))
 			table.insert(added, object)
 		end)
 		env.root.DescendantAdded:Connect(function(object: Environment.Instance)
@@ -1114,211 +944,169 @@ describe("roblox test environment", function()
 		end)
 		for _, object in { branch, child, leaf } do
 			object.AncestryChanged:Connect(function(moved: Environment.Instance, parent: Environment.Instance?)
-				expect(branch.Parent == parent):toEqual(true)
+				assert(branch.Parent == parent)
 				table.insert(ancestry, { object = object, moved = moved, parent = parent })
 			end)
 		end
 		branch.Parent = destination
-		expect(#added):toEqual(3)
-		expect(#rootAdded):toEqual(3)
-		expect(#ancestry):toEqual(3)
+		assert(#added == 3 and #rootAdded == 3 and #ancestry == 3)
 		for _, object in { branch, child, leaf } do
-			expect(table.find(added, object) ~= nil):toEqual(true)
-			expect(table.find(rootAdded, object) ~= nil):toEqual(true)
+			assert(table.find(added, object) ~= nil and table.find(rootAdded, object) ~= nil)
 		end
-		for _, record in ancestry do
-			expect(record.moved == branch and record.parent == destination):toEqual(true)
+		for _, entry in ancestry do
+			assert(entry.moved == branch and entry.parent == destination)
 		end
 		branch.Parent = destination
-		expect(#ancestry):toEqual(3)
-		expect(#env.errors):toEqual(0)
+		assert(#ancestry == 3 and #env.errors == 0)
 	end)
 
 	it("reparenting removes the subtree before mutation and notifies only lost or gained ancestors", function()
 		local env = environment()
 		local common = env.createInstance("Folder", { Parent = env.root })
-		local previous = (env.createInstance("Folder", { Parent = common }))
-		local destination = (env.createInstance("Folder", { Parent = common }))
-		local branch = (env.createInstance("Folder", { Parent = previous }))
-		local child = (env.createInstance("Folder", { Parent = branch }))
-		local removals: { Environment.Instance } = {}
-		local additions: { Environment.Instance } = {}
-		local events: { string } = {}
-		local shared = 0
+		local previous = env.createInstance("Folder", { Parent = common })
+		local destination = env.createInstance("Folder", { Parent = common })
+		local branch = env.createInstance("Folder", { Parent = previous })
+		local child = env.createInstance("Folder", { Parent = branch })
+		local removals: { Environment.Instance }, additions: { Environment.Instance }, events: { string }, shared =
+			{}, {}, {}, 0
 		previous.DescendantRemoving:Connect(function(object: Environment.Instance)
-			expect(branch.Parent == previous):toEqual(true)
-			expect(child.Parent == branch):toEqual(true)
-			expect(object:IsDescendantOf(previous)):toEqual(true)
+			assert(branch.Parent == previous and child.Parent == branch and object:IsDescendantOf(previous))
 			table.insert(removals, object)
 			table.insert(events, "removing")
-			expect(thrown(function()
-				object.Parent = env.root
-			end)):toContain "locked"
+			expectThrow("locked", pcall(writeMember, object, "Parent", env.root))
 		end)
 		previous.ChildRemoved:Connect(function(object: Environment.Instance)
-			expect(object == branch and object.Parent == destination):toEqual(true)
-			expect(previous:FindFirstChild(tostring(branch.Name))):toEqual(nil)
+			assert(
+				object == branch
+					and object.Parent == destination
+					and previous:FindFirstChild(tostring(branch.Name)) == nil
+			)
 			table.insert(events, "removed")
 		end)
 		destination.ChildAdded:Connect(function(object: Environment.Instance)
-			expect(object == branch and object.Parent == destination):toEqual(true)
+			assert(object == branch and object.Parent == destination)
 		end)
 		destination.DescendantAdded:Connect(function(object: Environment.Instance)
 			table.insert(additions, object)
 		end)
+		local function bumpShared()
+			shared += 1
+		end
 		for _, ancestor in { common, env.root } do
-			ancestor.DescendantRemoving:Connect(function()
-				shared += 1
-			end)
-			ancestor.DescendantAdded:Connect(function()
-				shared += 1
-			end)
+			ancestor.DescendantRemoving:Connect(bumpShared)
+			ancestor.DescendantAdded:Connect(bumpShared)
 		end
 		branch.Parent = destination
-		expect(removals[1] == branch and removals[2] == child):toEqual(true)
-		expect(#removals):toEqual(2)
-		expect(#additions):toEqual(2)
+		assert(
+			removals[1] == branch
+				and removals[2] == child
+				and #removals == 2
+				and #additions == 2
+				and shared == 0
+				and #env.errors == 0
+		)
 		expect(events):toEqual { "removing", "removing", "removed" }
-		expect(shared):toEqual(0)
-		expect(#env.errors):toEqual(0)
 	end)
 
-	it("a removal handler cannot redirect the move and its failure does not stop notification", function()
+	it("a removal handler cannot redirect the move and unparenting preserves descendants", function()
 		local env = environment()
-		local previous = (env.createInstance "Folder")
-		local destination = (env.createInstance "Folder")
-		local branch = (env.createInstance("Folder", { Parent = previous }))
-		local reached = 0
+		local previous, destination = env.createInstance "Folder", env.createInstance "Folder"
+		local branch, reached = env.createInstance("Folder", { Parent = previous }), 0
 		previous.DescendantRemoving:Connect(function(object: Environment.Instance)
 			object.Parent = env.root
 		end)
 		previous.DescendantRemoving:Connect(function(object: Environment.Instance)
-			expect(object == branch and object.Parent == previous):toEqual(true)
+			assert(object == branch and object.Parent == previous)
 			reached += 1
 		end)
 		branch.Parent = destination
-		expect(branch.Parent == destination):toEqual(true)
-		expect(reached):toEqual(1)
-		expect(#env.errors):toEqual(1)
+		assert(branch.Parent == destination and reached == 1 and #env.errors == 1)
 		expect(env.errors[1]):toContain "locked"
-	end)
 
-	it("unparenting preserves descendants and reports the moved ancestor with a nil parent", function()
-		local env = environment()
-		local branch = (env.createInstance("Folder", { Parent = env.root }))
-		local child = (env.createInstance("Folder", { Parent = branch }))
-		local count = 0
-		child.AncestryChanged:Connect(function(moved: Environment.Instance, parent: Environment.Instance?)
-			expect(moved == branch and parent == nil and branch.Parent == nil):toEqual(true)
-			expect(child.Parent == branch):toEqual(true)
+		local uEnv = environment()
+		local uBranch = uEnv.createInstance("Folder", { Parent = uEnv.root })
+		local uChild, count = uEnv.createInstance("Folder", { Parent = uBranch }), 0
+		uChild.AncestryChanged:Connect(function(moved: Environment.Instance, parent: Environment.Instance?)
+			assert(moved == uBranch and parent == nil and uBranch.Parent == nil and uChild.Parent == uBranch)
 			count += 1
 		end)
-		branch.Parent = nil
-		branch.Parent = nil
-		expect(count):toEqual(1)
-		expect(env.isAlive(child)):toEqual(true)
-		expect(#env.errors):toEqual(0)
+		uBranch.Parent = nil
+		uBranch.Parent = nil
+		assert(count == 1 and uEnv.isAlive(uChild) and #uEnv.errors == 0)
 	end)
 
-	it("destroy removes a subtree once before child removal and disconnects its live connections", function()
+	it("destroy and ClearAllChildren remove subtrees cleanly and track live objects and connections", function()
 		local env = environment()
-		local branch = (env.createInstance("Folder", { Parent = env.root }))
-		local child = (env.createInstance("Folder", { Parent = branch }))
-		local leaf = (env.createInstance("Folder", { Parent = child }))
-		local removed: { Environment.Instance } = {}
-		local destroying = 0
+		local branch = env.createInstance("Folder", { Parent = env.root })
+		local child = env.createInstance("Folder", { Parent = branch })
+		local leaf = env.createInstance("Folder", { Parent = child })
+		local removed: { Environment.Instance }, destroying = {}, 0
 		local connection = branch.Destroying:Connect(function()
-			expect(branch.Parent == env.root):toEqual(true)
+			assert(branch.Parent == env.root)
 			destroying += 1
 			branch:Destroy()
 		end)
-		local childConnection = child.AncestryChanged:Connect(function() end)
+		local childConnection = child.AncestryChanged:Connect(noop)
 		local rootConnection = env.root.DescendantRemoving:Connect(function(object: Environment.Instance)
-			expect(branch.Parent == env.root):toEqual(true)
-			expect(object:IsDescendantOf(env.root)):toEqual(true)
+			assert(branch.Parent == env.root and object:IsDescendantOf(env.root))
 			table.insert(removed, object)
 		end)
 		local removedConnection = env.root.ChildRemoved:Connect(function(object: Environment.Instance)
-			expect(object == branch and object.Parent == nil):toEqual(true)
-			expect(#removed):toEqual(3)
+			assert(object == branch and object.Parent == nil and #removed == 3)
 		end)
 		branch:Destroy()
 		branch:Destroy()
-		expect(#removed):toEqual(3)
-		expect(removed[1] == branch):toEqual(true)
-		expect(table.find(removed, child) ~= nil and table.find(removed, leaf) ~= nil):toEqual(true)
-		expect(destroying):toEqual(1)
-		expect(connection.Connected or childConnection.Connected):toEqual(false)
+		assert(
+			#removed == 3
+				and removed[1] == branch
+				and table.find(removed, child) ~= nil
+				and table.find(removed, leaf) ~= nil
+		)
+		assert(
+			destroying == 1
+				and not connection.Connected
+				and not childConnection.Connected
+				and env.liveObjects() == 0
+				and env.liveConnections() == 2
+		)
 		connection:Disconnect()
 		childConnection:Disconnect()
-		expect(env.liveObjects()):toEqual(0)
-		expect(env.liveConnections()):toEqual(2)
 		rootConnection:Disconnect()
 		removedConnection:Disconnect()
-		expect(env.liveConnections()):toEqual(0)
-		expect(#env.errors):toEqual(0)
-	end)
+		assert(env.liveConnections() == 0 and #env.errors == 0)
 
-	it("ClearAllChildren destroys each subtree and retains only the parent's subscriptions", function()
-		local env = environment()
-		local parent = (env.createInstance "Folder")
-		local first = (env.createInstance("Folder", { Parent = parent }))
-		local leaf = (env.createInstance("Folder", { Parent = first }))
-		local second = (env.createInstance("Folder", { Parent = parent }))
-		local removed: { Environment.Instance } = {}
-		local connection = leaf.Destroying:Connect(function() end)
+		local parent = env.createInstance "Folder"
+		local first = env.createInstance("Folder", { Parent = parent })
+		local cLeaf = env.createInstance("Folder", { Parent = first })
+		local second = env.createInstance("Folder", { Parent = parent })
+		local cleared: { Environment.Instance } = {}
+		local cConn = cLeaf.Destroying:Connect(noop)
 		parent.DescendantRemoving:Connect(function(object: Environment.Instance)
-			expect(object:IsDescendantOf(parent)):toEqual(true)
-			table.insert(removed, object)
+			assert(object:IsDescendantOf(parent))
+			table.insert(cleared, object)
 		end)
 		parent:ClearAllChildren()
 		parent:ClearAllChildren()
-		expect(#removed):toEqual(3)
-		expect(assert(table.find(removed, first)) < assert(table.find(removed, leaf))):toEqual(true)
-		expect(env.isAlive(first) or env.isAlive(second) or env.isAlive(leaf)):toEqual(false)
-		expect(connection.Connected):toEqual(false)
-		expect(env.liveObjects()):toEqual(1)
-		expect(env.liveConnections()):toEqual(1)
-		expect(#parent:GetChildren()):toEqual(0)
-		expect(#env.errors):toEqual(0)
-	end)
+		assert(#cleared == 3 and assert(table.find(cleared, first)) < assert(table.find(cleared, cLeaf)))
+		assert(not env.isAlive(first) and not env.isAlive(second) and not env.isAlive(cLeaf) and not cConn.Connected)
+		assert(
+			env.liveObjects() == 1 and env.liveConnections() == 1 and #parent:GetChildren() == 0 and #env.errors == 0
+		)
+		parent:Destroy()
 
-	it("DisconnectAll updates handles and remains idempotent", function()
-		local env = environment()
-		local signal = env.newSignal()
-		local fired = 0
-		local connection = signal:Connect(function()
-			fired += 1
-		end)
-		signal:DisconnectAll()
-		signal:DisconnectAll()
-		connection:Disconnect()
-		signal:Fire()
-		expect(connection.Connected):toEqual(false)
-		expect(env.liveConnections()):toEqual(0)
-		expect(fired):toEqual(0)
-	end)
-
-	it("tracks live objects and connections so a disposal test can assert nothing leaked", function()
-		local env = environment()
 		local before = env.liveObjects()
 		local widget = env.createInstance("Widget", { Parent = env.root })
-		signal(widget.Pinged):Connect(function() end)
-		widget:GetPropertyChangedSignal("Label"):Connect(function() end)
-		expect(env.liveObjects()):toEqual(before + 1)
-		expect(env.liveConnections()):toEqual(2)
+		signal(widget.Pinged):Connect(noop)
+		widget:GetPropertyChangedSignal("Label"):Connect(noop)
+		assert(env.liveObjects() == before + 1 and env.liveConnections() == 2)
 		widget:Destroy()
-		expect(env.liveObjects()):toEqual(before)
-		expect(env.liveConnections()):toEqual(0)
+		assert(env.liveObjects() == before and env.liveConnections() == 0)
 	end)
 
-	it("property changes fire only on change and Changed names the property", function()
+	it("property changes and engine-side poke fire only on change", function()
 		local env = environment()
-		local widget = (env.createInstance "Widget")
-		local fired: { string } = {}
-		widget:GetPropertyChangedSignal("Count"):Connect(function()
-			table.insert(fired, "count")
-		end)
+		local widget, fired: { string } = env.createInstance "Widget", {}
+		widget:GetPropertyChangedSignal("Count"):Connect(push(fired, "count"))
 		widget.Changed:Connect(function(property: string)
 			table.insert(fired, property)
 		end)
@@ -1326,25 +1114,31 @@ describe("roblox test environment", function()
 		widget.Count = 1
 		widget.Count = 2
 		expect(fired):toEqual { "Count", "count", "Count", "count" }
+
+		local frame, poked = env.createInstance "Frame", 0
+		frame:GetPropertyChangedSignal("Visible"):Connect(function()
+			poked += 1
+		end)
+		env.poke(frame, "Visible", false)
+		env.poke(frame, "Visible", false)
+		env.poke(frame, "Visible", true)
+		expect(poked):toEqual(2)
 	end)
 
-	it("attributes validate names and types and honor explicit limits", function()
+	it("attributes validate names, limits and supported value types", function()
 		local env = Roblox.testEnvironment { limits = { attributeNameLength = 8, attributeStringLength = 50 } }
-		local folder = (env.createInstance "Folder")
+		local folder = env.createInstance "Folder"
 		folder:SetAttribute("Short", "ok")
 		expect(folder:GetAttribute "Short"):toEqual "ok"
-		expect(thrown(function()
-			folder:SetAttribute("ThisNameIsTooLong", 1)
-		end)):toContain "longer than 8 characters"
-		expect(thrown(function()
-			folder:SetAttribute("Long", string.rep("x", 51))
-		end)):toContain "longer than 50 characters"
-		expect(thrown(function()
-			folder:SetAttribute("Bad", {})
-		end)):toContain "cannot hold a table"
-		expect(thrown(function()
-			folder:SetAttribute("bad name", 1)
-		end)):toContain "alphanumeric"
+		local invalidAttrs: { { name: string, value: unknown, needle: string } } = {
+			{ name = "ThisNameIsTooLong", value = 1, needle = "longer than 8 characters" },
+			{ name = "Long", value = string.rep("x", 51), needle = "longer than 50 characters" },
+			{ name = "Bad", value = {}, needle = "cannot hold a table" },
+			{ name = "bad name", value = 1, needle = "alphanumeric" },
+		}
+		for _, case in invalidAttrs do
+			expectThrow(case.needle, pcall(folder.SetAttribute, folder, case.name, case.value))
+		end
 		local changes: { string } = {}
 		folder:GetAttributeChangedSignal("Short"):Connect(function()
 			table.insert(changes, tostring(folder:GetAttribute "Short"))
@@ -1352,58 +1146,40 @@ describe("roblox test environment", function()
 		folder:SetAttribute("Short", "two")
 		folder:SetAttribute("Short", "two")
 		expect(changes):toEqual { "two" }
+
+		local tEnv = Roblox.testEnvironment()
+		local target = tEnv.createInstance "Folder"
+		local valid: { [string]: unknown } = {
+			Position = Datatypes.Vector3.new(1, 2, 3),
+			Range = Datatypes.NumberRange.new(1, 2),
+			Frame = Datatypes.CFrame.new(0, 1, 2),
+			Size = Datatypes.UDim2.new(0, 1, 0, 2),
+			Info = Datatypes.TweenInfo.new(1),
+			Item = Datatypes.Enum.Material.Plastic,
+			Other = tEnv.createInstance "Folder",
+		}
+		for name, value in valid do
+			target:SetAttribute(name, value)
+		end
+		target:SetAttribute("Cleared", nil)
+		assert(
+			target:GetAttribute "Position" == Datatypes.Vector3.new(1, 2, 3)
+				and Datatypes.typeName(target:GetAttribute "Info") == "TweenInfo"
+				and Datatypes.typeName(target:GetAttribute "Range") == "NumberRange"
+		)
+		local badTypes: { { value: unknown, needle: string } } = {
+			{ value = {}, needle = "cannot hold a table" },
+			{ value = noop, needle = "cannot hold a function" },
+			{ value = buffer.create(1), needle = "cannot hold a buffer" },
+		}
+		for _, bad in badTypes do
+			expectThrow(bad.needle, pcall(target.SetAttribute, target, "Bad", bad.value))
+		end
+		expect(target:GetAttribute "Bad"):toBe(nil)
 	end)
 
-	it("attributes accept the value types the engine accepts and refuse the rest by name", function()
-		local env = Roblox.testEnvironment()
-		local folder = (env.createInstance "Folder")
-		folder:SetAttribute("Position", Datatypes.Vector3.new(1, 2, 3))
-		folder:SetAttribute("Range", Datatypes.NumberRange.new(1, 2))
-		folder:SetAttribute("Frame", Datatypes.CFrame.new(0, 1, 2))
-		folder:SetAttribute("Size", Datatypes.UDim2.new(0, 1, 0, 2))
-		folder:SetAttribute("Info", Datatypes.TweenInfo.new(1))
-		folder:SetAttribute("Item", Datatypes.Enum.Material.Plastic)
-		folder:SetAttribute("Other", env.createInstance "Folder")
-		folder:SetAttribute("Cleared", nil)
-		expect(folder:GetAttribute "Position"):toEqual(Datatypes.Vector3.new(1, 2, 3))
-		expect(Datatypes.typeName(folder:GetAttribute "Info")):toBe "TweenInfo"
-		expect(Datatypes.typeName(folder:GetAttribute "Range")):toBe "NumberRange"
-		expect(thrown(function()
-			folder:SetAttribute("Bad", {})
-		end)):toContain "cannot hold a table"
-		expect(thrown(function()
-			folder:SetAttribute("Bad", function() end)
-		end)):toContain "cannot hold a function"
-		expect(thrown(function()
-			folder:SetAttribute("Bad", buffer.create(1))
-		end)):toContain "cannot hold a buffer"
-		expect(folder:GetAttribute "Bad"):toBe(nil)
-	end)
-
-	it("a signal handle fires an event and counts its connections and fires", function()
-		local env = environment()
-		local widget = env.createInstance "Widget"
-		local handle = env.signalOf(widget, "Pinged")
-		expect(handle.connections()):toBe(0)
-		local calls = 0
-		local connection = signal(widget.Pinged):Connect(function()
-			calls += 1
-		end)
-		handle.fire()
-		handle.fire()
-		expect(calls):toBe(2)
-		expect(handle.connections()):toBe(1)
-		expect(handle.fires()):toBe(2)
-		connection:Disconnect()
-		expect(handle.connections()):toBe(0)
-		expect(thrown(function()
-			env.signalOf(widget, "Missing")
-		end)):toContain "not a valid member"
-	end)
-
-	it("a create hook sees every new instance until disconnected", function()
-		local env = environment()
-		local seen: { string } = {}
+	it("create hooks, virtual time, defer depth, heartbeat and fault injection work deterministically", function()
+		local env, seen: { string } = environment(), {}
 		local connection = env.onCreate(function(object)
 			table.insert(seen, object.ClassName)
 		end)
@@ -1412,215 +1188,140 @@ describe("roblox test environment", function()
 		connection:Disconnect()
 		env.createInstance "Folder"
 		expect(seen):toEqual { "Folder", "Widget", "Widget", "Folder" }
-	end)
 
-	it("virtual time orders spawn, defer, delay and wait deterministically", function()
-		local env = environment()
-		local order: { string } = {}
-		env.task.delay(2, function()
-			table.insert(order, "delay2")
+		local tEnv = environment()
+		local order: { string }, deltas: { number } = {}, {}
+		tEnv.heartbeat:Connect(function(delta: number)
+			table.insert(deltas, delta)
 		end)
-		env.task.delay(1, function()
-			table.insert(order, "delay1")
-		end)
-		env.task.defer(function()
-			table.insert(order, "defer")
-		end)
-		env.task.spawn(function()
+		tEnv.task.delay(2, push(order, "delay2"))
+		tEnv.task.delay(1, push(order, "delay1"))
+		tEnv.task.defer(push(order, "defer"))
+		tEnv.task.spawn(function()
 			table.insert(order, "spawn")
-			env.task.wait(1.5)
+			tEnv.task.wait(1.5)
 			table.insert(order, "waited")
 		end)
 		table.insert(order, "sync")
-		env.step(0)
-		env.step(1)
-		env.step(1)
+		tEnv.step(0)
+		tEnv.step(1)
+		tEnv.step(1)
 		expect(order):toEqual { "spawn", "sync", "defer", "delay1", "waited", "delay2" }
-		expect(env.now()):toEqual(2)
-	end)
+		expect(deltas):toEqual { 0, 1, 1 }
+		expect(tEnv.now()):toEqual(2)
 
-	it("cancel stops a pending delay and a scheduler failure is reported not hidden", function()
-		local env = environment()
 		local ran = false
-		local pending = env.task.delay(1, function()
+		local pending = tEnv.task.delay(1, function()
 			ran = true
 		end)
-		env.task.cancel(pending)
-		env.step(2)
+		tEnv.task.cancel(pending)
+		tEnv.step(2)
 		expect(ran):toEqual(false)
-		env.task.defer(function()
+		tEnv.task.defer(function()
 			error "deferred broke"
 		end)
-		env.step(0)
-		expect(#env.scheduler.failures):toEqual(1)
-		expect(env.scheduler.failures[1]):toContain "deferred broke"
-	end)
+		tEnv.step(0)
+		expect(#tEnv.scheduler.failures):toEqual(1)
+		expect(tEnv.scheduler.failures[1]):toContain "deferred broke"
 
-	it("a chain of nested defers stops at the engine re-entrancy depth of 80", function()
-		local env = environment()
-		local reached = 0
+		local dEnv, reached = environment(), 0
 		local function chain(level: number)
 			reached = level
-			env.task.defer(chain, level + 1)
+			dEnv.task.defer(chain, level + 1)
 		end
-		env.task.defer(chain, 1)
-		env.step(0)
-		expect(reached):toEqual(80)
-		expect(#env.scheduler.failures):toEqual(1)
-		expect(env.scheduler.failures[1]):toContain "Maximum re-entrancy depth (80) exceeded calling task.defer"
+		dEnv.task.defer(chain, 1)
+		dEnv.step(0)
+		assert(reached == 80 and #dEnv.scheduler.failures == 1)
+		expect(dEnv.scheduler.failures[1]):toContain "Maximum re-entrancy depth (80) exceeded calling task.defer"
 		local later = false
-		env.task.defer(function()
+		dEnv.task.defer(function()
 			later = true
 		end)
-		env.step(0)
+		dEnv.step(0)
 		expect(later):toEqual(true)
+
+		local fEnv = environment()
+		fEnv.failNext "setParent"
+		expectThrow("injected failure in setParent", pcall(fEnv.createInstance, "Folder", { Parent = fEnv.root }))
+		expect(fEnv.createInstance("Folder", { Parent = fEnv.root }).Parent):toEqual(fEnv.root)
+		fEnv.failNext("create", 2)
+		fEnv.clearFailures()
+		fEnv.createInstance "Folder"
 	end)
 
-	it("heartbeat fires once per step with the step length", function()
+	it("finds, names, relates and snapshots instances with children in array part", function()
 		local env = environment()
-		local deltas: { number } = {}
-		env.heartbeat:Connect(function(delta: number)
-			table.insert(deltas, delta)
-		end)
-		env.step(0.5)
-		env.step(0.25)
-		expect(deltas):toEqual { 0.5, 0.25 }
-	end)
+		local a = env.createInstance("Folder", { Name = "a", Parent = env.root })
+		local b = env.createInstance("Part", { Name = "b", Parent = a })
+		assert(
+			a:FindFirstChild "b" == b
+				and env.root:FindFirstChild("b", true) == b
+				and b:GetFullName() == "a.b"
+				and b:IsDescendantOf(env.root)
+		)
+		assert(
+			b:FindFirstAncestor "a" == a
+				and a:FindFirstChildWhichIsA "BasePart" == b
+				and a:FindFirstChildOfClass "BasePart" == nil
+				and #env.root:GetDescendants() == 2
+		)
+		expectThrow("own ancestor", pcall(writeMember, a, "Parent", b))
 
-	it("injects one named failure and recovers", function()
-		local env = environment()
-		env.failNext "setParent"
-		expect(thrown(function()
-			env.createInstance("Folder", { Parent = env.root })
-		end)):toContain "injected failure in setParent"
-		local folder = (env.createInstance("Folder", { Parent = env.root }))
-		expect(folder.Parent):toEqual(env.root)
-		env.failNext("create", 2)
-		env.clearFailures()
-		env.createInstance "Folder"
-	end)
-
-	it("finds, names and relates instances", function()
-		local env = environment()
-		local a = (env.createInstance("Folder", { Name = "a", Parent = env.root }))
-		local b = (env.createInstance("Part", { Name = "b", Parent = a }))
-		expect(a:FindFirstChild "b"):toEqual(b)
-		expect(env.root:FindFirstChild("b", true)):toEqual(b)
-		expect(b:GetFullName()):toEqual "a.b"
-		expect(b:IsDescendantOf(env.root)):toEqual(true)
-		expect(b:FindFirstAncestor "a"):toEqual(a)
-		expect(a:FindFirstChildWhichIsA "BasePart"):toEqual(b)
-		expect(a:FindFirstChildOfClass "BasePart"):toEqual(nil)
-		expect(#env.root:GetDescendants()):toEqual(2)
-		expect(thrown(function()
-			a.Parent = b
-		end)):toContain "own ancestor"
+		local p1, p2 =
+			env.createInstance("Part", { Name = "a", Anchored = true }), env.createInstance("Part", { Name = "b" })
+		local model = env.createInstance("Model", { Name = "m", p1, p2, Parent = env.root })
+		model:SetAttribute("Tag", "x")
+		local view = env.snapshot(model)
+		assert(
+			#model:GetChildren() == 2
+				and p1.Parent == model
+				and model.Parent == env.root
+				and Roblox.isInstance(model)
+				and not Roblox.isInstance {}
+		)
+		assert(
+			view.className == "Model" and view.children[1].name == "a" and view.children[1].properties.Anchored == true
+		)
+		expect(view.attributes):toEqual { Tag = "x" }
 	end)
 
 	it("datatypes compare by value and report their type name and CFrame components", function()
 		local types = Roblox.datatypes
-		expect(types.Vector2.new(1, 2) == types.Vector2.new(1, 2)):toEqual(true)
-		expect(types.Vector3.new(1, 2, 3) == types.Vector3.new(1, 2, 4)):toEqual(false)
-		expect(types.Color3.new(0.5, 0, 1) == types.Color3.new(0.5, 0, 1)):toEqual(true)
-		expect(types.UDim.new(1, 2) == types.UDim.new(1, 2)):toEqual(true)
-		expect(types.UDim2.fromOffset(3, 4) == types.UDim2.new(0, 3, 0, 4)):toEqual(true)
-		expect(types.UDim2.fromScale(1, 1) == types.UDim2.fromOffset(1, 1)):toEqual(false)
 		local frame = types.CFrame.new(1, 2, 3) * types.CFrame.Angles(0, math.pi / 2, 0)
-		expect(frame == types.CFrame.new(1, 2, 3) * types.CFrame.Angles(0, math.pi / 2, 0)):toEqual(true)
-		expect(types.typeName(types.UDim2.new())):toEqual "UDim2"
 		local size = types.UDim2.new(0.5, 3, 1, 4)
-		expect(size.X == types.UDim.new(0.5, 3)):toEqual(true)
-		expect(size.Y.Offset):toEqual(4)
-		expect(size.Width == size.X and size.Height == size.Y):toEqual(true)
-		expect(types.UDim2.new(types.UDim.new(0.5, 3), types.UDim.new(1, 4)) == size):toEqual(true)
-		local turned = types.CFrame.new(1, 2, 3, 0, 0, 1, 0, 1, 0, -1, 0, 0)
-		local _, _, _, turnedRotation = types.readCFrame(turned)
-		expect(turnedRotation[3]):toEqual(1)
-		expect(turnedRotation[7]):toEqual(-1)
-		expect(types.typeName(frame)):toEqual "CFrame"
-		expect(types.typeName(5)):toEqual(nil)
+		local _, _, _, turnedRotation = types.readCFrame(types.CFrame.new(1, 2, 3, 0, 0, 1, 0, 1, 0, -1, 0, 0))
 		local x, y, z, rotation = types.readCFrame(frame)
-		expect({ x, y, z }):toEqual { 1, 2, 3 }
-		expect(#rotation):toEqual(9)
-		expect(select("#", frame:GetComponents())):toEqual(12)
-		expect(Roblox.typeName(types.Vector3.new())):toEqual "Vector3"
+		assert(
+			types.Vector2.new(1, 2) == types.Vector2.new(1, 2)
+				and types.Vector3.new(1, 2, 3) ~= types.Vector3.new(1, 2, 4)
+		)
+		assert(
+			types.Color3.new(0.5, 0, 1) == types.Color3.new(0.5, 0, 1) and types.UDim.new(1, 2) == types.UDim.new(1, 2)
+		)
+		assert(
+			types.UDim2.fromOffset(3, 4) == types.UDim2.new(0, 3, 0, 4)
+				and types.UDim2.fromScale(1, 1) ~= types.UDim2.fromOffset(1, 1)
+		)
+		assert(
+			frame == types.CFrame.new(1, 2, 3) * types.CFrame.Angles(0, math.pi / 2, 0)
+				and types.typeName(types.UDim2.new()) == "UDim2"
+		)
+		assert(size.X == types.UDim.new(0.5, 3) and size.Width == size.X and size.Height == size.Y)
+		assert(types.UDim2.new(types.UDim.new(0.5, 3), types.UDim.new(1, 4)) == size)
+		assert(size.Y.Offset == 4)
+		assert(turnedRotation[3] == 1 and turnedRotation[7] == -1)
+		assert(
+			types.typeName(frame) == "CFrame"
+				and types.typeName(5) == nil
+				and x == 1
+				and y == 2
+				and z == 3
+				and #rotation == 9
+		)
+		assert(select("#", frame:GetComponents()) == 12 and Roblox.typeName(types.Vector3.new()) == "Vector3")
 	end)
 
-	it("builtin gui classes declare layout and appearance members", function()
-		local env = Roblox.testEnvironment()
-		local frame = (env.createInstance "Frame")
-		frame.Size = Roblox.datatypes.UDim2.fromOffset(10, 20)
-		frame.BackgroundColor3 = Roblox.datatypes.Color3.new(1, 0, 0)
-		expect(frame.Position == Roblox.datatypes.UDim2.new()):toEqual(true)
-		for _, name in { "UIListLayout", "ScrollingFrame", "TextBox", "CanvasGroup" } do
-			expect(env.createInstance(name).ClassName):toEqual(name)
-		end
-		expect(env.createInstance("ScrollingFrame").CanvasPosition == Roblox.datatypes.Vector2.new()):toEqual(true)
-	end)
-
-	it("an engine-side poke fires property changes only when the value changes", function()
-		local env = Roblox.testEnvironment()
-		local frame = (env.createInstance "Frame")
-		local fired = 0
-		frame:GetPropertyChangedSignal("Visible"):Connect(function()
-			fired += 1
-		end)
-		env.poke(frame, "Visible", false)
-		env.poke(frame, "Visible", false)
-		env.poke(frame, "Visible", true)
-		expect(fired):toEqual(2)
-	end)
-
-	it("createInstance takes children in the array part and parents them", function()
-		local env = Roblox.testEnvironment()
-		local a = (env.createInstance("Part", { Name = "a" }))
-		local b = assert((env.createInstance("Part", { Name = "b" })))
-		local model = (env.createInstance("Model", { Name = "m", a, b, Parent = env.root }))
-		expect(#model:GetChildren()):toEqual(2)
-		expect(a.Parent):toEqual(model)
-		expect(model.Parent):toEqual(env.root)
-		expect(Roblox.isInstance(model)):toEqual(true)
-		expect(Roblox.isInstance {}):toEqual(false)
-	end)
-
-	it("Animator loads a track that plays, stops and reports Stopped and Ended", function()
-		local env = Roblox.testEnvironment()
-		local animator = (env.createInstance "Animator")
-		local animation = (env.createInstance("Animation", { AnimationId = "rbxassetid://1" }))
-		local track = Roblox.assertInstance(invoke(animator.LoadAnimation, animator, animation))
-		local seen: { string } = {}
-		signal(track.Stopped):Connect(function()
-			table.insert(seen, "stopped")
-		end)
-		signal(track.Ended):Connect(function()
-			table.insert(seen, "ended")
-		end)
-		local play = track.Play
-		invoke(play, track)
-		local speed = track.AdjustSpeed
-		invoke(speed, track, 2)
-		expect(track.IsPlaying):toEqual(true)
-		expect(track.Speed):toEqual(2)
-		local stop = track.Stop
-		invoke(stop, track)
-		invoke(stop, track)
-		expect(track.IsPlaying):toEqual(false)
-		expect(seen):toEqual { "stopped", "ended" }
-	end)
-
-	it("a snapshot lists the set properties, attributes and children of a tree", function()
-		local env = Roblox.testEnvironment()
-		local part = (env.createInstance("Part", { Name = "p", Anchored = true }))
-		local model = (env.createInstance("Model", { Name = "m", part }))
-		model:SetAttribute("Tag", "x")
-		local view = env.snapshot(model)
-		expect(view.className):toEqual "Model"
-		expect(view.attributes):toEqual { Tag = "x" }
-		expect(view.children[1].name):toEqual "p"
-		expect(view.children[1].properties.Anchored):toEqual(true)
-	end)
-
-	it("method tables written as plain function literals type-check without casts", function()
+	it("builtin gui classes, Animator tracks and plain function literal methods work", function()
 		local env = Roblox.testEnvironment {
 			classes = {
 				Gadget = {
@@ -1634,6 +1335,29 @@ describe("roblox test environment", function()
 				},
 			},
 		}
+		local frame = env.createInstance "Frame"
+		frame.Size = Roblox.datatypes.UDim2.fromOffset(10, 20)
+		frame.BackgroundColor3 = Roblox.datatypes.Color3.new(1, 0, 0)
+		expect(frame.Position == Roblox.datatypes.UDim2.new()):toEqual(true)
+		for _, name in { "UIListLayout", "ScrollingFrame", "TextBox", "CanvasGroup" } do
+			expect(env.createInstance(name).ClassName):toEqual(name)
+		end
+		expect(env.createInstance("ScrollingFrame").CanvasPosition == Roblox.datatypes.Vector2.new()):toEqual(true)
+
+		local animator = env.createInstance "Animator"
+		local animation = env.createInstance("Animation", { AnimationId = "rbxassetid://1" })
+		local track = Roblox.assertInstance(invoke(animator.LoadAnimation, animator, animation))
+		local seen: { string } = {}
+		signal(track.Stopped):Connect(push(seen, "stopped"))
+		signal(track.Ended):Connect(push(seen, "ended"))
+		invoke(track.Play, track)
+		invoke(track.AdjustSpeed, track, 2)
+		assert(track.IsPlaying == true and track.Speed == 2)
+		invoke(track.Stop, track)
+		invoke(track.Stop, track)
+		expect(track.IsPlaying):toEqual(false)
+		expect(seen):toEqual { "stopped", "ended" }
+
 		local gadget = env.createInstance "Gadget"
 		expect(invoke(gadget.Twice, gadget, 4)):toEqual(8)
 	end)
@@ -1647,20 +1371,19 @@ it("descendant registration order survives moves within an ancestor and advances
 	local child = env.createInstance("Folder", { Parent = first })
 	local peer = env.createInstance("Folder", { Parent = second })
 	local registered = assert(env.descendantOrderOf(root, child))
-	expect(registered < assert(env.descendantOrderOf(root, peer))):toBe(true)
+	assert(registered < assert(env.descendantOrderOf(root, peer)))
 	child.Parent = second
-	expect(env.descendantOrderOf(root, child)):toBe(registered)
-	expect(env.descendantOrderOf(first, child)):toBe(nil)
-	expect(assert(env.descendantOrderOf(second, child)) > assert(env.descendantOrderOf(second, peer))):toBe(true)
+	assert(env.descendantOrderOf(root, child) == registered and env.descendantOrderOf(first, child) == nil)
+	assert(assert(env.descendantOrderOf(second, child)) > assert(env.descendantOrderOf(second, peer)))
 	env.failNext "setParent"
 	expect(function()
 		child.Parent = first
 	end):toThrow()
-	expect(env.descendantOrderOf(root, child)):toBe(registered)
+	assert(env.descendantOrderOf(root, child) == registered)
 	second.Parent = nil
 	expect(env.descendantOrderOf(root, child)):toBe(nil)
 	second.Parent = root
-	expect(assert(env.descendantOrderOf(root, child)) > registered):toBe(true)
+	assert(assert(env.descendantOrderOf(root, child)) > registered)
 	child:Destroy()
 	expect(env.descendantOrderOf(root, child)):toBe(nil)
 	root:Destroy()

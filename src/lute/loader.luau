@@ -1,18 +1,12 @@
 --!strict
 
 local fs = require "@std/fs"
-
 local Paths = require "../core/path"
 local Chunk = require "./chunk"
 local Datatypes = require "../roblox/datatypes"
 
 export type Environment = { [string]: unknown }
-
-export type Files = {
-	exists: (path: string) -> boolean,
-	readFile: (path: string) -> string,
-}
-
+export type Files = { exists: (path: string) -> boolean, readFile: (path: string) -> string }
 export type Options = {
 	files: Files?,
 	aliases: { [string]: string }?,
@@ -21,23 +15,10 @@ export type Options = {
 	globals: Environment?,
 	transform: ((path: string, source: string) -> string)?,
 }
-
 export type Reference = { modulePath: string }
-
-export type Loader = {
-	require: (path: string) -> unknown,
-	reference: (path: string) -> Reference,
-}
+export type Loader = { require: (path: string) -> unknown, reference: (path: string) -> Reference }
 
 local requireRuntime: (string) -> unknown = require
-
-local function inherit(environment: Environment, index: Environment | ((Environment, string) -> unknown))
-	setmetatable(environment, { __index = index })
-end
-
-local function weakKeys<K, V>(registry: { [K]: V })
-	setmetatable(registry, { __mode = "ks" })
-end
 
 local function parent(path: string): string
 	return string.match(path, "^(.*)/[^/]*$") or ""
@@ -64,31 +45,27 @@ local function locate(module: string, exists: (string) -> boolean): string
 	error("no module at " .. module, 0)
 end
 
-local function moduleOf(file: string): string
-	return if string.sub(file, -10) == "/init.luau" or file == "init.luau"
-		then parent(file)
-		else string.sub(file, 1, -6)
-end
-
 local function warn(...: unknown)
-	local parts: { string } = {}
-	for index = 1, select("#", ...) do
-		table.insert(parts, tostring((select(index, ...))))
+	local n = select("#", ...)
+	local parts: { string } = table.create<<string>>(n)
+	for i = 1, n do
+		parts[i] = tostring((select(i, ...)))
 	end
 	print("[warn] " .. table.concat(parts, " "))
 end
 
 local function new(options: Options?): Loader
 	local settings: Options = options or {}
-	local sources: { [string]: string } = {}
-	local prefetched: { [string]: boolean } = {}
-	local function exists(path: string): boolean
-		return sources[path] ~= nil or fs.exists(path)
-	end
-	local function readFile(path: string): string
-		return sources[path] or fs.readFileToString(path)
-	end
-	local files: Files = settings.files or { exists = exists, readFile = readFile }
+	local sources: { [string]: string }, prefetched: { [string]: boolean } = {}, {}
+	local files: Files = settings.files
+		or {
+			exists = function(path: string): boolean
+				return sources[path] ~= nil or fs.exists(path)
+			end,
+			readFile = function(path: string): string
+				return sources[path] or fs.readFileToString(path)
+			end,
+		}
 	local function prefetch(directory: string)
 		if settings.files ~= nil or directory == "" or directory == "." or prefetched[directory] then
 			return
@@ -109,24 +86,20 @@ local function new(options: Options?): Loader
 	end
 	local aliases: { [string]: string } = settings.aliases or {}
 	local hostPaths: { string } = settings.hostPaths or {}
-	local resolved: { [string]: string } = {}
-	local loaded: { [string]: unknown } = {}
-	local loading: { [string]: boolean } = {}
+	local resolved: { [string]: string }, loaded: { [string]: unknown }, loading: { [string]: boolean } = {}, {}, {}
 	local environments: { [unknown]: Environment } = {}
-	weakKeys(environments)
-	local defaults: Environment = { warn = warn, typeof = Datatypes.typeof }
-	local supplied: Environment = settings.globals or {}
+	setmetatable(environments, { __mode = "ks" })
+	local defaults: Environment, supplied: Environment =
+		{ warn = warn, typeof = Datatypes.typeof }, settings.globals or {}
 	local globals: Environment = {}
-	inherit(globals, function(_: Environment, name: string): unknown
-		local value = supplied[name]
-		if value == nil then
-			value = defaults[name]
-		end
-		if value == nil then
-			value = (_G)[name]
-		end
-		return value
-	end)
+	setmetatable(globals, {
+		__index = function(_: Environment, name: string): unknown
+			return if supplied[name] ~= nil
+				then supplied[name]
+				elseif defaults[name] ~= nil then defaults[name]
+				else (_G)[name]
+		end,
+	})
 	for name, value in _G do
 		if supplied[name] == nil and defaults[name] == nil then
 			rawset(globals, name, value)
@@ -155,37 +128,30 @@ local function new(options: Options?): Loader
 		if loading[path] then
 			error("a module requires itself through a cycle: " .. path, 0)
 		end
-		local cached = loaded[path]
-		if cached ~= nil then
-			return cached
+		if loaded[path] ~= nil then
+			return loaded[path]
 		end
-		local module = moduleOf(path)
-		if not hosted(path) then
-			prefetch(parent(path))
-		end
+		local isInit = string.sub(path, -10) == "/init.luau"
+		local module = if isInit or path == "init.luau" then parent(path) else string.sub(path, 1, -6)
 		if hosted(path) then
-			local requireHost = settings.requireHost
-			assert(requireHost ~= nil, "a loader with hostPaths needs requireHost")
-			local value = requireHost(module)
+			local value = assert(settings.requireHost, "a loader with hostPaths needs requireHost")(module)
 			loaded[path] = value
 			return value
 		end
-		local directory = if string.sub(path, -10) == "/init.luau" then parent(module) else parent(path)
+		prefetch(parent(path))
+		local directory = if isInit then parent(module) else parent(path)
 		local environment: Environment = {}
-		inherit(environment, globals)
+		setmetatable(environment, { __index = globals })
 		environment.require = function(target: string | Reference): unknown
 			if type(target) == "table" then
 				return import(file(normalize(target.modulePath)))
 			end
-			local request = target
-			if string.sub(request, 1, 5) == "@std/" or string.sub(request, 1, 6) == "@lute/" then
-				return requireRuntime(request)
-			end
-			if string.sub(request, 1, 6) == "@self/" then
-				return import(file(normalize(join(module, string.sub(request, 7)))))
-			elseif string.sub(request, 1, 1) == "@" then
-				local requested = string.sub(request, 2)
-				local matched: string? = nil
+			if string.sub(target, 1, 5) == "@std/" or string.sub(target, 1, 6) == "@lute/" then
+				return requireRuntime(target)
+			elseif string.sub(target, 1, 6) == "@self/" then
+				return import(file(normalize(join(module, string.sub(target, 7)))))
+			elseif string.sub(target, 1, 1) == "@" then
+				local requested, matched: string? = string.sub(target, 2), nil
 				for alias in aliases do
 					if
 						#alias > 0
@@ -195,32 +161,27 @@ local function new(options: Options?): Loader
 						matched = alias
 					end
 				end
-				assert(matched ~= nil, `{path} requires an unknown alias: {request}`)
-				local root = assert(aliases[matched])
-				return import(file(normalize(join(root, string.sub(requested, #matched + 2)))))
+				assert(matched ~= nil, `{path} requires an unknown alias: {target}`)
+				return import(file(normalize(join(assert(aliases[matched]), string.sub(requested, #matched + 2)))))
 			end
 			assert(
-				string.sub(request, 1, 2) == "./" or string.sub(request, 1, 3) == "../",
-				`{path} requires an unsupported path: {request}`
+				string.sub(target, 1, 2) == "./" or string.sub(target, 1, 3) == "../",
+				`{path} requires an unsupported path: {target}`
 			)
-			return import(file(normalize(join(directory, request))))
+			return import(file(normalize(join(directory, target))))
 		end
 		environment.getfenv = function(target: unknown): Environment
-			if type(target) == "function" then
-				return environments[target] or environment
-			end
-			return environment
+			return if type(target) == "function" then environments[target] or environment else environment
 		end
 		loading[path] = true
 		local ok, value = pcall(function(): unknown
 			local source = files.readFile(path)
-			local transform = settings.transform
-			if transform ~= nil then
-				source = transform(path, source)
+			if settings.transform ~= nil then
+				source = settings.transform(path, source)
 			end
-			local loaded: unknown =
+			local result: unknown =
 				Chunk.load(source, { name = "./" .. path, environment = environment, injectGlobals = false })()
-			return loaded
+			return result
 		end)
 		loading[path] = nil
 		if not ok then
@@ -235,14 +196,11 @@ local function new(options: Options?): Loader
 
 	local function reference(path: string): Reference
 		local made: Reference = { modulePath = path }
-		local function attach(value: Reference)
-			setmetatable(value, {
-				__index = function(_: Reference, child: string): Reference
-					return reference(path .. "/" .. child)
-				end,
-			})
-		end
-		attach(made)
+		setmetatable(made, {
+			__index = function(_: Reference, child: string): Reference
+				return reference(path .. "/" .. child)
+			end,
+		})
 		return made
 	end
 

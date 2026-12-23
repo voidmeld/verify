@@ -14,11 +14,7 @@ export type Session = {
 	alive: (remainingSeconds: number) -> boolean,
 	close: () -> (),
 }
-export type Backend = {
-	now: () -> number,
-	sleep: (number) -> (),
-	launch: (url: string, deadline: number) -> Session,
-}
+export type Backend = { now: () -> number, sleep: (number) -> (), launch: (url: string, deadline: number) -> Session }
 export type Selection = { caseIds: { string }?, entry: string? }
 export type ReadReport = (runId: string, deadline: number) -> unknown
 export type Options = {
@@ -33,10 +29,11 @@ export type Options = {
 	backend: Backend?,
 }
 
-local function encode(value: string): string
-	return (string.gsub(value, "[^%w%-%._~]", function(byte)
-		return string.format("%%%02X", string.byte(byte))
-	end))
+local WINDOWS_UNSUPPORTED =
+	"the reference Player launcher supports macOS only: on Windows one launch starts more than one Player process and no open-file query binds the report log to one of them; supply a backend"
+
+local function encodeChar(byte: string): string
+	return string.format("%%%02X", string.byte(byte))
 end
 
 local function url(placeId: number, runId: string, selection: Selection?): string
@@ -49,18 +46,20 @@ local function url(placeId: number, runId: string, selection: Selection?): strin
 			fields.verifyEntry = selection.entry
 		end
 		if selection.caseIds ~= nil then
-			local seen: { [string]: boolean } = {}
-			local ids: json.Array = {}
-			for _, id in selection.caseIds do
+			local seen: { [string]: boolean }, ids: json.Array = {}, {}
+			for i, id in selection.caseIds do
 				assert(id ~= "" and not seen[id], "Player case ids must be unique and nonempty")
 				seen[id] = true
-				table.insert(ids, id)
+				ids[i] = id
 			end
 			assert(#ids > 0, "Player case selection must not be empty")
 			fields.verifyCases = ids
 		end
 	end
-	return "roblox://placeId=" .. string.format("%.0f", placeId) .. "&launchData=" .. encode(json.serialize(fields))
+	return "roblox://placeId="
+		.. string.format("%.0f", placeId)
+		.. "&launchData="
+		.. (string.gsub(json.serialize(fields), "[^%w%-%._~]", encodeChar))
 end
 
 local function command(argv: { string }, seconds: number): Bounded.Result
@@ -71,16 +70,15 @@ local function command(argv: { string }, seconds: number): Bounded.Result
 end
 
 local function players(listing: string): ({ number }, { [number]: boolean })
-	local values: { number } = {}
-	local trays: { [number]: boolean } = {}
+	local values: { number }, trays: { [number]: boolean } = {}, {}
 	for line in string.gmatch(listing, "[^\n]+") do
 		local digits, executable, rest = string.match(line, "^%s*(%d+)%s+(%S+)(.*)$")
-		if digits ~= nil and executable ~= nil and string.match(executable, "/RobloxPlayer$") ~= nil then
+		if digits and executable and string.match(executable, "/RobloxPlayer$") then
 			local value = assert(tonumber(digits))
-			if string.find(rest or "", " -launchToTray", 1, true) ~= nil then
+			if string.find(rest or "", " -launchToTray", 1, true) then
 				trays[value] = true
 			else
-				table.insert(values, value)
+				values[#values + 1] = value
 			end
 		end
 	end
@@ -93,8 +91,6 @@ local function pids(seconds: number): ({ number }, { [number]: boolean })
 	return players(result.stdout)
 end
 
-local TRAY_ADOPT_SECONDS = 5
-
 local function modified(path: string, seconds: number): number
 	local result = command({ "/usr/bin/stat", "-f", "%m", path }, seconds)
 	return if result.ok then tonumber((string.gsub(result.stdout, "%s", ""))) or 0 else 0
@@ -105,14 +101,8 @@ local function identity(pid: number, seconds: number): string
 	return if result.ok then result.stdout else ""
 end
 
-local WINDOWS_UNSUPPORTED =
-	"the reference Player launcher supports macOS only: on Windows one launch starts more than one Player process and no open-file query binds the report log to one of them; supply a backend"
-
 local function supported(): (boolean, string?)
-	if system.win32 then
-		return false, WINDOWS_UNSUPPORTED
-	end
-	return true, nil
+	return not system.win32, if system.win32 then WINDOWS_UNSUPPORTED else nil
 end
 
 local function nativeLaunch(address: string, deadline: number): Session
@@ -124,15 +114,13 @@ local function nativeLaunch(address: string, deadline: number): Session
 	local launchedAt = os.time()
 	local opened = command({ "/usr/bin/open", address }, deadline - os.clock())
 	assert(opened.ok, opened.stderr)
-	local openedAt = os.clock()
-	local pid: number? = nil
+	local openedAt, pid: number? = os.clock(), nil
 	while pid == nil do
 		local found, idle = pids(deadline - os.clock())
 		assert(#found <= 1, "multiple Players appeared; refusing ambiguous process ownership")
 		pid = found[1]
-		if pid == nil and os.clock() - openedAt >= TRAY_ADOPT_SECONDS then
-			local only: number? = nil
-			local count = 0
+		if pid == nil and os.clock() - openedAt >= 5 then
+			local only: number?, count = nil, 0
 			for tray in idle do
 				if trays[tray] then
 					only = tray
@@ -146,8 +134,7 @@ local function nativeLaunch(address: string, deadline: number): Session
 			task.wait(math.min(0.1, math.max(0, deadline - os.clock())))
 		end
 	end
-	local owned = pid
-	assert(owned ~= nil)
+	local owned = assert(pid)
 	local started = identity(owned, 2)
 	assert(
 		started ~= "" and string.find(started, "/RobloxPlayer", 1, true) ~= nil,
@@ -157,37 +144,37 @@ local function nativeLaunch(address: string, deadline: number): Session
 	local function same(seconds: number): boolean
 		return not closed and identity(owned, seconds) == started
 	end
-	local function close()
-		if same(2) then
-			local result = command({ "kill", "-KILL", tostring(owned) }, 2)
-			assert(result.ok, "could not stop owned Player: " .. result.stderr)
-		end
-		closed = true
-	end
 	return {
 		alive = same,
-		close = close,
+		close = function()
+			if same(2) then
+				local result = command({ "kill", "-KILL", tostring(owned) }, 2)
+				assert(result.ok, "could not stop owned Player: " .. result.stderr)
+			end
+			closed = true
+		end,
 		read = function(seconds)
 			local files = command({ "/usr/sbin/lsof", "-a", "-p", tostring(owned), "-Fn" }, seconds)
 			assert(files.ok, "cannot identify the owned Player log: " .. files.stderr)
-			local candidates: { string } = {}
+			local candidates: { string }, seen: { [string]: boolean } = {}, {}
 			for line in string.gmatch(files.stdout, "[^\n]+") do
 				local file = string.match(line, "^n(.+)$")
 				if
-					file ~= nil
+					file
+					and not seen[file]
 					and string.find(file, "/Logs/Roblox/", 1, true)
 					and string.find(file, "_Player_", 1, true)
 					and string.sub(file, -4) == ".log"
-					and not table.find(candidates, file)
 					and modified(file, seconds) >= launchedAt - 1
 				then
-					table.insert(candidates, file)
+					seen[file] = true
+					candidates[#candidates + 1] = file
 				end
 			end
 			table.sort(candidates)
-			local bytes: { string } = {}
-			for _, file in candidates do
-				table.insert(bytes, fs.readFileToString(file))
+			local bytes: { string } = table.create<<string>>(#candidates)
+			for i, file in candidates do
+				bytes[i] = fs.readFileToString(file)
 			end
 			return table.concat(bytes, "\n")
 		end,
@@ -203,8 +190,7 @@ local NATIVE: Backend = {
 }
 
 local function fromLog(bytes: string, runId: string): Core.Report?
-	local complete = string.match(bytes, "^(.*)\n") or ""
-	local payload, reason = Core.receipt(complete, "VERIFY_REPORT")
+	local payload, reason = Core.receipt(string.match(bytes, "^(.*)\n") or "", "VERIFY_REPORT")
 	if payload ~= nil then
 		return Channel.receive(Wire.parse(payload), runId)
 	end
@@ -212,20 +198,10 @@ local function fromLog(bytes: string, runId: string): Core.Report?
 	return nil
 end
 
-local function fromStore(readReport: ReadReport, runId: string, deadline: number): Core.Report?
-	local value = readReport(runId, deadline)
-	if value == nil then
-		return nil
-	end
-	local envelope = if type(value) == "string" then Wire.parse(value) else value
-	return Channel.receive(envelope, runId)
-end
-
 local function run(options: Options): Core.BatchOutcome
 	local address = url(options.placeId, options.runId, { caseIds = options.caseIds, entry = options.entry })
-	local seconds = options.deadlineSeconds or 90
+	local seconds, interval = options.deadlineSeconds or 90, options.reportIntervalSeconds or 0.1
 	assert(seconds > 0 and seconds < math.huge, "Player deadline must be finite and positive")
-	local interval = options.reportIntervalSeconds or 0.1
 	assert(interval > 0 and interval < math.huge, "Player report interval must be finite and positive")
 	local readReport = options.readReport
 	assert(
@@ -234,9 +210,7 @@ local function run(options: Options): Core.BatchOutcome
 	)
 	local backend = options.backend or NATIVE
 	local deadline = backend.now() + seconds
-	local session: Session? = nil
-	local timedOut = false
-	local lastBytes = ""
+	local session: Session?, timedOut, lastBytes = nil, false, ""
 	local ok, result = pcall(function(): Core.Report
 		local active = backend.launch(address, deadline)
 		session = active
@@ -246,10 +220,16 @@ local function run(options: Options): Core.BatchOutcome
 				timedOut = true
 				error("Player did not emit a complete report before its deadline", 0)
 			end
-			local report: Core.Report? = nil
+			local report: Core.Report?
 			local reader = readReport
 			if reader ~= nil then
-				report = fromStore(reader, options.runId, deadline)
+				local value = reader(options.runId, deadline)
+				report = if value == nil
+					then nil
+					else Channel.receive(
+						if type(value) == "string" then Wire.parse(value) else value,
+						options.runId
+					)
 			else
 				lastBytes = active.read(remaining)
 				report = fromLog(lastBytes, options.runId)
@@ -272,7 +252,7 @@ local function run(options: Options): Core.BatchOutcome
 	end)
 	local cleanupOk, cleanupError = pcall(function()
 		if session ~= nil then
-			(session).close()
+			session.close()
 		end
 	end)
 	if not cleanupOk then

@@ -24,7 +24,6 @@ local function witness()
 	local weak: { token: {}? } = { token = {} }
 	return setmetatable(weak, { __mode = "vs" })
 end
-
 export type Witness = typeof(witness())
 export type Host = {
 	now: () -> number,
@@ -33,60 +32,53 @@ export type Host = {
 	growStringTable: (() -> { string })?,
 	pressure: () -> (),
 }
-export type Memory = {
-	settle: (options: Options?) -> Reading,
-	measure: <T>(spec: Spec<T>, options: Options?) -> Result,
-}
+export type Memory =
+	{ settle: (options: Options?) -> Reading, measure: <T>(spec: Spec<T>, options: Options?) -> Result }
 
 local METHOD = "gc-witness-low-water/5"
 local STRING_TABLE_GROWTH = 300000
 
-local function integer(value: number, minimum: number): boolean
-	return value >= minimum and value < math.huge and value % 1 == 0
+local function integer(v: number, min: number): boolean
+	return v >= min and v < math.huge and v % 1 == 0
 end
 
 local function create(host: Host): Memory
 	local function settle(options: Options?): Reading
-		local settings: Options = options or {}
-		local cycles = settings.cycles or 4
-		local maximum = settings.maxAllocations or 1000000
-		local seconds = settings.deadlineSeconds or 5
+		local s: Options = options or {}
+		local cycles, maximum, seconds = s.cycles or 4, s.maxAllocations or 1000000, s.deadlineSeconds or 5
 		assert(integer(cycles, 2), "memory cycles must be an integer of at least two")
 		assert(integer(maximum, 1), "memory maxAllocations must be a positive integer")
 		assert(seconds > 0 and seconds < math.huge, "memory deadlineSeconds must be positive and finite")
-		local deadline = host.now() + seconds
-		local low = math.huge
-		local allocations = 0
+		local deadline, low, allocations = host.now() + seconds, math.huge, 0
+		local function sample()
+			local heap = host.heap()
+			assert(heap >= 0 and heap < math.huge, "memory heap reading must be finite and nonnegative")
+			low = math.min(low, heap)
+		end
 		for cycle = 1, cycles do
-			local witness = host.witness()
-			while witness.token ~= nil do
+			local w = host.witness()
+			while w.token ~= nil do
 				assert(host.now() < deadline, "memory collection progress exceeded its deadline")
 				assert(allocations < maximum, "memory collection progress exceeded its allocation limit")
 				host.pressure()
 				allocations += 1
 				if cycle > 1 then
-					local heap = host.heap()
-					assert(heap >= 0 and heap < math.huge, "memory heap reading must be finite and nonnegative")
-					low = math.min(low, heap)
+					sample()
 				end
 			end
 			if cycle > 1 then
-				local heap = host.heap()
-				assert(heap >= 0 and heap < math.huge, "memory heap reading must be finite and nonnegative")
-				low = math.min(low, heap)
+				sample()
 			end
 		end
 		return { heapKb = low, cycles = cycles, allocations = allocations }
 	end
 
 	local function measure<T>(spec: Spec<T>, options: Options?): Result
-		local warmup = spec.warmup or 0
-		local rehearsals = spec.rehearsals or 0
+		local warmup, rehearsals = spec.warmup or 0, spec.rehearsals or 0
 		assert(integer(warmup, 0), "memory warmup must be a nonnegative integer")
 		assert(integer(spec.iterations, 1), "memory iterations must be a positive integer")
 		assert(integer(rehearsals, 0), "memory rehearsals must be a nonnegative integer")
-		local mounted: Reading? = nil
-		local measuring = false
+		local mounted: Reading?, measuring = nil, false
 		local function exercise()
 			local state = spec.setup()
 			local ran, problem = pcall(function()
@@ -101,10 +93,7 @@ local function create(host: Host): Memory
 					mounted = reading
 				end
 			end)
-			local cleaned, cleanupProblem = pcall(function()
-				spec.teardown(state)
-				return true
-			end)
+			local cleaned, cleanupProblem = pcall(spec.teardown, state)
 			if not ran then
 				error(
 					tostring(problem) .. (if cleaned then "" else "; cleanup failed: " .. tostring(cleanupProblem)),
@@ -127,9 +116,7 @@ local function create(host: Host): Memory
 		exercise()
 		local teardown = settle(options)
 		local held = assert(mounted)
-		if anchored then
-			assert(#anchored > 0, "memory string table anchor was released")
-		end
+		assert(not anchored or #anchored > 0, "memory string table anchor was released")
 		return {
 			method = METHOD,
 			baseline = baseline,
@@ -144,26 +131,26 @@ local function create(host: Host): Memory
 	return { settle = settle, measure = measure }
 end
 
+local function fillStrings(prefix: string, label: string): { string }
+	local out = table.create(STRING_TABLE_GROWTH, "")
+	for i = 1, STRING_TABLE_GROWTH do
+		out[i] = `{prefix}{i}`
+	end
+	assert(#out == STRING_TABLE_GROWTH, label)
+	return out
+end
+
 local bound = create {
 	now = os.clock,
 	heap = gcinfo,
 	witness = witness,
 	growStringTable = function()
-		local held = table.create(STRING_TABLE_GROWTH, "")
-		for index = 1, STRING_TABLE_GROWTH do
-			held[index] = `capacity{index}`
-		end
-		assert(#held == STRING_TABLE_GROWTH, "memory string table growth failed")
-		local headroom = table.create(STRING_TABLE_GROWTH, "")
-		for index = 1, STRING_TABLE_GROWTH do
-			headroom[index] = `headroom{index}`
-		end
-		assert(#headroom == STRING_TABLE_GROWTH, "memory string table headroom failed")
+		local held = fillStrings("capacity", "memory string table growth failed")
+		fillStrings("headroom", "memory string table headroom failed")
 		return held
 	end,
 	pressure = function()
-		local scratch = buffer.create(8192)
-		assert(buffer.len(scratch) == 8192, "memory pressure allocation failed")
+		assert(buffer.len(buffer.create(8192)) == 8192, "memory pressure allocation failed")
 	end,
 }
 

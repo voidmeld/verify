@@ -1,5 +1,4 @@
 --!strict
-
 local Arguments = require "./remote-arguments"
 local Core = require "../core"
 local Registries = require "./experience-registry"
@@ -21,18 +20,19 @@ export type Options = {
 	frameSeconds: number,
 }
 
+local WEAK_K = { __mode = "ks" }
 local function same(object: Instance): Instance?
 	return object
 end
+local function noop() end
 
 local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
-	local capabilities = table.clone(options.capabilities)
-	local available: { [string]: true } = {}
+	local capabilities, available: { [string]: true } = table.clone(options.capabilities), {}
 	for _, capability in capabilities do
 		available[capability] = true
 	end
 	local registries: { [Actor]: Registries.Registry } = {}
-	setmetatable(registries, { __mode = "ks" })
+	setmetatable(registries, WEAK_K)
 	local function registryFor(actor: Actor): Registries.Registry
 		local registry = registries[actor]
 		if registry == nil then
@@ -41,14 +41,15 @@ local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 		end
 		return registry
 	end
+	local function addCap(cap: string)
+		if not available[cap] then
+			available[cap], capabilities[#capabilities + 1] = true, cap
+		end
+	end
 	local function advertise(actor: Actor)
 		for _, name in Registries.capabilities(registryFor(actor)) do
-			for _, capability in { name, actor.actor .. ":" .. name } do
-				if not available[capability] then
-					available[capability] = true
-					table.insert(capabilities, capability)
-				end
-			end
+			addCap(name)
+			addCap(actor.actor .. ":" .. name)
 		end
 	end
 	advertise(options.server)
@@ -56,8 +57,7 @@ local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 		advertise(client)
 	end
 	if options.capture then
-		available.capture = true
-		table.insert(capabilities, "capture")
+		available.capture, capabilities[#capabilities + 1] = true, "capture"
 	end
 	table.sort(capabilities)
 	local made: Core.CaseHost = {
@@ -69,8 +69,7 @@ local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 		capture = options.capture,
 		invoke = function(request: Core.OperationRequest): unknown
 			local actor = options.resolve(request.actor)
-			local registry = registryFor(actor)
-			local payload = Arguments.pack(request.payload)
+			local registry, payload = registryFor(actor), Arguments.pack(request.payload)
 			local result = Arguments.pack(actor.run(function(): unknown
 				local copied = table.clone(request)
 				copied.payload = Arguments.unpack(payload, same)
@@ -79,7 +78,7 @@ local function host(options: Options): (Core.CaseHost, (client: Actor) -> ())
 			local value = Arguments.unpack(result, same)
 			return value
 		end,
-		close = function() end,
+		close = noop,
 	}
 	return made, function(client: Actor)
 		advertise(client)

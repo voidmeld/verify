@@ -4,6 +4,7 @@
 *.lua text diff=lua
 *.md text diff=markdown
 *.json text
+*.bin -text
 *.toml text
 
 *.rbxl filter=lfs diff=lfs merge=lfs -text

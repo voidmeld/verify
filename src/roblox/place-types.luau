@@ -1,5 +1,4 @@
 --!strict
-
 local Environment = require "./environment"
 local Datatypes = require "./datatypes"
 local DeviceCatalog = require "./device-catalog"
@@ -36,7 +35,6 @@ export type ServiceRuntime = {
 	tagRemoved: { [string]: Environment.Signal },
 	guidCount: number,
 }
-
 export type Runtime = ServiceRuntime & {
 	globals: { [string]: unknown },
 	requireInstance: (unknown) -> Vm.Value,
@@ -46,7 +44,6 @@ export type Runtime = ServiceRuntime & {
 	screenArea: (screen: Instance) -> { x: number, y: number, width: number, height: number },
 	device: () -> DeviceCatalog.Device,
 }
-
 export type Seat = {
 	role: "server" | "client",
 	ordinal: number,
@@ -55,11 +52,7 @@ export type Seat = {
 	methods: { [string]: { [string]: unknown } },
 	refuse: (message: string) -> never,
 }
-export type SeatRuntime = Runtime & {
-	frame: (seconds: number) -> (),
-	stopScript: (Instance) -> (),
-}
-
+export type SeatRuntime = Runtime & { frame: (seconds: number) -> (), stopScript: (Instance) -> () }
 export type Host<B = unknown, C = Chunk> = {
 	read readFile: (path: string) -> string,
 	read compile: (source: string) -> B,
@@ -67,26 +60,18 @@ export type Host<B = unknown, C = Chunk> = {
 	read encodeJson: (value: unknown) -> string,
 	read decodeJson: (text: string) -> unknown,
 }
-
 export type Cache<B = unknown, C = Chunk> = {
 	read: (path: string) -> string,
 	bytecode: (path: string) -> B,
 	load: (path: string, environment: { [string]: unknown }) -> C,
 }
-
-export type Mounted = {
-	root: Instance,
-	scripts: { Instance },
-	sources: { [Instance]: string },
-}
-
+export type Mounted = { root: Instance, scripts: { Instance }, sources: { [Instance]: string } }
 export type Client = {
 	name: string,
 	userId: number,
 	viewport: { x: number, y: number },
 	displaySize: DeviceCatalog.DisplaySize?,
 }
-
 export type Options<B = unknown> = {
 	aliases: { [string]: string },
 	cache: Cache<B>,

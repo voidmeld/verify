@@ -12,28 +12,18 @@ type Report = Verify.Report
 type Runtime = LuteRuntime.Runtime
 
 export type Load = (locator: string) -> unknown
-
 export type Registrar = (locator: string, harness: Verify.Harness) -> ()
-
-export type LoadDisposition = {
-	status: "skipped" | "unsupported",
-	reason: string?,
-	missingCapabilities: { string }?,
-}
-
+export type LoadDisposition = { status: "skipped" | "unsupported", reason: string?, missingCapabilities: { string }? }
 export type Operations = {
 	load: Load,
 	now: (() -> number)?,
-
 	classifyLoadFailure: ((locator: string, thrown: unknown) -> LoadDisposition?)?,
 }
-
 export type SelfRegisteringOperations = {
 	load: Registrar,
 	now: (() -> number)?,
 	classifyLoadFailure: ((locator: string, thrown: unknown) -> LoadDisposition?)?,
 }
-
 export type Options = {
 	bind: ((Verify.Context) -> Verify.CaseHost)?,
 	cancelled: (() -> boolean)?,
@@ -43,10 +33,13 @@ export type Options = {
 	caseIdStyle: ("unit-prefixed" | "bare")?,
 	selection: Verify.Selection?,
 }
-
-export type Arguments = {
-	extras: { string },
-	selection: Verify.Selection?,
+export type Arguments = { extras: { string }, selection: Verify.Selection? }
+export type Worker = {
+	arguments: () -> Arguments,
+	runBatch: (batch: PlanBatch, operations: Operations, options: Options?) -> Report,
+	runBatchSelfRegistering: (batch: PlanBatch, operations: SelfRegisteringOperations, options: Options?) -> Report,
+	main: (operations: Operations, options: Options?) -> (),
+	mainSelfRegistering: (operations: SelfRegisteringOperations, options: Options?) -> (),
 }
 
 local DEFAULT_CAPABILITIES = { "local-luau", "worker" }
@@ -59,7 +52,7 @@ local function runBatchWith(
 	register: Registrar?,
 	load: Load?
 ): Report
-	local settings: Options = if options ~= nil then options else {}
+	local settings: Options = options or {}
 	local executor = settings.executor or "lute"
 	local capabilities = settings.capabilities or DEFAULT_CAPABILITIES
 	local environment = settings.environment or { runtime = "lute" }
@@ -75,37 +68,31 @@ local function runBatchWith(
 		selection = settings.selection,
 	}
 	local session = Verify.createSession(sessionOptions)
-
 	for _, unit in batch.units do
-		local phase = if selfRegistering then "registration" else "load"
-		local classify = true
-		local succeeded: boolean
-		local value: unknown
+		local phase, classify = if selfRegistering then "registration" else "load", true
+		local succeeded: boolean, value: unknown
 		if selfRegistering then
 			session:open(unit.locator)
 			succeeded, value = pcall(assert(register), unit.locator, session:harness())
 			session:close()
 		else
-			local loaded, result = pcall(assert(load), unit.locator)
-			succeeded, value = loaded, result
-			if loaded then
+			succeeded, value = pcall(assert(load), unit.locator)
+			if succeeded then
 				classify = false
-				local registration = Vm.value(result)
-				if type(registration) == "function" then
+				local reg = Vm.value(value)
+				if type(reg) == "function" then
 					phase = "registration"
 					session:open(unit.locator)
-					succeeded, value = pcall(registration, session:harness())
+					succeeded, value = pcall(reg, session:harness())
 					session:close()
 				else
-					succeeded = false
-					value = "the loaded value is not a registration function"
+					succeeded, value = false, "the loaded value is not a registration function"
 				end
 			end
 		end
 		if succeeded then
 			continue
 		end
-
 		local disposition: LoadDisposition? = nil
 		if classify and operations.classifyLoadFailure ~= nil then
 			local classified, verdict = pcall(operations.classifyLoadFailure, unit.locator, value)
@@ -144,39 +131,27 @@ local function runBatchWith(
 	return session:run()
 end
 
-local TIER_PREFIX = "tier:"
-
 local function parseArguments(arguments: { string }): Arguments
 	local extras: { string } = {}
-	local separator = table.find(arguments, "--")
-	if separator ~= nil then
-		for index = separator + 1, #arguments do
-			table.insert(extras, arguments[index])
-		end
+	local sep = table.find(arguments, "--")
+	if sep ~= nil then
+		table.move(arguments, sep + 1, #arguments, 1, extras)
 	end
-	local ids: { string } = {}
-	local tags: { string } = {}
-	local sources: { string } = {}
-	local nameFilter: string? = nil
-	local tiers: { [string]: boolean } = {}
-	local tiered = false
+	local ids: { string }, tags: { string }, sources: { string } = {}, {}, {}
+	local nameFilter: string?, tiers: { [string]: boolean }, tiered = nil, {}, false
 	for _, extra in extras do
-		local case = string.match(extra, "^%-%-case=(.+)$")
-		local tag = string.match(extra, "^%-%-tag=(.+)$")
-		local tier = string.match(extra, "^%-%-tier=(.+)$")
-		local contains = string.match(extra, "^%-%-name=(.+)$")
-		local source = string.match(extra, "^%-%-source=(.+)$")
-		if case ~= nil then
-			table.insert(ids, case)
-		elseif contains ~= nil then
-			nameFilter = contains
-		elseif source ~= nil then
-			table.insert(sources, source)
-		elseif tag ~= nil then
-			table.insert(tags, tag)
-		elseif tier ~= nil then
+		local flag, val = string.match(extra, "^%-%-(%a+)=(.+)$")
+		if flag == "case" and val then
+			ids[#ids + 1] = val
+		elseif flag == "name" then
+			nameFilter = val
+		elseif flag == "source" and val then
+			sources[#sources + 1] = val
+		elseif flag == "tag" and val then
+			tags[#tags + 1] = val
+		elseif flag == "tier" and val then
 			tiered = true
-			for name in string.gmatch(tier, "[^,]+") do
+			for name in string.gmatch(val, "[^,]+") do
 				tiers[name] = true
 			end
 		end
@@ -184,21 +159,20 @@ local function parseArguments(arguments: { string }): Arguments
 	if #ids == 0 and #tags == 0 and #sources == 0 and nameFilter == nil and not tiered then
 		return { extras = extras, selection = nil }
 	end
-	local predicate: Verify.SelectionPredicate? = nil
-	if tiered then
-		predicate = function(subject: Verify.SelectionSubject): boolean
+	local predicate: Verify.SelectionPredicate? = if tiered
+		then function(subject: Verify.SelectionSubject): boolean
 			local declared = false
 			for _, tag in subject.tags do
-				if string.sub(tag, 1, #TIER_PREFIX) == TIER_PREFIX then
+				if string.sub(tag, 1, 5) == "tier:" then
 					declared = true
-					if tiers[string.sub(tag, #TIER_PREFIX + 1)] then
+					if tiers[string.sub(tag, 6)] then
 						return true
 					end
 				end
 			end
 			return not declared
 		end
-	end
+		else nil
 	return {
 		extras = extras,
 		selection = {
@@ -213,30 +187,16 @@ local function parseArguments(arguments: { string }): Arguments
 end
 
 local function mainWith(runtime: Runtime, run: (PlanBatch, Options?) -> Report, options: Options?)
-	local arguments = runtime.process.arguments
-	local parsed = parseArguments(arguments)
-	local batchPath = arguments[1]
-	local resultPath = arguments[2]
-	if batchPath == nil or resultPath == nil then
+	local args = runtime.process.arguments
+	if args[1] == nil or args[2] == nil then
 		runtime.stdio.print "verify worker: usage: <worker>.luau <batch.json> <result.json>"
 		runtime.process.exit(1)
 		return
 	end
-	local batch = Batch.decode(runtime.fs.read(batchPath))
 	local settings: Options = if options ~= nil then table.clone(options) else {}
-	if settings.selection == nil then
-		settings.selection = parsed.selection
-	end
-	runtime.fs.write(resultPath, Wire.encode(run(batch, settings)))
+	settings.selection = settings.selection or parseArguments(args).selection
+	runtime.fs.write(args[2], Wire.encode(run(Batch.decode(runtime.fs.read(args[1])), settings)))
 end
-
-export type Worker = {
-	arguments: () -> Arguments,
-	runBatch: (batch: PlanBatch, operations: Operations, options: Options?) -> Report,
-	runBatchSelfRegistering: (batch: PlanBatch, operations: SelfRegisteringOperations, options: Options?) -> Report,
-	main: (operations: Operations, options: Options?) -> (),
-	mainSelfRegistering: (operations: SelfRegisteringOperations, options: Options?) -> (),
-}
 
 local function create(runtime: Runtime): Worker
 	return {
@@ -267,7 +227,6 @@ local function create(runtime: Runtime): Worker
 end
 
 local bound = create(LuteRuntime)
-
 return {
 	parseArguments = parseArguments,
 	create = create,

@@ -1,5 +1,4 @@
 --!strict
-
 local Core = require "../core"
 local Shape = require "../core/shape"
 local ReportChannel = require "./report-channel"
@@ -19,12 +18,13 @@ local function launch(raw: unknown, decode: (string) -> unknown): Launch?
 		return nil
 	end
 	local fields = Shape.record(value, "launch data")
-	local runId = fields.verifyRun
-	if type(runId) ~= "string" or runId == "" or #runId > 256 then
-		return nil
-	end
-	local entry = fields.verifyEntry
-	if entry ~= nil and (type(entry) ~= "string" or entry == "") then
+	local runId, entry = fields.verifyRun, fields.verifyEntry
+	if
+		type(runId) ~= "string"
+		or runId == ""
+		or #runId > 256
+		or entry ~= nil and (type(entry) ~= "string" or entry == "")
+	then
 		return nil
 	end
 	local caseIds: { string }? = nil

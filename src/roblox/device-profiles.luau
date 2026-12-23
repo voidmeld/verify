@@ -35,73 +35,65 @@ local SOURCES: { [string]: { device: string, orientation: string?, requests: boo
 	desktop = { device = "hd_1080", requests = true },
 	console = { device = "xbox", requests = true },
 }
-local NAMES: { string } = {}
-for name in SOURCES do
-	table.insert(NAMES, name)
-end
-table.sort(NAMES)
-table.freeze(NAMES)
+local NAMES: { string } =
+	table.freeze { "console", "desktop", "phone_landscape", "phone_portrait", "tablet_landscape", "tablet_portrait" }
 
 local function facts(name: string): (DeviceCatalog.Device, string, string?, boolean)
-	local source = SOURCES[name]
-	if source == nil then
+	local s = SOURCES[name]
+	if s == nil then
 		error(("unknown device profile %s; use %s"):format(tostring(name), table.concat(NAMES, ", ")), 0)
 	end
-	local device = DeviceCatalog.device(source.device)
-	if source.orientation ~= nil then
-		device = DeviceCatalog.oriented(device, source.orientation)
-	end
-	return device, source.device, source.orientation, source.requests == true
+	local dev = DeviceCatalog.device(s.device)
+	return if s.orientation then DeviceCatalog.oriented(dev, s.orientation) else dev,
+		s.device,
+		s.orientation,
+		s.requests == true
 end
 
 local function get(name: string): Profile
-	local device, id, orientation, requests = facts(name)
-	local request = if requests then DeviceCatalog.request(id, orientation) else nil
+	local d, id, ori, reqs = facts(name)
+	local req = if reqs then DeviceCatalog.request(id, ori) else nil
 	return table.freeze {
 		name = name,
 		device = id,
-		orientation = orientation,
-		width = device.viewport[1],
-		height = device.viewport[2],
-		requestWidth = if request then request[1] else nil,
-		requestHeight = if request then request[2] else nil,
-		displaySize = device.displaySize,
-		preferredInput = device.preferredInput,
-		touch = device.touch,
-		keyboard = device.keyboard,
-		mouse = device.mouse,
-		gamepad = device.gamepad,
-		tenFoot = device.tenFoot,
+		orientation = ori,
+		width = d.viewport[1],
+		height = d.viewport[2],
+		requestWidth = if req then req[1] else nil,
+		requestHeight = if req then req[2] else nil,
+		displaySize = d.displaySize,
+		preferredInput = d.preferredInput,
+		touch = d.touch,
+		keyboard = d.keyboard,
+		mouse = d.mouse,
+		gamepad = d.gamepad,
+		tenFoot = d.tenFoot,
 	}
 end
 
-local function fakes(name: string, datatypes: Datatypes.Library): DeviceFakes.Options
-	local device = facts(name)
-	local inset, topbar = device.guiInset, device.topbar
-	return {
-		preferredInput = datatypes.Enum.PreferredInput[device.preferredInput],
-		touch = device.touch,
-		keyboard = device.keyboard,
-		mouse = device.mouse,
-		gamepad = device.gamepad,
-		topLeft = datatypes.Vector2.new(inset[1], inset[2]),
-		bottomRight = datatypes.Vector2.new(inset[3], inset[4]),
-		topbar = datatypes.Rect.new(topbar[1], topbar[2], topbar[3], topbar[4]),
-	}
-end
-
-local function apply(engine: Engine, name: string): Profile
-	local profile = get(name)
-	local environment = engine.environment
-	local simulator = engine.service "StudioDeviceSimulatorService"
-	environment.method(simulator, "SetDeviceAsync")(simulator, profile.device)
-	if profile.orientation ~= nil then
-		environment.method(simulator, "SetOrientationAsync")(
-			simulator,
-			engine.datatypes.Enum.ScreenOrientation[profile.orientation]
-		)
-	end
-	return profile
-end
-
-return table.freeze { NAMES = NAMES, get = get, fakes = fakes, apply = apply }
+return table.freeze {
+	NAMES = NAMES,
+	get = get,
+	fakes = function(name: string, dt: Datatypes.Library): DeviceFakes.Options
+		local d = facts(name)
+		local inset, topbar = d.guiInset, d.topbar
+		return {
+			preferredInput = dt.Enum.PreferredInput[d.preferredInput],
+			touch = d.touch,
+			keyboard = d.keyboard,
+			mouse = d.mouse,
+			gamepad = d.gamepad,
+			topLeft = dt.Vector2.new(inset[1], inset[2]),
+			bottomRight = dt.Vector2.new(inset[3], inset[4]),
+			topbar = dt.Rect.new(topbar[1], topbar[2], topbar[3], topbar[4]),
+		}
+	end,
+	apply = function(engine: Engine, name: string): Profile
+		local profile, env, sim = get(name), engine.environment, engine.service "StudioDeviceSimulatorService"
+		env.method(sim, "SetDeviceAsync")(sim, profile.device)
+		if profile.orientation ~= nil then
+			env.method(sim, "SetOrientationAsync")(sim, engine.datatypes.Enum.ScreenOrientation[profile.orientation])
+		end
+		return profile
+	end,
+}

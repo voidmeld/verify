@@ -12,20 +12,10 @@ export type Record = {
 	read detail: string?,
 }
 
-local function failed(run: Record): { string }
-	local names: { string } = {}
-	for _, row in run.checks or {} do
-		if not row.ok then
-			table.insert(names, row.name)
-		end
-	end
-	return names
-end
-
 local function joined(list: { read [number]: string }?): string
 	local copy: { string } = {}
-	for _, item in list or {} do
-		table.insert(copy, item)
+	for i, item in list or {} do
+		copy[i] = item
 	end
 	return table.concat(copy, "; ")
 end
@@ -38,7 +28,12 @@ local function refusal(run: Record): string?
 		return ("the drive ended %s: %s"):format(tostring(run.status), detail)
 	end
 	local unusable, unreported = joined(run.unusable), joined(run.unreported)
-	local broken = failed(run)
+	local broken: { string } = {}
+	for _, row in run.checks or {} do
+		if not row.ok then
+			broken[#broken + 1] = row.name
+		end
+	end
 	if unusable ~= "" then
 		return "the run is no evidence: " .. unusable
 	elseif unreported ~= "" then

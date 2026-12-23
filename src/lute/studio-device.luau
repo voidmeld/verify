@@ -4,6 +4,8 @@ local Attach = require "./studio-attach"
 local Reply = require "./studio-reply"
 
 local INVALID = "Studio device must be a simulator device id such as hd_1080"
+local SCRIPT =
+	"local c,t=workspace.CurrentCamera,os.clock() while(c==nil or c.ViewportSize.X<=1 or c.ViewportSize.Y<=1)and os.clock()-t<10 do task.wait(0.1) c=workspace.CurrentCamera end if c==nil or c.ViewportSize.X<=1 or c.ViewportSize.Y<=1 then return 'verify-studio-viewport:'..(if c then tostring(c.ViewportSize) else 'none') end local s=game:GetService('StudioDeviceSimulatorService') s:SetDeviceAsync(%q) return 'verify-studio-device:'..tostring(s:GetDeviceAsync())"
 
 local function valid(device: string): boolean
 	return string.match(device, "^[%w_]+$") ~= nil
@@ -11,13 +13,7 @@ end
 
 local function apply(session: Attach.Session, device: string)
 	assert(valid(device), INVALID)
-	local configured = session.execute(
-		"Edit",
-		"local camera = workspace.CurrentCamera\nlocal waited = os.clock()\nwhile (camera == nil or camera.ViewportSize.X <= 1 or camera.ViewportSize.Y <= 1) and os.clock() - waited < 10 do\n\ttask.wait(0.1)\n\tcamera = workspace.CurrentCamera\nend\nif camera == nil or camera.ViewportSize.X <= 1 or camera.ViewportSize.Y <= 1 then\n\treturn 'verify-studio-viewport:' .. (if camera then tostring(camera.ViewportSize) else 'none')\nend\n"
-			.. "local simulator = game:GetService('StudioDeviceSimulatorService')\nsimulator:SetDeviceAsync("
-			.. string.format("%q", device)
-			.. ")\nreturn 'verify-studio-device:' .. tostring(simulator:GetDeviceAsync())"
-	)
+	local configured = session.execute("Edit", SCRIPT:format(device))
 	assert(configured.ok, configured.detail)
 	local reply = Reply.texts(configured.result)
 	local viewport = string.match(reply, "verify%-studio%-viewport:([^\n]*)")

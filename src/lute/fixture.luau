@@ -25,15 +25,15 @@ local host: PlaceHost = {
 	encodeJson = Wire.encode,
 	decodeJson = Wire.parse,
 }
-
 local files: PlaceBoot.Files = {
 	exists = fs.exists,
 	fileType = fs.type,
 	listDirectory = function(path: string): { { name: string, type: string } }
+		local raw = fs.listDirectory(path)
 		local entries: { { name: string, type: string } } = {}
-		for _, entry in fs.listDirectory(path) do
+		for i, entry in raw do
 			local kind: string = entry.type
-			table.insert(entries, { name = entry.name, type = kind })
+			entries[i] = { name = entry.name, type = kind }
 		end
 		return entries
 	end,
@@ -41,7 +41,6 @@ local files: PlaceBoot.Files = {
 
 local DEFAULT_PATH =
 	Path.format(Path.join(Path.dirname(Path.resolve(debug.info(1, "s"))), "fixtures/roblox-0.744.0.7441077.json"))
-
 local defaultSnapshot: Snapshot.Snapshot? = nil
 
 local function decode(path: string): Snapshot.Snapshot
@@ -54,9 +53,8 @@ local function load(source: string?): Snapshot.Snapshot
 	if source ~= nil then
 		return decode(source)
 	end
-	local cached = defaultSnapshot or decode(DEFAULT_PATH)
-	defaultSnapshot = cached
-	return cached
+	defaultSnapshot = defaultSnapshot or decode(DEFAULT_PATH)
+	return assert(defaultSnapshot)
 end
 
 local function bridge(snapshot: (string | Snapshot.Snapshot)?, options: Options?): FixtureBridge.Bridge
@@ -68,35 +66,25 @@ local function bridge(snapshot: (string | Snapshot.Snapshot)?, options: Options?
 		local ui = table.clone(settings.ui or defaultUi)
 		if ui.measureBounds == nil then
 			ui.measureBounds = TextMetrics.create()
-			if ui.measureLineHeight == nil then
-				ui.measureLineHeight = TextMetrics.heights()
-			end
-			if ui.truncateBounds == nil then
-				ui.truncateBounds = TextMetrics.truncator()
-			end
+			ui.measureLineHeight = ui.measureLineHeight or TextMetrics.heights()
+			ui.truncateBounds = ui.truncateBounds or TextMetrics.truncator()
 		end
 		if ui.measureText == nil then
-			local measure = TextMetrics.create()
-			local height = TextMetrics.heights()
-			local library = Snapshot.library(captured)
+			local measure, height, library = TextMetrics.create(), TextMetrics.heights(), Snapshot.library(captured)
 			ui.measureText = function(text: string, size: number, value: Enum.EnumItem, bounds: Values.Vector): unknown
-				local parameters: Values.TextParameters = {
-					Text = text,
-					Size = size,
-					Font = Values.font(library.Font.fromEnum(value)),
-					Width = bounds.X,
-				}
-				local measured = Values.vector(measure(parameters))
-				local low, high = 1, math.round(measured.Y / height(parameters, 1, 1))
+				local params: Values.TextParameters =
+					{ Text = text, Size = size, Font = Values.font(library.Font.fromEnum(value)), Width = bounds.X }
+				local measured = Values.vector(measure(params))
+				local low, high = 1, math.round(measured.Y / height(params, 1, 1))
 				while low < high do
-					local middle = math.ceil((low + high) / 2)
-					if height(parameters, middle, 1) <= bounds.Y then
-						low = middle
+					local mid = math.ceil((low + high) / 2)
+					if height(params, mid, 1) <= bounds.Y then
+						low = mid
 					else
-						high = middle - 1
+						high = mid - 1
 					end
 				end
-				return library.Vector2.new(measured.X, height(parameters, low, 1))
+				return library.Vector2.new(measured.X, height(params, low, 1))
 			end
 		end
 		settings.ui = ui
@@ -104,9 +92,4 @@ local function bridge(snapshot: (string | Snapshot.Snapshot)?, options: Options?
 	return Snapshot.bridge(captured, settings)
 end
 
-return {
-	host = table.freeze(host),
-	files = table.freeze(files),
-	load = load,
-	bridge = bridge,
-}
+return { host = table.freeze(host), files = table.freeze(files), load = load, bridge = bridge }

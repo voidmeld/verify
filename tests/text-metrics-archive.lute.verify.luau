@@ -24,7 +24,7 @@ local LEADING = {
 }
 
 it("holds every listed face and replays every reading that Studio gave for it", function()
-	local recorded = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.json")
+	local recorded = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.bin")
 	local readings = assert(json.asObject(json.deserialize(fs.readFileToString "tests/fixtures/text-readings.json")))
 	local names: { [string]: string } = {}
 	for _, listed in Faces.faces do
@@ -42,7 +42,7 @@ it("holds every listed face and replays every reading that Studio gave for it", 
 end)
 
 it("shapes a leading quote, a digit and a symbol apart from the word that follows", function()
-	local recorded = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.json")
+	local recorded = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.bin")
 	local face = NativeMetrics.decode(recorded["BuilderSans-Regular-Normal"]())
 	local model = Metrics.create(face)
 	for _, row in LEADING do

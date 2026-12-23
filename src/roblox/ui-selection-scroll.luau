@@ -6,6 +6,13 @@ local Float = require "./datatypes/float"
 
 type Instance = Environment.Instance
 
+local function shift(start: number, width: number, edge: number, length: number): number
+	if width > length then
+		return if start >= edge + length then width elseif start + width <= edge then -width else 0
+	end
+	return if start < edge then start - edge else math.max(0, Float.f32(start + width) - edge - length)
+end
+
 local function attach(
 	environment: Environment.Environment,
 	read: (Instance, string) -> unknown,
@@ -24,42 +31,34 @@ local function attach(
 		if not measured(target) then
 			return
 		end
-		local parent = target.Parent
-		local changed = false
+		local parent, changed = target.Parent, false
 		while parent do
 			if parent:IsA "ScrollingFrame" and read(parent, "ScrollingEnabled") ~= false and measured(parent) then
-				local at, size =
+				local at, sz =
 					Values.vector(read(target, "AbsolutePosition")), Values.vector(read(target, "AbsoluteSize"))
-				local origin = Values.vector(read(parent, "AbsolutePosition"))
-				local window = Values.vector(read(parent, "AbsoluteWindowSize"))
-				local canvas = Values.vector(read(parent, "AbsoluteCanvasSize"))
-				local extent = Values.vector(read(parent, "AbsoluteSize"))
-				local position = Values.vector(read(parent, "CanvasPosition"))
-				local function shift(start: number, width: number, edge: number, length: number): number
-					if width > length then
-						return if start >= edge + length then width elseif start + width <= edge then -width else 0
-					end
-					return if start < edge then start - edge else math.max(0, Float.f32(start + width) - edge - length)
-				end
-				local visibleX = if Values.enumName(read(parent, "VerticalScrollBarInset"), "ScrollBarInset")
-						== "None"
+				local origin, window =
+					Values.vector(read(parent, "AbsolutePosition")), Values.vector(read(parent, "AbsoluteWindowSize"))
+				local canvas, extent =
+					Values.vector(read(parent, "AbsoluteCanvasSize")), Values.vector(read(parent, "AbsoluteSize"))
+				local pos = Values.vector(read(parent, "CanvasPosition"))
+				local visX = if Values.enumName(read(parent, "VerticalScrollBarInset"), "ScrollBarInset") == "None"
 					then extent.X
 					else window.X
-				local visibleY = if Values.enumName(read(parent, "HorizontalScrollBarInset"), "ScrollBarInset")
+				local visY = if Values.enumName(read(parent, "HorizontalScrollBarInset"), "ScrollBarInset")
 						== "None"
 					then extent.Y
 					else window.Y
 				local nextX = math.clamp(
-					Float.f32(position.X + shift(at.X, size.X, origin.X, window.X)),
+					Float.f32(pos.X + shift(at.X, sz.X, origin.X, window.X)),
 					0,
-					math.max(0, canvas.X - visibleX)
+					math.max(0, canvas.X - visX)
 				)
 				local nextY = math.clamp(
-					Float.f32(position.Y + shift(at.Y, size.Y, origin.Y, window.Y)),
+					Float.f32(pos.Y + shift(at.Y, sz.Y, origin.Y, window.Y)),
 					0,
-					math.max(0, canvas.Y - visibleY)
+					math.max(0, canvas.Y - visY)
 				)
-				if nextX ~= position.X or nextY ~= position.Y then
+				if nextX ~= pos.X or nextY ~= pos.Y then
 					changed = true
 					environment.poke(parent, "CanvasPosition", vector(nextX, nextY))
 				end

@@ -2,23 +2,21 @@
 
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local virtualTime = require "./virtual-time"
 
 local fs = require "@std/fs"
 local process = require "@std/process"
 local system = require "@std/system"
 
-local Files = require "../src/lute/files"
-local Lute = require "../src/lute"
 local Verify = require "../src/core"
 local Gate = require "../src/gate"
+local Lute = require "../src/lute"
+local Files = require "../src/lute/files"
 local GateRuntime = require "../src/lute/gate"
 local LuteRuntime = require "../src/lute/runtime"
-local virtualTime = require "./virtual-time"
 
 local ROOT = ".lute/tmp/verify-gate-test"
-
 local WINDOWS = system.win32
-
 local NEWLINE = if WINDOWS then "\r\n" else "\n"
 
 local CMD: { [string]: string } = {
@@ -26,6 +24,7 @@ local CMD: { [string]: string } = {
 	["echo ok"] = "echo ok",
 	["echo never"] = "echo never",
 	["true"] = "exit 0",
+	["false"] = "exit 1",
 	["exit 3"] = "exit 3",
 	["sleep 1"] = "ping -n 2 127.0.0.1 >nul",
 	["sleep 600"] = "ping -n 601 127.0.0.1 >nul",
@@ -37,29 +36,6 @@ local CMD: { [string]: string } = {
 }
 
 type ShOptions = { deadlineSeconds: number?, report: Gate.ReportExpectation? }
-
-local function sh(id: string, script: string, extra: ShOptions?): Gate.ProducerDraft
-	local more: ShOptions = extra or {}
-	local argv = { "/bin/sh", "-c", script, "sh" }
-	if WINDOWS then
-		argv = { "cmd", "/c", (assert(CMD[script], "no Windows command for " .. script)) }
-	end
-	return {
-		id = id,
-		kind = "command",
-		argv = argv,
-		deadlineSeconds = more.deadlineSeconds,
-		report = more.report,
-	}
-end
-
-local function copy(source: string): { string }
-	if WINDOWS then
-		return { tostring(process.execPath()), "run", "tests/programs/copy.luau", source, "{report}" }
-	end
-	return { "/bin/cp", source, "{report}" }
-end
-
 type Extras = {
 	isolate: boolean?,
 	workers: number?,
@@ -67,6 +43,20 @@ type Extras = {
 	deadlineSeconds: number?,
 	tier: string?,
 }
+
+local function sh(id: string, script: string, extra: ShOptions?): Gate.ProducerDraft
+	local more: ShOptions = extra or {}
+	local argv = if WINDOWS
+		then { "cmd", "/c", assert(CMD[script], "no Windows command for " .. script) }
+		else { "/bin/sh", "-c", script, "sh" }
+	return { id = id, kind = "command", argv = argv, deadlineSeconds = more.deadlineSeconds, report = more.report }
+end
+
+local function copy(source: string): { string }
+	return if WINDOWS
+		then { tostring(process.execPath()), "run", "tests/programs/copy.luau", source, "{report}" }
+		else { "/bin/cp", source, "{report}" }
+end
 
 local function recordOf(outcome: Gate.Outcome, id: string): Gate.Record
 	for _, record in outcome.producers do
@@ -99,15 +89,32 @@ local function runIn(
 	policy: Gate.PolicyDraft?,
 	runId: string?
 ): Gate.Outcome
-	local gate = Gate.define { id = label, producers = producers, policy = policy }
-	return Lute.gate.run(gate, { directory = ROOT, runId = runId or label })
+	return Lute.gate.run(
+		Gate.define { id = label, producers = producers, policy = policy },
+		{ directory = ROOT, runId = runId or label }
+	)
 end
 
 local function fixture(name: string, source: string): string
 	Files.ensureDirectory(ROOT .. "/modules")
-	local path = ("%s/modules/%s.verify.luau"):format(ROOT, name)
+	local path = `{ROOT}/modules/{name}.verify.luau`
 	fs.writeStringToFile(path, source)
 	return path
+end
+
+local function specs(locators: { string }, extra: Extras?): Gate.ProducerDraft
+	local more: Extras = extra or {}
+	return {
+		id = "specs",
+		kind = "tests",
+		worker = "examples/worker.luau",
+		locators = locators,
+		deadlineSeconds = more.deadlineSeconds or 600,
+		isolate = more.isolate,
+		workers = more.workers,
+		sourceDeadlineSeconds = more.sourceDeadlineSeconds,
+		tier = more.tier,
+	}
 end
 
 describe("shared gate process slots", function()
@@ -116,17 +123,11 @@ describe("shared gate process slots", function()
 		commandFailure: boolean?,
 		testDeadline: number?
 	): (Gate.Outcome, number, number, number)
-		local active = 0
-		local peak = 0
-		local workers = 0
-		local workerPeak = 0
-		local overlapPeak = 0
-		local commandActive = false
+		local active, peak, workers, workerPeak, overlapPeak, commandActive = 0, 0, 0, 0, 0, false
 		local runtime = table.clone(LuteRuntime)
-		runtime.bounded = { mechanism = "job" }
-		runtime.time = virtualTime()
-		runtime.process = table.clone(runtime.process)
-		runtime.process.run = function(argv: { string }, _options: LuteRuntime.RunOptions?): LuteRuntime.ProcessResult
+		runtime.bounded, runtime.time, runtime.process =
+			{ mechanism = "job" }, virtualTime(), table.clone(LuteRuntime.process)
+		runtime.process.run = function(argv: { string }): LuteRuntime.ProcessResult
 			local worker = table.find(argv, "examples/worker.luau")
 			active += 1
 			peak = math.max(peak, active)
@@ -137,8 +138,7 @@ describe("shared gate process slots", function()
 					overlapPeak = math.max(overlapPeak, workers)
 				end
 				runtime.time.wait(0.15)
-				local batch = Lute.decodeBatch(fs.readFileToString(argv[worker + 1]))
-				local unit = batch.units[1]
+				local unit = Lute.decodeBatch(fs.readFileToString(argv[worker + 1])).units[1]
 				fs.writeStringToFile(argv[worker + 2], Lute.encode(reportOf(unit.locator .. "::pass", unit.locator)))
 				workers -= 1
 			else
@@ -175,32 +175,27 @@ describe("shared gate process slots", function()
 		return outcome, peak, workerPeak, overlapPeak
 	end
 
-	it("shares four slots and gives the command slot back to waiting tests", function()
-		local outcome, peak, workerPeak, overlapPeak = exercise(4)
-		expect(outcome.acceptance.verdict):toEqual "release"
-		expect(Gate.testCases(outcome).passed):toEqual(7)
-		expect(peak):toEqual(4)
-		expect(overlapPeak):toEqual(3)
-		expect(workerPeak):toEqual(4)
-	end)
+	it("shares slots, releases on start failure, respects deadlines and rejects invalid limits", function()
+		local ok, peak, wPeak, oPeak = exercise(4)
+		assert(
+			ok.acceptance.verdict == "release"
+				and Gate.testCases(ok).passed == 7
+				and peak == 4
+				and oPeak == 3
+				and wPeak == 4
+		)
 
-	it("releases the only slot after a command cannot start", function()
-		local outcome, peak = exercise(1, true)
-		expect(recordOf(outcome, "command").status):toEqual "failed"
-		expect(recordOf(outcome, "specs").status):toEqual "passed"
-		expect(peak):toEqual(1)
-	end)
+		local failed, fPeak = exercise(1, true)
+		assert(
+			recordOf(failed, "command").status == "failed"
+				and recordOf(failed, "specs").status == "passed"
+				and fPeak == 1
+		)
 
-	it("does not start queued tests after their producer deadline", function()
-		local outcome, peak, workerPeak = exercise(1, false, 0.02)
-		expect(recordOf(outcome, "command").status):toEqual "passed"
-		expect(recordOf(outcome, "specs").status):toEqual "failed"
-		expect(Gate.testCases(outcome).timedOut):toEqual(6)
-		expect(peak):toEqual(1)
-		expect(workerPeak):toEqual(0)
-	end)
+		local timed, tPeak, twPeak = exercise(1, false, 0.02)
+		assert(recordOf(timed, "command").status == "passed" and recordOf(timed, "specs").status == "failed")
+		assert(Gate.testCases(timed).timedOut == 6 and tPeak == 1 and twPeak == 0)
 
-	it("refuses invalid process limits", function()
 		for _, limit in { 0, -1, 1.5, math.huge, math.nan } do
 			expect(function()
 				exercise(limit)
@@ -209,75 +204,60 @@ describe("shared gate process slots", function()
 	end)
 end)
 
-describe("gate commands on the Lute host", function()
-	it("passes and fails by exit code and keeps the full log on disk", function()
-		local outcome = runIn("exit-codes", {
-			sh("good", "echo fine"),
-			sh("bad", "echo to-out; echo to-err >&2; exit 4"),
-		})
-		expect(recordOf(outcome, "good").status):toEqual "passed"
-		local bad = recordOf(outcome, "bad")
-		expect(bad.status):toEqual "failed"
-		expect(bad.exitcode):toEqual(4)
-		expect(bad.log ~= nil and bad.log.stderr):toEqual("to-err" .. NEWLINE)
-		local reference = assert(bad.log and bad.log.reference)
-		local text = fs.readFileToString(reference)
+describe("gate commands and run-bound reports on the Lute host", function()
+	it("captures exit codes, logs, signals, deadlines, concurrency, env/cwd and dependency order", function()
+		local codes =
+			runIn("exit-codes", { sh("good", "echo fine"), sh("bad", "echo to-out; echo to-err >&2; exit 4") })
+		local bad = recordOf(codes, "bad")
+		assert(recordOf(codes, "good").status == "passed" and bad.status == "failed" and bad.exitcode == 4)
+		assert(
+			bad.log ~= nil
+				and bad.log.stderr == "to-err" .. NEWLINE
+				and codes.acceptance.verdict == "failed"
+				and codes.execution.report.total == 2
+		)
+		local text = fs.readFileToString(assert(bad.log.reference))
 		expect(text):toContain "to-out"
 		expect(text):toContain "exit 4"
-		expect(outcome.acceptance.verdict):toEqual "failed"
-		expect(outcome.execution.report.total):toEqual(2)
-	end)
 
-	it("fails a command that a signal killed, and the command whose watchdog was killed", function()
-		if WINDOWS then
-			return
+		if not WINDOWS then
+			local killed = runIn(
+				"killed",
+				{ sh("self", "kill -KILL $$"), sh("watchdog", "kill -KILL $PPID", { deadlineSeconds = 2 }) }
+			)
+			for _, id in { "self", "watchdog" } do
+				local rec = recordOf(killed, id)
+				assert(rec.status == "failed" and rec.exitcode == 137)
+			end
+			expect(killed.acceptance.verdict):toEqual "failed"
 		end
-		local outcome = runIn(
-			"killed",
-			{ sh("self", "kill -KILL $$"), sh("watchdog", "kill -KILL $PPID", { deadlineSeconds = 2 }) }
+
+		local hung = runIn("deadline", { sh("hung", "sleep 600; echo late", { deadlineSeconds = 1 }) })
+		local hRec = recordOf(hung, "hung")
+		assert(
+			hRec.status == "timed_out"
+				and hRec.timedOut
+				and assert(hRec.log).stdout == ""
+				and not hung.acceptance.releasable
 		)
-		for _, id in { "self", "watchdog" } do
-			local record = recordOf(outcome, id)
-			expect({ record.status, record.exitcode }):toEqual { "failed", 137 }
-		end
-		expect(outcome.acceptance.verdict):toEqual "failed"
-	end)
 
-	it("terminates a command and its children at its deadline", function()
-		local outcome = runIn("deadline", { sh("hung", "sleep 600; echo late", { deadlineSeconds = 1 }) })
-		expect(recordOf(outcome, "hung").status):toEqual "timed_out"
-		expect(recordOf(outcome, "hung").timedOut):toEqual(true)
-		expect(assert(recordOf(outcome, "hung").log).stdout):toEqual ""
-		expect(outcome.acceptance.releasable):toEqual(false)
-	end)
-
-	it("overlaps commands up to the concurrency limit", function()
-		local directory = ROOT .. "/meet"
-		if fs.exists(directory) then
-			fs.removeDirectory(directory, { recursive = true })
+		local dir = ROOT .. "/meet"
+		if fs.exists(dir) then
+			fs.removeDirectory(dir, { recursive = true })
 		end
-		Files.ensureDirectory(directory)
+		Files.ensureDirectory(dir)
 		local function guest(id: string): Gate.ProducerDraft
 			return {
 				id = id,
 				kind = "command",
-				argv = {
-					tostring(process.execPath()),
-					"run",
-					"tests/programs/meet.luau",
-					directory,
-					id,
-					"2",
-				},
+				argv = { tostring(process.execPath()), "run", "tests/programs/meet.luau", dir, id, "2" },
 			}
 		end
-		local outcome = runIn("overlap", { guest "a", guest "b" }, { concurrency = 2 })
-		expect(outcome.acceptance.verdict):toEqual "release"
+		expect(runIn("overlap", { guest "a", guest "b" }, { concurrency = 2 }).acceptance.verdict):toEqual "release"
 
 		local runtime = table.clone(LuteRuntime)
-		runtime.bounded = { mechanism = "job" }
-		runtime.time = virtualTime()
-		runtime.process = table.clone(runtime.process)
+		runtime.bounded, runtime.time, runtime.process =
+			{ mechanism = "job" }, virtualTime(), table.clone(LuteRuntime.process)
 		local active, peak = 0, 0
 		runtime.process.run = function(): LuteRuntime.ProcessResult
 			active += 1
@@ -294,35 +274,31 @@ describe("gate commands on the Lute host", function()
 			},
 			{ directory = ROOT, runId = "concurrent" }
 		)
-		expect(limited.acceptance.verdict):toEqual "release"
-		expect(peak):toEqual(2)
-		expect(runtime.time.clock() >= 2 and runtime.time.clock() < 3):toEqual(true)
-	end)
+		assert(
+			limited.acceptance.verdict == "release"
+				and peak == 2
+				and runtime.time.clock() >= 2
+				and runtime.time.clock() < 3
+		)
 
-	it("stops starting commands at the whole-run deadline", function()
-		local outcome = runIn(
+		local dl = runIn(
 			"run-deadline",
 			{ sh("first", "sleep 600"), sh("second", "echo never") },
 			{ deadlineSeconds = 1 }
 		)
-		expect(recordOf(outcome, "first").status):toEqual "timed_out"
-		expect(recordOf(outcome, "second").status):toEqual "timed_out"
-		expect(recordOf(outcome, "second").detail):toContain "run deadline"
-		expect(outcome.acceptance.verdict):toEqual "failed"
-	end)
+		assert(
+			recordOf(dl, "first").status == "timed_out"
+				and recordOf(dl, "second").status == "timed_out"
+				and dl.acceptance.verdict == "failed"
+		)
+		expect(recordOf(dl, "second").detail):toContain "run deadline"
 
-	it("passes environment variables and the working directory to the command", function()
 		Files.ensureDirectory(ROOT .. "/cwd")
 		local probe = sh("probe", 'test "$GATE_PROBE" = yes && test -n "$HOME" && test "$(basename "$(pwd)")" = cwd')
-		probe.env = { GATE_PROBE = "yes" }
-		probe.cwd = ROOT .. "/cwd"
-		local wrong = sh("wrong", 'test "$GATE_PROBE" = yes')
-		local outcome = runIn("context", { probe, wrong })
-		expect(recordOf(outcome, "probe").status):toEqual "passed"
-		expect(recordOf(outcome, "wrong").status):toEqual "failed"
-	end)
+		probe.env, probe.cwd = { GATE_PROBE = "yes" }, ROOT .. "/cwd"
+		local ctx = runIn("context", { probe, sh("wrong", 'test "$GATE_PROBE" = yes') })
+		assert(recordOf(ctx, "probe").status == "passed" and recordOf(ctx, "wrong").status == "failed")
 
-	it("runs the producers in dependency order", function()
 		local marker = ROOT .. "/order.txt"
 		Files.ensureDirectory(ROOT)
 		Files.removeIfPresent(marker)
@@ -336,305 +312,230 @@ describe("gate commands on the Lute host", function()
 				after = after,
 			}
 		end
-		local outcome = runIn(
+		local ordered = runIn(
 			"ordered",
 			{ appender("third", { "second" }), appender("second", { "first" }), appender("first", nil) }
 		)
-		expect(outcome.acceptance.verdict):toEqual "release"
+		assert(ordered.acceptance.verdict == "release")
 		expect(fs.readFileToString(marker)):toEqual(
 			if WINDOWS then "first\r\nsecond\r\nthird\r\n" else "first second third "
 		)
 	end)
-end)
 
-describe("run-bound reports from commands", function()
-	local function stage(runId: string, id: string, bound: string, name: string): string
-		local directory = ("%s/%s"):format(ROOT, runId)
-		Files.ensureDirectory(directory)
-		local source = ("%s/%s-source.json"):format(directory, id)
-		Lute.gate.writeReport(source, bound, reportOf(name, "probe"))
-		return source
-	end
-
-	it("accepts the current run's report and refuses every other one", function()
+	it("accepts only the current run's report and refuses missing, foreign, malformed or stale reports", function()
+		local function stage(runId: string, id: string, bound: string, name: string): string
+			local dir = `{ROOT}/{runId}`
+			Files.ensureDirectory(dir)
+			local source = `{dir}/{id}-source.json`
+			Lute.gate.writeReport(source, bound, reportOf(name, "probe"))
+			return source
+		end
 		local runId = "bound-1"
-		local current = stage(runId, "current", runId, "check-one")
-		local foreign = stage(runId, "foreign", "another-run", "check-one")
 		local outcome = runIn("bound", {
 			sh("silent", "true", { report = {} }),
 			{
 				id = "current",
 				kind = "command",
-				argv = copy(current),
+				argv = copy(stage(runId, "current", runId, "check-one")),
 				report = { cases = { "check-one" } },
 			},
-			{ id = "foreign", kind = "command", argv = copy(foreign), report = {} },
+			{
+				id = "foreign",
+				kind = "command",
+				argv = copy(stage(runId, "foreign", "another-run", "check-one")),
+				report = {},
+			},
 			sh("garbage", 'printf "not json" > "$1"', { report = {} }),
 		}, nil, runId)
-		expect(recordOf(outcome, "silent").status):toEqual "failed"
-		expect(recordOf(outcome, "silent").detail):toContain "without the expected report"
-		expect(recordOf(outcome, "current").status):toEqual "passed"
-		expect(recordOf(outcome, "current").reportAccounted):toEqual(true)
-		expect(recordOf(outcome, "foreign").status):toEqual "failed"
-		expect(recordOf(outcome, "foreign").detail):toContain "not the current run"
-		expect(recordOf(outcome, "garbage").status):toEqual "failed"
-		expect(outcome.acceptance.verdict):toEqual "failed"
-	end)
-
-	it("does not let a stale file at the report path stand in for this run", function()
-		local runId = "stale-1"
-		local directory = ("%s/%s"):format(ROOT, runId)
-		Files.ensureDirectory(directory)
-		Lute.gate.writeReport(directory .. "/probe.report.json", runId, reportOf("old", "probe"))
-		local outcome = runIn("stale", { sh("probe", "true", { report = {} }) }, nil, runId)
-		expect(recordOf(outcome, "probe").status):toEqual "failed"
-		expect(recordOf(outcome, "probe").detail):toContain "no report file was written"
-	end)
-end)
-
-describe("test modules on the Lute host", function()
-	local function modules(locators: { string }): Gate.ProducerDraft
-		return {
-			id = "specs",
-			kind = "tests",
-			worker = "examples/worker.luau",
-			locators = locators,
-			deadlineSeconds = 60,
-		}
-	end
-
-	it("runs ordinary spec modules and accounts every one", function()
-		local good = fixture(
-			"good",
-			'return function(harness) harness:case("fine", function(context) context:expect(1):toBe(1) end) end'
+		assert(
+			recordOf(outcome, "silent").status == "failed"
+				and recordOf(outcome, "current").status == "passed"
+				and recordOf(outcome, "current").reportAccounted
 		)
-		local outcome = runIn("modules-ok", { modules { good } })
-		expect(recordOf(outcome, "specs").status):toEqual "passed"
-		expect(recordOf(outcome, "specs").reportAccounted):toEqual(true)
-		expect(outcome.acceptance.verdict):toEqual "release"
-	end)
+		assert(
+			recordOf(outcome, "foreign").status == "failed"
+				and recordOf(outcome, "garbage").status == "failed"
+				and outcome.acceptance.verdict == "failed"
+		)
+		expect(recordOf(outcome, "silent").detail):toContain "without the expected report"
+		expect(recordOf(outcome, "foreign").detail):toContain "not the current run"
 
-	it("fails a module that registers no case, one that breaks and one that cannot load", function()
-		local empty = fixture("empty", "return function(harness) end")
-		local broken = fixture("broken", 'return function(harness) error("registration broke", 0) end')
-		local missing = ROOT .. "/modules/absent.verify.luau"
-		local emptyOutcome = runIn("modules-empty", { modules { empty } })
-		expect(recordOf(emptyOutcome, "specs").status):toEqual "failed"
-		expect(recordOf(emptyOutcome, "specs").detail):toContain "reported no case"
-		local brokenOutcome = runIn("modules-broken", { modules { broken } })
-		expect(recordOf(brokenOutcome, "specs").status):toEqual "failed"
-		expect(brokenOutcome.acceptance.verdict):toEqual "failed"
-		local missingOutcome = runIn("modules-missing", { modules { missing } })
-		expect(recordOf(missingOutcome, "specs").status):toEqual "failed"
-		expect(missingOutcome.execution.report.failed >= 1):toEqual(true)
-	end)
-
-	it("fails when the worker cannot run at all", function()
-		local gate = Gate.define {
-			id = "no-worker",
-			producers = {
-				{ id = "specs", kind = "tests", worker = "examples/none.luau", locators = { "x.verify.luau" } },
-			},
-		}
-		local outcome = Lute.gate.run(gate, { directory = ROOT, runId = "no-worker" })
-		expect(recordOf(outcome, "specs").status):toEqual "failed"
-		expect(outcome.acceptance.releasable):toEqual(false)
+		local staleDir = ROOT .. "/stale-1"
+		Files.ensureDirectory(staleDir)
+		Lute.gate.writeReport(staleDir .. "/probe.report.json", "stale-1", reportOf("old", "probe"))
+		local stale = runIn("stale", { sh("probe", "true", { report = {} }) }, nil, "stale-1")
+		expect(recordOf(stale, "probe").status):toEqual "failed"
+		expect(recordOf(stale, "probe").detail):toContain "no report file was written"
 	end)
 end)
 
-describe("isolated sources, selection and the last outcome", function()
-	local function specs(locators: { string }, extra: Extras?): Gate.ProducerDraft
-		local more: Extras = extra or {}
-		return {
-			id = "specs",
-			kind = "tests",
-			worker = "examples/worker.luau",
-			locators = locators,
-			deadlineSeconds = more.deadlineSeconds or 600,
-			isolate = more.isolate,
-			workers = more.workers,
-			sourceDeadlineSeconds = more.sourceDeadlineSeconds,
-			tier = more.tier,
-		}
-	end
-
+describe("test modules, isolation, selection and persistence on the Lute host", function()
 	local function cutting(hung: string): (LuteRuntime.Runtime, { [string]: string })
 		local runtime = table.clone(LuteRuntime)
 		runtime.process = table.clone(runtime.process)
-		local run = runtime.process.run
-		local limits: { [string]: string } = {}
+		local run, limits: { [string]: string } = runtime.process.run, {}
 		runtime.process.run = function(argv: { string }, options: LuteRuntime.RunOptions?): LuteRuntime.ProcessResult
 			local worker = assert(table.find(argv, "examples/worker.luau"))
 			local locator = Lute.decodeBatch(fs.readFileToString(argv[worker + 1])).units[1].locator
 			local marker = table.find(argv, "verify-bounded") or assert(table.find(argv, "watch"))
 			limits[locator] = argv[marker + 1]
-			local command = table.clone(argv)
+			local cmd = table.clone(argv)
 			if locator == hung then
-				command[marker + 1] = "1"
+				cmd[marker + 1] = "1"
 			end
-			return run(command, options)
+			return run(cmd, options)
 		end
 		return runtime, limits
 	end
 
-	local function polluter(): string
-		fixture("leak-state", "return { leaked = false }")
-		return fixture(
-			"polluter",
-			'local state = require("./leak-state.verify") return function(harness) harness:case("pollutes", function(context) state.leaked = true end) end'
-		)
-	end
+	it("runs spec modules, fails empty/broken/missing modules and missing workers", function()
+		local good = fixture("good", 'return function(h) h:case("fine", function(c) c:expect(1):toBe(1) end) end')
+		local empty = fixture("empty", "return function() end")
+		local broken = fixture("broken", 'return function() error("registration broke", 0) end')
+		local missing = ROOT .. "/modules/absent.verify.luau"
 
-	local function observer(): string
-		return fixture(
-			"observer",
-			'local state = require("./leak-state.verify") return function(harness) harness:case("clean", function(context) context:expect(state.leaked):toBe(false) end) end'
+		local ok = runIn("modules-ok", { specs({ good }, { deadlineSeconds = 60 }) })
+		assert(
+			recordOf(ok, "specs").status == "passed"
+				and recordOf(ok, "specs").reportAccounted
+				and ok.acceptance.verdict == "release"
 		)
-	end
 
-	it("runs each source in its own worker process under one producer", function()
-		local shared = runIn("shared-process", { specs { polluter(), observer() } })
-		expect(recordOf(shared, "specs").status):toEqual "failed"
-		expect(recordOf(shared, "specs").detail):toContain "observer.verify.luau::clean"
-		local pooled = runIn("pooled-process", { specs({ polluter(), observer() }, { workers = 2 }) })
-		expect(recordOf(pooled, "specs").status):toEqual "passed"
-		local isolated =
-			runIn("isolated-process", { specs({ polluter(), observer() }, { isolate = true, workers = 2 }) })
-		expect(recordOf(isolated, "specs").status):toEqual "passed"
-		expect(#isolated.producers):toEqual(1)
-		expect(Gate.testCases(isolated).total):toEqual(2)
-		expect(isolated.acceptance.verdict):toEqual "release"
+		local eOut = runIn("modules-empty", { specs({ empty }, { deadlineSeconds = 60 }) })
+		assert(recordOf(eOut, "specs").status == "failed")
+		expect(recordOf(eOut, "specs").detail):toContain "reported no case"
+
+		local bOut = runIn("modules-broken", { specs({ broken }, { deadlineSeconds = 60 }) })
+		assert(recordOf(bOut, "specs").status == "failed" and bOut.acceptance.verdict == "failed")
+
+		local mOut = runIn("modules-missing", { specs({ missing }, { deadlineSeconds = 60 }) })
+		assert(recordOf(mOut, "specs").status == "failed" and mOut.execution.report.failed >= 1)
+
+		local noWorker = Lute.gate.run(
+			Gate.define {
+				id = "no-worker",
+				producers = {
+					{ id = "specs", kind = "tests", worker = "examples/none.luau", locators = { "x.verify.luau" } },
+				},
+			},
+			{ directory = ROOT, runId = "no-worker" }
+		)
+		assert(recordOf(noWorker, "specs").status == "failed" and not noWorker.acceptance.releasable)
 	end)
 
-	it("reuses two worker processes across five sources", function()
+	it("isolates sources, reuses pooled workers, attributes faults and handles merge refusals", function(_, caseContext)
+		fixture("leak-state", "return { leaked = false }")
+		local polluter = fixture(
+			"polluter",
+			'local s = require("./leak-state.verify") return function(h) h:case("pollutes", function() s.leaked = true end) end'
+		)
+		local observer = fixture(
+			"observer",
+			'local s = require("./leak-state.verify") return function(h) h:case("clean", function(c) c:expect(s.leaked):toBe(false) end) end'
+		)
+
+		local shared = runIn("shared-process", { specs { polluter, observer } })
+		assert(recordOf(shared, "specs").status == "failed")
+		expect(recordOf(shared, "specs").detail):toContain "observer.verify.luau::clean"
+		expect(recordOf(runIn("pooled-process", { specs({ polluter, observer }, { workers = 2 }) }), "specs").status):toEqual "passed"
+		local iso = runIn("isolated-process", { specs({ polluter, observer }, { isolate = true, workers = 2 }) })
+		assert(
+			recordOf(iso, "specs").status == "passed"
+				and #iso.producers == 1
+				and Gate.testCases(iso).total == 2
+				and iso.acceptance.verdict == "release"
+		)
+
 		local sources: { string } = {}
-		for index = 1, 5 do
+		for i = 1, 5 do
 			table.insert(
 				sources,
 				fixture(
-					"pool-" .. tostring(index),
-					[=[
-local process = require "@std/process"
-return function(harness)
-	harness:case("worker-" .. tostring(process.pid()), function() end)
-end
-]=]
+					"pool-" .. i,
+					'local p = require "@std/process"\nreturn function(h) h:case("worker-" .. p.pid(), function() end) end'
 				)
 			)
 		end
-		local outcome = runIn("pool-reuse", { specs(sources, { workers = 2 }) })
-		local cases = Gate.testCases(outcome)
-		expect(cases.passed):toEqual(5)
-		local seen: { [string]: boolean } = {}
-		local count = 0
-		for _, result in cases.results do
-			local pid = assert(result.name:match "worker%-(%d+)$")
-			if not seen[pid] then
-				seen[pid] = true
-				count += 1
+		local pooled = Gate.testCases(runIn("pool-reuse", { specs(sources, { workers = 2 }) }))
+		expect(pooled.passed):toEqual(5)
+		local pids: { [string]: boolean }, pidCount = {}, 0
+		for _, res in pooled.results do
+			local pid = assert(res.name:match "worker%-(%d+)$")
+			if not pids[pid] then
+				pids[pid], pidCount = true, pidCount + 1
 			end
 		end
-		expect(count):toEqual(2)
-	end)
+		expect(pidCount):toEqual(2)
 
-	it("attributes a load error, a registration error and a hang to their own source", function()
-		local good = fixture(
-			"isolated-good",
-			'return function(harness) harness:case("fine", function(context) context:expect(1):toBe(1) end) end'
-		)
-		local broken = fixture("isolated-broken", 'return function(harness) error("registration broke", 0) end')
+		local good =
+			fixture("isolated-good", 'return function(h) h:case("fine", function(c) c:expect(1):toBe(1) end) end')
+		local broken = fixture("isolated-broken", 'return function() error("registration broke", 0) end')
 		local hung = fixture("isolated-hung", "while true do end")
 		local missing = ROOT .. "/modules/isolated-absent.verify.luau"
-		local outcome = GateRuntime.create((cutting(hung))).run(
+		local faults = GateRuntime.create((cutting(hung))).run(
 			Gate.define {
 				id = "isolated-faults",
-				producers = {
-					specs({ good, broken, missing, hung }, { isolate = true, workers = 4, deadlineSeconds = 600 }),
-				},
+				producers = { specs({ good, broken, missing, hung }, { isolate = true, workers = 4 }) },
 			},
 			{ directory = ROOT, runId = "isolated-faults" }
 		)
-		local record = recordOf(outcome, "specs")
-		expect(record.status):toEqual "failed"
-		local cases = Gate.testCases(outcome)
-		expect(cases.total):toEqual(4)
-		expect(cases.passed):toEqual(1)
-		expect(cases.failed + cases.timedOut):toEqual(3)
-		local sources: { string } = {}
-		for _, result in cases.results do
-			if result.status ~= "passed" then
-				table.insert(sources, tostring(result.source))
+		local fRec, fCases = recordOf(faults, "specs"), Gate.testCases(faults)
+		assert(
+			fRec.status == "failed"
+				and fCases.total == 4
+				and fCases.passed == 1
+				and fCases.failed + fCases.timedOut == 3
+		)
+		local badSrcs: { string } = {}
+		for _, res in fCases.results do
+			if res.status ~= "passed" then
+				table.insert(badSrcs, tostring(res.source))
 			end
 		end
-		table.sort(sources)
-		local expected = { broken, hung, missing }
-		table.sort(expected)
-		expect(sources):toEqual(expected)
-		expect(record.detail):toContain "3 of 4 reported case(s) did not pass"
-		expect(outcome.acceptance.failed):toEqual { "specs" }
-	end)
+		table.sort(badSrcs)
+		local expSrcs = { broken, hung, missing }
+		table.sort(expSrcs)
+		expect(badSrcs):toEqual(expSrcs)
+		expect(fRec.detail):toContain "3 of 4 reported case(s) did not pass"
+		expect(faults.acceptance.failed):toEqual { "specs" }
 
-	it("returns an isolated report merge refusal as a terminal failure", function()
 		local first = fixture("duplicate-first", 'return function(h) h:case("collision", function() end) end')
 		local second = fixture("duplicate-second", 'return function(h) h:case("collision", function() end) end')
 		local worker = fixture(
 			"duplicate-worker",
-			table.concat({
-				'local Lute = require("../../../../src/lute")',
-				"Lute.worker({ load = function(locator)",
-				'  return require("../../../../" .. string.sub(locator, 1, -6))',
-				'end }, { caseIdStyle = "bare" })',
-			}, "\n")
+			'local L = require("../../../../src/lute")\nL.worker({ load = function(l) return require("../../../../" .. string.sub(l, 1, -6)) end }, { caseIdStyle = "bare" })'
 		)
 		local controller = fixture(
 			"duplicate-controller",
-			table.concat({
-				'local Lute = require("../../../../src/lute")',
-				'local Gate = require("../../../../src/gate")',
-				string.format(
-					'local outcome = Lute.gate.run(Gate.define({ id = "duplicate-terminal", producers = {{ id = "specs", kind = "tests", worker = %q, locators = {%q, %q}, isolate = true, workers = 2, deadlineSeconds = 6 }} }), {directory = %q})',
-					worker,
-					first,
-					second,
-					ROOT .. "/duplicate-terminal"
-				),
-				'assert(outcome.producers[1].status == "failed", "merge was not a failed producer")',
-				'assert(string.find(outcome.producers[1].detail or "", "duplicate result id", 1, true))',
-				'assert(outcome.acceptance.verdict == "failed")',
-			}, "\n")
+			string.format(
+				'local L, G = require("../../../../src/lute"), require("../../../../src/gate")\nlocal o = L.gate.run(G.define({ id = "duplicate-terminal", producers = {{ id = "specs", kind = "tests", worker = %q, locators = {%q, %q}, isolate = true, workers = 2, deadlineSeconds = 6 }} }), {directory = %q})\nassert(o.producers[1].status == "failed" and string.find(o.producers[1].detail or "", "duplicate result id", 1, true) and o.acceptance.verdict == "failed")',
+				worker,
+				first,
+				second,
+				ROOT .. "/duplicate-terminal"
+			)
 		)
-		local result = require("../src/lute/bounded").run({ tostring(process.execPath()), "run", controller }, 8)
-		expect(result.timedOut):toEqual(false)
-		expect(result.exitcode):toEqual(0)
-	end)
+		local dupRes = require("../src/lute/bounded").run({ tostring(process.execPath()), "run", controller }, 8)
+		assert(not dupRes.timedOut and dupRes.exitcode == 0)
 
-	it("times a hung source out alone against its own deadline", function(_, caseContext)
-		local good = fixture(
-			"budget-good",
-			'return function(harness) harness:case("fine", function(context) context:expect(1):toBe(1) end) end'
-		)
-		local hung = fixture("budget-hung", "while true do end")
-		local runtime, limits = cutting(hung)
-		local outcome = GateRuntime.create(runtime).run(
+		local bGood =
+			fixture("budget-good", 'return function(h) h:case("fine", function(c) c:expect(1):toBe(1) end) end')
+		local bHung = fixture("budget-hung", "while true do end")
+		local rt, limits = cutting(bHung)
+		local dlOut = GateRuntime.create(rt).run(
 			Gate.define {
 				id = "source-deadline",
-				producers = {
-					specs(
-						{ hung, good },
-						{ isolate = true, workers = 1, sourceDeadlineSeconds = 120, deadlineSeconds = 600 }
-					),
-				},
+				producers = { specs({ bHung, bGood }, { isolate = true, workers = 1, sourceDeadlineSeconds = 120 }) },
 			},
 			{ directory = ROOT, runId = "source-deadline" }
 		)
-		caseContext:attach("source-deadline-outcome.json", "application/json", Lute.encode(outcome))
-		expect(limits):toEqual { [hung] = "120", [good] = "120" }
-		local cases = Gate.testCases(outcome)
-		expect(cases.passed):toEqual(1)
-		expect(cases.timedOut):toEqual(1)
-		for _, result in cases.results do
-			if result.status == "timed_out" then
-				expect(result.source):toEqual(hung)
+		caseContext:attach("source-deadline-outcome.json", "application/json", Lute.encode(dlOut))
+		expect(limits):toEqual { [bHung] = "120", [bGood] = "120" }
+		local dlCases = Gate.testCases(dlOut)
+		assert(dlCases.passed == 1 and dlCases.timedOut == 1)
+		for _, res in dlCases.results do
+			if res.status == "timed_out" then
+				expect(res.source):toEqual(bHung)
 			end
 		end
 		expect(function()
@@ -647,55 +548,47 @@ end
 		end):toThrow "needs isolate = true"
 	end)
 
-	it("passes the selected tier and cases to the worker and states the selection", function()
+	it("filters workers by tier/name, substitutes tier in commands and persists/reruns outcomes", function()
 		local tiered = fixture(
 			"tiered",
-			'return function(harness) harness:case("quick", {tags = {"tier:fast"}, run = function() end}) harness:case("long", {tags = {"tier:slow"}, run = function() end}) harness:case("always", function() end) end'
+			'return function(h) h:case("quick", {tags = {"tier:fast"}, run = function() end}) h:case("long", {tags = {"tier:slow"}, run = function() end}) h:case("always", function() end) end'
 		)
-		local gate = Gate.define {
+		local tGate = Gate.define {
 			id = "tier-args",
 			producers = { specs({ tiered }, { tier = "fast" }), sh("other", "echo ok") },
 		}
-		local outcome =
-			Lute.gate.run(gate, { directory = ROOT, runId = "tier-args", selection = { tiers = { "fast" } } })
-		local record = recordOf(outcome, "specs")
-		expect(record.status):toEqual "passed"
-		expect(#record.deselected):toEqual(1)
-		expect(record.deselected[1]):toContain "long"
-		expect(outcome.acceptance.verdict):toEqual "selected"
-		expect(outcome.scope.deselected):toEqual(record.deselected)
-		expect(outcome.acceptance.skippedByTier):toEqual {}
-		expect(outcome.acceptance.notSelected):toEqual { "other" }
-		local named = Lute.gate.run(
-			gate,
+		local tOut = Lute.gate.run(tGate, { directory = ROOT, runId = "tier-args", selection = { tiers = { "fast" } } })
+		local tRec = recordOf(tOut, "specs")
+		assert(tRec.status == "passed" and #tRec.deselected == 1 and tOut.acceptance.verdict == "selected")
+		expect(tRec.deselected[1]):toContain "long"
+		expect(tOut.scope.deselected):toEqual(tRec.deselected)
+		expect(tOut.acceptance.skippedByTier):toEqual {}
+		expect(tOut.acceptance.notSelected):toEqual { "other" }
+		local missCase = Lute.gate.run(
+			tGate,
 			{ directory = ROOT, runId = "named-case", selection = { ids = { "specs" }, cases = { "x" } } }
 		)
-		expect(named.acceptance.verdict):toEqual "failed"
-		expect(named.acceptance.reasons[1]):toContain "were not found"
-	end)
+		assert(missCase.acceptance.verdict == "failed")
+		expect(missCase.acceptance.reasons[1]):toContain "were not found"
 
-	it("filters real worker cases by name and fails when the name matches nothing", function()
 		local named = fixture(
 			"named",
-			'return function(harness) harness:case("opens the door", function() end) harness:case("closes the window", function() end) end'
+			'return function(h) h:case("opens the door", function() end) h:case("closes the window", function() end) end'
 		)
-		local gate = Gate.define {
-			id = "name-args",
-			producers = { specs({ named }, {}), sh("other", "echo ok") },
-		}
-		local narrowed =
-			Lute.gate.run(gate, { directory = ROOT, runId = "name-hit", selection = { nameContains = "the door" } })
-		expect(recordOf(narrowed, "specs").status):toEqual "passed"
-		expect(#recordOf(narrowed, "specs").deselected):toEqual(1)
-		expect(narrowed.acceptance.verdict):toEqual "selected"
-		expect(narrowed.acceptance.notSelected):toEqual { "other" }
-		local missed =
-			Lute.gate.run(gate, { directory = ROOT, runId = "name-miss", selection = { nameContains = "garage" } })
-		expect(missed.acceptance.verdict):toEqual "failed"
-	end)
+		local nGate = Gate.define { id = "name-args", producers = { specs { named }, sh("other", "echo ok") } }
+		local hit =
+			Lute.gate.run(nGate, { directory = ROOT, runId = "name-hit", selection = { nameContains = "the door" } })
+		assert(
+			recordOf(hit, "specs").status == "passed"
+				and #recordOf(hit, "specs").deselected == 1
+				and hit.acceptance.verdict == "selected"
+		)
+		expect(hit.acceptance.notSelected):toEqual { "other" }
+		expect(
+			Lute.gate.run(nGate, { directory = ROOT, runId = "name-miss", selection = { nameContains = "garage" } }).acceptance.verdict
+		):toEqual "failed"
 
-	it("substitutes the selected tier into a command", function()
-		local gate = Gate.define {
+		local cmdGate = Gate.define {
 			id = "tier-command",
 			producers = {
 				{
@@ -709,78 +602,68 @@ end
 				sh("other", "echo ok"),
 			},
 		}
-		local outcome =
-			Lute.gate.run(gate, { directory = ROOT, runId = "tier-command", selection = { tiers = { "fast" } } })
-		expect(recordOf(outcome, "probe").status):toEqual "passed"
-		local wrong = Lute.gate.run(gate, { directory = ROOT, runId = "tier-command-none" })
-		expect(recordOf(wrong, "probe").status):toEqual "failed"
-	end)
+		expect(
+			recordOf(
+				Lute.gate.run(cmdGate, { directory = ROOT, runId = "tier-command", selection = { tiers = { "fast" } } }),
+				"probe"
+			).status
+		):toEqual "passed"
+		expect(recordOf(Lute.gate.run(cmdGate, { directory = ROOT, runId = "tier-command-none" }), "probe").status):toEqual "failed"
 
-	it("refuses a malformed persisted outcome for the matching gate", function()
-		local gate = Gate.define { id = "malformed-outcome", producers = { sh("probe", "true") } }
-		local directory = ROOT .. "/malformed-outcome"
-		Files.ensureDirectory(directory)
+		local malGate = Gate.define { id = "malformed-outcome", producers = { sh("probe", "true") } }
+		local malDir = ROOT .. "/malformed-outcome"
+		Files.ensureDirectory(malDir)
 		fs.writeStringToFile(
-			directory .. "/latest.json",
-			Lute.encode {
-				schemaVersion = Gate.SCHEMA_VERSION,
-				gate = gate.id,
-				digest = gate.digest,
-			}
+			malDir .. "/latest.json",
+			Lute.encode { schemaVersion = Gate.SCHEMA_VERSION, gate = malGate.id, digest = malGate.digest }
 		)
-		local outcome, reason = Lute.gate.last(gate, { directory = directory })
-		expect(outcome):toEqual(nil)
-		expect(reason):toContain "invalid"
-	end)
+		local malOut, malReason = Lute.gate.last(malGate, { directory = malDir })
+		assert(malOut == nil)
+		expect(malReason):toContain "invalid"
 
-	it("reruns a failed build producer from the last outcome", function()
 		local build: Gate.ProducerDraft = table.clone(sh("assemble", "false"))
 		build.kind = "build"
-		local gate = Gate.define { id = "rerun-build", producers = { build, sh("probe", "true") } }
-		local first = Lute.gate.run(gate, { directory = ROOT .. "/rerun-build", runId = "rerun-build-1" })
-		expect(recordOf(first, "assemble").kind):toEqual "build"
-		expect(recordOf(first, "assemble").status):toEqual "failed"
-		local last, reason = Lute.gate.last(gate, { directory = ROOT .. "/rerun-build" })
-		expect(reason):toEqual(nil)
-		local selection = assert(Gate.rerun(assert(last)))
-		expect(selection.ids):toEqual { "assemble" }
-		local again =
-			Lute.gate.run(gate, { directory = ROOT .. "/rerun-build", runId = "rerun-build-2", selection = selection })
-		expect(recordOf(again, "assemble").status):toEqual "failed"
-		expect(recordOf(again, "probe").status):toEqual "not_selected"
-	end)
+		local bGate = Gate.define { id = "rerun-build", producers = { build, sh("probe", "true") } }
+		local bFirst = Lute.gate.run(bGate, { directory = ROOT .. "/rerun-build", runId = "rerun-build-1" })
+		assert(recordOf(bFirst, "assemble").kind == "build" and recordOf(bFirst, "assemble").status == "failed")
+		local bLast, bReason = Lute.gate.last(bGate, { directory = ROOT .. "/rerun-build" })
+		assert(bReason == nil)
+		local bSel = assert(Gate.rerun(assert(bLast)))
+		expect(bSel.ids):toEqual { "assemble" }
+		local bAgain =
+			Lute.gate.run(bGate, { directory = ROOT .. "/rerun-build", runId = "rerun-build-2", selection = bSel })
+		assert(recordOf(bAgain, "assemble").status == "failed" and recordOf(bAgain, "probe").status == "not_selected")
 
-	it("keeps the last outcome for a rerun and refuses another gate's", function()
 		local bad = fixture(
 			"rerun-bad",
-			'return function(harness) harness:case("fails", function(context) context:expect(1):toBe(2) end) harness:case("holds", function(context) context:expect(1):toBe(1) end) end'
+			'return function(h) h:case("fails", function(c) c:expect(1):toBe(2) end) h:case("holds", function(c) c:expect(1):toBe(1) end) end'
 		)
-		local gate = Gate.define { id = "rerun-gate", producers = { specs { bad } } }
-		local first = Lute.gate.run(gate, { directory = ROOT .. "/rerun", runId = "rerun-1" })
-		expect(first.acceptance.verdict):toEqual "failed"
-		local last = assert(Lute.gate.last(gate, { directory = ROOT .. "/rerun" }))
-		expect(last.runId):toEqual "rerun-1"
-		local selection = assert(Gate.rerun(last))
-		expect(selection.ids):toEqual { "specs" }
-		expect(#(assert(selection.cases))):toEqual(1)
-		local again = Lute.gate.run(gate, { directory = ROOT .. "/rerun", runId = "rerun-2", selection = selection })
-		expect(recordOf(again, "specs").status):toEqual "failed"
-		expect(#recordOf(again, "specs").deselected):toEqual(1)
-		expect(again.acceptance.verdict):toEqual "failed"
+		local rGate = Gate.define { id = "rerun-gate", producers = { specs { bad } } }
+		expect(Lute.gate.run(rGate, { directory = ROOT .. "/rerun", runId = "rerun-1" }).acceptance.verdict):toEqual "failed"
+		local rLast = assert(Lute.gate.last(rGate, { directory = ROOT .. "/rerun" }))
+		expect(rLast.runId):toEqual "rerun-1"
+		local rSel = assert(Gate.rerun(rLast))
+		expect(rSel.ids):toEqual { "specs" }
+		expect(#assert(rSel.cases)):toEqual(1)
+		local rAgain = Lute.gate.run(rGate, { directory = ROOT .. "/rerun", runId = "rerun-2", selection = rSel })
+		assert(
+			recordOf(rAgain, "specs").status == "failed"
+				and #recordOf(rAgain, "specs").deselected == 1
+				and rAgain.acceptance.verdict == "failed"
+		)
 		local other = Gate.define { id = "other-gate", producers = { specs { bad } } }
-		local refused, reason = Lute.gate.last(other, { directory = ROOT .. "/rerun" })
-		expect(refused):toEqual(nil)
-		expect(reason):toContain "another gate"
-		local none, absent = Lute.gate.last(gate, { directory = ROOT .. "/never" })
-		expect(none):toEqual(nil)
+		local ref, refReason = Lute.gate.last(other, { directory = ROOT .. "/rerun" })
+		assert(ref == nil)
+		expect(refReason):toContain "another gate"
+		local none, absent = Lute.gate.last(rGate, { directory = ROOT .. "/never" })
+		assert(none == nil)
 		expect(absent):toContain "no earlier outcome"
 	end)
 end)
 
 describe("the gate command line", function()
 	local function talk(): ({ string }, GateRuntime.Gate)
-		local lines: { string } = {}
-		local runtime = table.clone(LuteRuntime)
+		local lines: { string }, runtime = {}, table.clone(LuteRuntime)
 		runtime.stdio = {
 			print = function(line: string)
 				table.insert(lines, line)
@@ -790,130 +673,114 @@ describe("the gate command line", function()
 	end
 
 	local function draft(modules: { string }): Gate.Draft
-		return {
-			id = "cli-gate",
-			producers = {
-				sh("alpha", "echo ok"),
-				{
-					id = "specs",
-					kind = "tests",
-					worker = "examples/worker.luau",
-					locators = modules,
-					deadlineSeconds = 30,
-				},
-			},
-		}
+		return { id = "cli-gate", producers = { sh("alpha", "echo ok"), specs(modules, { deadlineSeconds = 30 }) } }
 	end
 
 	local function joined(lines: { string }): string
 		return table.concat(lines, "\n")
 	end
 
-	it("runs a draft, lists producers and returns the exit code", function()
+	it("handles CLI flags, census/silent narrowing, watchdog kills and error exit codes", function()
 		local named = fixture(
 			"cli-named",
-			'return function(harness) harness:case("opens the door", function() end) harness:case("closes the window", function() end) end'
+			'return function(h) h:case("opens the door", function() end) h:case("closes the window", function() end) end'
 		)
 		local lines, cli = talk()
-		local options: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli" } }
-		expect(cli.cli(draft { named }, { "--list" }, options)):toEqual(0)
+		local opts: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli" } }
+		assert(cli.cli(draft { named }, { "--list" }, opts) == 0)
 		expect(joined(lines)):toContain "alpha"
-		expect(cli.cli(draft { named }, {}, options)):toEqual(0)
+		assert(cli.cli(draft { named }, {}, opts) == 0)
 		expect(joined(lines)):toContain "gate: PASSED"
-		expect(cli.cli(draft { named }, { "--only", "alpha" }, options)):toEqual(0)
+		assert(cli.cli(draft { named }, { "--only", "alpha" }, opts) == 0)
 		expect(joined(lines)):toContain "NARROWED"
-		expect(cli.cli(draft { named }, { "--name", "door" }, options)):toEqual(0)
+		assert(cli.cli(draft { named }, { "--name", "door" }, opts) == 0)
 		expect(joined(lines)):toContain 'name "door"'
-		expect(cli.cli(draft { named }, { "--explain", "alpha" }, options)):toEqual(0)
-		expect(cli.cli(draft { named }, { "--only", "alpha", "--rerun" }, options)):toEqual(0)
-	end)
+		assert(cli.cli(draft { named }, { "--explain", "alpha" }, opts) == 0)
+		assert(cli.cli(draft { named }, { "--only", "alpha", "--rerun" }, opts) == 0)
 
-	it("refuses release when the watchdog of a command was killed before the command finished", function()
-		if WINDOWS then
-			return
+		if not WINDOWS then
+			local endings: { { signal: string, exitcode: number } } =
+				{ { signal = "KILL", exitcode = 137 }, { signal = "TERM", exitcode = 143 } }
+			for _, ending in endings do
+				local kLines, kCli = talk()
+				local killed: Gate.Draft = {
+					id = "killed-watchdog",
+					producers = {
+						sh("slow", "kill -" .. ending.signal .. ' "$PPID"; sleep 1; exit 7', { deadlineSeconds = 3 }),
+					},
+				}
+				expect(kCli.cli(killed, {}, { options = { directory = ROOT .. "/killed-watchdog" } })):toEqual(1)
+				local out = joined(kLines)
+				expect(out):toContain "gate: FAILED"
+				expect(out):toContain(tostring(ending.exitcode))
+				expect(string.find(out, "releasable)", 1, true)):toBe(nil)
+			end
 		end
-		local endings: { { signal: string, exitcode: number } } =
-			{ { signal = "KILL", exitcode = 137 }, { signal = "TERM", exitcode = 143 } }
-		for _, ending in endings do
-			local lines, cli = talk()
-			local killed: Gate.Draft = {
-				id = "killed-watchdog",
-				producers = {
-					sh("slow", "kill -" .. ending.signal .. ' "$PPID"; sleep 1; exit 7', { deadlineSeconds = 3 }),
-				},
-			}
-			local options: GateRuntime.CliOptions = { options = { directory = ROOT .. "/killed-watchdog" } }
-			expect(cli.cli(killed, {}, options)):toEqual(1)
-			expect(joined(lines)):toContain "gate: FAILED"
-			expect(joined(lines)):toContain(tostring(ending.exitcode))
-			expect(string.find(joined(lines), "releasable)", 1, true)):toBe(nil)
-		end
-	end)
 
-	it("narrows the silent modules with the spec file", function()
-		local first = fixture("cli-silent-a", 'return function(harness) harness:case("opens", function() end) end')
-		local quiet = fixture("cli-silent-b", "return function(harness) end")
-		local base = draft { first, quiet }
-		base.producers[2].silent = { quiet }
-		local _, cli = talk()
-		local options: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-silent" } }
-		expect(cli.cli(base, {}, options)):toEqual(0)
-		expect(cli.cli(base, { "--file", first }, options)):toEqual(0)
-	end)
+		local sFirst = fixture("cli-silent-a", 'return function(h) h:case("opens", function() end) end')
+		local sQuiet = fixture("cli-silent-b", "return function() end")
+		local sBase = draft { sFirst, sQuiet }
+		sBase.producers[2].silent = { sQuiet }
+		local sOpts: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-silent" } }
+		assert(cli.cli(sBase, {}, sOpts) == 0 and cli.cli(sBase, { "--file", sFirst }, sOpts) == 0)
 
-	it("narrows a declared census with the spec file and still enforces it", function()
-		local first = fixture(
+		local cFirst = fixture(
 			"cli-census-a",
-			'return function(harness) harness:case("opens", function() end) harness:case("closes", function() end) end'
+			'return function(h) h:case("opens", function() end) h:case("closes", function() end) end'
 		)
-		local second = fixture("cli-census-b", 'return function(harness) harness:case("lone", function() end) end')
+		local cSecond = fixture("cli-census-b", 'return function(h) h:case("lone", function() end) end')
 		local function census(missing: string?): Gate.Draft
-			local base = draft { first, second }
-			local producer = base.producers[2]
-			local ids = { first .. "::opens", first .. "::closes", second .. "::lone" }
+			local base = draft { cFirst, cSecond }
+			local ids = { cFirst .. "::opens", cFirst .. "::closes", cSecond .. "::lone" }
 			if missing ~= nil then
 				table.insert(ids, missing)
 			end
-			producer.cases = ids
+			base.producers[2].cases = ids
 			return base
 		end
-		local lines, cli = talk()
-		local options: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-census" } }
-		expect(cli.cli(census(), {}, options)):toEqual(0)
-		expect(cli.cli(census(), { "--file", first }, options)):toEqual(0)
-		expect(cli.cli(census(), { "--file", second }, options)):toEqual(0)
-		expect(cli.cli(census(), { "--name", "lone" }, options)):toEqual(0)
-		expect(cli.cli(census(), { "--only", "specs", "--case", second .. "::lone" }, options)):toEqual(0)
-		expect(cli.cli(census(second .. "::absent"), { "--file", first }, options)):toEqual(0)
-		expect(cli.cli(census(first .. "::absent"), { "--file", first }, options)):toEqual(1)
-		expect(joined(lines)):toContain "missing case(s)"
-		expect(cli.cli(census(second .. "::absent"), {}, options)):toEqual(1)
+		local cLines, cCli = talk()
+		local cOpts: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-census" } }
+		for _, args in
+			{
+				{},
+				{ "--file", cFirst },
+				{ "--file", cSecond },
+				{ "--name", "lone" },
+				{ "--only", "specs", "--case", cSecond .. "::lone" },
+			}
+		do
+			expect(cCli.cli(census(), args, cOpts)):toEqual(0)
+		end
+		expect(cCli.cli(census(cSecond .. "::absent"), { "--file", cFirst }, cOpts)):toEqual(0)
+		expect(cCli.cli(census(cFirst .. "::absent"), { "--file", cFirst }, cOpts)):toEqual(1)
+		expect(joined(cLines)):toContain "missing case(s)"
+		expect(cCli.cli(census(cSecond .. "::absent"), {}, cOpts)):toEqual(1)
 		local loose = census()
 		loose.producers[2].cases = { "opens", "closes", "lone" }
-		expect(cli.cli(loose, { "--file", first }, options)):toEqual(0)
-	end)
+		expect(cCli.cli(loose, { "--file", cFirst }, cOpts)):toEqual(0)
 
-	it("narrows to a spec file and fails on a miss, a bad flag or a missing outcome", function()
-		local named = fixture("cli-file", 'return function(harness) harness:case("opens the door", function() end) end')
-		local other = fixture("cli-other", 'return function(harness) harness:case("lone", function() end) end')
-		local lines, cli = talk()
-		local options: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-file" } }
-		expect(cli.cli(draft { named, other }, { "--file", named }, options)):toEqual(0)
-		expect(joined(lines)):toContain "NARROWED"
-		expect(cli.cli(draft { named }, { "--file", "nowhere.verify.luau" }, options)):toEqual(2)
-		expect(joined(lines)):toContain "no spec file named nowhere.verify.luau"
-		expect(cli.cli(draft { named }, { "--name", "garage" }, options)):toEqual(1)
-		expect(joined(lines)):toContain "gate: FAILED"
-		expect(cli.cli(draft { named }, { "--bogus" }, options)):toEqual(2)
-		expect(cli.cli(draft { named }, { "--tier" }, options)):toEqual(2)
-		expect(cli.cli(draft { named }, { "--name", "" }, options)):toEqual(2)
-		expect(joined(lines)):toContain "usage:"
+		local fNamed = fixture("cli-file", 'return function(h) h:case("opens the door", function() end) end')
+		local fOther = fixture("cli-other", 'return function(h) h:case("lone", function() end) end')
+		local fLines, fCli = talk()
+		local fOpts: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-file" } }
+		expect(fCli.cli(draft { fNamed, fOther }, { "--file", fNamed }, fOpts)):toEqual(0)
+		expect(joined(fLines)):toContain "NARROWED"
+		expect(fCli.cli(draft { fNamed }, { "--file", "nowhere.verify.luau" }, fOpts)):toEqual(2)
+		expect(joined(fLines)):toContain "no spec file named nowhere.verify.luau"
+		expect(fCli.cli(draft { fNamed }, { "--name", "garage" }, fOpts)):toEqual(1)
+		expect(joined(fLines)):toContain "gate: FAILED"
+		for _, badArgs in { { "--bogus" }, { "--tier" }, { "--name", "" } } do
+			expect(fCli.cli(draft { fNamed }, badArgs, fOpts)):toEqual(2)
+		end
+		expect(joined(fLines)):toContain "usage:"
 		local fresh: GateRuntime.CliOptions = { options = { directory = ROOT .. "/cli-none" } }
-		expect(cli.cli(draft { named }, { "--rerun" }, fresh)):toEqual(1)
-		expect(cli.cli(draft { named }, { "--explain", "alpha" }, fresh)):toEqual(1)
-		local failing = draft { named }
+		assert(
+			fCli.cli(draft { fNamed }, { "--rerun" }, fresh) == 1
+				and fCli.cli(draft { fNamed }, { "--explain", "alpha" }, fresh) == 1
+		)
+		local failing = draft { fNamed }
 		table.insert(failing.producers, sh("broken", "exit 3"))
-		expect(cli.cli(failing, {}, options)):toEqual(1)
+		expect(fCli.cli(failing, {}, fOpts)):toEqual(1)
 	end)
 end)
 

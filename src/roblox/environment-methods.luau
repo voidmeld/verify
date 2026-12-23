@@ -7,6 +7,8 @@ type Instance = Types.Instance
 type State = Types.State
 type Signal = Types.Signal
 type Connection = Types.Connection
+local readProp = Types.readProp
+local writeProp = Types.writeProp
 local ATTRIBUTE_NAME_LIMIT = 100
 
 export type Dependencies = {
@@ -100,21 +102,26 @@ local function create(dependencies: Dependencies)
 			end
 		elseif key == "ClearAllChildren" then
 			return function()
-				for _, child in table.clone(state.children) do
-					destroy(child, stateOf(child))
+				if state.children ~= nil then
+					for _, child in table.clone(state.children) do
+						destroy(child, stateOf(child))
+					end
 				end
 			end
 		elseif key == "GetChildren" then
 			return function()
-				return table.clone(state.children)
+				return if state.children ~= nil then table.clone(state.children) else {}
 			end
 		elseif key == "GetDescendants" then
 			return function()
 				local out: { Instance } = {}
 				local function walk(parent: Instance)
-					for _, child in stateOf(parent).children do
-						table.insert(out, child)
-						walk(child)
+					local kids = stateOf(parent).children
+					if kids ~= nil then
+						for _, child in kids do
+							table.insert(out, child)
+							walk(child)
+						end
 					end
 				end
 				walk(object)
@@ -125,9 +132,11 @@ local function create(dependencies: Dependencies)
 				if timeout ~= nil and timeout <= 0 then
 					error("illegal argument #2 (timeOut must be greater than 0)", 2)
 				end
-				for _, child in state.children do
-					if stateOf(child).values.Name == name then
-						return child
+				if state.children ~= nil then
+					for _, child in state.children do
+						if readProp(stateOf(child), "Name") == name then
+							return child
+						end
 					end
 				end
 				local result = scheduler.block(function(waiter: thread)
@@ -166,18 +175,20 @@ local function create(dependencies: Dependencies)
 					end
 					local function watch(child: Instance)
 						names[child] = child:GetPropertyChangedSignal("Name"):Connect(function()
-							if stateOf(child).parent == object and stateOf(child).values.Name == name then
+							if stateOf(child).parent == object and readProp(stateOf(child), "Name") == name then
 								finish(child)
 							end
 						end)
 					end
-					for _, child in state.children do
-						watch(child)
+					if state.children ~= nil then
+						for _, child in state.children do
+							watch(child)
+						end
 					end
 					added = signalFor(state, "ChildAdded"):Connect(function(value: unknown)
 						local child = instanceOf(value)
 						assert(child ~= nil, "expected a simulated Instance")
-						if stateOf(child).values.Name == name then
+						if readProp(stateOf(child), "Name") == name then
 							finish(child)
 						else
 							watch(child)
@@ -209,10 +220,14 @@ local function create(dependencies: Dependencies)
 		elseif key == "FindFirstChild" or key == "FindFirstChildOfClass" or key == "FindFirstChildWhichIsA" then
 			return function(_self: Instance, name: string, recursive: boolean?): Instance?
 				local function search(parent: Instance): Instance?
-					for _, child in stateOf(parent).children do
+					local kids = stateOf(parent).children
+					if kids == nil then
+						return nil
+					end
+					for _, child in kids do
 						local candidate = stateOf(child)
 						if
-							(key == "FindFirstChild" and candidate.values.Name == name)
+							(key == "FindFirstChild" and readProp(candidate, "Name") == name)
 							or (key ~= "FindFirstChild" and candidate.className == name)
 							or (key == "FindFirstChildWhichIsA" and isA(candidate.className, name))
 						then
@@ -220,7 +235,7 @@ local function create(dependencies: Dependencies)
 						end
 					end
 					if key ~= "FindFirstChildOfClass" and recursive == true then
-						for _, child in stateOf(parent).children do
+						for _, child in kids do
 							local found = search(child)
 							if found ~= nil then
 								return found
@@ -241,7 +256,7 @@ local function create(dependencies: Dependencies)
 				while walk ~= nil do
 					local candidate = stateOf(walk)
 					if
-						(key == "FindFirstAncestor" and candidate.values.Name == name)
+						(key == "FindFirstAncestor" and readProp(candidate, "Name") == name)
 						or (key == "FindFirstAncestorOfClass" and candidate.className == name)
 						or (key == "FindFirstAncestorWhichIsA" and isA(candidate.className, name))
 					then
@@ -253,7 +268,7 @@ local function create(dependencies: Dependencies)
 			end
 		elseif key == "Clone" then
 			return function(): Instance?
-				if state.values.Archivable == false then
+				if readProp(state, "Archivable") == false then
 					return nil
 				end
 				local copies: { [Instance]: Instance } = {}
@@ -263,10 +278,12 @@ local function create(dependencies: Dependencies)
 					local copy = newObject(source.className, nil, false)
 					copies[original] = copy
 					table.insert(originals, original)
-					for _, child in source.children do
-						if stateOf(child).values.Archivable ~= false then
-							local childCopy = copyTree(child)
-							move(childCopy, stateOf(childCopy), copy)
+					if source.children ~= nil then
+						for _, child in source.children do
+							if readProp(stateOf(child), "Archivable") ~= false then
+								local childCopy = copyTree(child)
+								move(childCopy, stateOf(childCopy), copy)
+							end
 						end
 					end
 					return copy
@@ -276,24 +293,33 @@ local function create(dependencies: Dependencies)
 					for original, copy in copies do
 						local source, target = stateOf(original), stateOf(copy)
 						target.worldPivotSet = source.worldPivotSet
-						for property, value in source.values do
-							if
-								computedFor(source.className, property) == nil
-								or writableComputed(source.className, property)
-							then
-								local reference = instanceOf(value)
-								target.values[property] = if reference then copies[reference] or value else value
+						if source.values ~= nil then
+							for property, raw in source.values do
+								local value = if raw == Types.NIL_OVERRIDE then nil else raw
+								if
+									computedFor(source.className, property) == nil
+									or writableComputed(source.className, property)
+								then
+									local reference = instanceOf(value)
+									writeProp(target, property, if reference then copies[reference] or value else value)
+								end
 							end
 						end
 						if source.withheld ~= nil then
 							target.withheld = table.clone(source.withheld)
 							for property in source.withheld do
-								target.values[property] = nil
+								writeProp(target, property, nil)
 							end
 						end
-						target.extras = table.clone(source.extras)
-						target.attributes = table.clone(source.attributes)
-						target.tags = table.clone(source.tags)
+						if source.extras ~= nil then
+							target.extras = table.clone(source.extras)
+						end
+						if source.attributes ~= nil then
+							target.attributes = table.clone(source.attributes)
+						end
+						if source.tags ~= nil then
+							target.tags = table.clone(source.tags)
+						end
 					end
 					local function remap(value: Instance): Instance
 						return copies[value] or value
@@ -322,7 +348,7 @@ local function create(dependencies: Dependencies)
 			return function(_self: Instance, tag: string): boolean?
 				assert(type(tag) == "string", "tag must be a string")
 				if key == "HasTag" then
-					return state.tags[tag] == true
+					return state.tags ~= nil and state.tags[tag] == true
 				end
 				setTag(object, tag, key == "AddTag")
 				return nil
@@ -330,10 +356,12 @@ local function create(dependencies: Dependencies)
 		elseif key == "GetTags" then
 			return function(): { string }
 				local tags: { string } = {}
-				for tag in state.tags do
-					table.insert(tags, tag)
+				if state.tags ~= nil then
+					for tag in state.tags do
+						table.insert(tags, tag)
+					end
+					table.sort(tags)
 				end
-				table.sort(tags)
 				return tags
 			end
 		elseif key == "GetFullName" then
@@ -341,7 +369,7 @@ local function create(dependencies: Dependencies)
 				local parts: { string } = {}
 				local walk: Instance? = object
 				while walk ~= nil and walk ~= dependencies.root() and stateOf(walk).className ~= "DataModel" do
-					table.insert(parts, 1, tostring(stateOf(walk).values.Name))
+					table.insert(parts, 1, tostring(readProp(stateOf(walk), "Name")))
 					walk = stateOf(walk).parent
 				end
 				return table.concat(parts, ".")
@@ -368,22 +396,25 @@ local function create(dependencies: Dependencies)
 					inject("setAttribute", state, nil, object, name, value)
 				end
 				validAttribute(name, value)
-				if state.attributes[name] == value then
+				local current = if state.attributes ~= nil then state.attributes[name] else nil
+				if current == value then
 					return
 				end
 				touch()
-				state.attributes[name] = value
+				local attrs: { [string]: unknown } = state.attributes or {}
+				state.attributes = attrs
+				attrs[name] = value
 				attributeChanged(object, name)
 				fireSignal(state, "AttributeChanged", name)
 				fireSignal(state, "attr:" .. name)
 			end
 		elseif key == "GetAttribute" then
 			return function(_self: Instance, name: string): unknown
-				return state.attributes[name]
+				return if state.attributes ~= nil then state.attributes[name] else nil
 			end
 		elseif key == "GetAttributes" then
 			return function(): { [string]: unknown }
-				return table.clone(state.attributes)
+				return if state.attributes ~= nil then table.clone(state.attributes) else {}
 			end
 		elseif key == "GetPropertyChangedSignal" then
 			return function(_self: Instance, property: string): Signal
@@ -391,7 +422,7 @@ local function create(dependencies: Dependencies)
 					state.class.properties[property] == nil
 					and property ~= "ClassName"
 					and not (property == "Parent" and state.class.instance)
-					and not state.extras[property]
+					and not (state.extras ~= nil and state.extras[property])
 					and settings.undeclaredWrites ~= true
 					and computedFor(state.className, property) == nil
 				then
@@ -404,7 +435,7 @@ local function create(dependencies: Dependencies)
 				if state.class.properties[property] == nil then
 					memberError(state, property)
 				end
-				return state.values[property] ~= defaultOf(state.className, state.class, property)
+				return readProp(state, property) ~= defaultOf(state.className, state.class, property)
 			end
 		elseif key == "ResetPropertyToDefault" then
 			return function(_self: Instance, property: string)
@@ -415,10 +446,10 @@ local function create(dependencies: Dependencies)
 				if injecting "setProperty" then
 					inject("setProperty", state, nil, object, property, value)
 				end
-				if state.values[property] == value then
+				if readProp(state, property) == value then
 					return
 				end
-				state.values[property] = value
+				writeProp(state, property, value)
 				changed(object, state, property)
 			end
 		elseif key == "GetAttributeChangedSignal" then

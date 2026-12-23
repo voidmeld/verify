@@ -1,148 +1,140 @@
 --!strict
-
-local Environment = require "./environment-types"
+local Env = require "./environment-types"
 local Hidden = require "./hidden-state"
 
-type Instance = Environment.Instance
-
-local destroyed: Environment.ObserveFilter = { operations = { "destroy" } }
-local seeking: Environment.ObserveFilter = { operations = { "setProperty" }, members = { "TimePosition" } }
+type Inst = Env.Instance
 type Curve = { [number]: number }
-local attachCurves = Hidden.registry<<Curve>>("distance attenuation", function(curve: Curve): Curve
-	return table.clone(curve)
+
+local DESTROYED: Env.ObserveFilter = { operations = { "destroy" } }
+local SEEKING: Env.ObserveFilter = { operations = { "setProperty" }, members = { "TimePosition" } }
+local AUDIO_CLASSES = { "AudioPlayer", "AudioTextToSpeech" }
+local attachCurves = Hidden.registry<<Curve>>("distance attenuation", function(c: Curve): Curve
+	return table.clone(c)
 end)
 
-local function attach(environment: Environment.Environment)
-	local seeks: { [Instance]: number } = {}
-	setmetatable(seeks, { __mode = "ks" })
-	local active: { [Instance]: number } = {}
-	local heartbeat: Environment.Connection? = nil
+local function attach(env: Env.Environment)
+	local seeks: { [Inst]: number }, active: { [Inst]: number }, hb: Env.Connection? =
+		setmetatable({}, { __mode = "ks" }), {}, nil
 	local function idle()
-		if next(active) == nil and heartbeat then
-			heartbeat:Disconnect()
-			heartbeat = nil
+		if next(active) == nil and hb then
+			hb:Disconnect()
+			hb = nil
 		end
 	end
-	local function playing(sound: Instance, value: boolean)
-		environment.poke(sound, "Playing", value)
-		environment.poke(sound, "IsPlaying", value)
-		environment.poke(sound, "IsPaused", not value)
+	local function playing(s: Inst, v: boolean)
+		env.poke(s, "Playing", v)
+		env.poke(s, "IsPlaying", v)
+		env.poke(s, "IsPaused", not v)
 	end
-	local function start(sound: Instance)
-		playing(sound, true)
-		active[sound] = active[sound] or 0
-		if heartbeat then
+	local function start(s: Inst)
+		playing(s, true)
+		active[s] = active[s] or 0
+		if hb then
 			return
 		end
-		heartbeat = environment.heartbeat:Connect(function(seconds: number)
-			for object, loops in table.clone(active) do
-				if not environment.isAlive(object) or object.Playing ~= true then
-					active[object] = nil
+		hb = env.heartbeat:Connect(function(dt: number)
+			for obj, loops in table.clone(active) do
+				if not env.isAlive(obj) or obj.Playing ~= true then
+					active[obj] = nil
 					continue
 				end
-				local current, speed, length = object.TimePosition, object.PlaybackSpeed, object.TimeLength
-				assert(type(current) == "number" and type(speed) == "number" and type(length) == "number")
-				local position = current + seconds * speed
-				if length > 0 and position >= length then
-					if object.Looped == true then
-						local count = math.floor(position / length)
-						position %= length
-						active[object] = loops + count
-						for index = 1, count do
-							environment.fire(object, "DidLoop", object.SoundId, loops + index)
+				local cur, spd, len = obj.TimePosition, obj.PlaybackSpeed, obj.TimeLength
+				assert(type(cur) == "number" and type(spd) == "number" and type(len) == "number")
+				local pos = cur + dt * spd
+				if len > 0 and pos >= len then
+					if obj.Looped == true then
+						local count = math.floor(pos / len)
+						pos, active[obj] = pos % len, loops + count
+						for i = 1, count do
+							env.fire(obj, "DidLoop", obj.SoundId, loops + i)
 						end
 					else
-						active[object] = nil
-						playing(object, false)
-						environment.poke(object, "TimePosition", 0)
-						environment.fire(object, "Ended", object.SoundId)
+						active[obj] = nil
+						playing(obj, false)
+						env.poke(obj, "TimePosition", 0)
+						env.fire(obj, "Ended", obj.SoundId)
 						continue
 					end
 				end
-				environment.poke(object, "TimePosition", position)
+				env.poke(obj, "TimePosition", pos)
 			end
 			idle()
 		end)
 	end
-	local firstSound: Environment.Connection
-	firstSound = environment.onCreate(function(object)
-		if not environment.isA(object, "Sound") then
+	local firstSound: Env.Connection
+	firstSound = env.onCreate(function(obj)
+		if not env.isA(obj, "Sound") then
 			return
 		end
 		firstSound:Disconnect()
-		environment.observe(function(event)
-			local object = event.object
-			if object:IsA "Sound" and type(event.value) == "number" and not event.injected then
-				seeks[object] = event.value
+		env.observe(function(ev)
+			if ev.object:IsA "Sound" and type(ev.value) == "number" and not ev.injected then
+				seeks[ev.object] = ev.value
 			end
-		end, seeking)
-		environment.observe(function(event)
-			if active[event.object] ~= nil then
-				active[event.object] = nil
+		end, SEEKING)
+		env.observe(function(ev)
+			if active[ev.object] ~= nil then
+				active[ev.object] = nil
 				idle()
 			end
-		end, destroyed)
+		end, DESTROYED)
 	end)
-	environment.fake("Sound.Play", function(sound: Instance)
-		environment.poke(sound, "TimePosition", seeks[sound] or 0)
-		start(sound)
-		environment.fire(sound, "Played", sound.SoundId)
+	env.fake("Sound.Play", function(s: Inst)
+		env.poke(s, "TimePosition", seeks[s] or 0)
+		start(s)
+		env.fire(s, "Played", s.SoundId)
 	end)
-	environment.fake("Sound.Pause", function(sound: Instance)
-		playing(sound, false)
-		active[sound] = nil
+	env.fake("Sound.Resume", function(s: Inst)
+		start(s)
+		env.fire(s, "Resumed", s.SoundId)
+	end)
+	local function halt(s: Inst, reset: boolean, ev: string)
+		playing(s, false)
+		if reset then
+			env.poke(s, "TimePosition", 0)
+		end
+		active[s] = nil
 		idle()
-		environment.fire(sound, "Paused", sound.SoundId)
-	end)
-	environment.fake("Sound.Resume", function(sound: Instance)
-		start(sound)
-		environment.fire(sound, "Resumed", sound.SoundId)
-	end)
-	environment.fake("Sound.Stop", function(sound: Instance)
-		playing(sound, false)
-		environment.poke(sound, "TimePosition", 0)
-		active[sound] = nil
-		idle()
-		environment.fire(sound, "Stopped", sound.SoundId)
-	end)
-	for _, className in { "AudioPlayer", "AudioTextToSpeech" } do
-		environment.fake(className .. ".Play", function(player: Instance, atTime: number?)
-			assert(atTime == nil, "unsupported: scheduled audio playback")
-			local ready = environment.propertyOf(player, if className == "AudioPlayer" then "IsReady" else "IsLoaded")
-			environment.poke(player, "IsPlaying", className == "AudioPlayer" or ready == true)
-		end)
-		environment.fake(
-			className .. (if className == "AudioPlayer" then ".Stop" else ".Pause"),
-			function(player: Instance, atTime: number?)
-				assert(atTime == nil, "unsupported: scheduled audio playback")
-				environment.poke(player, "IsPlaying", false)
-			end
-		)
+		env.fire(s, ev, s.SoundId)
 	end
-	local curves = attachCurves(environment)
-	environment.fake("AudioEmitter.SetDistanceAttenuation", function(object: Instance, curve: { [unknown]: unknown }?)
-		local nextCurve: Curve = {}
-		local count = 0
-		local points: { [unknown]: unknown } = curve or {}
-		for distance, volume in points do
-			assert(type(distance) == "number", "AudioEmitter:SetDistanceAttenuation: numeric key expected.")
-			assert(type(volume) == "number", "AudioEmitter:SetDistanceAttenuation: numeric volume expected.")
-			assert(distance == distance and math.abs(distance) < math.huge, "distance must be finite")
-			assert(volume == volume and math.abs(volume) < math.huge, "volume must be finite")
+	env.fake("Sound.Pause", function(s: Inst)
+		halt(s, false, "Paused")
+	end)
+	env.fake("Sound.Stop", function(s: Inst)
+		halt(s, true, "Stopped")
+	end)
+	for _, cls in AUDIO_CLASSES do
+		local isPlayer = cls == "AudioPlayer"
+		env.fake(cls .. ".Play", function(p: Inst, at: number?)
+			assert(at == nil, "unsupported: scheduled audio playback")
+			env.poke(p, "IsPlaying", isPlayer or env.propertyOf(p, "IsLoaded") == true)
+		end)
+		env.fake(cls .. (if isPlayer then ".Stop" else ".Pause"), function(p: Inst, at: number?)
+			assert(at == nil, "unsupported: scheduled audio playback")
+			env.poke(p, "IsPlaying", false)
+		end)
+	end
+	local curves = attachCurves(env)
+	env.fake("AudioEmitter.SetDistanceAttenuation", function(obj: Inst, curve: { [unknown]: unknown }?)
+		local out: Curve, count = {}, 0
+		for d, v in curve or {} do
+			assert(type(d) == "number", "AudioEmitter:SetDistanceAttenuation: numeric key expected.")
+			assert(type(v) == "number", "AudioEmitter:SetDistanceAttenuation: numeric volume expected.")
+			assert(d * 0 == 0, "distance must be finite")
+			assert(v * 0 == 0, "volume must be finite")
 			count += 1
 			assert(count <= 400, "distance attenuation supports at most 400 points")
-			nextCurve[math.max(0, distance)] = math.clamp(volume, 0, 1)
+			out[math.max(0, d)] = math.clamp(v, 0, 1)
 		end
-		curves[object] = nextCurve
-		environment.hiddenChanged(object, "distance attenuation")
+		curves[obj] = out
+		env.hiddenChanged(obj, "distance attenuation")
 	end)
-	environment.fake("AudioEmitter.GetDistanceAttenuation", function(object: Instance): Curve
-		return table.clone(curves[object] or {})
+	env.fake("AudioEmitter.GetDistanceAttenuation", function(obj: Inst): Curve
+		return table.clone(curves[obj] or {})
 	end)
-	environment.onClone(function(source: Instance, copy: Instance)
-		local curve = curves[source]
-		if curve ~= nil then
-			curves[copy] = table.clone(curve)
+	env.onClone(function(src: Inst, copy: Inst)
+		if curves[src] ~= nil then
+			curves[copy] = table.clone(curves[src])
 		end
 	end)
 end

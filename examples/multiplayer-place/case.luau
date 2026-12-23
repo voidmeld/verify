@@ -4,40 +4,16 @@ local Core = require "../../src/core"
 local Order = require "./order"
 local Probe = require "./probe"
 
-local SETTLE = 0.5
-local STEP = 0.25
-local ARGUMENTS = {
-	"table",
-	"local instance",
-	"instance key",
-	"boolean key",
-	"EnumItem key",
-	"Vector3 key",
-	"Vector2 key",
-	"Color3 key",
-	"CFrame key",
-	"UDim key",
-	"UDim2 key",
-	"BrickColor key",
-	"NumberRange key",
-	"Rect key",
-	"Font key",
-	"Ray key",
-	"Vector3int16 key",
-	"Vector2int16 key",
-	"player",
-}
-local UNMODELLED = {
-	"mixed table",
-	"table with a gap",
-	"numeric dictionary",
-	"function in an array",
-	"fraction key",
-	"table key",
-	"function key",
-	"thread key",
-	"buffer key",
-}
+local SETTLE, STEP = 0.5, 0.25
+local S, C1, C2 = "server", "client-1", "client-2"
+local ARGUMENTS = string.split(
+	"table,local instance,instance key,boolean key,EnumItem key,Vector3 key,Vector2 key,Color3 key,CFrame key,UDim key,UDim2 key,BrickColor key,NumberRange key,Rect key,Font key,Ray key,Vector3int16 key,Vector2int16 key,player",
+	","
+)
+local UNMODELLED = string.split(
+	"mixed table,table with a gap,numeric dictionary,function in an array,fraction key,table key,function key,thread key,buffer key",
+	","
+)
 
 return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 	return {
@@ -47,10 +23,10 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 		run = function(context: Core.Context)
 			local rows: { string } = {}
 			local function ask(actor: string, name: string, value: unknown): string
-				local ok, answer = pcall(function(): string
+				local ok, ans = pcall(function(): string
 					return context:perform(actor, Probe.operation, { name = name, value = value })
 				end)
-				return if ok then answer else "failed: " .. tostring(answer)
+				return if ok then ans else "failed: " .. tostring(ans)
 			end
 			local function note(label: string, value: string)
 				table.insert(rows, label .. "\t" .. value)
@@ -58,249 +34,193 @@ return function(sleep: (number) -> (), measuring: boolean): Core.NamedCase
 			local function see(label: string, actor: string, name: string, value: unknown)
 				note(label, ask(actor, name, value))
 			end
-			local names = { ask("client-1", "identity", nil), ask("client-2", "identity", nil) }
-			note("clients have different players", tostring(names[1] ~= names[2]))
-			see("another player on a client", "client-1", "isolation", nil)
-			see("client containers on the server", "server", "containers", names[1])
-
-			ask("client-1", "fire", "hello")
-			sleep(SETTLE)
-			note("server event sender", tostring(ask("server", "received", nil) == names[1] .. " sent hello"))
-			see("events before a reply", "client-2", "received", nil)
-			see("score changes of one frame", "client-1", "scores", nil)
-			see("reply to the sender", "client-1", "received", nil)
-			ask("server", "announce", "all")
-			sleep(SETTLE)
-			see("announcement on client 1", "client-1", "received", nil)
-			see("announcement on client 2", "client-2", "received", nil)
-
-			for _, kind in { "stored", "destroyed" } do
-				ask("server", "announce gap", kind)
-				sleep(SETTLE)
-				see(kind .. " instance in an array", "client-1", "received", nil)
-			end
-			ask("client-2", "received", nil)
-
-			for _, step in Order.STEPS do
-				ask("server", "order", step)
-				sleep(STEP)
-				see("order of " .. step, "client-1", "traced", nil)
-				if string.find(step, "ReplicatedFirst", 1, true) then
-					see("ReplicatedFirst when " .. step, "client-1", "first tree", nil)
+			local function sees(actor: string, pairs: { string })
+				for i = 1, #pairs, 2 do
+					see(pairs[i], actor, pairs[i + 1], nil)
 				end
 			end
-			see("held copy that left ReplicatedFirst", "client-1", "first copy", nil)
-
-			for _, kind in ARGUMENTS do
-				see("argument " .. kind, "client-1", "argument", kind)
+			local function act(actor: string, name: string, value: unknown, wait: number?)
+				ask(actor, name, value)
+				sleep(wait or SETTLE)
 			end
-			if measuring then
-				for _, kind in UNMODELLED do
-					see("unmodelled " .. kind, "client-1", "argument", kind)
-				end
+			local function after(a: string, n: string, v: unknown, label: string, sa: string, sn: string, sv: unknown)
+				act(a, n, v)
+				see(label, sa, sn, sv)
 			end
-			see("invocation result", "client-1", "invoke", "ping")
-			see("invocation error", "client-1", "invoke", "fail")
-			ask("server", "answer later", nil)
-			see("invocation before a callback", "client-1", "late", nil)
-			see("client invocation result", "server", "invoke", { name = names[2], value = "ping" })
-			see("client invocation error", "server", "invoke", { name = names[2], value = "fail" })
-			ask("server", "queue", nil)
-			sleep(SETTLE)
-			see("log of three dropped events", "client-1", "dropped", "Loose")
-			see("events before a listener", "client-1", "listen", nil)
-			ask("server", "drop", "Shy 9")
-			sleep(SETTLE)
-			see("log of nine dropped events", "client-2", "dropped", "Shy")
-			see("dropped events after a listener", "client-2", "glance", nil)
-			ask("server", "drop", "Shy 9")
-			sleep(SETTLE)
-			see("log after a listener left", "client-2", "dropped", "Shy")
-			ask("client-1", "flood", 3)
-			sleep(SETTLE)
-			see("log of dropped events on the server", "server", "dropped", "Loose")
-			ask("server", "drop", "Flood 261")
-			sleep(SETTLE)
-			see("log of a full queue", "client-1", "dropped", "Flood")
-
-			ask("client-1", "scribble", 99)
-			sleep(SETTLE)
-			see("local change on the server", "server", "score", nil)
-			see("local change on the other client", "client-2", "score", nil)
-			see("local change on its client", "client-1", "score", nil)
-			see("local instance on the other client", "client-2", "scribbled", nil)
-			ask("server", "set score", 5)
-			sleep(SETTLE)
-			see("server change over a local change", "client-1", "score", nil)
-
-			ask("server", "crate", "create")
-			sleep(SETTLE)
-			see("parent before children", "client-2", "crates", nil)
-			ask("server", "crate", "store")
-			sleep(SETTLE)
-			see("crate in ServerStorage", "client-2", "crate parent", nil)
-			see("events of a stored crate", "client-2", "crates", nil)
-			ask("server", "crate", "return")
-			sleep(SETTLE)
-			see("events of a returned crate", "client-2", "crates", nil)
-			see("instances of a returned crate", "client-2", "distinct crates", nil)
-			ask("server", "crate", "destroy")
-			sleep(SETTLE)
-			see("crate after Destroy", "client-2", "crate parent", nil)
-			see("events of a destroyed crate", "client-2", "crates", nil)
-
-			ask("server", "crate", "create")
-			sleep(SETTLE)
-			ask("client-2", "crates", nil)
-			ask("server", "crate", "store")
-			sleep(SETTLE)
-			ask("server", "crate", "destroy")
-			sleep(SETTLE)
-			see("events of a crate destroyed in storage", "client-2", "crates", nil)
-			ask("server", "nest", nil)
-			ask("server", "first", nil)
-			sleep(SETTLE)
-			see("late changes in ReplicatedFirst", "client-2", "first", nil)
-			see("instances nested in one frame", "client-2", "nested", nil)
-			for _, hold in { "drop", "hold" } do
-				ask("server", "parcel", "create")
-				sleep(SETTLE)
-				see("mark parcel " .. hold, "client-2", "mark parcel", hold)
-				ask("server", "parcel", "store")
-				sleep(SETTLE)
-				see("parcel in ServerStorage " .. hold, "client-2", "parcel", nil)
-				if hold == "hold" then
-					see("held parcel in ServerStorage", "client-2", "held parcel", nil)
-				end
-				ask("server", "parcel", "return")
-				sleep(SETTLE)
-				see("returned parcel " .. hold, "client-2", "parcel", nil)
-			end
-			see("held parcel after its return", "client-2", "held parcel", nil)
-			ask("server", "parcel", "store")
-			sleep(SETTLE)
-			ask("server", "parcel", "change")
-			sleep(SETTLE)
-			see("held parcel changed in storage", "client-2", "held parcel", nil)
-			ask("server", "parcel", "return")
-			sleep(SETTLE)
-			see("parcel changed in storage", "client-2", "parcel", nil)
-
-			see("server order of a first spawn", "server", "spawn order", names[1])
-			see("local interface made before the first spawn", "client-1", "interface before spawn", nil)
-			see("starter copies on the server", "server", "copies", names[1])
-			see("starter copies on their client", "client-1", "copies", nil)
-			ask("server", "tag copies", names[1])
-			sleep(SETTLE)
-			see("starter copies after a server change", "client-1", "copies", nil)
-			ask("server", "interface", names[1])
-			sleep(SETTLE)
-			see("server interface on its owner", "client-1", "server interface", nil)
-			see("server interface on the other client", "client-2", "server interface", nil)
-
-			see("position before a move", "server", "shifted", names[1])
-			ask("client-1", "shift", "own")
-			sleep(SETTLE)
-			see("own character moved by its client", "server", "shifted", names[1])
-			ask("client-2", "shift", "other")
-			sleep(SETTLE)
-			see("character moved by another client", "server", "shifted", names[1])
-			ask("client-1", "anchor", "on")
-			ask("client-1", "shift", "own")
-			sleep(SETTLE)
-			see("character moved while its client anchors it", "server", "shifted", names[1])
-			ask("client-1", "anchor", "off")
-			sleep(SETTLE)
-			see("character after its client released it", "server", "shifted", names[1])
-			local before = tonumber(ask("server", "where", names[1])) or 0
-			ask("client-1", "walk", "start")
-			sleep(1)
-			ask("server", "teleport", names[1])
-			sleep(1)
-			for _, actor in { "server", "client-1", "client-2" } do
-				local at = tonumber(ask(actor, "where", names[1])) or 0
-				note("walking player after a teleport on " .. actor, tostring(at - before > 1000))
-			end
-			ask("client-1", "walk", "stop")
-			sleep(1)
-			local final = tonumber(ask("server", "where", names[1])) or 0
-			for _, actor in { "client-1", "client-2" } do
-				local at = tonumber(ask(actor, "where", names[1])) or 0
-				note("player who stopped, on " .. actor, tostring(math.abs(at - final) < 2))
-			end
-			ask("server", "home again", names[1])
-			ask("server", "properties", "create")
-			sleep(SETTLE)
-			ask("server", "properties", "change")
-			sleep(SETTLE)
-			see("properties that the server changed", "client-1", "properties", nil)
-
-			ask("client-1", "characters", nil)
-			ask("client-1", "remember interface", nil)
-			ask("client-1", "make interfaces", nil)
-			ask("server", "respawn", names[1])
-			sleep(1)
-			see("character events of a respawn", "client-1", "characters", nil)
-			see("interface after a respawn", "client-1", "interface", nil)
-			see("local interfaces after a respawn", "client-1", "local interfaces", nil)
-			see("first local interface after a respawn", "client-1", "interface before spawn", nil)
-			see("interfaces when CharacterAdded fired", "client-1", "interfaces at spawn", nil)
-			see("server order of a respawn", "server", "spawn order", names[1])
-			see("starter copies on the server after a respawn", "server", "copies", names[1])
-			see("starter copies on their client after a respawn", "client-1", "copies", nil)
-			ask("server", "kill", names[1])
-			sleep(SETTLE)
-			see("death on its client", "client-1", "deaths", nil)
-			see("death on the server", "server", "deaths", nil)
-			sleep(2.5)
-			see("character events after RespawnTime", "client-1", "characters", nil)
-			see("server order of a respawn after death", "server", "spawn order", names[1])
-			see("starter copies on their client after a death", "client-1", "copies", nil)
-			ask("server", "spawn order", names[2])
-			ask("server", "kick", names[2])
-			sleep(3)
-			see("departures on the server", "server", "departures", nil)
-			see("server order of a leave", "server", "spawn order", names[2])
-			see("departures on the other client", "client-1", "departures", nil)
-
 			local function beats(label: string, actor: string)
 				sleep(SETTLE)
 				ask(actor, "script beats", nil)
 				sleep(STEP)
 				see("script " .. label, actor, "script beats", nil)
 			end
-			ask("client-1", "traced", nil)
-			ask("server", "respawn with changes", names[1])
-			sleep(1)
-			see("order of a respawn with changes to its starter copies", "client-1", "traced", nil)
-			ask("server", "add script", "client")
+
+			local n1, n2 = ask(C1, "identity", nil), ask(C2, "identity", nil)
+			note("clients have different players", tostring(n1 ~= n2))
+			see("another player on a client", C1, "isolation", nil)
+			see("client containers on the server", S, "containers", n1)
+
+			act(C1, "fire", "hello")
+			note("server event sender", tostring(ask(S, "received", nil) == n1 .. " sent hello"))
+			see("events before a reply", C2, "received", nil)
+			sees(C1, { "score changes of one frame", "scores", "reply to the sender", "received" })
+			after(S, "announce", "all", "announcement on client 1", C1, "received", nil)
+			see("announcement on client 2", C2, "received", nil)
+
+			for _, k in { "stored", "destroyed" } do
+				after(S, "announce gap", k, k .. " instance in an array", C1, "received", nil)
+			end
+			ask(C2, "received", nil)
+
+			for _, st in Order.STEPS do
+				act(S, "order", st, STEP)
+				see("order of " .. st, C1, "traced", nil)
+				if string.find(st, "ReplicatedFirst", 1, true) then
+					see("ReplicatedFirst when " .. st, C1, "first tree", nil)
+				end
+			end
+			see("held copy that left ReplicatedFirst", C1, "first copy", nil)
+
+			for _, k in ARGUMENTS do
+				see("argument " .. k, C1, "argument", k)
+			end
+			if measuring then
+				for _, k in UNMODELLED do
+					see("unmodelled " .. k, C1, "argument", k)
+				end
+			end
+			see("invocation result", C1, "invoke", "ping")
+			see("invocation error", C1, "invoke", "fail")
+			ask(S, "answer later", nil)
+			see("invocation before a callback", C1, "late", nil)
+			see("client invocation result", S, "invoke", { name = n2, value = "ping" })
+			see("client invocation error", S, "invoke", { name = n2, value = "fail" })
+			after(S, "queue", nil, "log of three dropped events", C1, "dropped", "Loose")
+			see("events before a listener", C1, "listen", nil)
+			after(S, "drop", "Shy 9", "log of nine dropped events", C2, "dropped", "Shy")
+			see("dropped events after a listener", C2, "glance", nil)
+			after(S, "drop", "Shy 9", "log after a listener left", C2, "dropped", "Shy")
+			after(C1, "flood", 3, "log of dropped events on the server", S, "dropped", "Loose")
+			after(S, "drop", "Flood 261", "log of a full queue", C1, "dropped", "Flood")
+
+			act(C1, "scribble", 99)
+			for _, p in { { "the server", S }, { "the other client", C2 }, { "its client", C1 } } do
+				see("local change on " .. p[1], p[2], "score", nil)
+			end
+			see("local instance on the other client", C2, "scribbled", nil)
+			after(S, "set score", 5, "server change over a local change", C1, "score", nil)
+
+			after(S, "crate", "create", "parent before children", C2, "crates", nil)
+			act(S, "crate", "store")
+			sees(C2, { "crate in ServerStorage", "crate parent", "events of a stored crate", "crates" })
+			act(S, "crate", "return")
+			sees(C2, { "events of a returned crate", "crates", "instances of a returned crate", "distinct crates" })
+			act(S, "crate", "destroy")
+			sees(C2, { "crate after Destroy", "crate parent", "events of a destroyed crate", "crates" })
+
+			act(S, "crate", "create")
+			ask(C2, "crates", nil)
+			act(S, "crate", "store")
+			after(S, "crate", "destroy", "events of a crate destroyed in storage", C2, "crates", nil)
+			ask(S, "nest", nil)
+			act(S, "first", nil)
+			sees(C2, { "late changes in ReplicatedFirst", "first", "instances nested in one frame", "nested" })
+			for _, hold in { "drop", "hold" } do
+				after(S, "parcel", "create", "mark parcel " .. hold, C2, "mark parcel", hold)
+				after(S, "parcel", "store", "parcel in ServerStorage " .. hold, C2, "parcel", nil)
+				if hold == "hold" then
+					see("held parcel in ServerStorage", C2, "held parcel", nil)
+				end
+				after(S, "parcel", "return", "returned parcel " .. hold, C2, "parcel", nil)
+			end
+			see("held parcel after its return", C2, "held parcel", nil)
+			act(S, "parcel", "store")
+			after(S, "parcel", "change", "held parcel changed in storage", C2, "held parcel", nil)
+			after(S, "parcel", "return", "parcel changed in storage", C2, "parcel", nil)
+
+			see("server order of a first spawn", S, "spawn order", n1)
+			see("local interface made before the first spawn", C1, "interface before spawn", nil)
+			see("starter copies on the server", S, "copies", n1)
+			see("starter copies on their client", C1, "copies", nil)
+			after(S, "tag copies", n1, "starter copies after a server change", C1, "copies", nil)
+			after(S, "interface", n1, "server interface on its owner", C1, "server interface", nil)
+			see("server interface on the other client", C2, "server interface", nil)
+
+			see("position before a move", S, "shifted", n1)
+			after(C1, "shift", "own", "own character moved by its client", S, "shifted", n1)
+			after(C2, "shift", "other", "character moved by another client", S, "shifted", n1)
+			ask(C1, "anchor", "on")
+			after(C1, "shift", "own", "character moved while its client anchors it", S, "shifted", n1)
+			after(C1, "anchor", "off", "character after its client released it", S, "shifted", n1)
+			local before = tonumber(ask(S, "where", n1)) or 0
+			act(C1, "walk", "start", 1)
+			act(S, "teleport", n1, 1)
+			for _, a in { S, C1, C2 } do
+				note(
+					"walking player after a teleport on " .. a,
+					tostring((tonumber(ask(a, "where", n1)) or 0) - before > 1000)
+				)
+			end
+			act(C1, "walk", "stop", 1)
+			local final = tonumber(ask(S, "where", n1)) or 0
+			for _, a in { C1, C2 } do
+				note(
+					"player who stopped, on " .. a,
+					tostring(math.abs((tonumber(ask(a, "where", n1)) or 0) - final) < 2)
+				)
+			end
+			ask(S, "home again", n1)
+			act(S, "properties", "create")
+			after(S, "properties", "change", "properties that the server changed", C1, "properties", nil)
+
+			for _, p in { "characters", "remember interface", "make interfaces" } do
+				ask(C1, p, nil)
+			end
+			act(S, "respawn", n1, 1)
+			sees(C1, { "character events of a respawn", "characters", "interface after a respawn", "interface" })
+			sees(C1, { "local interfaces after a respawn", "local interfaces" })
+			sees(C1, { "first local interface after a respawn", "interface before spawn" })
+			see("interfaces when CharacterAdded fired", C1, "interfaces at spawn", nil)
+			see("server order of a respawn", S, "spawn order", n1)
+			see("starter copies on the server after a respawn", S, "copies", n1)
+			see("starter copies on their client after a respawn", C1, "copies", nil)
+			after(S, "kill", n1, "death on its client", C1, "deaths", nil)
+			see("death on the server", S, "deaths", nil)
+			sleep(2.5)
+			see("character events after RespawnTime", C1, "characters", nil)
+			see("server order of a respawn after death", S, "spawn order", n1)
+			see("starter copies on their client after a death", C1, "copies", nil)
+			ask(S, "spawn order", n2)
+			act(S, "kick", n2, 3)
+			see("departures on the server", S, "departures", nil)
+			see("server order of a leave", S, "spawn order", n2)
+			see("departures on the other client", C1, "departures", nil)
+
+			ask(C1, "traced", nil)
+			act(S, "respawn with changes", n1, 1)
+			see("order of a respawn with changes to its starter copies", C1, "traced", nil)
+			ask(S, "add script", "client")
 			for _, visit in { "first", "second" } do
-				ask("server", "respawn", names[1])
-				sleep(1)
-				beats(("in the %s character"):format(visit), "client-1")
+				act(S, "respawn", n1, 1)
+				beats(("in the %s character"):format(visit), C1)
 			end
-			ask("server", "take script", names[1])
-			for index, target in { "ServerStorage", names[1], "nil", names[1], "out and back", "Workspace" } do
-				ask("server", "move script", target)
-				local place = if target == names[1] then "the character" else target
-				beats(("moved to %s by the server, move %d"):format(place, index), "client-1")
+			ask(S, "take script", n1)
+			for i, t in { "ServerStorage", n1, "nil", n1, "out and back", "Workspace" } do
+				ask(S, "move script", t)
+				beats(("moved to %s by the server, move %d"):format(if t == n1 then "the character" else t, i), C1)
 			end
-			ask("server", "respawn", names[1])
-			sleep(1)
-			for _, target in { "nil", "the character", "out and back", "Workspace" } do
-				ask("client-1", "move script", target)
-				beats(("moved to %s by its client"):format(target), "client-1")
+			act(S, "respawn", n1, 1)
+			for _, t in { "nil", "the character", "out and back", "Workspace" } do
+				ask(C1, "move script", t)
+				beats(("moved to %s by its client"):format(t), C1)
 			end
-			ask("server", "add script", "server")
-			beats("of the server", "server")
-			for index, target in { "ServerStorage", "Workspace", "nil", "Workspace", "out and back" } do
-				ask("server", "move script", target)
-				beats(("of the server moved to %s, move %d"):format(target, index), "server")
+			ask(S, "add script", "server")
+			beats("of the server", S)
+			for i, t in { "ServerStorage", "Workspace", "nil", "Workspace", "out and back" } do
+				ask(S, "move script", t)
+				beats(("of the server moved to %s, move %d"):format(t, i), S)
 			end
-			ask("client-1", "traced", nil)
-			ask("server", "order", Order.LATE)
-			sleep(SETTLE)
-			see(Order.LATE, "client-1", "traced", nil)
+			ask(C1, "traced", nil)
+			after(S, "order", Order.LATE, Order.LATE, C1, "traced", nil)
 			context:attach("observations.tsv", "text/tab-separated-values", table.concat(rows, "\n"))
 		end,
 	}

@@ -4,6 +4,7 @@ local Environment = require "./environment"
 local Values = require "./ui-values"
 type Instance = Environment.Instance
 type Position = { X: number, Y: number }
+
 local function attach(
 	env: Environment.Environment,
 	gui: Instance,
@@ -14,8 +15,7 @@ local function attach(
 	unsupported: (string) -> never
 )
 	local function focusedBox(): Instance?
-		local method = service.GetFocusedTextBox
-		if type(method) ~= "function" then
+		if type(service.GetFocusedTextBox) ~= "function" then
 			return nil
 		end
 		local found = env.method(service, "GetFocusedTextBox")(service)
@@ -43,8 +43,7 @@ local function attach(
 		if read(box, "TextWrapped") == true or read(box, "TextScaled") == true or value:find "\n" then
 			unsupported "wrapped TextBox click placement"
 		end
-		local scale = 1
-		local ancestor: Instance? = box
+		local scale, ancestor: Instance? = 1, box
 		while ancestor and ancestor ~= gui do
 			if ancestor:IsA "GuiObject" and read(ancestor, "Rotation") ~= 0 then
 				unsupported "rotated TextBox click placement"
@@ -55,28 +54,23 @@ local function attach(
 			end
 			ancestor = ancestor.Parent
 		end
-		local position = Values.vector(read(box, "AbsolutePosition"))
-		local size = Values.vector(read(box, "AbsoluteSize"))
-		local bounds = Values.vector(read(box, "TextBounds"))
+		local pos, size, bounds =
+			Values.vector(read(box, "AbsolutePosition")),
+			Values.vector(read(box, "AbsoluteSize")),
+			Values.vector(read(box, "TextBounds"))
 		local padding = box:FindFirstChildWhichIsA "UIPadding"
-		local function inset(property: string): number
+		local function inset(prop: string): number
 			if padding == nil then
 				return 0
 			end
-			local unit = Values.dimension(read(padding, property))
+			local unit = Values.dimension(read(padding, prop))
 			return unit.Scale * size.X + unit.Offset * scale
 		end
 		local left, right = inset "PaddingLeft", inset "PaddingRight"
-		local alignment = tostring(read(box, "TextXAlignment")):match "([^%.]+)$"
-		local room = size.X - left - right
-		local start = position.X
+		local align, room = tostring(read(box, "TextXAlignment")):match "([^%.]+)$", size.X - left - right
+		local start = pos.X
 			+ left
-			+ (
-				if alignment == "Right"
-					then room - bounds.X
-					elseif alignment == "Center" then (room - bounds.X) / 2
-					else 0
-			)
+			+ (if align == "Right" then room - bounds.X elseif align == "Center" then (room - bounds.X) / 2 else 0)
 		local x = at.X - insetOf().X
 		if x >= start + bounds.X then
 			return #value + 1
@@ -100,10 +94,10 @@ local function attach(
 		end
 	end
 	local function editRange(box: Instance, value: string): (number, number)
-		local cursor, selection = box.CursorPosition, box.SelectionStart
+		local cursor, sel = box.CursorPosition, box.SelectionStart
 		local at = if type(cursor) == "number" and cursor >= 1 and cursor <= #value + 1 then cursor else #value + 1
-		if type(selection) == "number" and selection >= 1 then
-			local start = math.clamp(selection, 1, #value + 1)
+		if type(sel) == "number" and sel >= 1 then
+			local start = math.clamp(sel, 1, #value + 1)
 			return math.min(at, start), math.max(at, start)
 		end
 		return at, at
@@ -132,4 +126,5 @@ local function attach(
 		deliver = deliverText,
 	}
 end
+
 return { attach = attach }

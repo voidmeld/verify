@@ -9,31 +9,18 @@ export type Requirement = { caseId: string, actor: string?, checkpoint: string?,
 export type Result = { report: Core.Report, issues: { string }, reportPath: string }
 type Captured = { caseId: string, actor: string?, checkpoint: string?, mediaType: string? }
 
-local absolute = Files.absolute
-
-local function safe(value: string): string
-	local normalized = string.gsub(value, "[^%w._-]", "_")
-	return string.sub(normalized, 1, 60)
-end
-
 local function write(report: Core.Report, directory: string, required: { Requirement }?): Result
 	assert(directory ~= "", "evidence directory must not be empty")
 	local requirements: { Requirement } = required or {}
-	for _, requirement in requirements do
-		assert(
-			requirement.caseId ~= "" and requirement.mediaType ~= "",
-			"evidence requirements need a case and media type"
-		)
-		assert(requirement.actor == nil or requirement.actor ~= "", "evidence actor must not be empty")
-		assert(requirement.checkpoint == nil or requirement.checkpoint ~= "", "evidence checkpoint must not be empty")
+	for _, req in requirements do
+		assert(req.caseId ~= "" and req.mediaType ~= "", "evidence requirements need a case and media type")
+		assert(req.actor == nil or req.actor ~= "", "evidence actor must not be empty")
+		assert(req.checkpoint == nil or req.checkpoint ~= "", "evidence checkpoint must not be empty")
 	end
-	local copy = Core.decode(report)
-	local destination = absolute(directory)
+	local copy, destination = Core.decode(report), Files.absolute(directory)
 	Files.ensureDirectory(destination)
-	local artifactsDirectory: string? = nil
-	local captured: { Captured } = {}
+	local artifactsDirectory: string?, captured: { Captured }, count = nil, {}, 0
 	local summary = { Core.format(copy), "", "Artifacts:" }
-	local count = 0
 	local function persist(artifact: Core.Artifact, caseId: string, actor: string?, checkpoint: string?): Core.Artifact
 		count += 1
 		local identity = caseId
@@ -41,26 +28,24 @@ local function write(report: Core.Report, directory: string, required: { Require
 			.. (if checkpoint then " / " .. checkpoint else "")
 			.. " / "
 			.. artifact.name
-		local reference = artifact.reference
-		local saved = reference
+		local saved = artifact.reference
 		local ok, reason = pcall(function()
-			local source = absolute(reference)
-			local bytes = Files.readArtifact(reference)
-			if artifactsDirectory == nil then
-				artifactsDirectory = Files.claimDirectory(destination .. "/artifacts")
-			end
-			local suffix = string.match(source, "(%.[%w]+)$") or ""
-			local filename = string.format("%04d-%s%s", count, safe(artifact.name), suffix)
-			local output = assert(artifactsDirectory) .. "/" .. filename
+			local source, bytes = Files.absolute(artifact.reference), Files.readArtifact(artifact.reference)
+			artifactsDirectory = artifactsDirectory or Files.claimDirectory(destination .. "/artifacts")
+			local safe = string.sub((string.gsub(artifact.name, "[^%w._-]", "_")), 1, 60)
+			local output = ("%s/%04d-%s%s"):format(
+				assert(artifactsDirectory),
+				count,
+				safe,
+				string.match(source, "(%.[%w]+)$") or ""
+			)
 			Files.writeArtifact(output, bytes)
 			saved = output
 		end)
 		if ok then
-			table.insert(
-				captured,
+			captured[#captured + 1] =
 				{ caseId = caseId, actor = actor, checkpoint = checkpoint, mediaType = artifact.mediaType }
-			)
-			table.insert(summary, "saved " .. identity .. ": " .. saved)
+			summary[#summary + 1] = "saved " .. identity .. ": " .. saved
 			return {
 				name = artifact.name,
 				reference = saved,
@@ -70,51 +55,48 @@ local function write(report: Core.Report, directory: string, required: { Require
 				provenance = artifact.provenance,
 				content = artifact.content,
 			}
-		else
-			table.insert(summary, "MISSING " .. identity .. ": " .. reference .. " (" .. tostring(reason) .. ")")
-			return artifact
 		end
+		summary[#summary + 1] = "MISSING " .. identity .. ": " .. artifact.reference .. " (" .. tostring(reason) .. ")"
+		return artifact
 	end
 	for _, result in copy.results do
-		for index, artifact in result.artifacts do
-			result.artifacts[index] = persist(artifact, result.id, nil, nil)
+		for i, artifact in result.artifacts do
+			result.artifacts[i] = persist(artifact, result.id, nil, nil)
 		end
 		if result.evidence then
-			for _, checkpoint in result.evidence.checkpoints do
-				for index, artifact in checkpoint.artifacts do
-					checkpoint.artifacts[index] = persist(artifact, result.id, checkpoint.actor, checkpoint.name)
+			for _, cp in result.evidence.checkpoints do
+				for i, artifact in cp.artifacts do
+					cp.artifacts[i] = persist(artifact, result.id, cp.actor, cp.name)
 				end
 			end
 		end
 	end
 	if count == 0 then
-		table.insert(summary, "none")
+		summary[#summary + 1] = "none"
 	end
 	local issues: { string } = {}
-	for _, requirement in requirements do
+	for _, req in requirements do
 		local found = false
 		for _, item in captured do
 			if
-				item.caseId == requirement.caseId
-				and item.mediaType == requirement.mediaType
-				and (requirement.actor == nil or item.actor == requirement.actor)
-				and (requirement.checkpoint == nil or item.checkpoint == requirement.checkpoint)
+				item.caseId == req.caseId
+				and item.mediaType == req.mediaType
+				and (req.actor == nil or item.actor == req.actor)
+				and (req.checkpoint == nil or item.checkpoint == req.checkpoint)
 			then
 				found = true
 				break
 			end
 		end
 		if not found then
-			local issue = "required durable evidence missing: "
-				.. requirement.caseId
-				.. " / "
-				.. (requirement.actor or "any actor")
-				.. " / "
-				.. (requirement.checkpoint or "any checkpoint")
-				.. " / "
-				.. requirement.mediaType
-			table.insert(issues, issue)
-			table.insert(summary, "MISSING " .. issue)
+			local issue = ("required durable evidence missing: %s / %s / %s / %s"):format(
+				req.caseId,
+				req.actor or "any actor",
+				req.checkpoint or "any checkpoint",
+				req.mediaType
+			)
+			issues[#issues + 1] = issue
+			summary[#summary + 1] = "MISSING " .. issue
 		end
 	end
 	local reportPath = destination .. "/report.json"
@@ -124,12 +106,11 @@ local function write(report: Core.Report, directory: string, required: { Require
 end
 
 local function finish(report: Core.Report, directory: string): string
-	local destination = absolute(directory)
-	local summaryPath = destination .. "/summary.txt"
+	local destination = Files.absolute(directory)
+	local summaryPath, reportPath = destination .. "/summary.txt", destination .. "/report.json"
 	local previous = fs.readFileToString(summaryPath)
-	local index = string.find(previous, "\nArtifacts:", 1, true)
-	assert(index ~= nil, "evidence summary is missing its artifact section")
-	local reportPath = destination .. "/report.json"
+	local index =
+		assert(string.find(previous, "\nArtifacts:", 1, true), "evidence summary is missing its artifact section")
 	fs.writeStringToFile(reportPath, Wire.encode(report))
 	fs.writeStringToFile(summaryPath, Core.format(report) .. "\n" .. string.sub(previous, index))
 	return reportPath

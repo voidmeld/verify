@@ -3,36 +3,32 @@
 local path = require "@std/path"
 local syntax = require "@std/syntax"
 local visitor = require "@std/syntax/visitor"
+local LintFinding = require "../lint-finding"
 
-local ERROR: "error" = "error"
+local NAME = "type_boundaries"
 
-type Finding = {
-	lintname: string,
-	location: syntax.Span,
-	message: string,
-	severity: "error",
-	sourcepath: path.Path?,
-}
-
-local function lint(root: syntax.CstStatBlock, sourcepath: path.Path?): { Finding }
-	local findings: { Finding } = {}
-	local function report(location: syntax.Span, message: string)
-		table.insert(findings, {
-			lintname = "type_boundaries",
-			location = location,
-			message = message,
-			severity = ERROR,
-			sourcepath = sourcepath,
-		})
-	end
+local function lint(root: syntax.CstStatBlock, sourcepath: path.Path?): { LintFinding.Finding }
+	local findings: { LintFinding.Finding } = {}
 	local walk = visitor.create()
 	walk.visitExprTypeAssertion = function(node)
-		report(node.location, "Narrow the value or correct its declared type instead of asserting a type.")
+		findings[#findings + 1] = LintFinding.make(
+			NAME,
+			node.location,
+			"Narrow the value or correct its declared type instead of asserting a type.",
+			"error",
+			sourcepath
+		)
 		return true
 	end
 	walk.visitTypeReference = function(node)
 		if node.prefix == nil and node.name.text == "any" then
-			report(node.location, "Give the value a specific type or narrow unknown at the boundary.")
+			findings[#findings + 1] = LintFinding.make(
+				NAME,
+				node.location,
+				"Give the value a specific type or narrow unknown at the boundary.",
+				"error",
+				sourcepath
+			)
 		end
 		return true
 	end
@@ -40,4 +36,4 @@ local function lint(root: syntax.CstStatBlock, sourcepath: path.Path?): { Findin
 	return findings
 end
 
-return table.freeze { name = "type_boundaries", lint = lint }
+return table.freeze { name = NAME, lint = lint }

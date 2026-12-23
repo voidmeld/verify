@@ -1,5 +1,4 @@
 --!strict
-
 local Environment = require "./environment"
 local Classes = require "./environment-classes"
 local Scheduler = require "./scheduler"
@@ -31,228 +30,181 @@ export type Options = {
 	undeclaredReads: ("raise" | "nil")?,
 	functionDoubles: boolean?,
 }
-
 type Resolved = {
 	definitions: { [string]: Environment.ClassSpec },
 	properties: { [string]: { [string]: Property } },
 	defaults: { [string]: { [string]: unknown } },
 }
+type AccessMode = "read" | "write" | "none" | "callback"
 
-local resolvedDatabases: { [Database]: Resolved } = {}
-setmetatable(resolvedDatabases, { __mode = "ks" })
-
+local resolvedDatabases: { [Database]: Resolved } = setmetatable({}, { __mode = "ks" })
 local TERRAIN_PLACEMENT = { "CFrame", "Position", "Orientation", "Rotation", "PivotOffset" }
+local NUMERIC = {
+	float = true,
+	double = true,
+	int = true,
+	int64 = true,
+	number = true,
+	Float32 = true,
+	Float64 = true,
+	Int32 = true,
+	Int64 = true,
+}
 
-local function resolveDatabase(database: Database): Resolved
-	local cached = resolvedDatabases[database]
-	if cached ~= nil then
-		return cached
+local function mergeMap<V>(base: { [string]: V }?, extra: { [string]: V }?): { [string]: V }
+	local out: { [string]: V } = if base then table.clone(base) else {}
+	if extra then
+		for k, v in extra do
+			out[k] = v
+		end
 	end
-	local definitions: { [string]: Environment.ClassSpec } = {}
-	local properties: { [string]: { [string]: Property } } = {}
-	local defaults: { [string]: { [string]: unknown } } = {}
-	local active: { [string]: boolean } = {}
+	return out
+end
+
+local function resolveDatabase(db: Database): Resolved
+	if resolvedDatabases[db] ~= nil then
+		return resolvedDatabases[db]
+	end
+	local defs: { [string]: Environment.ClassSpec }, props: { [string]: { [string]: Property } }, defsVal: { [string]: { [string]: unknown } }, active: { [string]: boolean } =
+		{}, {}, {}, {}
 	local function resolve(name: string)
-		if definitions[name] then
+		if defs[name] then
 			return
 		end
 		assert(not active[name], "reflection inheritance cycle: " .. name)
 		active[name] = true
-		local class = database:GetClass(name)
-		assert(class ~= nil, "reflection class missing: " .. name)
-		local super = class.Superclass
-		if super then
-			resolve(super)
+		local cls = assert(db:GetClass(name), "reflection class missing: " .. name)
+		local sup = cls.Superclass
+		if sup then
+			resolve(sup)
 		end
-		local members = if super then table.clone(properties[super]) else {}
-		local values: { [string]: unknown } = if super then table.clone(defaults[super]) else {}
-		values.Name = nil
-		local declared: { [string]: unknown } = {}
-		local builtin = Classes[name]
-		local access: { [string]: "read" | "write" | "none" | "callback" } =
-			table.clone(if builtin ~= nil then builtin.access or {} else {})
-		for key, property in class.Properties do
-			if key ~= "ClassName" and key ~= "Parent" then
-				members[key] = property
-				declared[key] = false
-				local mode: ("read" | "write" | "none")? = if property.Scriptability == "None"
+		local members = if sup then table.clone(props[sup]) else {}
+		local vals: { [string]: unknown } = if sup then table.clone(defsVal[sup]) else {}
+		vals.Name = nil
+		local decl: { [string]: unknown }, builtin = {}, Classes[name]
+		local acc: { [string]: AccessMode } = if builtin and builtin.access then table.clone(builtin.access) else {}
+		for k, p in cls.Properties do
+			if k ~= "ClassName" and k ~= "Parent" then
+				members[k], decl[k] = p, false
+				local m: AccessMode? = if p.Scriptability == "None"
 					then "none"
-					elseif property.Scriptability == "Write" then "write"
-					elseif property.Scriptability == "Read" or table.find(property.Tags, "ReadOnly") ~= nil then "read"
+					elseif p.Scriptability == "Write" then "write"
+					elseif p.Scriptability == "Read" or table.find(p.Tags, "ReadOnly") then "read"
 					else nil
-				if mode ~= nil then
-					access[key] = mode
-				end
+				acc[k] = if m ~= nil then m else acc[k]
 			end
 		end
-		for key, value in class.DefaultProperties do
-			values[key] = value
+		for k, v in cls.DefaultProperties do
+			vals[k] = v
 		end
 		if name == "Terrain" then
 			resolve "Part"
-			for _, key in TERRAIN_PLACEMENT do
-				if values[key] == nil then
-					values[key] = defaults.Part[key]
-				end
+			for _, k in TERRAIN_PLACEMENT do
+				vals[k] = if vals[k] == nil then defsVal.Part[k] else vals[k]
 			end
 		end
 		local methods: { [string]: unknown } = {}
-		local declaredMethods: { string } = class.Methods or {}
-		for _, method in declaredMethods do
-			methods[method] = true
+		for _, m in cls.Methods or {} do
+			methods[m] = true
 		end
-		definitions[name] = {
-			super = super,
-			creatable = table.find(class.Tags, "NotCreatable") == nil and table.find(class.Tags, "Service") == nil,
-			properties = declared,
-			access = access,
-			events = class.Events,
+		defs[name] = {
+			super = sup,
+			properties = decl,
+			access = acc,
+			events = cls.Events,
 			methods = methods,
+			creatable = table.find(cls.Tags, "NotCreatable") == nil and table.find(cls.Tags, "Service") == nil,
 		}
-		properties[name], defaults[name] = members, values
-		active[name] = nil
+		props[name], defsVal[name], active[name] = members, vals, nil
 	end
-	for _, name in database:GetClassNames() do
+	for _, name in db:GetClassNames() do
 		resolve(name)
 	end
-	local resolved: Resolved = { definitions = definitions, properties = properties, defaults = defaults }
-	resolvedDatabases[database] = resolved
-	return resolved
+	local res: Resolved = { definitions = defs, properties = props, defaults = defsVal }
+	resolvedDatabases[db] = res
+	return res
 end
 
-local function create(options: Options): Environment.Environment
-	local resolved = resolveDatabase(options.database)
-	local definitions = table.clone(resolved.definitions)
-	local properties, defaults = resolved.properties, resolved.defaults
-	local overlays: { [string]: Environment.ClassSpec } = options.classes or {}
-	for name, overlay in overlays do
-		local base = definitions[name]
-		assert(base ~= nil, "reflection overlay requires a known class: " .. name)
+local function create(opts: Options): Environment.Environment
+	local res = resolveDatabase(opts.database)
+	local defs, props, vals = table.clone(res.definitions), res.properties, res.defaults
+	for name, ov in opts.classes or {} do
+		local base = assert(defs[name], "reflection overlay requires a known class: " .. name)
 		local merged = table.clone(base)
-		if overlay.creatable ~= nil then
-			merged.creatable = overlay.creatable
-		end
-		local events: { string } = table.clone(base.events or {})
-		local extra: { string } = overlay.events or {}
-		for _, event in extra do
-			if table.find(events, event) == nil then
-				table.insert(events, event)
+		merged.creatable = if ov.creatable ~= nil then ov.creatable else merged.creatable
+		local evs: { string } = table.clone(base.events or {})
+		for _, ev in ov.events or {} do
+			if not table.find(evs, ev) then
+				evs[#evs + 1] = ev
 			end
 		end
-		local methods = table.clone(base.methods or {})
-		local extraMethods: { [string]: unknown } = overlay.methods or {}
-		for method, handler in extraMethods do
-			methods[method] = handler
-		end
-		merged.events, merged.methods = events, methods
-		local access: { [string]: "read" | "write" | "none" | "callback" } = table.clone(base.access or {})
-		local extraAccess: { [string]: "read" | "write" | "none" | "callback" } = overlay.access or {}
-		for key in extraAccess do
-			access[key] = extraAccess[key]
-		end
-		merged.access = access
-		local declared = table.clone(base.properties or {})
-		local added: { [string]: unknown } = overlay.properties or {}
-		for key, value in added do
-			declared[key] = value
-		end
-		merged.properties = declared
-		definitions[name] = merged
+		merged.events, merged.methods = evs, mergeMap(base.methods, ov.methods)
+		merged.access, merged.properties = mergeMap(base.access, ov.access), mergeMap(base.properties, ov.properties)
+		defs[name] = merged
 	end
-	local numeric = {
-		float = true,
-		double = true,
-		int = true,
-		int64 = true,
-		number = true,
-		Float32 = true,
-		Float64 = true,
-		Int32 = true,
-		Int64 = true,
-	}
-	local doubles: { [string]: boolean } = {}
-	local environment = Environment.create {
-		scheduler = options.scheduler,
+	local doubles: { [string]: boolean }, cVal, cDef = {}, opts.validateProperty, opts.defaultProperty
+	local env = Environment.create {
+		scheduler = opts.scheduler,
 		builtins = false,
-		classes = definitions,
-		defaultProperty = function(className, key, fallback)
-			if key == "Name" then
-				local values = defaults[className]
-				return if values ~= nil and values[key] ~= nil then values[key] else className
+		classes = defs,
+		handlerErrors = opts.handlerErrors,
+		computed = opts.computed,
+		computedDependents = opts.computedDependents,
+		undeclaredWrites = opts.undeclaredWrites,
+		undeclaredReads = opts.undeclaredReads,
+		functionDoubles = opts.functionDoubles,
+		defaultProperty = function(cls, k, fb)
+			if k == "Name" then
+				local v = vals[cls]
+				return if v ~= nil and v[k] ~= nil then v[k] else cls
 			end
-			local declared = properties[className]
-			if declared ~= nil and declared[key] then
-				local value = defaults[className][key]
-				if value ~= nil then
-					return value
-				end
-				if fallback == nil and options.defaultProperty ~= nil then
-					return options.defaultProperty(className, key)
+			if props[cls] and props[cls][k] then
+				local v = vals[cls][k]
+				if v ~= nil then
+					return v
+				elseif fb == nil and cDef then
+					return cDef(cls, k)
 				end
 			end
-			return fallback
+			return fb
 		end,
-		handlerErrors = options.handlerErrors,
-		computed = options.computed,
-		computedDependents = options.computedDependents,
-		undeclaredWrites = options.undeclaredWrites,
-		undeclaredReads = options.undeclaredReads,
-		functionDoubles = options.functionDoubles,
-		validateProperty = function(className, key, value, operation)
-			if key == "Parent" then
-				if options.validateProperty then
-					return options.validateProperty(className, key, value, operation)
+		validateProperty = function(cls, k, v, op)
+			local known = if k == "Parent" or doubles[cls] then nil else props[cls]
+			local prop = if known then known[k] else nil
+			if prop then
+				local exp, act = prop.Datatype, if Environment.isInstance(v) then "Instance" else opts.typeName(v)
+				local ok = if NUMERIC[exp]
+					then type(v) == "number"
+					elseif exp == "bool" or exp == "Bool" then type(v) == "boolean"
+					elseif exp == "Content" or exp == "ContentId" then act == "string" or act == exp
+					elseif exp == "Ref" then v == nil or Environment.isInstance(v)
+					elseif exp == "PhysicalProperties" then v == nil or act == "PhysicalProperties"
+					elseif exp == "OptionalCFrame" then v == nil or act == "CFrame"
+					elseif exp:sub(1, 5) == "Enum." then (function(): boolean
+						local et = if act == "EnumItem" and opts.enumType then opts.enumType(v) else ""
+						return et == exp or et == exp:sub(6)
+					end)()
+					elseif defs[exp] then v == nil or (Environment.isInstance(v) and Environment.assertInstance(v)
+						:IsA(exp))
+					else act == exp or (exp == "String" and act == "string")
+				if ok and exp == "Ref" and v ~= nil and opts.referenceClass then
+					local tgt = opts.referenceClass(cls, k)
+					ok = if tgt then Environment.assertInstance(v):IsA(tgt) else ok
 				end
-				return nil
+				assert(ok, cls .. "." .. k .. " requires " .. exp .. ", received " .. act)
 			end
-			local known = if doubles[className] then nil else properties[className]
-			local property = if known ~= nil then known[key] else nil
-			if not property then
-				if options.validateProperty then
-					return options.validateProperty(className, key, value, operation)
-				end
-				return nil
-			end
-			local expected = property.Datatype
-			local actual = if Environment.isInstance(value) then "Instance" else options.typeName(value)
-			local valid = actual == expected or (expected == "String" and actual == "string")
-			if numeric[expected] then
-				valid = type(value) == "number"
-			elseif expected == "bool" or expected == "Bool" then
-				valid = type(value) == "boolean"
-			elseif expected == "Content" or expected == "ContentId" then
-				valid = actual == "string" or actual == expected
-			elseif expected == "Ref" then
-				valid = value == nil or Environment.isInstance(value)
-			elseif expected == "PhysicalProperties" then
-				valid = value == nil or actual == "PhysicalProperties"
-			elseif expected == "OptionalCFrame" then
-				valid = value == nil or actual == "CFrame"
-			elseif expected:sub(1, 5) == "Enum." then
-				local enumType = if actual == "EnumItem" and options.enumType then options.enumType(value) else ""
-				valid = enumType == expected or enumType == expected:sub(6)
-			elseif definitions[expected] then
-				valid = value == nil
-					or (Environment.isInstance(value) and Environment.assertInstance(value):IsA(expected))
-			end
-			if valid and expected == "Ref" and value ~= nil and options.referenceClass then
-				local target = options.referenceClass(className, key)
-				if target then
-					valid = Environment.assertInstance(value):IsA(target)
-				end
-			end
-			assert(valid, className .. "." .. key .. " requires " .. expected .. ", received " .. actual)
-			if options.validateProperty then
-				return options.validateProperty(className, key, value, operation)
+			if cVal then
+				return cVal(cls, k, v, op)
 			end
 			return nil
 		end,
 	}
-	local define = environment.defineClass
-	environment.defineClass = function(className, spec, defineOptions)
-		doubles[className] = true
-		define(className, spec, defineOptions)
+	local define = env.defineClass
+	env.defineClass = function(cls, spec, dOpts)
+		doubles[cls] = true
+		define(cls, spec, dOpts)
 	end
-	return environment
+	return env
 end
+
 return { create = create }

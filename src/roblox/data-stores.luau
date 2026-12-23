@@ -1,114 +1,113 @@
 --!strict
-
 local Names = require "./datatypes/names"
 local Types = require "./place-types"
 local Vm = require "./value"
 
-type Instance = Types.Instance
+type Inst = Types.Instance
 type Refuse = (message: string) -> never
 
 local GAPS =
 	"unsupported_data_store_value: a table with gaps or mixed keys; store an array without nil, or a dictionary with string keys"
 
-local function named(value: unknown): string
-	local name = if type(value) == "number" then tostring(value) else value
+local function named(v: unknown): string
+	local name = if type(v) == "number" then tostring(v) else v
 	assert(type(name) == "string" and #name > 0 and #name <= 50, "a data store name or key needs 1 to 50 characters")
 	return name
 end
 
-local function copy(value: unknown, refuse: Refuse, path: { [unknown]: boolean }): unknown
-	local kind = Names.kind(value)
-	if kind == "number" and (value ~= value or value == math.huge or value == -math.huge) then
+local function copy(v: unknown, refuse: Refuse, path: { [unknown]: boolean }): unknown
+	local kind = Names.kind(v)
+	if kind == "number" and (v ~= v or v == math.huge or v == -math.huge) then
 		refuse "unsupported_data_store_value: a number that is not finite"
-	elseif kind == "boolean" or kind == "number" or type(value) == "string" and utf8.len(value) ~= nil then
-		return value
-	elseif kind ~= "table" or path[value] then
+	elseif kind == "boolean" or kind == "number" or (type(v) == "string" and utf8.len(v) ~= nil) then
+		return v
+	elseif kind ~= "table" or path[v] then
 		error(("104: Can't store %s in DataStore."):format(kind), 0)
 	end
-	local source, result: { [unknown]: unknown } = Vm.value(value), {}
-	assert(type(source) == "table")
-	path[value] = true
-	local length, count = rawlen(source), 0
-	for key, item in next, source do
+	local src, out: { [unknown]: unknown } = Vm.value(v), {}
+	assert(type(src) == "table")
+	path[v] = true
+	local len, count = rawlen(src), 0
+	for k, item in next, src do
 		count += 1
-		if type(key) ~= (if length > 0 then "number" else "string") or type(key) == "number" and key > length then
+		if type(k) ~= (if len > 0 then "number" else "string") or (type(k) == "number" and k > len) then
 			refuse(GAPS)
 		end
-		result[key] = copy(item, refuse, path)
+		out[k] = copy(item, refuse, path)
 	end
-	if length > 0 and count ~= length then
+	if len > 0 and count ~= len then
 		refuse(GAPS)
 	end
-	path[value] = nil
-	return result
+	path[v] = nil
+	return out
 end
 
 local function create(engine: Types.Engine, refuse: Refuse): { [string]: unknown }
-	local stores: { [string]: Instance } = {}
-	local function open(class: string): Instance
+	local stores: { [string]: Inst } = {}
+	local function open(cls: string): Inst
 		local values: { [string]: unknown } = {}
-		local function read(key: unknown): (unknown, Instance?)
-			local value = values[named(key)]
-			if value == nil then
+		local function read(k: unknown): (unknown, Inst?)
+			local v = values[named(k)]
+			if v == nil then
 				return nil, nil
 			end
-			local info = if class == "OrderedDataStore" then nil else engine.newInstance("DataStoreKeyInfo", true)
-			return copy(value, refuse, {}), info
+			return copy(v, refuse, {}),
+				if cls == "OrderedDataStore" then nil else engine.newInstance("DataStoreKeyInfo", true)
 		end
-		local function write(key: unknown, value: unknown)
-			if class == "OrderedDataStore" and (type(value) ~= "number" or value % 1 ~= 0) then
-				error(("103: Can't allow %s in DataStore."):format(Names.kind(value)), 0)
+		local function write(k: unknown, v: unknown)
+			if cls == "OrderedDataStore" and (type(v) ~= "number" or v % 1 ~= 0) then
+				error(("103: Can't allow %s in DataStore."):format(Names.kind(v)), 0)
 			end
-			values[named(key)] = copy(value, refuse, {})
+			values[named(k)] = copy(v, refuse, {})
 		end
-		local methods: { [string]: (store: Instance, key: unknown, value: unknown) -> ...unknown } = {
-			GetAsync = function(_, key)
-				return read(key)
+		local methods: { [string]: (Inst, unknown, unknown) -> ...unknown } = {
+			GetAsync = function(_, k)
+				return read(k)
 			end,
-			SetAsync = function(_, key, value)
-				write(key, value)
+			SetAsync = function(_, k, v)
+				write(k, v)
 			end,
-			UpdateAsync = function(_, key, transform)
-				local value: unknown = Vm.invoke(Vm.value(transform), read(key))
-				if value == nil then
+			UpdateAsync = function(_, k, fn)
+				local v: unknown = Vm.invoke(Vm.value(fn), read(k))
+				if v == nil then
 					return nil
 				end
-				write(key, value)
-				return read(key)
+				write(k, v)
+				return read(k)
 			end,
-			IncrementAsync = function(_, key, delta)
-				local value, step = read(key) or 0, if delta == nil then 1 else delta
-				assert(type(value) == "number" and type(step) == "number", "IncrementAsync needs integers")
-				write(key, value + step)
-				return read(key)
+			IncrementAsync = function(_, k, delta)
+				local v, step = read(k) or 0, if delta == nil then 1 else delta
+				assert(type(v) == "number" and type(step) == "number", "IncrementAsync needs integers")
+				write(k, v + step)
+				return read(k)
 			end,
-			RemoveAsync = function(_, key)
-				local value, info = read(key)
-				values[named(key)] = nil
-				return value, info
+			RemoveAsync = function(_, k)
+				local v, info = read(k)
+				values[named(k)] = nil
+				return v, info
 			end,
 		}
-		local store = engine.newInstance(class, true)
-		for method, handler in methods do
-			if not engine.environment.hasFake(store, method) then
-				engine.environment.fakeOn(store, method, handler)
+		local store = engine.newInstance(cls, true)
+		for m, fn in methods do
+			if not engine.environment.hasFake(store, m) then
+				engine.environment.fakeOn(store, m, fn)
 			end
 		end
 		return store
 	end
-	local function opener(class: string): (Instance, unknown, unknown) -> Instance
-		return function(_service, name, scope)
-			local address = ("%s\0%s\0%s"):format(class, named(name), named(if scope == nil then "global" else scope))
-			stores[address] = stores[address] or open(class)
-			return stores[address]
+	local function opener(cls: string): (Inst, unknown, unknown) -> Inst
+		return function(_, name, scope)
+			local addr = ("%s\0%s\0%s"):format(cls, named(name), named(if scope == nil then "global" else scope))
+			stores[addr] = stores[addr] or open(cls)
+			return stores[addr]
 		end
 	end
 	local global = opener "GlobalDataStore"
 	return {
 		GetDataStore = opener "DataStore",
 		GetOrderedDataStore = opener "OrderedDataStore",
-		GetGlobalDataStore = function(service: Instance): Instance
-			return global(service, "global", nil)
+		GetGlobalDataStore = function(s: Inst): Inst
+			return global(s, "global", nil)
 		end,
 	}
 end

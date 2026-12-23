@@ -2,13 +2,7 @@
 
 local WalkArrival = require "./walk-arrival"
 
-export type Sample<P, D> = {
-	position: P,
-	direction: D,
-	distance: number,
-	pulse: boolean?,
-	overshot: boolean?,
-}
+export type Sample<P, D> = { position: P, direction: D, distance: number, pulse: boolean?, overshot: boolean? }
 export type Context<P, D> = {
 	now: () -> number,
 	wait: (number) -> ...unknown,
@@ -30,189 +24,162 @@ export type Options = {
 	read arrivalPersistsAfterRelease: boolean?,
 }
 
-local function configure(precisionRadius: number)
-	local PRECISION_PRESS_SECONDS = 0.025
-	local RELEASE_SETTLE_SECONDS = 0.1
+local PRECISION_PRESS_SECONDS = 0.025
+local RELEASE_SETTLE_SECONDS = 0.1
 
-	local function travelSeconds(studs: number, speedStudsPerSecond: number): number
-		assert(studs >= 0 and studs < math.huge, "walk travel distance must be finite and nonnegative")
-		assert(
-			speedStudsPerSecond > 0 and speedStudsPerSecond < math.huge,
-			"walk travel speed must be finite and positive"
-		)
-		local precisionStuds = math.min(studs, precisionRadius)
-		return (studs - precisionStuds) / speedStudsPerSecond
-			+ precisionStuds / speedStudsPerSecond * (1 + RELEASE_SETTLE_SECONDS / PRECISION_PRESS_SECONDS)
-			+ RELEASE_SETTLE_SECONDS
-	end
+local function radius(v: number): number
+	assert(v >= 0 and v < math.huge, "walk precision radius must be finite and nonnegative")
+	return v
+end
 
-	local function traced(message: unknown): unknown
-		if type(message) == "string" then
-			return debug.traceback(message, 2)
-		end
-		return message
-	end
+local function traced(message: unknown): unknown
+	return if type(message) == "string" then debug.traceback(message, 2) else message
+end
 
-	local function runLeg<P, D>(
-		context: Context<P, D>,
-		maxSeconds: number,
-		tickWait: number,
-		tolerance: number,
-		arrivalPersistsAfterRelease: boolean?,
-		pulseFeedback: boolean?
-	): (number, string)
-		local distance = math.huge
-		local stopReason = "timeout"
-		local previous: P? = nil
-		local tracker: WalkArrival.Tracker? = nil
-		local startedAt = context.now()
-		local ok, failure = xpcall(function(): unknown
-			local deadline = context.now() + maxSeconds
-			while context.now() < deadline do
-				local sample = context.sample()
-				local pulse = context.continuousSteering ~= true
-					and (
-						pulseFeedback == true
-						or (sample ~= nil and sample.pulse == true and sample.distance <= precisionRadius)
-					)
-				if sample ~= nil then
-					local before = previous
-					if before ~= nil then
-						context.advance(before, sample.position)
-					end
-					previous = sample.position
-					distance = sample.distance
-					if context.destinationReached ~= nil and context.destinationReached() then
-						stopReason = "destination_reached"
-						break
-					end
-					local current = tracker or WalkArrival.begin(distance)
-					if WalkArrival.reached(distance, tolerance) then
-						stopReason = "arrived"
-						break
-					end
-					if sample.overshot then
-						stopReason = "overshot"
-						break
-					end
-					local verdict = WalkArrival.advance(
-						current,
-						context.now() - startedAt,
-						distance,
-						if pulse then math.max(tolerance, WalkArrival.PATH_WAYPOINT_TOLERANCE_STUDS) else nil
-					)
-					tracker = verdict.state
-					if verdict.kind == "fail" then
+local function runLeg<P, D>(
+	precisionRadius: number,
+	ctx: Context<P, D>,
+	maxSec: number,
+	tickWait: number,
+	tol: number,
+	persist: boolean?,
+	pulseFeedback: boolean?
+): (number, string)
+	local distance, stopReason = math.huge, "timeout"
+	local previous: P?, tracker: WalkArrival.Tracker? = nil, nil
+	local startedAt = ctx.now()
+	local ok, failure = xpcall(function(): unknown
+		local deadline = ctx.now() + maxSec
+		while ctx.now() < deadline do
+			local sample = ctx.sample()
+			local pulse = ctx.continuousSteering ~= true
+				and (
+					pulseFeedback == true
+					or (sample ~= nil and sample.pulse == true and sample.distance <= precisionRadius)
+				)
+			if sample ~= nil then
+				local before = previous
+				if before ~= nil then
+					ctx.advance(before, sample.position)
+				end
+				previous, distance = sample.position, sample.distance
+				if ctx.destinationReached ~= nil and ctx.destinationReached() then
+					stopReason = "destination_reached"
+					break
+				end
+				local current = tracker or WalkArrival.begin(distance)
+				if WalkArrival.reached(distance, tol) then
+					stopReason = "arrived"
+					break
+				elseif sample.overshot then
+					stopReason = "overshot"
+					break
+				end
+				local verdict = WalkArrival.advance(
+					current,
+					ctx.now() - startedAt,
+					distance,
+					if pulse then math.max(tol, WalkArrival.PATH_WAYPOINT_TOLERANCE_STUDS) else nil
+				)
+				tracker = verdict.state
+				if verdict.kind == "fail" then
+					stopReason = "stalled"
+					break
+				elseif verdict.kind == "retry" then
+					if not ctx.retry(sample.direction, verdict.retryIndex) then
 						stopReason = "stalled"
 						break
-					elseif verdict.kind == "retry" then
-						if not context.retry(sample.direction, verdict.retryIndex) then
-							stopReason = "stalled"
-							break
-						end
-						if context.replanAfterRetry then
-							stopReason = "recovery_replan"
-							break
-						end
-					else
-						context.steer(sample.direction)
+					elseif ctx.replanAfterRetry then
+						stopReason = "recovery_replan"
+						break
 					end
-				end
-				context.wait(
-					if pulse
-						then math.min(tickWait, PRECISION_PRESS_SECONDS, math.max(0, deadline - context.now()))
-						else tickWait
-				)
-				local responded = sample ~= nil and context.position() ~= sample.position
-				if pulseFeedback and sample ~= nil and responded then
-					stopReason = "settled_outside"
-					break
-				elseif pulse and responded then
-					context.release()
-					context.wait(RELEASE_SETTLE_SECONDS)
+				else
+					ctx.steer(sample.direction)
 				end
 			end
-			return nil
-		end, traced)
-		local released, releaseFailure = pcall(function(): unknown
-			context.release()
-			return nil
-		end)
-		if not ok then
-			if not released then
-				error(tostring(failure) .. "\nwalk cleanup failed: " .. tostring(releaseFailure), 0)
-			end
-			error(failure, 0)
-		elseif not released then
-			error(releaseFailure, 0)
-		end
-		context.wait(RELEASE_SETTLE_SECONDS)
-		local settled = context.position()
-		if settled ~= nil and previous ~= nil then
-			context.advance(previous, settled)
-		end
-		local settledSample = context.sample()
-		if settledSample ~= nil then
-			if stopReason ~= "arrived" or arrivalPersistsAfterRelease ~= true then
-				distance = settledSample.distance
-				if pulseFeedback and stopReason == "settled_outside" and WalkArrival.reached(distance, tolerance) then
-					stopReason = "arrived"
-				end
-				if stopReason == "arrived" and not WalkArrival.reached(distance, tolerance) then
-					stopReason = "settled_outside"
-				end
-			end
-		end
-		return distance, stopReason
-	end
-
-	local function run<P, D>(
-		context: Context<P, D>,
-		maxSeconds: number,
-		tickWait: number,
-		tolerance: number,
-		arrivalPersistsAfterRelease: boolean?
-	): (number, string)
-		local deadline = context.now() + maxSeconds
-		local distance, reason = runLeg(context, maxSeconds, tickWait, tolerance, arrivalPersistsAfterRelease)
-		local correctionDeadline = math.min(deadline, context.now() + 2)
-		while reason == "settled_outside" and context.now() < correctionDeadline do
-			local startedAt = context.now()
-			distance, reason = runLeg(
-				context,
-				correctionDeadline - startedAt,
-				math.min(tickWait, PRECISION_PRESS_SECONDS),
-				tolerance,
-				arrivalPersistsAfterRelease,
-				true
+			ctx.wait(
+				if pulse
+					then math.min(tickWait, PRECISION_PRESS_SECONDS, math.max(0, deadline - ctx.now()))
+					else tickWait
 			)
-			if context.now() <= startedAt then
+			local responded = sample ~= nil and ctx.position() ~= sample.position
+			if pulseFeedback and sample ~= nil and responded then
+				stopReason = "settled_outside"
 				break
+			elseif pulse and responded then
+				ctx.release()
+				ctx.wait(RELEASE_SETTLE_SECONDS)
 			end
 		end
-		return distance, reason
+		return nil
+	end, traced)
+	local released, releaseFailure = pcall(function(): unknown
+		ctx.release()
+		return nil
+	end)
+	if not ok then
+		error(
+			if released then failure else tostring(failure) .. "\nwalk cleanup failed: " .. tostring(releaseFailure),
+			0
+		)
+	elseif not released then
+		error(releaseFailure, 0)
 	end
-
-	return { run = run, travelSeconds = travelSeconds }
+	ctx.wait(RELEASE_SETTLE_SECONDS)
+	local settled = ctx.position()
+	if settled ~= nil and previous ~= nil then
+		ctx.advance(previous, settled)
+	end
+	local settledSample = ctx.sample()
+	if settledSample ~= nil and (stopReason ~= "arrived" or persist ~= true) then
+		distance = settledSample.distance
+		if pulseFeedback and stopReason == "settled_outside" and WalkArrival.reached(distance, tol) then
+			stopReason = "arrived"
+		elseif stopReason == "arrived" and not WalkArrival.reached(distance, tol) then
+			stopReason = "settled_outside"
+		end
+	end
+	return distance, stopReason
 end
 
-local function radius(value: number): number
-	assert(value >= 0 and value < math.huge, "walk precision radius must be finite and nonnegative")
-	return value
-end
-
-local function run<P, D>(context: Context<P, D>, options: Options): (number, string)
-	return configure(radius(options.precisionRadius)).run(
-		context,
+local function run<P, D>(ctx: Context<P, D>, options: Options): (number, string)
+	local precision = radius(options.precisionRadius)
+	local deadline = ctx.now() + options.maxSeconds
+	local distance, reason = runLeg(
+		precision,
+		ctx,
 		options.maxSeconds,
 		options.tickWait,
 		options.tolerance,
 		options.arrivalPersistsAfterRelease
 	)
+	local correctionDeadline = math.min(deadline, ctx.now() + 2)
+	while reason == "settled_outside" and ctx.now() < correctionDeadline do
+		local startedAt = ctx.now()
+		distance, reason = runLeg(
+			precision,
+			ctx,
+			correctionDeadline - startedAt,
+			math.min(options.tickWait, PRECISION_PRESS_SECONDS),
+			options.tolerance,
+			options.arrivalPersistsAfterRelease,
+			true
+		)
+		if ctx.now() <= startedAt then
+			break
+		end
+	end
+	return distance, reason
 end
 
-local function travelSeconds(studs: number, speedStudsPerSecond: number, precisionRadius: number): number
-	return configure(radius(precisionRadius)).travelSeconds(studs, speedStudsPerSecond)
+local function travelSeconds(studs: number, speed: number, precisionRadius: number): number
+	local precision = radius(precisionRadius)
+	assert(studs >= 0 and studs < math.huge, "walk travel distance must be finite and nonnegative")
+	assert(speed > 0 and speed < math.huge, "walk travel speed must be finite and positive")
+	local p = math.min(studs, precision)
+	return (studs - p) / speed
+		+ p / speed * (1 + RELEASE_SETTLE_SECONDS / PRECISION_PRESS_SECONDS)
+		+ RELEASE_SETTLE_SECONDS
 end
 
 return table.freeze { run = run, travelSeconds = travelSeconds }

@@ -26,20 +26,19 @@ local function documentedIn(source: string, config: Config, prefixes: { [string]
 				end
 			end
 		end
-		return documented
-	end
-	for line in string.gmatch(source, "[^\n]+") do
-		local entry = string.match(line, "^###%s+`([%w_.%-]+)`")
-		if entry ~= nil then
-			documented[entry] = true
+	else
+		for line in string.gmatch(source, "[^\n]+") do
+			local entry = string.match(line, "^###%s+`([%w_.%-]+)`")
+			if entry ~= nil then
+				documented[entry] = true
+			end
 		end
 	end
 	return documented
 end
 
 local function check(config: Config): { string }
-	local configured = config.docs
-	local paths: { string } = if type(configured) == "table" then configured else { configured }
+	local paths: { string } = if type(config.docs) == "table" then config.docs else { config.docs }
 	assert(#paths > 0, "the public surface check needs a reference document")
 	local prefixes: { [string]: boolean } = {}
 	for _, package in config.packages do
@@ -51,7 +50,7 @@ local function check(config: Config): { string }
 		for entry in documentedIn(fs.readFileToString(path), config, prefixes) do
 			local owner = documented[entry]
 			if owner ~= nil and not config.codeReferences then
-				table.insert(findings, `{entry} is documented in {owner} and {path}`)
+				findings[#findings + 1] = `{entry} is documented in {owner} and {path}`
 			end
 			documented[entry] = path
 		end
@@ -63,28 +62,28 @@ local function check(config: Config): { string }
 		if ancestors[value] then
 			return
 		end
-		local nextAncestors = table.clone(ancestors)
-		nextAncestors[value] = true
+		ancestors[value] = true
 		for key, child in value do
 			assert(type(key) == "string", prefix .. " has an unnamed export")
 			local qualified = prefix .. "." .. key
 			exported[qualified] = true
 			if documented[qualified] == nil and undocumented[qualified] == nil then
-				table.insert(findings, qualified .. " is exported but undocumented")
+				findings[#findings + 1] = qualified .. " is exported but undocumented"
 			end
 			if config.recursive and type(child) == "table" and string.match(key, "^[%u_]+$") == nil then
-				visit(child, qualified, nextAncestors)
+				visit(child, qualified, ancestors)
 			end
 		end
+		ancestors[value] = nil
 	end
 	for _, package in config.packages do
 		if not fs.exists(package.entry) then
-			table.insert(findings, package.entry .. " is absent")
+			findings[#findings + 1] = package.entry .. " is absent"
 			continue
 		end
 		local ok, value = pcall(package.load)
 		if not ok or type(value) ~= "table" then
-			table.insert(findings, package.prefix .. ": could not load a table: " .. tostring(value))
+			findings[#findings + 1] = package.prefix .. ": could not load a table: " .. tostring(value)
 		else
 			visit(value, package.prefix, {})
 		end
@@ -96,7 +95,7 @@ local function check(config: Config): { string }
 	end
 	for entry in documented do
 		if not exported[entry] then
-			table.insert(findings, entry .. " is documented but absent")
+			findings[#findings + 1] = entry .. " is documented but absent"
 		end
 	end
 	table.sort(findings)

@@ -13,19 +13,9 @@ export type Link = Dump.Link
 export type Layout = Dump.Layout
 export type Element = Dump.Element
 export type Dump = Dump.Dump
-
 export type Severity = "high" | "medium" | "low"
-
-export type Violation = {
-	rule: string,
-	severity: Severity,
-	path: string,
-	detail: string,
-	value: number?,
-}
-
+export type Violation = { rule: string, severity: Severity, path: string, detail: string, value: number? }
 export type RuleSummary = { count: number, severity: Severity, penalty: number }
-
 export type Metrics = {
 	elements: number,
 	visible: number,
@@ -38,7 +28,6 @@ export type Metrics = {
 	selectable: number,
 	reachable: number,
 }
-
 export type Report = {
 	schemaVersion: number,
 	score: number,
@@ -49,7 +38,6 @@ export type Report = {
 	metrics: Metrics,
 	options: ResolvedOptions,
 }
-
 export type Options = {
 	minTouchTarget: number?,
 	touch: boolean?,
@@ -66,7 +54,6 @@ export type Options = {
 	ruleCap: number?,
 	maxViolations: number?,
 }
-
 export type ResolvedOptions = {
 	minTouchTarget: number,
 	touch: boolean,
@@ -85,6 +72,7 @@ export type ResolvedOptions = {
 }
 
 local EDGE = 1
+local RANK: { [Severity]: number } = { high = 1, medium = 2, low = 3 }
 local RULES: { [string]: Severity } = {
 	["control-failed"] = "high",
 	["text-truncated"] = "high",
@@ -106,58 +94,46 @@ local RULES: { [string]: Severity } = {
 }
 
 local function resolve(options: Options?, screen: Screen): ResolvedOptions
-	local given: Options = options or {}
+	local g: Options = options or {}
+	local w: { high: number?, medium: number?, low: number? } = g.weights or {}
 	local input = screen.input
-	local weights: { high: number?, medium: number?, low: number? } = given.weights or {}
 	return {
-		minTouchTarget = given.minTouchTarget or 44,
-		touch = if given.touch ~= nil then given.touch else (#input == 0 or table.find(input, "touch") ~= nil),
-		gamepad = if given.gamepad ~= nil then given.gamepad else (#input == 0 or table.find(input, "gamepad") ~= nil),
-		contrast = given.contrast or 4.5,
-		largeContrast = given.largeContrast or 3,
-		largeTextSize = given.largeTextSize or 24,
-		largeBoldTextSize = given.largeBoldTextSize or 18.66,
-		maxTypeSizes = given.maxTypeSizes or 6,
-		maxSpacingValues = given.maxSpacingValues or 8,
-		maxInstances = given.maxInstances or 3000,
-		pressFeedback = given.pressFeedback == true,
-		weights = { high = weights.high or 6, medium = weights.medium or 3, low = weights.low or 1 },
-		ruleCap = given.ruleCap or 20,
-		maxViolations = given.maxViolations or 200,
+		minTouchTarget = g.minTouchTarget or 44,
+		touch = if g.touch ~= nil then g.touch else (#input == 0 or table.find(input, "touch") ~= nil),
+		gamepad = if g.gamepad ~= nil then g.gamepad else (#input == 0 or table.find(input, "gamepad") ~= nil),
+		contrast = g.contrast or 4.5,
+		largeContrast = g.largeContrast or 3,
+		largeTextSize = g.largeTextSize or 24,
+		largeBoldTextSize = g.largeBoldTextSize or 18.66,
+		maxTypeSizes = g.maxTypeSizes or 6,
+		maxSpacingValues = g.maxSpacingValues or 8,
+		maxInstances = g.maxInstances or 3000,
+		pressFeedback = g.pressFeedback == true,
+		weights = { high = w.high or 6, medium = w.medium or 3, low = w.low or 1 },
+		ruleCap = g.ruleCap or 20,
+		maxViolations = g.maxViolations or 200,
 	}
 end
 
-local function area(value: Rect): number
-	return value.width * value.height
+local function inside(v: Rect, b: Rect, tol: number): boolean
+	return v.x >= b.x - tol
+		and v.y >= b.y - tol
+		and v.x + v.width <= b.x + b.width + tol
+		and v.y + v.height <= b.y + b.height + tol
 end
 
-local function inside(value: Rect, bounds: Rect, tolerance: number): boolean
-	return value.x >= bounds.x - tolerance
-		and value.y >= bounds.y - tolerance
-		and value.x + value.width <= bounds.x + bounds.width + tolerance
-		and value.y + value.height <= bounds.y + bounds.height + tolerance
-end
-
-local function luminance(value: Color): number
-	local function channel(c: number): number
-		if c <= 0.03928 then
-			return c / 12.92
-		end
-		return ((c + 0.055) / 1.055) ^ 2.4
-	end
-	return 0.2126 * channel(value.r) + 0.7152 * channel(value.g) + 0.0722 * channel(value.b)
+local function channel(c: number): number
+	return if c <= 0.03928 then c / 12.92 else ((c + 0.055) / 1.055) ^ 2.4
 end
 
 local function ratio(left: Color, right: Color): number
-	local a = luminance(left)
-	local b = luminance(right)
-	local light = math.max(a, b)
-	local dark = math.min(a, b)
-	return (light + 0.05) / (dark + 0.05)
+	local a = 0.2126 * channel(left.r) + 0.7152 * channel(left.g) + 0.0722 * channel(left.b)
+	local b = 0.2126 * channel(right.r) + 0.7152 * channel(right.g) + 0.0722 * channel(right.b)
+	return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05)
 end
 
-local function round(value: number): number
-	return math.floor(value + 0.5)
+local function round(v: number): number
+	return math.floor(v + 0.5)
 end
 
 local function orderedAbove(roots: { [number]: Root }, elements: { Element }, left: Element, right: Element): boolean
@@ -167,21 +143,25 @@ local function orderedAbove(roots: { [number]: Root }, elements: { Element }, le
 	if roots[left.root].zIndexBehavior == "Global" then
 		return if left.zIndex ~= right.zIndex then left.zIndex > right.zIndex else left.order > right.order
 	end
-	local leftBranch, rightBranch = { left }, { right }
-	local function parents(branch: { Element })
-		local parent = branch[1].parent
-		while parent do
-			table.insert(branch, 1, elements[parent])
-			parent = elements[parent].parent
-		end
+	local lb, rb: { Element } = { left }, { right }
+	local p = left.parent
+	while p do
+		table.insert(lb, elements[p])
+		p = elements[p].parent
 	end
-	parents(leftBranch)
-	parents(rightBranch)
-	for index = 1, math.min(#leftBranch, #rightBranch) do
-		local a, b = leftBranch[index], rightBranch[index]
+	p = right.parent
+	while p do
+		table.insert(rb, elements[p])
+		p = elements[p].parent
+	end
+	local li, ri = #lb, #rb
+	while li >= 1 and ri >= 1 do
+		local a, b = lb[li], rb[ri]
 		if a.index ~= b.index then
 			return if a.zIndex ~= b.zIndex then a.zIndex > b.zIndex else a.order > b.order
 		end
+		li -= 1
+		ri -= 1
 	end
 	return false
 end
@@ -194,40 +174,28 @@ local function isAbove(dump: Dump, left: Element, right: Element): boolean
 	return orderedAbove(roots, dump.elements, left, right)
 end
 
+local function hasMedia(el: Element): boolean
+	return (el.text ~= nil and el.text.content ~= "") or (el.image ~= nil and el.image.transparency < 1)
+end
+
 local function analyze(dump: Dump, options: Options?): Report
 	local resolved = resolve(options, dump.screen)
-	local violations: { Violation } = {}
-	local counts: { [string]: number } = {}
-	local penalties: { [string]: number } = {}
-	local function add(rule: string, element: Element?, detail: string, value: number?)
-		local severity: Severity = RULES[rule]
+	local violations: { Violation }, counts: { [string]: number }, penalties: { [string]: number } = {}, {}, {}
+	local function addPath(rule: string, path: string, detail: string, value: number?)
+		local sev: Severity = RULES[rule]
 		counts[rule] = (counts[rule] or 0) + 1
-		local weight = if severity == "high"
+		local w = if sev == "high"
 			then resolved.weights.high
-			elseif severity == "medium" then resolved.weights.medium
+			elseif sev == "medium" then resolved.weights.medium
 			else resolved.weights.low
-		penalties[rule] = (penalties[rule] or 0) + weight
-		local violation: Violation = {
-			rule = rule,
-			severity = severity,
-			path = if element ~= nil then element.path else "",
-			detail = detail,
-			value = value,
-		}
-		table.insert(violations, violation)
+		penalties[rule] = (penalties[rule] or 0) + w
+		table.insert(violations, { rule = rule, severity = sev, path = path, detail = detail, value = value })
 	end
-
-	local failures: { Dump.Failure } = dump.failures or {}
-	for _, failure in failures do
-		counts["control-failed"] = (counts["control-failed"] or 0) + 1
-		penalties["control-failed"] = (penalties["control-failed"] or 0) + resolved.weights.high
-		local violation: Violation = {
-			rule = "control-failed",
-			severity = "high",
-			path = failure.path,
-			detail = `{failure.attribute}: {failure.message}`,
-		}
-		table.insert(violations, violation)
+	local function add(rule: string, element: Element?, detail: string, value: number?)
+		addPath(rule, if element ~= nil then element.path else "", detail, value)
+	end
+	for _, failure in dump.failures or {} do
+		addPath("control-failed", failure.path, `{failure.attribute}: {failure.message}`)
 	end
 
 	local roots: { [number]: Root } = {}
@@ -235,9 +203,12 @@ local function analyze(dump: Dump, options: Options?): Report
 		roots[root.index] = root
 	end
 	local screenRect: Rect = { x = 0, y = 0, width = dump.screen.width, height = dump.screen.height }
+	local elements = dump.elements
 	local visibleRects: { [number]: Rect? } = {}
+	local canInteractMap: { [number]: boolean } = {}
+	local hasChildMedia: { [number]: boolean } = {}
 	local metrics: Metrics = {
-		elements = #dump.elements,
+		elements = #elements,
 		visible = 0,
 		interactive = 0,
 		texts = 0,
@@ -248,131 +219,104 @@ local function analyze(dump: Dump, options: Options?): Report
 		selectable = 0,
 		reachable = 0,
 	}
-
-	local function onScreen(element: Element): boolean
-		local root = roots[element.root]
+	local function onScreen(el: Element): boolean
+		local root = roots[el.root]
 		return root == nil or not root.world
 	end
-
-	for _, element in dump.elements do
-		local root = roots[element.root]
-		if not element.visible or (root ~= nil and not root.enabled) then
-			continue
-		end
-		local shown = Dump.intersect(Dump.intersect(element.rect, element.clip), element.scrollClip) or element.rect
-		if area(shown) <= 0 then
-			continue
-		end
-		visibleRects[element.index] = shown
-		metrics.visible += 1
-		if element.interactive then
-			metrics.interactive += 1
-		end
-		if element.text ~= nil and element.text.content ~= "" and (element.opacity or 1) > 0 then
-			metrics.texts += 1
-		end
-	end
-
-	local function ancestorOf(candidate: number, element: Element): boolean
-		local cursor = element.parent
+	local function ancestorOf(candidate: number, el: Element): boolean
+		local cursor = el.parent
 		while cursor ~= nil do
 			if cursor == candidate then
 				return true
 			end
-			cursor = dump.elements[cursor].parent
+			cursor = elements[cursor].parent
 		end
 		return false
 	end
-	local function above(left: Element, right: Element): boolean
-		return orderedAbove(roots, dump.elements, left, right)
-	end
-	local function canInteract(element: Element): boolean
-		local cursor: Element? = element
-		while cursor do
-			if not cursor.interactable then
-				return false
+
+	for _, el in elements do
+		canInteractMap[el.index] = el.interactable and (el.parent == nil or canInteractMap[el.parent] == true)
+		if el.visible and hasMedia(el) then
+			local p = el.parent
+			while p ~= nil and not hasChildMedia[p] do
+				hasChildMedia[p] = true
+				p = elements[p].parent
 			end
-			cursor = if cursor.parent then dump.elements[cursor.parent] else nil
 		end
-		return true
+		local root = roots[el.root]
+		if not el.visible or (root ~= nil and not root.enabled) then
+			continue
+		end
+		local shown = Dump.intersect(Dump.intersect(el.rect, el.clip), el.scrollClip) or el.rect
+		if shown.width * shown.height <= 0 then
+			continue
+		end
+		visibleRects[el.index] = shown
+		metrics.visible += 1
+		if el.interactive then
+			metrics.interactive += 1
+		end
+		if el.text ~= nil and el.text.content ~= "" and (el.opacity or 1) > 0 then
+			metrics.texts += 1
+		end
 	end
+
 	local backdrops: { [number]: boolean } = {}
-	for _, element in dump.elements do
-		local shown = visibleRects[element.index]
+	for _, el in elements do
+		local shown = visibleRects[el.index]
 		if
-			shown == nil
-			or not element.interactive
-			or not element.active
-			or not canInteract(element)
-			or element.selectable
-			or not onScreen(element)
-			or not inside(roots[element.root].rect, shown, EDGE)
-			or (element.text ~= nil and element.text.content ~= "")
-			or (element.image ~= nil and element.image.transparency < 1)
+			shown ~= nil
+			and el.interactive
+			and el.active
+			and canInteractMap[el.index]
+			and not el.selectable
+			and onScreen(el)
+			and inside(roots[el.root].rect, shown, EDGE)
+			and not hasMedia(el)
+			and not hasChildMedia[el.index]
 		then
-			continue
-		end
-		local content = false
-		for _, child in dump.elements do
-			if
-				ancestorOf(element.index, child)
-				and child.visible
-				and (
-					(child.text ~= nil and child.text.content ~= "")
-					or (child.image ~= nil and child.image.transparency < 1)
-				)
-			then
-				content = true
-				break
-			end
-		end
-		if not content then
-			backdrops[element.index] = true
+			backdrops[el.index] = true
 		end
 	end
-	for _, element in dump.elements do
-		if visibleRects[element.index] == nil then
-			continue
-		end
-		for index in backdrops do
-			if above(dump.elements[index], element) then
-				if element.interactive and canInteract(element) and not backdrops[element.index] then
-					add(
-						"action-covered",
-						element,
-						"an active backdrop covers the control: " .. dump.elements[index].path,
-						nil
-					)
+	if next(backdrops) ~= nil then
+		for _, el in elements do
+			if visibleRects[el.index] == nil then
+				continue
+			end
+			for index in backdrops do
+				if orderedAbove(roots, elements, elements[index], el) then
+					if el.interactive and canInteractMap[el.index] and not backdrops[el.index] then
+						add("action-covered", el, "an active backdrop covers the control: " .. elements[index].path)
+					end
+					visibleRects[el.index] = nil
+					metrics.visible -= 1
+					if el.interactive then
+						metrics.interactive -= 1
+					end
+					if el.text ~= nil and el.text.content ~= "" and (el.opacity or 1) > 0 then
+						metrics.texts -= 1
+					end
+					break
 				end
-				visibleRects[element.index] = nil
-				metrics.visible -= 1
-				if element.interactive then
-					metrics.interactive -= 1
-				end
-				if element.text ~= nil and element.text.content ~= "" and (element.opacity or 1) > 0 then
-					metrics.texts -= 1
-				end
-				break
 			end
 		end
 	end
 
-	local function behind(element: Element, cursor: Element): Element?
+	local function behind(el: Element, cursor: Element): Element?
 		local parent = cursor.parent
 		if parent == nil then
 			return nil
 		end
-		local rect = element.rect
-		local x, y = rect.x + rect.width / 2, rect.y + rect.height / 2
+		local x, y = el.rect.x + el.rect.width / 2, el.rect.y + el.rect.height / 2
 		local found: Element? = nil
-		for _, other in dump.elements do
+		for _, other in elements do
 			if
-				(other.zIndex < element.zIndex or (other.zIndex == element.zIndex and other.order < element.order))
+				(other.zIndex < el.zIndex or (other.zIndex == el.zIndex and other.order < el.order))
 				and other.background.transparency < 1
 				and (other.opacity or 1) > 0
 				and visibleRects[other.index] ~= nil
 				and other.index ~= cursor.index
-				and not ancestorOf(other.index, element)
+				and not ancestorOf(other.index, el)
 				and ancestorOf(parent, other)
 				and x >= other.rect.x
 				and x <= other.rect.x + other.rect.width
@@ -390,191 +334,172 @@ local function analyze(dump: Dump, options: Options?): Report
 		return found
 	end
 
-	local function project(element: Element, foreground: Color?, foregroundAlpha: number): (Color?, Color?)
-		local alpha = foregroundAlpha
-		local premult: Color = if foreground ~= nil
-			then { r = foreground.r * alpha, g = foreground.g * alpha, b = foreground.b * alpha }
-			else { r = 0, g = 0, b = 0 }
-		local function under(color: Color, amount: number)
-			local contribution = amount * (1 - alpha)
-			premult.r += color.r * contribution
-			premult.g += color.g * contribution
-			premult.b += color.b * contribution
-			alpha += contribution
+	local function project(el: Element, fg: Color?, fgAlpha: number): (Color?, Color?)
+		local a = fgAlpha
+		local r, g, b = if fg then fg.r * a else 0, if fg then fg.g * a else 0, if fg then fg.b * a else 0
+		local function under(c: Color, amount: number)
+			local k = amount * (1 - a)
+			r += c.r * k
+			g += c.g * k
+			b += c.b * k
+			a += k
 		end
-		local cursor: Element? = element
+		local cursor: Element? = el
 		while cursor ~= nil do
-			if alpha < 1 and cursor.image ~= nil and cursor.image.transparency < 1 then
+			if a < 1 and cursor.image ~= nil and cursor.image.transparency < 1 then
 				return nil, nil
 			end
 			under(cursor.background.color, 1 - cursor.background.transparency)
-			local groupOpacity = 1 - (cursor.groupTransparency or 0)
-			alpha *= groupOpacity
-			premult.r *= groupOpacity
-			premult.g *= groupOpacity
-			premult.b *= groupOpacity
-			local fill = if alpha < 1 then behind(element, cursor) else nil
+			local go = 1 - (cursor.groupTransparency or 0)
+			a, r, g, b = a * go, r * go, g * go, b * go
+			local fill = if a < 1 then behind(el, cursor) else nil
 			if fill ~= nil then
 				if (fill.opacity or 1) < (cursor.opacity or 1) then
 					return nil, nil
 				end
 				under(fill.background.color, 1 - fill.background.transparency)
 			end
-			cursor = if cursor.parent ~= nil then dump.elements[cursor.parent] else nil
+			cursor = if cursor.parent ~= nil then elements[cursor.parent] else nil
 		end
-		local root = roots[element.root]
-		local opacity = if root ~= nil then root.opacity or 1 else 1
-		return { r = premult.r * opacity, g = premult.g * opacity, b = premult.b * opacity }, {
-			r = premult.r * opacity + 1 - alpha * opacity,
-			g = premult.g * opacity + 1 - alpha * opacity,
-			b = premult.b * opacity + 1 - alpha * opacity,
-		}
+		local root = roots[el.root]
+		local op = if root ~= nil then root.opacity or 1 else 1
+		local tail = 1 - a * op
+		return { r = r * op, g = g * op, b = b * op }, { r = r * op + tail, g = g * op + tail, b = b * op + tail }
 	end
 
-	local typeSizes: { [number]: boolean } = {}
-	local spacing: { [number]: boolean } = {}
-	local function spacingValue(value: number?)
-		if value ~= nil and value >= 1 then
-			spacing[round(value)] = true
+	local typeSizes: { [number]: boolean }, spacing: { [number]: boolean } = {}, {}
+	local function addSpacing(v: number?)
+		if v ~= nil and v >= 1 then
+			spacing[round(v)] = true
 		end
 	end
 
-	for _, element in dump.elements do
-		local shown = visibleRects[element.index]
+	local children: { [number]: { Element } }, interactive: { Element }, inks: { [number]: Rect } = {}, {}, {}
+	for _, el in elements do
+		local shown = visibleRects[el.index]
 		if shown == nil then
 			continue
 		end
-		local screenSpace = onScreen(element)
-		local textValue = element.text
-		if
-			textValue ~= nil
-			and textValue.content ~= ""
-			and textValue.transparency < 1
-			and (element.opacity or 1) > 0
-		then
-			local overflows = not textValue.scaled
-				and (
-					textValue.bounds.width > element.rect.width + EDGE
-					or textValue.bounds.height > element.rect.height + EDGE
-				)
-			local truncated = textValue.fits == false and textValue.truncate ~= nil and textValue.truncate ~= "None"
-			if truncated or overflows then
+		if el.parent ~= nil then
+			local list = children[el.parent]
+			if list == nil then
+				list = {}
+				children[el.parent] = list
+			end
+			table.insert(list, el)
+		end
+		local screenSpace = onScreen(el)
+		if el.interactive and screenSpace then
+			table.insert(interactive, el)
+		end
+		local tv = el.text
+		if tv ~= nil and tv.content ~= "" and tv.transparency < 1 and (el.opacity or 1) > 0 then
+			local box, bw, bh = el.rect, tv.bounds.width, tv.bounds.height
+			local ix = if tv.xAlignment == "Left"
+				then box.x
+				elseif tv.xAlignment == "Right" then box.x + box.width - bw
+				else box.x + (box.width - bw) / 2
+			local iy = if tv.yAlignment == "Top"
+				then box.y
+				elseif tv.yAlignment == "Bottom" then box.y + box.height - bh
+				else box.y + (box.height - bh) / 2
+			local inkRect = Dump.intersect({ x = ix, y = iy, width = bw, height = bh }, shown)
+			if inkRect then
+				inks[el.index] = inkRect
+			end
+			local overflows = not tv.scaled and (bw > box.width + EDGE or bh > box.height + EDGE)
+			if (tv.fits == false and tv.truncate ~= nil and tv.truncate ~= "None") or overflows then
 				add(
 					"text-truncated",
-					element,
-					("text needs %dx%d but has %dx%d"):format(
-						round(textValue.bounds.width),
-						round(textValue.bounds.height),
-						round(element.rect.width),
-						round(element.rect.height)
-					),
-					textValue.bounds.width - element.rect.width
+					el,
+					("text needs %dx%d but has %dx%d"):format(round(bw), round(bh), round(box.width), round(box.height)),
+					bw - box.width
 				)
 			end
-			local expected = Dump.intersect(element.rect, element.scrollClip) or element.rect
-			if element.clip ~= nil and area(expected) > 0 and not inside(expected, element.clip, EDGE) then
-				add("text-clipped", element, "an ancestor that clips its descendants cuts the text", nil)
+			local expected = Dump.intersect(box, el.scrollClip) or box
+			if el.clip ~= nil and expected.width * expected.height > 0 and not inside(expected, el.clip, EDGE) then
+				add("text-clipped", el, "an ancestor that clips its descendants cuts the text")
 			end
-			if not textValue.scaled then
-				typeSizes[round(textValue.size)] = true
+			if not tv.scaled then
+				typeSizes[round(tv.size)] = true
 			end
-			local overBlack, overWhite = project(element, nil, 0)
-			local inkBlack, inkWhite = project(element, textValue.color, 1 - textValue.transparency)
-			local inactive = element.interactive and not canInteract(element)
-			if overBlack == nil or overWhite == nil or inkBlack == nil or inkWhite == nil then
+			local ob, ow = project(el, nil, 0)
+			local ib, iw = project(el, tv.color, 1 - tv.transparency)
+			if ob == nil or ow == nil or ib == nil or iw == nil then
 				metrics.contrastUnknown += 1
-			elseif not inactive then
-				local lowBlack = ratio(inkBlack, overBlack)
-				local lowWhite = ratio(inkWhite, overWhite)
-				local large = textValue.size >= resolved.largeTextSize * dump.screen.scale
-					or (textValue.bold and textValue.size >= resolved.largeBoldTextSize * dump.screen.scale)
-				local required = if large then resolved.largeContrast else resolved.contrast
-				local worst = math.min(lowBlack, lowWhite)
-				local best = math.max(lowBlack, lowWhite)
-				if best < required then
+			elseif not (el.interactive and not canInteractMap[el.index]) then
+				local lb, lw = ratio(ib, ob), ratio(iw, ow)
+				local large = tv.size >= resolved.largeTextSize * dump.screen.scale
+					or (tv.bold and tv.size >= resolved.largeBoldTextSize * dump.screen.scale)
+				local req = if large then resolved.largeContrast else resolved.contrast
+				local worst = math.min(lb, lw)
+				if math.max(lb, lw) < req then
 					add(
 						"contrast-low",
-						element,
-						("contrast %.2f:1 is below %.1f:1"):format(worst, required),
+						el,
+						("contrast %.2f:1 is below %.1f:1"):format(worst, req),
 						math.floor(worst * 100) / 100
 					)
-				elseif worst < required then
+				elseif worst < req then
 					metrics.contrastUnknown += 1
 				end
 			end
 		end
-		if screenSpace and (element.interactive or (textValue ~= nil and textValue.content ~= "")) then
+		if screenSpace and (el.interactive or (tv ~= nil and tv.content ~= "")) then
 			if not inside(shown, screenRect, EDGE) then
-				add("offscreen", element, "the element extends past the screen edge", nil)
+				add("offscreen", el, "the element extends past the screen edge")
 			elseif
-				not backdrops[element.index]
+				not backdrops[el.index]
 				and dump.screen.safeArea ~= nil
 				and not inside(shown, dump.screen.safeArea, EDGE)
 				and not (dump.screen.topbarSafeArea ~= nil and inside(shown, dump.screen.topbarSafeArea, EDGE))
 			then
-				add("outside-safe-area", element, "the element extends past the safe area", nil)
+				add("outside-safe-area", el, "the element extends past the safe area")
 			end
 		end
-		if element.interactive and screenSpace and resolved.touch then
-			local minimum = resolved.minTouchTarget * dump.screen.scale
-			local smaller = math.min(element.rect.width, element.rect.height)
-			if smaller < minimum then
+		if el.interactive and screenSpace and resolved.touch then
+			local minT, smaller = resolved.minTouchTarget * dump.screen.scale, math.min(el.rect.width, el.rect.height)
+			if smaller < minT then
 				add(
 					"touch-target-small",
-					element,
-					("touch target %dx%d is below %d"):format(
-						round(element.rect.width),
-						round(element.rect.height),
-						round(minimum)
-					),
+					el,
+					("touch target %dx%d is below %d"):format(round(el.rect.width), round(el.rect.height), round(minT)),
 					smaller
 				)
 			end
 		end
-		if element.interactive and element.focus ~= nil then
-			local focus = element.focus
-			if resolved.gamepad and element.selectable and focus.selectionImage == "hidden" then
-				add("focus-hidden", element, "the selection image is invisible", nil)
+		if el.interactive and el.focus ~= nil then
+			local f = el.focus
+			if resolved.gamepad and el.selectable and f.selectionImage == "hidden" then
+				add("focus-hidden", el, "the selection image is invisible")
 			end
 			if
 				resolved.pressFeedback
-				and focus.autoButtonColor == false
-				and not focus.hoverImage
-				and not focus.pressedImage
-				and not focus.stateStyled
+				and f.autoButtonColor == false
+				and not f.hoverImage
+				and not f.pressedImage
+				and not f.stateStyled
 			then
-				add("press-feedback-missing", element, "the button shows no hover or press state", nil)
+				add("press-feedback-missing", el, "the button shows no hover or press state")
 			end
 		end
-		if element.padding ~= nil then
-			local padding = element.padding
-			spacingValue(padding.left)
-			spacingValue(padding.top)
-			spacingValue(padding.right)
-			spacingValue(padding.bottom)
+		if el.padding ~= nil then
+			addSpacing(el.padding.left)
+			addSpacing(el.padding.top)
+			addSpacing(el.padding.right)
+			addSpacing(el.padding.bottom)
 		end
-		if element.layout ~= nil then
-			spacingValue(element.layout.padding)
+		if el.layout ~= nil then
+			addSpacing(el.layout.padding)
 		end
 	end
 
-	local children: { [number]: { Element } } = {}
-	for _, element in dump.elements do
-		if visibleRects[element.index] ~= nil and element.parent ~= nil then
-			local list = children[element.parent]
-			if list == nil then
-				list = {}
-				children[element.parent] = list
-			end
-			table.insert(list, element)
-		end
-	end
 	for _, list in children do
-		for leftIndex = 1, #list do
-			local left = list[leftIndex].rect
+		for i = 1, #list do
+			local left = list[i].rect
 			local nearestX, nearestY = math.huge, math.huge
-			for index, other in list do
-				if index ~= leftIndex then
+			for j, other in list do
+				if j ~= i then
 					if other.rect.x >= left.x + left.width then
 						nearestX = math.min(nearestX, other.rect.x)
 					end
@@ -583,62 +508,39 @@ local function analyze(dump: Dump, options: Options?): Report
 					end
 				end
 			end
-			for rightIndex = 1, #list do
-				if leftIndex == rightIndex then
+			for j = 1, #list do
+				if i == j then
 					continue
 				end
-				local right = list[rightIndex].rect
-				local verticalOverlap = math.min(left.y + left.height, right.y + right.height)
-					- math.max(left.y, right.y)
-				local horizontalOverlap = math.min(left.x + left.width, right.x + right.width)
-					- math.max(left.x, right.x)
-				if verticalOverlap > 0.5 * math.min(left.height, right.height) then
+				local right = list[j].rect
+				if
+					math.min(left.y + left.height, right.y + right.height) - math.max(left.y, right.y)
+					> 0.5 * math.min(left.height, right.height)
+				then
 					local gap = right.x - (left.x + left.width)
-					if gap >= 1 and gap <= 128 then
-						if right.x == nearestX then
-							spacingValue(gap)
-						end
+					if gap >= 1 and gap <= 128 and right.x == nearestX then
+						addSpacing(gap)
 					end
 				end
-				if horizontalOverlap > 0.5 * math.min(left.width, right.width) then
+				if
+					math.min(left.x + left.width, right.x + right.width) - math.max(left.x, right.x)
+					> 0.5 * math.min(left.width, right.width)
+				then
 					local gap = right.y - (left.y + left.height)
-					if gap >= 1 and gap <= 128 then
-						if right.y == nearestY then
-							spacingValue(gap)
-						end
+					if gap >= 1 and gap <= 128 and right.y == nearestY then
+						addSpacing(gap)
 					end
 				end
 			end
 		end
 	end
 
-	local interactive: { Element } = {}
-	local function ink(element: Element): Rect?
-		local text = element.text
-		if text == nil or text.content == "" or text.transparency >= 1 or (element.opacity or 1) <= 0 then
-			return nil
-		end
-		local box = element.rect
-		local width, height = text.bounds.width, text.bounds.height
-		local x = if text.xAlignment == "Left"
-			then box.x
-			elseif text.xAlignment == "Right" then box.x + box.width - width
-			else box.x + (box.width - width) / 2
-		local y = if text.yAlignment == "Top"
-			then box.y
-			elseif text.yAlignment == "Bottom" then box.y + box.height - height
-			else box.y + (box.height - height) / 2
-		return Dump.intersect({ x = x, y = y, width = width, height = height }, visibleRects[element.index])
-	end
-	for leftIndex, left in dump.elements do
-		if visibleRects[left.index] == nil then
-			continue
-		end
-		local textRect = ink(left)
+	for li, left in elements do
+		local textRect = inks[left.index]
 		if textRect == nil then
 			continue
 		end
-		for _, right in dump.elements do
+		for _, right in elements do
 			if
 				left == right
 				or visibleRects[right.index] == nil
@@ -648,14 +550,14 @@ local function analyze(dump: Dump, options: Options?): Report
 			then
 				continue
 			end
-			local other = ink(right)
-			if other ~= nil and right.index < leftIndex then
+			local other: Rect? = inks[right.index]
+			if other ~= nil and right.index < li then
 				continue
 			end
 			if
 				other == nil
 				and right.interactive
-				and canInteract(right)
+				and canInteractMap[right.index]
 				and not backdrops[right.index]
 				and (right.background.transparency < 1 or (right.image ~= nil and right.image.transparency < 1))
 			then
@@ -664,109 +566,94 @@ local function analyze(dump: Dump, options: Options?): Report
 			if other then
 				local shared = Dump.intersect(textRect, other) or textRect
 				if shared.width > EDGE and shared.height > EDGE then
-					add("text-overlap", left, "text overlaps " .. right.path, area(shared))
+					add("text-overlap", left, "text overlaps " .. right.path, shared.width * shared.height)
 				end
 			end
 		end
 	end
-	for _, element in dump.elements do
-		if element.interactive and visibleRects[element.index] ~= nil and onScreen(element) then
-			table.insert(interactive, element)
+	for i = 1, #interactive do
+		local left = interactive[i]
+		local lr = visibleRects[left.index]
+		if lr == nil then
+			continue
 		end
-	end
-	for leftIndex = 1, #interactive do
-		for rightIndex = leftIndex + 1, #interactive do
-			local left = interactive[leftIndex]
-			local right = interactive[rightIndex]
-			if left.root ~= right.root or ancestorOf(left.index, right) or ancestorOf(right.index, left) then
+		for j = i + 1, #interactive do
+			local right = interactive[j]
+			local rr = visibleRects[right.index]
+			if
+				rr == nil
+				or left.root ~= right.root
+				or ancestorOf(left.index, right)
+				or ancestorOf(right.index, left)
+			then
 				continue
 			end
-			local leftRect = visibleRects[left.index]
-			local rightRect = visibleRects[right.index]
-			if leftRect == nil or rightRect == nil then
+			if inside(lr, rr, EDGE) or inside(rr, lr, EDGE) then
 				continue
 			end
-			if inside(leftRect, rightRect, EDGE) or inside(rightRect, leftRect, EDGE) then
-				continue
-			end
-			local shared = Dump.intersect(leftRect, rightRect) or leftRect
+			local shared = Dump.intersect(lr, rr) or lr
 			if shared.width > EDGE and shared.height > EDGE then
 				add(
 					"interactive-overlap",
 					right,
 					("overlaps %s by %dx%d"):format(left.path, round(shared.width), round(shared.height)),
-					area(shared)
+					shared.width * shared.height
 				)
 			end
 		end
 	end
 
 	if resolved.gamepad then
-		local nodes: { Element } = {}
-		local isNode: { [number]: boolean } = {}
-		for _, element in dump.elements do
-			if backdrops[element.index] or visibleRects[element.index] == nil or not onScreen(element) then
+		local nodes: { Element }, isNode: { [number]: boolean } = {}, {}
+		for _, el in elements do
+			if
+				backdrops[el.index]
+				or visibleRects[el.index] == nil
+				or not onScreen(el)
+				or not canInteractMap[el.index]
+			then
 				continue
 			end
-			if element.selectable and canInteract(element) then
-				table.insert(nodes, element)
-				isNode[element.index] = true
-			elseif element.interactive and canInteract(element) then
-				add("gamepad-unreachable", element, "the control is not selectable", nil)
-			end
-		end
-		for _, node in nodes do
-			if node.interactive then
-				metrics.selectable += 1
-			end
-		end
-		local function groupOf(element: Element): Element?
-			local cursor: Element? = element
-			while cursor ~= nil do
-				if cursor.selectionGroup then
-					return cursor
+			if el.selectable then
+				table.insert(nodes, el)
+				isNode[el.index] = true
+				if el.interactive then
+					metrics.selectable += 1
 				end
-				cursor = if cursor.parent ~= nil then dump.elements[cursor.parent] else nil
+			elseif el.interactive then
+				add("gamepad-unreachable", el, "the control is not selectable")
+			end
+		end
+		local function groupOf(el: Element): Element?
+			local cur: Element? = el
+			while cur ~= nil do
+				if cur.selectionGroup then
+					return cur
+				end
+				cur = if cur.parent ~= nil then elements[cur.parent] else nil
 			end
 			return nil
 		end
-		local function center(element: Element): (number, number)
-			return element.rect.x + element.rect.width / 2, element.rect.y + element.rect.height / 2
-		end
-		local function geometric(from: Element, direction: string): Element?
-			local fromX, fromY = center(from)
+		local function geometric(from: Element, dir: string): Element?
+			local fx, fy = from.rect.x + from.rect.width / 2, from.rect.y + from.rect.height / 2
 			local group = groupOf(from)
-			local bounded = group ~= nil and table.find(group.stops, direction) ~= nil
-			local bestScore = math.huge
-			local best: Element? = nil
-			for _, candidate in nodes do
-				if candidate == from then
+			local bounded = group ~= nil and table.find(group.stops, dir) ~= nil
+			local bestScore, best: Element? = math.huge, nil
+			for _, c in nodes do
+				if c == from or (bounded and group ~= nil and not ancestorOf(group.index, c)) then
 					continue
 				end
-				if bounded and group ~= nil and not ancestorOf(group.index, candidate) then
-					continue
-				end
-				local x, y = center(candidate)
-				local primary = 0
-				local cross = 0
-				if direction == "up" then
-					primary = fromY - y
-					cross = math.abs(x - fromX)
-				elseif direction == "down" then
-					primary = y - fromY
-					cross = math.abs(x - fromX)
-				elseif direction == "left" then
-					primary = fromX - x
-					cross = math.abs(y - fromY)
-				else
-					primary = x - fromX
-					cross = math.abs(y - fromY)
-				end
+				local x, y = c.rect.x + c.rect.width / 2, c.rect.y + c.rect.height / 2
+				local primary = if dir == "up"
+					then fy - y
+					elseif dir == "down" then y - fy
+					elseif dir == "left" then fx - x
+					else x - fx
+				local cross = if dir == "up" or dir == "down" then math.abs(x - fx) else math.abs(y - fy)
 				if primary > EDGE then
 					local score = primary + 2 * cross
-					if score < bestScore or (score == bestScore and best ~= nil and candidate.index < best.index) then
-						bestScore = score
-						best = candidate
+					if score < bestScore or (score == bestScore and best ~= nil and c.index < best.index) then
+						bestScore, best = score, c
 					end
 				end
 			end
@@ -775,7 +662,7 @@ local function analyze(dump: Dump, options: Options?): Report
 		if #nodes > 0 then
 			local start: Element = nodes[1]
 			if dump.selected ~= nil and isNode[dump.selected] then
-				start = dump.elements[dump.selected]
+				start = elements[dump.selected]
 			else
 				for _, node in nodes do
 					if
@@ -786,27 +673,23 @@ local function analyze(dump: Dump, options: Options?): Report
 					end
 				end
 			end
-			local reached: { [number]: boolean } = { [start.index] = true }
-			local queue: { Element } = { start }
-			while #queue > 0 do
-				local current = table.remove(queue, 1)
-				if current == nil then
-					break
-				end
-				for _, direction in Dump.DIRECTIONS do
-					local target: Element? = nil
-					local explicit: Link? = nil
-					for _, link in current.next do
-						if link.direction == direction then
+			local reached: { [number]: boolean }, queue: { Element }, head = { [start.index] = true }, { start }, 1
+			while head <= #queue do
+				local cur = queue[head]
+				head += 1
+				for _, dir in Dump.DIRECTIONS do
+					local target: Element?, explicit: Link? = nil, nil
+					for _, link in cur.next do
+						if link.direction == dir then
 							explicit = link
 						end
 					end
 					if explicit ~= nil then
 						if explicit.index ~= nil and isNode[explicit.index] then
-							target = dump.elements[explicit.index]
+							target = elements[explicit.index]
 						end
 					else
-						target = geometric(current, direction)
+						target = geometric(cur, dir)
 					end
 					if target ~= nil and not reached[target.index] then
 						reached[target.index] = true
@@ -821,52 +704,42 @@ local function analyze(dump: Dump, options: Options?): Report
 				if reached[node.index] then
 					metrics.reachable += 1
 				else
-					add("gamepad-unreachable", node, "no selection path reaches the control", nil)
+					add("gamepad-unreachable", node, "no selection path reaches the control")
 				end
 			end
 		end
-		for _, element in dump.elements do
-			for _, link in element.next do
+		for _, el in elements do
+			if visibleRects[el.index] == nil then
+				continue
+			end
+			for _, link in el.next do
 				if link.index == nil or not isNode[link.index] then
-					if visibleRects[element.index] ~= nil then
-						add(
-							"selection-link-broken",
-							element,
-							("NextSelection%s names %s, which is not a visible selectable control"):format(
-								string.upper(string.sub(link.direction, 1, 1)) .. string.sub(link.direction, 2),
-								link.path
-							),
-							nil
+					add(
+						"selection-link-broken",
+						el,
+						("NextSelection%s names %s, which is not a visible selectable control"):format(
+							string.upper(string.sub(link.direction, 1, 1)) .. string.sub(link.direction, 2),
+							link.path
 						)
-					end
+					)
 				end
 			end
 		end
 	end
 
-	local sizes: { number } = {}
-	for size in typeSizes do
-		table.insert(sizes, size)
+	local function checkScale(set: { [number]: boolean }, limit: number, rule: string, label: string): number
+		local values: { number } = {}
+		for v in set do
+			table.insert(values, v)
+		end
+		table.sort(values)
+		for i = limit + 1, #values do
+			add(rule, nil, ("%d distinct %s exceed %d"):format(#values, label, limit), values[i])
+		end
+		return #values
 	end
-	table.sort(sizes)
-	metrics.typeSizes = #sizes
-	for index = resolved.maxTypeSizes + 1, #sizes do
-		add("type-scale", nil, ("%d distinct text sizes exceed %d"):format(#sizes, resolved.maxTypeSizes), sizes[index])
-	end
-	local gaps: { number } = {}
-	for gap in spacing do
-		table.insert(gaps, gap)
-	end
-	table.sort(gaps)
-	metrics.spacingValues = #gaps
-	for index = resolved.maxSpacingValues + 1, #gaps do
-		add(
-			"spacing-scale",
-			nil,
-			("%d distinct spacing values exceed %d"):format(#gaps, resolved.maxSpacingValues),
-			gaps[index]
-		)
-	end
+	metrics.typeSizes = checkScale(typeSizes, resolved.maxTypeSizes, "type-scale", "text sizes")
+	metrics.spacingValues = checkScale(spacing, resolved.maxSpacingValues, "spacing-scale", "spacing values")
 	if dump.instances > resolved.maxInstances then
 		add(
 			"instance-count",
@@ -876,27 +749,21 @@ local function analyze(dump: Dump, options: Options?): Report
 		)
 	end
 
-	local rules: { [string]: RuleSummary } = {}
-	local totalPenalty = 0
-	for rule, ruleCount in counts do
+	local rules: { [string]: RuleSummary }, totalPenalty = {}, 0
+	for rule, count in counts do
 		local penalty = math.min(resolved.ruleCap, penalties[rule])
 		totalPenalty += penalty
-		rules[rule] = { count = ruleCount, severity = RULES[rule], penalty = penalty }
+		rules[rule] = { count = count, severity = RULES[rule], penalty = penalty }
 	end
-	local rank: { [Severity]: number } = { high = 1, medium = 2, low = 3 }
-	table.sort(violations, function(left: Violation, right: Violation)
-		if rank[left.severity] ~= rank[right.severity] then
-			return rank[left.severity] < rank[right.severity]
+	table.sort(violations, function(a: Violation, b: Violation)
+		if RANK[a.severity] ~= RANK[b.severity] then
+			return RANK[a.severity] < RANK[b.severity]
 		end
-		if left.rule ~= right.rule then
-			return left.rule < right.rule
-		end
-		return left.path < right.path
+		return if a.rule ~= b.rule then a.rule < b.rule else a.path < b.path
 	end)
+	local keptCount = math.min(#violations, resolved.maxViolations)
 	local kept: { Violation } = {}
-	for index = 1, math.min(#violations, resolved.maxViolations) do
-		table.insert(kept, violations[index])
-	end
+	table.move(violations, 1, keptCount, 1, kept)
 	return {
 		schemaVersion = Dump.SCHEMA_VERSION,
 		score = math.max(0, math.floor((100 - totalPenalty) * 10 + 0.5) / 10),

@@ -5,55 +5,51 @@ local Store = require "../src/lute/evidence-store"
 local Verify = require "../src/core"
 
 local sha256 = Store.sha256
-
 local RUN: Verify.EvidenceSubject = {
 	runId = "run-1",
 	build = { commit = "abc123", tree = "def456", clean = true, digest = "build-1" },
 }
 local FRAME = "frame-bytes-for-checkpoint"
 
-local function produce(): Verify.Report
-	local harness = Verify.createHarness { now = os.clock }
-	harness:case("render", function(context)
-		context:checkpoint("player-1", "lobby")
-		context:judge("player-1", "lobby", "readable")
-	end)
-	return harness:run {
-		executor = "example-host",
-		capabilities = { "capture", "judgment" },
-		bind = function(): Verify.CaseHost
-			return {
-				name = "example-host",
-				capabilities = { "capture", "judgment" },
-				environment = {},
-				now = os.clock,
-				invoke = function(): unknown
-					return nil
-				end,
-				capture = function(): { Verify.Artifact }
-					return { { name = "frame", reference = "capture/frame", mediaType = "image/png" } }
-				end,
-				judge = function()
-					return { status = "passed", reviewer = "reviewer-1", detail = "text is legible" }
-				end,
-			}
-		end,
-	}
-end
+local harness = Verify.createHarness { now = os.clock }
+harness:case("render", function(context)
+	context:checkpoint("player-1", "lobby")
+	context:judge("player-1", "lobby", "readable")
+end)
+local raw = harness:run {
+	executor = "example-host",
+	capabilities = { "capture", "judgment" },
+	bind = function(): Verify.CaseHost
+		return {
+			name = "example-host",
+			capabilities = { "capture", "judgment" },
+			environment = {},
+			now = os.clock,
+			invoke = function(): unknown
+				return nil
+			end,
+			capture = function(): { Verify.Artifact }
+				return { { name = "frame", reference = "capture/frame", mediaType = "image/png" } }
+			end,
+			judge = function()
+				return { status = "passed", reviewer = "reviewer-1", detail = "text is legible" }
+			end,
+		}
+	end,
+}
 
+local now = 100
+local function clock(): number
+	return now
+end
 local sink = Verify.memorySink(sha256)
-local sealed = Evidence.seal(produce(), {
+local sealed = Evidence.seal(raw, {
 	from = RUN,
 	device = "phone",
-	now = function()
-		return 100
-	end,
+	now = clock,
 	hash = sha256,
-	read = function(reference: string): (string?, string?)
-		if reference == "capture/frame" then
-			return FRAME, nil
-		end
-		return nil, "no such capture"
+	read = function(ref: string): (string?, string?)
+		return if ref == "capture/frame" then FRAME else nil, if ref == "capture/frame" then nil else "no such capture"
 	end,
 	sink = sink,
 })
@@ -65,12 +61,11 @@ local report = Evidence.bindReview(sealed.report, {
 	kind = "visual",
 	judged = { sha256(FRAME) },
 })
+now = 110
 local kinds: { Verify.ReviewKind } = { "visual" }
 local policy: Evidence.Policy = {
 	from = RUN,
-	now = function()
-		return 110
-	end,
+	now = clock,
 	maxAgeSeconds = 60,
 	maxSkewSeconds = 5,
 	required = {
@@ -90,7 +85,8 @@ local accepted = Evidence.validate(report, policy)
 print(Evidence.explain(accepted))
 assert(accepted.ok, "fresh, intact, reviewed evidence must validate")
 
-local function rejected(label: string, code: string, result: Evidence.Result)
+local function rejected(label: string, code: string)
+	local result = Evidence.validate(report, policy)
 	assert(not result.ok, label .. " must be rejected")
 	for _, issue in result.issues do
 		if issue.code == code then
@@ -101,29 +97,19 @@ local function rejected(label: string, code: string, result: Evidence.Result)
 	error(label .. " was rejected for the wrong reason")
 end
 
-policy.now = function()
-	return 1000
-end
-rejected("stale capture", "stale", Evidence.validate(report, policy))
-policy.now = function()
-	return 110
-end
-policy.build = { digest = "build-2", commit = "abc123", tree = "def456", requireClean = true }
-rejected("another build", "build_mismatch", Evidence.validate(report, policy))
+local evidence = assert(report.results[1].evidence, "the report carries evidence")
+local reference = evidence.checkpoints[1].artifacts[1].reference
+now = 1000
+rejected("stale capture", "stale")
+now, policy.build = 110, { digest = "build-2", commit = "abc123", tree = "def456", requireClean = true }
+rejected("another build", "build_mismatch")
 policy.build = { digest = "build-1", commit = "abc123", tree = "def456", requireClean = true }
 policy.required[1].devices = { "physical" }
-rejected("a device class that was not captured", "wrong_device", Evidence.validate(report, policy))
-policy.required[1].devices = { "phone" }
-
-local evidence = report.results[1].evidence
-assert(evidence, "the report carries evidence")
-local reference = evidence.checkpoints[1].artifacts[1].reference
-sink.blobs[reference] = "frame-bytes-for-checkpoinT"
-rejected("a tampered artifact", "changed", Evidence.validate(report, policy))
-sink.blobs[reference] = FRAME
-sink.available = false
-rejected("an unavailable sink", "unavailable", Evidence.validate(report, policy))
-sink.available = true
-evidence.reviews[1].judged = { sha256 "another frame" }
-rejected("a review of another artifact", "review_wrong_artifact", Evidence.validate(report, policy))
+rejected("a device class that was not captured", "wrong_device")
+policy.required[1].devices, sink.blobs[reference] = { "phone" }, "frame-bytes-for-checkpoinT"
+rejected("a tampered artifact", "changed")
+sink.blobs[reference], sink.available = FRAME, false
+rejected("an unavailable sink", "unavailable")
+sink.available, evidence.reviews[1].judged = true, { sha256 "another frame" }
+rejected("a review of another artifact", "review_wrong_artifact")
 print "evidence-provenance: ok"

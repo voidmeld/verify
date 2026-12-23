@@ -110,7 +110,7 @@ return function()
 	for _, entry in fs.listDirectory(DATA) do
 		fs.remove(DATA .. "/" .. entry.name)
 	end
-	for name, read in Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.json") do
+	for name, read in Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.bin") do
 		fs.writeStringToFile(`{DATA}/{name}.luau`, "return " .. string.format("%q", json.serialize(read())))
 	end
 	local place = Files.temporary "Verify-Native-Conformance.rbxlx"

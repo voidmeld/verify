@@ -1,5 +1,4 @@
 --!strict
-
 local Environment = require "./environment"
 local Datatypes = require "./datatypes"
 local Vm = require "./value"
@@ -62,55 +61,50 @@ local instanceSlot: { Instance } = setmetatable({}, lens)
 local frameValueSlot: { CFrame } = setmetatable({}, lens)
 local signalSlot: { Signal<()> } = setmetatable({}, lens)
 local frameSlot: { Signal<number> } = setmetatable({}, lens)
+local DEFAULT_LIB: Library = { typeName = Environment.typeName, datatypes = Datatypes }
 
+local function take<T>(slot: { T }, value: unknown): T
+	held = value
+	local out = slot[1]
+	held = nil
+	return out
+end
 local function callMethod(value: unknown, name: string, ...: unknown): Vm.Value
 	local target = Vm.value(value)
-	local result = Vm.invoke(Vm.read(target, name), target, ...)
-	return result
+	return (Vm.invoke(Vm.read(target, name), target, ...))
 end
 
-local function create(environment: Environment.Environment, library: Library?): Engine
-	local source: Library = library or { typeName = Environment.typeName, datatypes = Datatypes }
-	held = environment.heartbeat
-	local beats = frameSlot[1]
-	held = nil
+local function create(env: Environment.Environment, library: Library?): Engine
+	local src: Library = library or DEFAULT_LIB
+	local dt = src.datatypes
 	return {
-		new = function(className: string): Instance
-			held = environment.createInstance(className)
-			local created = instanceSlot[1]
-			held = nil
-			return created
+		new = function(cls: string): Instance
+			return take(instanceSlot, env.createInstance(cls))
 		end,
-		heartbeat = beats,
-		clock = environment.now,
-		typeName = source.typeName,
-		destroy = function(value: unknown)
-			callMethod(value, "Destroy")
+		heartbeat = take(frameSlot, env.heartbeat),
+		clock = env.now,
+		typeName = src.typeName,
+		destroy = function(v: unknown)
+			callMethod(v, "Destroy")
 		end,
-		propertyChanged = function(value: unknown, property: string): Signal<()>
-			held = callMethod(value, "GetPropertyChangedSignal", property)
-			local signal = signalSlot[1]
-			held = nil
-			return signal
+		propertyChanged = function(v: unknown, prop: string): Signal<()>
+			return take(signalSlot, callMethod(v, "GetPropertyChangedSignal", prop))
 		end,
 		datatypes = {
-			Vector2 = source.datatypes.Vector2.new,
-			Vector3 = source.datatypes.Vector3.new,
-			Color3 = source.datatypes.Color3.new,
-			UDim = source.datatypes.UDim.new,
-			UDim2 = source.datatypes.UDim2.new,
-			CFrame = function(position: Vector3, rotation: { number }): CFrame
-				assert(#rotation == 9, "CFrame rotation requires nine components")
-				held = source.datatypes.CFrame.new(position.X, position.Y, position.Z, table.unpack(rotation, 1, 9))
-				local frame = frameValueSlot[1]
-				held = nil
-				return frame
+			Vector2 = dt.Vector2.new,
+			Vector3 = dt.Vector3.new,
+			Color3 = dt.Color3.new,
+			UDim = dt.UDim.new,
+			UDim2 = dt.UDim2.new,
+			CFrame = function(pos: Vector3, rot: { number }): CFrame
+				assert(#rot == 9, "CFrame rotation requires nine components")
+				return take(frameValueSlot, dt.CFrame.new(pos.X, pos.Y, pos.Z, table.unpack(rot, 1, 9)))
 			end,
 		},
-		readCFrame = function(value: CFrame): (number, number, number, { number })
-			local components = { value:GetComponents() }
-			assert(#components == 12, "CFrame requires twelve components")
-			return components[1], components[2], components[3], { table.unpack(components, 4, 12) }
+		readCFrame = function(v: CFrame): (number, number, number, { number })
+			local c = { v:GetComponents() }
+			assert(#c == 12, "CFrame requires twelve components")
+			return c[1], c[2], c[3], { table.unpack(c, 4, 12) }
 		end,
 	}
 end

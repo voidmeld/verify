@@ -19,14 +19,13 @@ local function newest(versions: string): string?
 	local chosen: string? = nil
 	local chosenAge = -math.huge
 	for _, entry in entries do
-		local directory = versions .. "/" .. entry.name
-		local executable = directory .. "/RobloxStudioBeta.exe"
-		if entry.type == "dir" and fs.exists(executable) then
-			local read, metadata = pcall(fs.metadata, executable)
-			local modified = if read then (metadata).modified:toSeconds() else 0
+		local dir = versions .. "/" .. entry.name
+		local exe = dir .. "/RobloxStudioBeta.exe"
+		if entry.type == "dir" and fs.exists(exe) then
+			local ok, meta = pcall(fs.metadata, exe)
+			local modified = if ok then meta.modified:toSeconds() else 0
 			if chosen == nil or modified > chosenAge then
-				chosen = directory
-				chosenAge = modified
+				chosen, chosenAge = dir, modified
 			end
 		end
 	end
@@ -38,19 +37,16 @@ local function windows(localAppData: string?): (Install?, string?)
 		return nil, "LOCALAPPDATA is not set, so the Roblox Studio installation cannot be found"
 	end
 	local versions = (string.gsub(localAppData, "\\", "/")) .. "/Roblox/Versions"
-	local directory = newest(versions)
-	if directory == nil then
+	local dir = newest(versions)
+	if dir == nil then
 		return nil,
 			("no RobloxStudioBeta.exe exists under %s; pass studioExecutable and mcpExecutable"):format(versions)
 	end
-	return { studio = directory .. "/RobloxStudioBeta.exe", mcp = directory .. "/StudioMCP.exe" }, nil
+	return { studio = dir .. "/RobloxStudioBeta.exe", mcp = dir .. "/StudioMCP.exe" }, nil
 end
 
 local function locate(): (Install?, string?)
-	if system.win32 then
-		return windows(process.env.LOCALAPPDATA)
-	end
-	return MACOS, nil
+	return if system.win32 then windows(process.env.LOCALAPPDATA) else MACOS, nil
 end
 
 return { locate = locate, windows = windows, MACOS = MACOS }

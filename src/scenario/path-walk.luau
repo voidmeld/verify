@@ -11,14 +11,7 @@ export type Path = {
 	read steps: { read [number]: Step }?,
 	read detail: string?,
 }
-export type Leg = {
-	start: Point3,
-	point: Point3,
-	action: string?,
-	index: number,
-	final: boolean,
-	seconds: number,
-}
+export type Leg = { start: Point3, point: Point3, action: string?, index: number, final: boolean, seconds: number }
 export type Context = {
 	read now: () -> number,
 	read position: () -> Point3?,
@@ -53,42 +46,16 @@ export type Outcome = {
 type Plan = { steps: { Step }, target: Point3, goal: Point3, partial: boolean }
 type Refusal = { reason: string, detail: string? }
 
-local HEIGHT_STUDS = 8
-local MAX_REPLANS = 4
-local MAX_UNREACHABLE = 3
-local SHORTEST_REQUEST_STUDS = 8
 local BEARINGS = table.freeze { 0, 45, -45, 90, -90, 135, -135, 180 }
 
 local function flat(a: Point3, b: Point3): number
-	return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
+	local dx, dz = a.X - b.X, a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
 end
 
 local function apart(a: Point3, b: Point3): number
-	return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2)
-end
-
-local function toward(from: Point3, to: Point3, studs: number): Point3
-	local part = studs / apart(from, to)
-	return {
-		X = from.X + (to.X - from.X) * part,
-		Y = from.Y + (to.Y - from.Y) * part,
-		Z = from.Z + (to.Z - from.Z) * part,
-	}
-end
-
-local function turned(point: Point3, center: Point3, degrees: number): Point3
-	local cos, sin = math.cos(math.rad(degrees)), math.sin(math.rad(degrees))
-	local x, z = point.X - center.X, point.Z - center.Z
-	return { X = center.X + x * cos - z * sin, Y = point.Y, Z = center.Z + x * sin + z * cos }
-end
-
-local function length(from: Point3, steps: { read [number]: Step }): number
-	local sum, at = 0, from
-	for _, step in steps do
-		sum += apart(at, step.point)
-		at = step.point
-	end
-	return sum
+	local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+	return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
 local function run(context: Context, options: Options): Outcome
@@ -96,14 +63,12 @@ local function run(context: Context, options: Options): Outcome
 	assert(Shape.finite(tolerance) and tolerance > 0, "a path walk needs a positive tolerance")
 	assert(Shape.finite(options.maxSeconds) and options.maxSeconds > 0, "a path walk needs a positive maxSeconds")
 	local standoff = Shape.nonnegativeNumber(options.standoff or 0, "path walk standoff")
-	local height = Shape.nonnegativeNumber(options.height or HEIGHT_STUDS, "path walk height")
+	local height = Shape.nonnegativeNumber(options.height or 8, "path walk height")
 	local drift = Shape.nonnegativeNumber(options.drift or tolerance, "path walk drift")
-	local maxReplans = Shape.nonnegativeNumber(options.maxReplans or MAX_REPLANS, "path walk maxReplans")
-	local maxUnreachable = options.maxUnreachable or MAX_UNREACHABLE
+	local maxReplans = Shape.nonnegativeNumber(options.maxReplans or 4, "path walk maxReplans")
+	local maxUnreachable = options.maxUnreachable or 3
 	assert(maxUnreachable >= 1 and maxUnreachable % 1 == 0, "path walk maxUnreachable must be a positive whole number")
-	local began = context.now()
-	local reach = math.huge
-	local unreachable = 0
+	local began, reach, unreachable = context.now(), math.huge, 0
 	local outcome: Outcome = {
 		ok = false,
 		reason = "",
@@ -116,36 +81,43 @@ local function run(context: Context, options: Options): Outcome
 		shortened = 0,
 		replans = 0,
 	}
-
 	local function left(): number
 		return outcome.allowedSeconds - (context.now() - began)
 	end
 	local function finish(reason: string, detail: string?): Outcome
-		outcome.ok, outcome.reason, outcome.detail = reason == "arrived", reason, detail
-		outcome.seconds = context.now() - began
+		outcome.ok, outcome.reason, outcome.detail, outcome.seconds =
+			reason == "arrived", reason, detail, context.now() - began
 		return outcome
 	end
 	local function arrived(here: Point3, target: Point3): boolean
 		outcome.remaining = math.abs(flat(here, target) - standoff)
 		return outcome.remaining <= tolerance and math.abs(here.Y - target.Y) <= height
 	end
-
 	local function plan(here: Point3, target: Point3): (Plan?, Refusal?)
 		local ring = if standoff > 0 then WalkArrival.standoffPoint(target, here, standoff) else target
 		local bearing = 1
-		local function shorten(distance: number): boolean
-			reach = math.min(reach, distance) / 2
-			if reach < SHORTEST_REQUEST_STUDS then
+		local function shorten(d: number): boolean
+			reach = math.min(reach, d) / 2
+			if reach < 8 then
 				return false
 			end
 			outcome.shortened += 1
 			return true
 		end
 		while true do
-			local goal = turned(ring, target, BEARINGS[bearing])
+			local cos, sin = math.cos(math.rad(BEARINGS[bearing])), math.sin(math.rad(BEARINGS[bearing]))
+			local rx, rz = ring.X - target.X, ring.Z - target.Z
+			local goal: Point3 = { X = target.X + rx * cos - rz * sin, Y = ring.Y, Z = target.Z + rx * sin + rz * cos }
 			local distance = apart(here, goal)
 			local partial = reach < distance
-			local asked = if partial then toward(here, goal, reach) else goal
+			local part = if partial then reach / distance else 1
+			local asked: Point3 = if partial
+				then {
+					X = here.X + (goal.X - here.X) * part,
+					Y = here.Y + (goal.Y - here.Y) * part,
+					Z = here.Z + (goal.Z - here.Z) * part,
+				}
+				else goal
 			outcome.requests += 1
 			local found = context.path(here, asked, left())
 			local steps = found.steps or {}
@@ -153,11 +125,11 @@ local function run(context: Context, options: Options): Outcome
 				local kept: { Step } = {}
 				for _, step in steps do
 					if #kept > 0 or flat(here, step.point) > WalkArrival.PATH_WAYPOINT_TOLERANCE_STUDS then
-						table.insert(kept, step)
+						kept[#kept + 1] = step
 					end
 				end
 				if #kept == 0 then
-					table.insert(kept, { point = asked })
+					kept[1] = { point = asked }
 				end
 				return { steps = kept, target = target, goal = goal, partial = partial }, nil
 			elseif left() <= 0 then
@@ -172,24 +144,22 @@ local function run(context: Context, options: Options): Outcome
 				unreachable += if partial then 0 else 1
 				bearing = 1
 				if unreachable >= maxUnreachable or not shorten(apart(here, ring)) then
-					local reason = if unreachable > 0 then "unreachable" else "path_timed_out"
-					return nil, { reason = reason, detail = found.detail }
+					return nil,
+						{ reason = if unreachable > 0 then "unreachable" else "path_timed_out", detail = found.detail }
 				end
 			end
 		end
 	end
-
 	local function follow(planned: Plan, here: Point3): string
 		local start = here
 		for index, step in planned.steps do
 			outcome.legs += 1
-			local last = index == #planned.steps
 			local _, reason = context.leg {
 				start = start,
 				point = step.point,
 				action = step.action,
 				index = index,
-				final = last and not planned.partial,
+				final = index == #planned.steps and not planned.partial,
 				seconds = math.max(0, left()),
 			}
 			if not Route.ARRIVED[reason] then
@@ -203,7 +173,6 @@ local function run(context: Context, options: Options): Outcome
 		end
 		return if planned.partial then "partial" else "settled_outside"
 	end
-
 	while true do
 		local here, target = context.position(), context.target()
 		if here == nil then
@@ -220,11 +189,17 @@ local function run(context: Context, options: Options): Outcome
 			return finish(if refusal then refusal.reason else "unreachable", if refusal then refusal.detail else nil)
 		end
 		if outcome.planned == 0 then
-			local final = planned.steps[#planned.steps].point
-			outcome.planned = length(here, planned.steps) + apart(final, planned.goal)
+			local sum, at = 0, here
+			for _, step in planned.steps do
+				sum += apart(at, step.point)
+				at = step.point
+			end
+			outcome.planned = sum + apart(at, planned.goal)
 			if options.budget ~= nil then
-				local allowed = Shape.nonnegativeNumber(options.budget(outcome.planned), "path walk budget")
-				outcome.allowedSeconds = math.min(options.maxSeconds, allowed)
+				outcome.allowedSeconds = math.min(
+					options.maxSeconds,
+					Shape.nonnegativeNumber(options.budget(outcome.planned), "path walk budget")
+				)
 			end
 		end
 		local reason = follow(planned, here)

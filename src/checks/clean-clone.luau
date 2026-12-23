@@ -13,7 +13,6 @@ export type Config = {
 }
 
 local function check(config: Config): { string }
-	local requiredPaths: { string } = config.requiredPaths or {}
 	local root = config.root or tostring(process.cwd())
 	local head = process.run({ "git", "rev-parse", "HEAD" }, { cwd = root })
 	if not head.ok then
@@ -22,11 +21,10 @@ local function check(config: Config): { string }
 	local status = process.run({ "git", "status", "--porcelain" }, { cwd = root })
 	if not status.ok then
 		return { "clean-clone: cannot inspect working tree: " .. status.stderr }
-	end
-	if string.match(status.stdout, "%S") ~= nil then
+	elseif string.match(status.stdout, "%S") ~= nil then
 		return { "clean-clone: working tree is not clean: " .. status.stdout }
 	end
-	for _, path in requiredPaths do
+	for _, path in config.requiredPaths or {} do
 		if not fs.exists(path) then
 			return { "clean-clone: required path is absent: " .. path }
 		end
@@ -48,15 +46,11 @@ local function check(config: Config): { string }
 			for name, value in process.env do
 				environment[name] = value
 			end
-			local overrides: { [string]: string } = config.env or {}
-			for name, value in overrides do
+			for name, value in config.env or {} do
 				environment[name] = value
 			end
 			local gate = process.run(config.command, { cwd = directory, env = environment })
-			if not gate.ok then
-				return { "clean-clone: gate failed:\n" .. gate.stdout .. gate.stderr }
-			end
-			return {}
+			return if gate.ok then {} else { "clean-clone: gate failed:\n" .. gate.stdout .. gate.stderr }
 		end
 	)
 end

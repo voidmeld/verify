@@ -25,7 +25,7 @@ local function shipped(config: Config, host: SourceScan.Host): { string }
 	local out: { string } = {}
 	for _, path in SourceScan.collect(config.roots, host, "") do
 		if matchesAny(path, config.include) and not matchesAny(path, config.exclude) then
-			table.insert(out, path)
+			out[#out + 1] = path
 		end
 	end
 	table.sort(out)
@@ -51,8 +51,4 @@ local function check(
 	return if failures == 0 then 0 else 1
 end
 
-return {
-	UNOPTIMIZED = UNOPTIMIZED,
-	shipped = shipped,
-	check = check,
-}
+return { UNOPTIMIZED = UNOPTIMIZED, shipped = shipped, check = check }

@@ -414,10 +414,9 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	globals.xpcall = xpcall
 	globals.error = error
 	globals.assert = assert
-	local nativeKinds = { Instance = true, Object = true, RBXScriptSignal = true, RBXScriptConnection = true }
 	globals.type = function(value: unknown): string
 		local kind = type(value)
-		return if kind == "table" and nativeKinds[engine.typeName(value)] then "userdata" else kind
+		return if kind == "table" and engine.typeName(value) ~= "table" then "userdata" else kind
 	end
 	globals.tostring = tostring
 	globals.tonumber = tonumber

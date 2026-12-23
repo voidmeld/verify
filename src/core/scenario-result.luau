@@ -1,5 +1,7 @@
 --!strict
+
 local Types = require "./types"
+
 local function firstRefusal(result: Types.CaseResult, steps: { string }?): (string?, string?)
 	local operation: Types.StepResult? = nil
 	for _, step in result.steps do
@@ -12,12 +14,9 @@ local function firstRefusal(result: Types.CaseResult, steps: { string }?): (stri
 	end
 	if operation ~= nil then
 		return operation.name, operation.message
-	end
-	local failure = result.failures[1]
-	if failure ~= nil then
-		return failure.phase, failure.message
-	end
-	if result.status ~= "passed" then
+	elseif result.failures[1] ~= nil then
+		return result.failures[1].phase, result.failures[1].message
+	elseif result.status ~= "passed" then
 		return "run", result.status
 	end
 	return nil, nil
@@ -29,11 +28,11 @@ local function review(
 	requiredActors: { string },
 	steps: { string }?
 ): (Types.CaseResult?, { [string]: number }?, string?, string?)
-	local counts: { [string]: number } = {}
 	local result = report.results[1]
 	if report.total ~= 1 or result == nil or result.id ~= caseId then
 		return nil, nil, "case", "the report does not hold exactly the scenario case"
 	end
+	local counts: { [string]: number } = {}
 	if result.evidence then
 		for _, observation in result.evidence.observations do
 			counts[observation.actor] = (counts[observation.actor] or 0) + 1

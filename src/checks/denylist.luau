@@ -7,18 +7,16 @@ export type Rule =
 export type Allowances = { [string]: { string } }
 
 local function scan(path: string, source: string, rules: { Rule }, allowed: Allowances?): { string }
-	local literals: { string } = if allowed ~= nil then allowed[path] or {} else {}
-	for _, literal in literals do
+	for _, literal in if allowed ~= nil then allowed[path] or {} else {} do
 		assert(#literal > 0, "denylist allowance must not be empty")
+		local blank = string.gsub(literal, "[^\n]", " ")
 		local first = 1
 		while true do
 			local start, finish = string.find(source, literal, first, true)
 			if start == nil or finish == nil then
 				break
 			end
-			source = string.sub(source, 1, start - 1)
-				.. string.gsub(literal, "[^\n]", " ")
-				.. string.sub(source, finish + 1)
+			source = string.sub(source, 1, start - 1) .. blank .. string.sub(source, finish + 1)
 			first = finish + 1
 		end
 	end
@@ -34,11 +32,10 @@ local function scan(path: string, source: string, rules: { Rule }, allowed: Allo
 				break
 			end
 			cursor = math.max(finish + 1, offset + 1)
-			local matched = string.sub(source, offset, finish)
-			if rule.exempt ~= nil and rule.exempt[path .. ":" .. matched] ~= nil then
+			if rule.exempt ~= nil and rule.exempt[path .. ":" .. string.sub(source, offset, finish)] ~= nil then
 				continue
 			end
-			table.insert(findings, ("%s:%d: %s"):format(path, Walk.lineOf(source, offset), rule.why))
+			findings[#findings + 1] = ("%s:%d: %s"):format(path, Walk.lineOf(source, offset), rule.why)
 			if not rule.allMatches then
 				break
 			end

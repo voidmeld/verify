@@ -1,5 +1,4 @@
 --!strict
-
 local Environment = require "./environment"
 local Adapter = require "./environment-engine"
 local InstanceHost = require "./instance-host"
@@ -17,6 +16,10 @@ local AttachmentFakes = require "./attachment-fakes"
 local Scheduler = require "./scheduler"
 
 local MAX_LINES = 10_000
+local WEAK_K = { __mode = "ks" }
+local TEXT_CLASSES = { "TextLabel", "TextButton", "TextBox" }
+local DEPENDENTS: { [string]: { string } } = { Text = { "ContentText" } }
+table.freeze(DEPENDENTS)
 local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 	GuiService = {
 		ViewportDisplaySize = Datatypes.Enum.DisplaySize.Medium,
@@ -32,15 +35,7 @@ local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 	ContentProvider = { RequestQueueSize = 0 },
 }
 
-type Vector2 = Adapter.Vector2
-type Vector3 = Adapter.Vector3
-type Color3 = Adapter.Color3
-type UDim = Adapter.UDim
-type UDim2 = Adapter.UDim2
-type CFrame = Adapter.CFrame
-
 export type Library = { typeName: (unknown) -> string, datatypes: Datatypes.Library }
-
 export type Options = {
 	scheduler: Scheduler.Scheduler?,
 	content: ContentFakes.Options?,
@@ -60,26 +55,18 @@ export type Options = {
 	ui: (UiFakes.Options | false)?,
 	layout: UiLayout.Options?,
 }
-
-export type Accounting = {
-	objects: number,
-	connections: number,
-	pendingFaults: number,
-}
-
+export type Accounting = { objects: number, connections: number, pendingFaults: number }
 export type Faults = {
 	inject: (operation: Environment.Operation, times: number?) -> (),
 	pending: () -> number,
 	clear: () -> (),
 	assertConsumed: () -> (),
 }
-
 export type Tracking = {
 	created: { Environment.Object },
 	cloned: { { source: Environment.Instance, copy: Environment.Instance } },
 	stop: () -> (),
 }
-
 export type Bridge = {
 	environment: Environment.Environment,
 	engine: Adapter.Engine,
@@ -107,7 +94,7 @@ local function overlays(options: Options, unavailable: { string }): { [string]: 
 	if options.ui ~= false then
 		local names: { string } = {}
 		for name in UiFakes.classes do
-			table.insert(names, name)
+			names[#names + 1] = name
 		end
 		table.sort(names)
 		for _, name in names do
@@ -116,46 +103,45 @@ local function overlays(options: Options, unavailable: { string }): { [string]: 
 				spec.creatable = nil
 				result[name] = spec
 			else
-				table.insert(unavailable, name)
+				unavailable[#unavailable + 1] = name
 			end
 		end
 	end
-	local supplied: { [string]: Environment.ClassSpec } = options.classes or {}
-	for name, spec in supplied do
-		result[name] = spec
+	if options.classes then
+		for name, spec in options.classes do
+			result[name] = spec
+		end
 	end
 	return result
 end
 
-local function create(options: Options): Bridge
-	local settings = options
+local function create(settings: Options): Bridge
 	local serviceClasses: { [string]: boolean } = {}
 	local resolveService: ((string) -> Environment.Instance)? = nil
-	local computed: { [string]: Environment.Computed } = table.clone(settings.computed or {})
-	if computed["Attachment.WorldCFrame"] == nil then
-		computed["Attachment.WorldCFrame"] = { get = AttachmentFakes.worldFrame, writable = true }
-	end
-	if computed["Attachment.WorldPosition"] == nil then
-		computed["Attachment.WorldPosition"] = {
-			get = function(object: Environment.Instance): unknown
-				return AttachmentFakes.worldFrame(object).Position
-			end,
-			writable = true,
-		}
-	end
 	local readLayout: ((Environment.Instance, string) -> unknown)? = nil
+	local readInteractable: ((Environment.Instance) -> unknown)?, nonInteractable: unknown = nil, nil
+	local computed: { [string]: Environment.Computed } = table.clone(settings.computed or {})
+	local function setDefault(key: string, entry: Environment.Computed)
+		if computed[key] == nil then
+			computed[key] = entry
+		end
+	end
+	setDefault("Attachment.WorldCFrame", { get = AttachmentFakes.worldFrame, writable = true })
+	setDefault("Attachment.WorldPosition", {
+		get = function(object: Environment.Instance): unknown
+			return AttachmentFakes.worldFrame(object).Position
+		end,
+		writable = true,
+	})
 	if settings.layout then
 		for className, properties in UiLayout.MEASURED do
 			for _, property in properties do
-				local key = className .. "." .. property
-				if computed[key] == nil then
-					computed[key] = {
-						get = function(object: Environment.Instance): unknown
-							return if readLayout then readLayout(object, property) else nil
-						end,
-						writable = true,
-					}
-				end
+				setDefault(className .. "." .. property, {
+					get = function(object: Environment.Instance): unknown
+						return if readLayout then readLayout(object, property) else nil
+					end,
+					writable = true,
+				})
 			end
 		end
 	end
@@ -163,70 +149,56 @@ local function create(options: Options): Bridge
 		local class = settings.database:GetClass(name)
 		if class and table.find(class.Tags, "Service") then
 			serviceClasses[name] = true
-			local key = "DataModel." .. name
-			if computed[key] == nil then
-				computed[key] = function(): Environment.Instance?
-					return if resolveService then resolveService(name) else nil
-				end
-			end
+			setDefault("DataModel." .. name, function(): Environment.Instance?
+				return if resolveService then resolveService(name) else nil
+			end)
 		end
 	end
 	if settings.ui ~= false then
-		for _, className in { "TextLabel", "TextButton", "TextBox" } do
-			local key = className .. ".ContentText"
-			if computed[key] == nil then
-				computed[key] = function(object: Environment.Instance): string
-					local text = object.Text
-					assert(type(text) == "string", "text content requires a string")
-					return if object.RichText == true then TextContent.plain(text) else text
-				end
-			end
+		local function contentText(object: Environment.Instance): string
+			local text = object.Text
+			assert(type(text) == "string", "text content requires a string")
+			return if object.RichText == true then TextContent.plain(text) else text
+		end
+		for _, className in TEXT_CLASSES do
+			setDefault(className .. ".ContentText", contentText)
 		end
 	end
-	local readInteractable: ((Environment.Instance) -> unknown)? = nil
-	local nonInteractable: unknown = nil
-	if computed["GuiObject.GuiState"] == nil then
-		computed["GuiObject.GuiState"] = {
-			get = function(object: Environment.Instance): unknown
-				local read = readInteractable
-				local current: Environment.Instance? = object
-				while read and nonInteractable ~= nil and current do
-					if current:IsA "GuiObject" and read(current) == false then
-						return nonInteractable
-					end
-					current = current.Parent
+	setDefault("GuiObject.GuiState", {
+		get = function(object: Environment.Instance): unknown
+			local read, current: Environment.Instance? = readInteractable, object
+			while read and nonInteractable ~= nil and current do
+				if current:IsA "GuiObject" and read(current) == false then
+					return nonInteractable
 				end
-				return nil
-			end,
-			writable = true,
-		}
-	end
-	local unavailable: { string } = {}
-	local ui = settings.ui
+				current = current.Parent
+			end
+			return nil
+		end,
+		writable = true,
+	})
+
+	local unavailable: { string }, ui, supplied = {}, settings.ui, settings.validateProperty
 	local validate = if type(ui) == "table" then ui.validate else nil
-	local uiValidates = ui ~= false and validate ~= false
 	local selectUi = if type(validate) == "function" then validate else nil
-	local supplied = settings.validateProperty
 	local selection = UiFakes.selection(if type(ui) == "table" then ui else nil)
-	local validator: ((className: string, property: string, value: unknown, operation: "set" | "poke") -> ...unknown)? =
-		nil
-	if uiValidates then
-		validator = function(className: string, property: string, value: unknown, operation: "set" | "poke"): ...unknown
-			if property == "SelectedObject" and (selectUi == nil or selectUi(className, property)) then
-				if selection.validate(className, property, value, operation) == false then
-					return false
-				end
+	local validator = if ui ~= false and validate ~= false
+		then function(className: string, property: string, value: unknown, operation: "set" | "poke"): ...unknown
+			if
+				property == "SelectedObject"
+				and (selectUi == nil or selectUi(className, property))
+				and selection.validate(className, property, value, operation) == false
+			then
+				return false
 			end
 			if supplied ~= nil then
 				return supplied(className, property, value, operation)
 			end
 			return nil
 		end
-	else
-		validator = supplied
-	end
-	local dependents: { [string]: { string } } = { Text = { "ContentText" } }
-	local environment = Reflection.create {
+		else supplied
+
+	local env = Reflection.create {
 		scheduler = settings.scheduler,
 		database = settings.database,
 		typeName = settings.typeName,
@@ -237,18 +209,18 @@ local function create(options: Options): Bridge
 		defaultProperty = settings.defaultProperty,
 		handlerErrors = settings.handlerErrors,
 		computed = table.freeze(computed),
-		computedDependents = table.freeze(dependents),
+		computedDependents = DEPENDENTS,
 		undeclaredWrites = settings.undeclaredWrites,
 		undeclaredReads = settings.undeclaredReads,
 		functionDoubles = settings.functionDoubles,
 	}
-	local controller: UiFakes.Controller? = if ui ~= false then UiFakes.attach(environment, ui, selection) else nil
+	local controller = if ui ~= false then UiFakes.attach(env, ui, selection) else nil
 	local content = if settings.content then table.clone(settings.content) else nil
 	if content and content.library == nil and settings.library then
 		content.library = settings.library.datatypes
 	end
-	ContentFakes.attach(environment, content)
-	LocalizationFakes.attach(environment)
+	ContentFakes.attach(env, content)
+	LocalizationFakes.attach(env)
 	local library = settings.library
 	if library then
 		local found, member = pcall(function(): unknown
@@ -256,37 +228,34 @@ local function create(options: Options): Bridge
 		end)
 		nonInteractable = if found then member else nil
 		readInteractable = function(object: Environment.Instance): unknown
-			return environment.propertyOf(object, "Interactable")
+			return env.propertyOf(object, "Interactable")
 		end
 	end
-	local engine = Adapter.create(environment, library)
+	local engine = Adapter.create(env, library)
 	local layoutOptions = if settings.layout then table.clone(settings.layout) else nil
-	if layoutOptions and layoutOptions.projection == nil then
-		layoutOptions.projection = UiProjection.fixture(environment, function(): Environment.Instance?
-			local service = resolveService
-			local camera = if service then environment.propertyOf(service "Workspace", "CurrentCamera") else nil
-			return if Environment.isInstance(camera) then Environment.assertInstance(camera) else nil
-		end)
+	if layoutOptions then
+		if layoutOptions.projection == nil then
+			layoutOptions.projection = UiProjection.fixture(env, function(): Environment.Instance?
+				local camera = if resolveService
+					then env.propertyOf(resolveService "Workspace", "CurrentCamera")
+					else nil
+				return if Environment.isInstance(camera) then Environment.assertInstance(camera) else nil
+			end)
+		end
+		if controller and layoutOptions.read == nil then
+			layoutOptions.read, layoutOptions.component =
+				controller.styled, layoutOptions.component or controller.component
+		end
+		if layoutOptions.measureBounds == nil and type(ui) == "table" and type(ui.measureBounds) == "function" then
+			layoutOptions.measureBounds = ui.measureBounds
+			layoutOptions.measureLineHeight = layoutOptions.measureLineHeight or ui.measureLineHeight
+			layoutOptions.truncateBounds = ui.truncateBounds
+		end
 	end
-	if layoutOptions and controller and layoutOptions.read == nil then
-		layoutOptions.read = controller.styled
-		layoutOptions.component = layoutOptions.component or controller.component
-	end
-	if
-		layoutOptions
-		and layoutOptions.measureBounds == nil
-		and type(ui) == "table"
-		and type(ui.measureBounds) == "function"
-	then
-		layoutOptions.measureBounds = ui.measureBounds
-		layoutOptions.measureLineHeight = layoutOptions.measureLineHeight or ui.measureLineHeight
-		layoutOptions.truncateBounds = ui.truncateBounds
-	end
-	local layout = if layoutOptions then UiLayout.attach(environment, layoutOptions) else nil
+	local layout = if layoutOptions then UiLayout.attach(env, layoutOptions) else nil
 	if layout and controller then
-		local step, flush = layout.step, layout.flush
-		local stepStyles = controller.step
-		local cached = controller.cached
+		local step, flush, objectsAtPosition = layout.step, layout.flush, layout.objectsAtPosition
+		local stepStyles, cached = controller.step, controller.cached
 		layout.busy = function()
 			return controller.animating(true)
 		end
@@ -300,7 +269,6 @@ local function create(options: Options): Bridge
 				flush(object)
 			end)
 		end
-		local objectsAtPosition = layout.objectsAtPosition
 		layout.objectsAtPosition = function(
 			root: Environment.Instance,
 			x: number,
@@ -315,18 +283,13 @@ local function create(options: Options): Bridge
 		end
 	end
 	if layout then
-		local refreshing = false
-		local readAt: { [Environment.Instance]: number } = {}
-		setmetatable(readAt, { __mode = "ks" })
-		local readTime, readX, readY, readRoots = 0, 0, 0, 0
-		local readProjection: number? = nil
+		local refreshing, readAt: { [Environment.Instance]: number } = false, {}
+		setmetatable(readAt, WEAK_K)
+		local readTime, readX, readY, readRoots, readProjection: number? = 0, 0, 0, 0, nil
 		local geometry = assert(layoutOptions)
 		readLayout = function(object: Environment.Instance, property: string): unknown
 			if not refreshing then
-				local revision = environment.revision()
-				local now = environment.now()
-				local viewport = geometry.viewport()
-				local roots = geometry.roots()
+				local revision, now, viewport, roots = env.revision(), env.now(), geometry.viewport(), geometry.roots()
 				local count = #roots
 				local projectionRevision = if geometry.projection then geometry.projection.revision() else nil
 				if
@@ -338,18 +301,16 @@ local function create(options: Options): Bridge
 				then
 					table.clear(readAt)
 				end
-				local ancestry: { [Environment.Instance]: boolean } = {}
+				local pending, matched: { Environment.Instance } = false, {}
 				local current: Environment.Instance? = object
 				while current do
-					ancestry[current] = true
-					current = environment.parentOf(current)
-				end
-				local pending = false
-				for _, root in roots do
-					if ancestry[root] and readAt[root] ~= revision then
-						pending = true
-						break
+					for _, root in roots do
+						if root == current then
+							matched[#matched + 1] = root
+							pending = pending or readAt[root] ~= revision
+						end
 					end
+					current = env.parentOf(current)
 				end
 				if pending then
 					refreshing = true
@@ -358,54 +319,64 @@ local function create(options: Options): Bridge
 					if not ok then
 						error(failure, 0)
 					end
-					local after = environment.revision()
-					for _, root in roots do
-						if ancestry[root] then
-							readAt[root] = after
-						end
+					local after = env.revision()
+					for _, root in matched do
+						readAt[root] = after
 					end
 				end
 				readTime, readX, readY, readRoots = now, viewport.X, viewport.Y, count
 				readProjection = if geometry.projection then geometry.projection.revision() else nil
 			end
-			return environment.propertyOf(object, property)
+			return env.propertyOf(object, property)
 		end
 	end
+
 	local place: PlaceRuntime.Engine? = nil
 	local function placeEngine(): PlaceRuntime.Engine
 		if place then
 			return place
 		end
-		local services: { [string]: Environment.Instance } = {}
-		local diagnostics: { PlaceRuntime.Diagnostic } = {}
-		local recordedAt, recorded = -1, 0
-		local recordLog: ((string, string) -> ())? = nil
+		local services: { [string]: Environment.Instance }, diagnostics: { PlaceRuntime.Diagnostic } = {}, {}
+		local recordedAt, recorded, recordLog: ((string, string) -> ())? = -1, 0, nil
 		local source = function(): string
 			return "fixture"
 		end
-		local game = environment.createEngineInstance "DataModel"
+		local game = env.createEngineInstance "DataModel"
+		local memberCache: { [string]: { [string]: { kind: string?, datatype: string? } } } = {}
 		local function member(className: string, property: string): (string?, string?)
+			local byClass = memberCache[className]
+			if byClass == nil then
+				byClass = {}
+				memberCache[className] = byClass
+			end
+			local cached = byClass[property]
+			if cached then
+				return cached.kind, cached.datatype
+			end
+			local kind: string?, datatype: string? = nil, nil
 			local class = settings.database:GetClass(className)
 			while class do
 				local entry = class.Properties[property]
 				if entry then
-					return "property", entry.Datatype
-				end
-				if table.find(class.Events or {}, property) then
-					return "event", nil
-				end
-				if table.find(class.Methods or {}, property) then
-					return "method", nil
+					kind, datatype = "property", entry.Datatype
+					break
+				elseif class.Events and table.find(class.Events, property) then
+					kind = "event"
+					break
+				elseif class.Methods and table.find(class.Methods, property) then
+					kind = "method"
+					break
 				end
 				class = if class.Superclass then settings.database:GetClass(class.Superclass) else nil
 			end
-			return nil, nil
+			byClass[property] = { kind = kind, datatype = datatype }
+			return kind, datatype
 		end
 		local value: PlaceRuntime.Engine = {
-			environment = environment,
+			environment = env,
 			game = game,
 			newInstance = function(name: string, engineOwned: boolean?): Environment.Instance
-				return if engineOwned then environment.createEngineInstance(name) else environment.createInstance(name)
+				return (if engineOwned then env.createEngineInstance else env.createInstance)(name)
 			end,
 			service = function(name: string): Environment.Instance
 				assert(serviceClasses[name], "not a reflected service: " .. name)
@@ -413,15 +384,15 @@ local function create(options: Options): Bridge
 				if existing then
 					return existing
 				end
-				local object = environment.createEngineInstance(name)
-				local defaults: { [string]: unknown } = SERVICE_DEFAULTS[name] or {}
-				for property, value in defaults do
-					if member(name, property) == "property" and environment.propertyOf(object, property) == nil then
-						environment.poke(object, property, value)
+				local object, defaults = env.createEngineInstance(name), SERVICE_DEFAULTS[name]
+				if defaults then
+					for property, default in defaults do
+						if member(name, property) == "property" and env.propertyOf(object, property) == nil then
+							env.poke(object, property, default)
+						end
 					end
 				end
-				object.Parent = game
-				services[name] = object
+				object.Parent, services[name] = game, object
 				return object
 			end,
 			setSourceResolver = function(resolve: () -> string)
@@ -431,7 +402,7 @@ local function create(options: Options): Bridge
 				return source()
 			end,
 			record = function(kind: string, text: string, origin: string)
-				local scheduler = environment.scheduler
+				local scheduler = env.scheduler
 				if scheduler.halted() then
 					return
 				end
@@ -447,10 +418,10 @@ local function create(options: Options): Bridge
 						string.sub(text, 1, 200)
 					)
 					scheduler.halt(message)
-					table.insert(diagnostics, { kind = "error", text = message, source = origin })
+					diagnostics[#diagnostics + 1] = { kind = "error", text = message, source = origin }
 					return
 				end
-				table.insert(diagnostics, { kind = kind, text = text, source = origin })
+				diagnostics[#diagnostics + 1] = { kind = kind, text = text, source = origin }
 				if recordLog then
 					recordLog(kind, text)
 				end
@@ -471,10 +442,9 @@ local function create(options: Options): Bridge
 				end,
 			},
 		}
-		place = value
-		resolveService = value.service
+		place, resolveService = value, value.service
 		if serviceClasses.LogService then
-			recordLog = LogFakes.attach(environment, value.datatypes.Enum.MessageType, function()
+			recordLog = LogFakes.attach(env, value.datatypes.Enum.MessageType, function()
 				return value.service "LogService"
 			end)
 		end
@@ -483,71 +453,64 @@ local function create(options: Options): Bridge
 
 	local function accounting(): Accounting
 		return {
-			objects = environment.liveObjects(),
-			connections = environment.liveConnections(),
-			pendingFaults = environment.pendingFailures(),
+			objects = env.liveObjects(),
+			connections = env.liveConnections(),
+			pendingFaults = env.pendingFailures(),
 		}
 	end
-
-	local faults: Faults = {
-		inject = environment.failNext,
-		pending = environment.pendingFailures,
-		clear = environment.clearFailures,
-		assertConsumed = function()
-			local pending = environment.pendingFailures()
-			assert(pending == 0, ("%d injected failure(s) never fired"):format(pending))
-		end,
-	}
-
-	local function record(): { events: { Environment.Event }, stop: () -> () }
-		local events: { Environment.Event } = {}
-		local connection = environment.observe(function(event: Environment.Event)
-			table.insert(events, event)
-		end)
-		return {
-			events = events,
-			stop = function()
-				connection:Disconnect()
-			end,
-		}
-	end
-
-	local function track(): Tracking
-		local created: { Environment.Object } = {}
-		local cloned: { { source: Environment.Instance, copy: Environment.Instance } } = {}
-		local creating = environment.onCreate(function(object: Environment.Object)
-			table.insert(created, object)
-		end)
-		local cloning = environment.onClone(function(source: Environment.Instance, copy: Environment.Instance)
-			table.insert(cloned, { source = source, copy = copy })
-		end)
-		return {
-			created = created,
-			cloned = cloned,
-			stop = function()
-				creating:Disconnect()
-				cloning:Disconnect()
-			end,
-		}
-	end
-
 	return {
-		environment = environment,
+		environment = env,
 		engine = engine,
 		ui = controller,
 		layout = layout,
 		unavailable = unavailable,
-		faults = faults,
+		faults = {
+			inject = env.failNext,
+			pending = env.pendingFailures,
+			clear = env.clearFailures,
+			assertConsumed = function()
+				local pending = env.pendingFailures()
+				assert(pending == 0, ("%d injected failure(s) never fired"):format(pending))
+			end,
+		},
 		hasClass = function(className: string): boolean
 			return settings.database:GetClass(className) ~= nil
 		end,
 		observe = function(listener: (Environment.Event) -> ()): Environment.Connection
-			return environment.observe(listener, nil)
+			return env.observe(listener, nil)
 		end,
-		track = track,
-		record = record,
+		track = function(): Tracking
+			local created: { Environment.Object }, cloned: { { source: Environment.Instance, copy: Environment.Instance } } =
+				{}, {}
+			local creating = env.onCreate(function(object: Environment.Object)
+				created[#created + 1] = object
+			end)
+			local cloning = env.onClone(function(source: Environment.Instance, copy: Environment.Instance)
+				cloned[#cloned + 1] = { source = source, copy = copy }
+			end)
+			return {
+				created = created,
+				cloned = cloned,
+				stop = function()
+					creating:Disconnect()
+					cloning:Disconnect()
+				end,
+			}
+		end,
+		record = function(): { events: { Environment.Event }, stop: () -> () }
+			local events: { Environment.Event } = {}
+			local connection = env.observe(function(event: Environment.Event)
+				events[#events + 1] = event
+			end)
+			return {
+				events = events,
+				stop = function()
+					connection:Disconnect()
+				end,
+			}
+		end,
 		instanceHost = function(actor: string): InstanceHost.Simulated
-			return InstanceHost.simulated(actor, environment)
+			return InstanceHost.simulated(actor, env)
 		end,
 		placeEngine = placeEngine,
 		accounting = accounting,
@@ -563,6 +526,4 @@ local function create(options: Options): Bridge
 	}
 end
 
-return {
-	create = create,
-}
+return { create = create }

@@ -1,56 +1,44 @@
 --!strict
 
 local Text = require "../core/format"
-
 local GateTypes = require "./gate-types"
-local Types = require "../core/types"
-
-type Producer = GateTypes.Producer
-type ProducerRecord = GateTypes.ProducerRecord
-type Gate = GateTypes.Gate
-type Status = GateTypes.Status
-type Report = Types.Report
 
 local function format(outcome: GateTypes.Outcome): string
 	local lines: { string } = {
-		("gate %s run %s [%s]"):format(outcome.gate, outcome.runId, outcome.digest),
+		`gate {outcome.gate} run {outcome.runId} [{outcome.digest}]`,
 		"scope: " .. outcome.scope.label,
 	}
 	local add = Text.append(lines)
 	for _, record in outcome.producers do
-		local flags: { string } = {}
-		if record.reused then
-			table.insert(flags, "reused")
-		end
-		if record.pulledByDependency then
-			table.insert(flags, "dependency")
-		end
+		local tag = if record.reused and record.pulledByDependency
+			then " [reused,dependency]"
+			elseif record.reused then " [reused]"
+			elseif record.pulledByDependency then " [dependency]"
+			else ""
 		add(
 			"  %-12s %s (%s)%s%s",
 			record.status,
 			record.id,
 			record.kind,
-			if #flags > 0 then " [" .. table.concat(flags, ",") .. "]" else "",
+			tag,
 			if record.status == "not_selected" then "" else (" %.2fs"):format(record.durationMicros / 1e6)
 		)
 		if record.status ~= "passed" and record.status ~= "not_selected" and record.detail ~= nil then
 			add("      " .. record.detail)
 		end
 	end
-	local acceptance = outcome.acceptance
-	add("verdict: %s%s", acceptance.verdict, if acceptance.releasable then " (releasable)" else "")
-	if acceptance.verdict ~= "release" then
-		for _, reason in acceptance.reasons do
+	local acc = outcome.acceptance
+	add(`verdict: {acc.verdict}{if acc.releasable then " (releasable)" else ""}`)
+	if acc.verdict ~= "release" then
+		for _, reason in acc.reasons do
 			add("  " .. reason)
 		end
 	end
-	if #acceptance.skippedByTier > 0 then
-		add(
-			("skipped by tier (%d): %s"):format(#acceptance.skippedByTier, table.concat(acceptance.skippedByTier, ", "))
-		)
+	if #acc.skippedByTier > 0 then
+		add(`skipped by tier ({#acc.skippedByTier}): {table.concat(acc.skippedByTier, ", ")}`)
 	end
-	if #acceptance.deselected > 0 then
-		add("deselected cases (%d): %s", #acceptance.deselected, table.concat(acceptance.deselected, ", "))
+	if #acc.deselected > 0 then
+		add(`deselected cases ({#acc.deselected}): {table.concat(acc.deselected, ", ")}`)
 	end
 	return table.concat(lines, "\n")
 end
@@ -58,62 +46,47 @@ end
 local function explain(outcome: GateTypes.Outcome, id: string): string?
 	local lines: { string } = {}
 	local add = Text.append(lines)
+	local function addOpt(prefix: string, value: string?)
+		if value ~= nil then
+			add(prefix .. value)
+		end
+	end
 	for _, record in outcome.producers do
 		if record.id == id then
 			add(
-				"producer %s (%s%s): %s",
-				record.id,
-				record.kind,
-				if record.tier ~= nil then ", tier " .. record.tier else "",
-				record.status
+				`producer {record.id} ({record.kind}{if record.tier ~= nil then ", tier " .. record.tier else ""}): {record.status}`
 			)
-			if record.why ~= nil then
-				add("  why it exists: " .. record.why)
+			addOpt("  why it exists: ", record.why)
+			add(
+				if not record.selected
+					then "  " .. (record.detail or "not selected")
+					elseif record.pulledByDependency then "  selected because a selected producer runs after it"
+					else "  selected by this run: " .. outcome.scope.label
+			)
+			if record.selected then
+				addOpt("  ", record.detail)
 			end
-			if not record.selected then
-				add("  " .. (record.detail or "not selected"))
-			elseif record.pulledByDependency then
-				add "  selected because a selected producer runs after it"
-			else
-				add("  selected by this run: " .. outcome.scope.label)
-			end
-			if record.selected and record.detail ~= nil then
-				add("  " .. record.detail)
-			end
-			if record.deferral ~= nil then
-				add("  deferred: " .. record.deferral)
-			end
-			if record.blockedBy ~= nil then
-				add("  blocked by " .. record.blockedBy)
-			end
+			addOpt("  deferred: ", record.deferral)
+			addOpt("  blocked by ", record.blockedBy)
 			if record.reused then
 				add("  reused from " .. tostring(record.reuseReference))
 			end
-			add("  %d case(s) reported, %d deselected", #record.caseIds, #record.deselected)
-			if record.log ~= nil and record.log.reference ~= nil then
-				add("  log: " .. record.log.reference)
-			end
+			add(`  {#record.caseIds} case(s) reported, {#record.deselected} deselected`)
+			addOpt("  log: ", if record.log ~= nil then record.log.reference else nil)
 			return table.concat(lines, "\n")
 		end
 	end
 	for _, result in outcome.execution.report.results do
 		if result.id == id then
-			add(
-				"case %s%s: %s",
-				result.id,
-				if result.source ~= nil then " [" .. result.source .. "]" else "",
-				result.status
-			)
+			add(`case {result.id}{if result.source ~= nil then ` [{result.source}]` else ""}: {result.status}`)
 			for _, record in outcome.producers do
 				if table.find(record.caseIds, id) ~= nil and record.id ~= id then
-					add("  adopted by producer %s (%s)", record.id, record.status)
+					add(`  adopted by producer {record.id} ({record.status})`)
 				end
 			end
-			if result.skipReason ~= nil then
-				add("  skipped: " .. result.skipReason)
-			end
+			addOpt("  skipped: ", result.skipReason)
 			for _, failure in result.failures do
-				add("  %s %s: %s", failure.phase, failure.outcome, failure.message)
+				add(`  {failure.phase} {failure.outcome}: {failure.message}`)
 			end
 			if #result.missingCapabilities > 0 then
 				add("  missing: " .. table.concat(result.missingCapabilities, ", "))
@@ -124,7 +97,7 @@ local function explain(outcome: GateTypes.Outcome, id: string): string?
 	return nil
 end
 
-local function list(gate: Gate): string
+local function list(gate: GateTypes.Gate): string
 	local lines: { string } = {}
 	local add = Text.append(lines)
 	for _, producer in gate.producers do
@@ -132,7 +105,7 @@ local function list(gate: Gate): string
 			"%-14s %-9s %-8s%s%s",
 			producer.id,
 			producer.kind,
-			if producer.tier ~= nil then producer.tier else "-",
+			producer.tier or "-",
 			if #producer.after > 0 then " after " .. table.concat(producer.after, ",") else "",
 			if producer.why ~= nil then "  " .. producer.why else ""
 		)
@@ -140,8 +113,4 @@ local function list(gate: Gate): string
 	return table.concat(lines, "\n")
 end
 
-return {
-	format = format,
-	explain = explain,
-	list = list,
-}
+return { format = format, explain = explain, list = list }

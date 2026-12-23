@@ -11,31 +11,27 @@ export type Point = { read X: number, read Y: number, read Z: number }
 export type Basis = { read position: Point, read right: Point, read up: Point, read back: Point }
 export type Camera = { basis: Basis, viewport: Values.Vector, fieldOfView: number }
 export type Adornee = { read basis: Basis, read size: Point }
-export type Host = {
-	revision: () -> number,
-	camera: () -> Camera?,
-	adornee: (Instance) -> Adornee?,
-}
+export type Host = { revision: () -> number, camera: () -> Camera?, adornee: (Instance) -> Adornee? }
 export type Area = { x: number, y: number, width: number, height: number }
+
+local LIMITS: { [string]: number } = { DistanceLowerLimit = 0, DistanceUpperLimit = -1 }
+local AXIS_X: Point, AXIS_Y: Point, AXIS_Z: Point =
+	{ X = 1, Y = 0, Z = 0 }, { X = 0, Y = 1, Z = 0 }, { X = 0, Y = 0, Z = 1 }
 
 local function unsupported(object: Instance, mechanism: string): never
 	error("unsupported_ui_layout: " .. object:GetFullName() .. " requires BillboardGui " .. mechanism, 0)
 end
-
-local function finite(value: number): boolean
-	return value == value and math.abs(value) < math.huge
+local function finite(v: number): boolean
+	return v == v and math.abs(v) < math.huge
 end
-
-local function point(value: Point): boolean
-	return finite(value.X) and finite(value.Y) and finite(value.Z)
+local function point(v: Point): boolean
+	return finite(v.X) and finite(v.Y) and finite(v.Z)
 end
-
-local function basis(value: Basis): boolean
-	return point(value.position) and point(value.right) and point(value.up) and point(value.back)
+local function basis(v: Basis): boolean
+	return point(v.position) and point(v.right) and point(v.up) and point(v.back)
 end
-
-local function dot(left: Point, right: Point): number
-	return left.X * right.X + left.Y * right.Y + left.Z * right.Z
+local function dot(a: Point, b: Point): number
+	return a.X * b.X + a.Y * b.Y + a.Z * b.Z
 end
 
 local function resolve(object: Instance, read: (Instance, string) -> unknown, host: Host?): Area?
@@ -106,8 +102,7 @@ local function resolve(object: Instance, read: (Instance, string) -> unknown, ho
 	then
 		return unsupported(object, "valid projection properties")
 	end
-	local limits: { [string]: number } = { DistanceLowerLimit = 0, DistanceUpperLimit = -1 }
-	for property, default in limits do
+	for property, default in LIMITS do
 		local value = read(object, property)
 		if value ~= nil and value ~= default then
 			unsupported(object, property)
@@ -120,19 +115,21 @@ local function resolve(object: Instance, read: (Instance, string) -> unknown, ho
 			+ math.abs(dot(axis, adornee.basis.back)) * adornee.size.Z
 		) / 2
 	end
-	local position = adornee.basis.position
-	local eye = camera.basis.position
-	local dx, dy, dz = position.X - eye.X, position.Y - eye.Y, position.Z - eye.Z
+	local pos, eye = adornee.basis.position, camera.basis.position
 	local worldOffset = {
-		X = world.X + worldExtents.X * half { X = 1, Y = 0, Z = 0 },
-		Y = world.Y + worldExtents.Y * half { X = 0, Y = 1, Z = 0 },
-		Z = world.Z + worldExtents.Z * half { X = 0, Y = 0, Z = 1 },
+		X = world.X + worldExtents.X * half(AXIS_X),
+		Y = world.Y + worldExtents.Y * half(AXIS_Y),
+		Z = world.Z + worldExtents.Z * half(AXIS_Z),
 	}
-	local function relative(axis: Point, stud: number, extent: number): number
-		return dx * axis.X + dy * axis.Y + dz * axis.Z + dot(worldOffset, axis) + stud + extent * half(axis)
-	end
-	local z = relative(camera.basis.back, studs.Z, extents.Z)
-	local depth = -z
+	local back = camera.basis.back
+	local depth = -(
+		(pos.X - eye.X) * back.X
+		+ (pos.Y - eye.Y) * back.Y
+		+ (pos.Z - eye.Z) * back.Z
+		+ dot(worldOffset, back)
+		+ studs.Z
+		+ extents.Z * half(back)
+	)
 	if depth <= 0 or maximum > 0 and depth > maximum then
 		return { x = 0, y = 0, width = 0, height = 0 }
 	end
@@ -150,42 +147,37 @@ local function fixture(environment: Environment.Environment, currentCamera: () -
 		if Datatypes.typeName(value) ~= "CFrame" then
 			return nil
 		end
-		local valueFrame = Frames.expect(value, 1)
-		return {
-			position = valueFrame.Position,
-			right = valueFrame.RightVector,
-			up = valueFrame.UpVector,
-			back = valueFrame.ZVector,
-		}
+		local cf = Frames.expect(value, 1)
+		return { position = cf.Position, right = cf.RightVector, up = cf.UpVector, back = cf.ZVector }
 	end
 	return {
 		revision = function(): number
-			local revision = environment.revision()
-			return revision
+			local rev = environment.revision()
+			return rev
 		end,
 		camera = function(): Camera?
-			local camera = currentCamera()
-			if camera == nil or not camera:IsA "Camera" then
+			local cam = currentCamera()
+			if cam == nil or not cam:IsA "Camera" then
 				return nil
 			end
-			local cameraFrame = frame(environment.propertyOf(camera, "CFrame"))
-			local viewport = environment.propertyOf(camera, "ViewportSize")
-			local field = environment.propertyOf(camera, "FieldOfView")
-			if cameraFrame == nil or Datatypes.typeName(viewport) ~= "Vector2" or type(field) ~= "number" then
+			local cf, vp, fov =
+				frame(environment.propertyOf(cam, "CFrame")),
+				environment.propertyOf(cam, "ViewportSize"),
+				environment.propertyOf(cam, "FieldOfView")
+			if cf == nil or Datatypes.typeName(vp) ~= "Vector2" or type(fov) ~= "number" then
 				return nil
 			end
-			return { basis = cameraFrame, viewport = Values.vector(viewport), fieldOfView = field }
+			return { basis = cf, viewport = Values.vector(vp), fieldOfView = fov }
 		end,
 		adornee = function(object: Instance): Adornee?
 			if not environment.isAlive(object) or not object:IsA "BasePart" then
 				return nil
 			end
-			local objectFrame = frame(environment.propertyOf(object, "CFrame"))
-			local size = environment.propertyOf(object, "Size")
-			if objectFrame == nil or Datatypes.typeName(size) ~= "Vector3" then
+			local cf, sz = frame(environment.propertyOf(object, "CFrame")), environment.propertyOf(object, "Size")
+			if cf == nil or Datatypes.typeName(sz) ~= "Vector3" then
 				return nil
 			end
-			return { basis = objectFrame, size = Vectors.expect3(size, 1) }
+			return { basis = cf, size = Vectors.expect3(sz, 1) }
 		end,
 	}
 end

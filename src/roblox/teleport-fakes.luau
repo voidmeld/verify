@@ -1,42 +1,39 @@
 --!strict
-
-local Environment = require "./environment-types"
+local Env = require "./environment-types"
 local Data = require "./message-data"
 
-type Instance = Environment.Instance
-local joins: { [Instance]: unknown } = setmetatable({}, { __mode = "ks" })
-local arrivals: { [Instance]: unknown } = setmetatable({}, { __mode = "ks" })
+type Inst = Env.Instance
+local WEAK = { __mode = "ks" }
+local joins: { [Inst]: unknown }, arrivals: { [Inst]: unknown } = setmetatable({}, WEAK), setmetatable({}, WEAK)
 
-local function setJoinData(environment: Environment.Environment, player: Instance, data: { [string]: unknown })
-	assert(environment.isAlive(player) and player:IsA "Player", "join data requires a live Player in this environment")
+local function setJoinData(env: Env.Environment, player: Inst, data: { [string]: unknown })
+	assert(env.isAlive(player) and player:IsA "Player", "join data requires a live Player in this environment")
 	joins[player] = Data.copy(data, true)
 end
-
-local function setLocalPlayerTeleportData(environment: Environment.Environment, service: Instance, data: unknown)
+local function setLocalPlayerTeleportData(env: Env.Environment, svc: Inst, data: unknown)
 	assert(
-		environment.isAlive(service) and service:IsA "TeleportService",
+		env.isAlive(svc) and svc:IsA "TeleportService",
 		"teleport data requires a live TeleportService in this environment"
 	)
-	arrivals[service] = Data.copy(data, true)
+	arrivals[svc] = Data.copy(data, true)
 end
-
-local function attach(environment: Environment.Environment)
-	local options: { [Instance]: unknown } = setmetatable({}, { __mode = "ks" })
-	environment.fake("TeleportOptions.SetTeleportData", function(object: Instance, value: unknown)
-		options[object] = Data.copy(value, true)
+local function attach(env: Env.Environment)
+	local options: { [Inst]: unknown } = setmetatable({}, WEAK)
+	env.fake("TeleportOptions.SetTeleportData", function(obj: Inst, v: unknown)
+		options[obj] = Data.copy(v, true)
 	end)
-	environment.fake("TeleportOptions.GetTeleportData", function(object: Instance): unknown
-		return Data.copy(options[object], true)
+	env.fake("TeleportOptions.GetTeleportData", function(obj: Inst): unknown
+		return Data.copy(options[obj], true)
 	end)
-	environment.fake("Player.GetJoinData", function(player: Instance): unknown
-		return Data.copy(joins[player] or {}, true)
+	env.fake("Player.GetJoinData", function(p: Inst): unknown
+		return Data.copy(joins[p] or {}, true)
 	end)
-	environment.fake("TeleportService.GetLocalPlayerTeleportData", function(service: Instance): unknown
-		return Data.copy(arrivals[service], true)
+	env.fake("TeleportService.GetLocalPlayerTeleportData", function(s: Inst): unknown
+		return Data.copy(arrivals[s], true)
 	end)
-	environment.onClone(function(source, target)
-		if source:IsA "TeleportOptions" then
-			options[target] = Data.copy(options[source], true)
+	env.onClone(function(src, dst)
+		if src:IsA "TeleportOptions" then
+			options[dst] = Data.copy(options[src], true)
 		end
 	end)
 end

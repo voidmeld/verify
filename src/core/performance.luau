@@ -1,5 +1,7 @@
 --!strict
 
+local Shape = require "./shape"
+
 export type Context = { environment: string, signal: string, timing: "observed" | "simulated" }
 export type Series = { [string]: { { number } } }
 export type Input = {
@@ -43,23 +45,23 @@ export type Limits = {
 }
 export type Metric = "p50" | "p95" | "p99" | "maximum" | "aboveThresholdRatio"
 export type Violation = { metric: Metric, observed: number, limit: number }
+type Reason =
+	"within_limits"
+	| "limit_exceeded"
+	| "measured"
+	| "unmeasured"
+	| "insufficient_samples"
+	| "simulated"
+	| "unit_mismatch"
+	| "threshold_mismatch"
 export type Evaluation = {
 	status: "passed" | "failed" | "unsupported",
-	reason: "within_limits"
-		| "limit_exceeded"
-		| "measured"
-		| "unmeasured"
-		| "insufficient_samples"
-		| "simulated"
-		| "unit_mismatch"
-		| "threshold_mismatch",
+	reason: Reason,
 	summary: Summary,
 	violations: { Violation },
 }
 
-local function nonnegative(value: number): boolean
-	return value == value and value >= 0 and value < math.huge
-end
+local nonnegative = Shape.finiteNonnegative
 
 local function label(value: string, name: string)
 	assert(string.find(value, "%S") ~= nil, name .. " must name its measurement context")
@@ -72,10 +74,7 @@ local function context(value: Context)
 end
 
 local function nearestRank(sorted: { number }, percentile: number): number?
-	if #sorted == 0 then
-		return nil
-	end
-	return sorted[math.min(#sorted, math.max(1, math.ceil(#sorted * percentile / 100)))]
+	return if #sorted == 0 then nil else sorted[math.min(#sorted, math.max(1, math.ceil(#sorted * percentile / 100)))]
 end
 
 local function checkedPercentiles(values: { number }?): { number }?
@@ -90,7 +89,7 @@ local function checkedPercentiles(values: { number }?): { number }?
 			type(value) == "number" and value == value and value > 0 and value <= 100,
 			"a percentile must be greater than 0 and at most 100"
 		)
-		table.insert(sorted, value)
+		sorted[#sorted + 1] = value
 	end
 	table.sort(sorted)
 	for index = 2, #sorted do
@@ -107,49 +106,32 @@ local function checkedSeries(series: Series?)
 	for name, runs in series do
 		assert(type(name) == "string" and string.find(name, "%S") ~= nil, "a series needs a name")
 		assert(type(runs) == "table", "a series holds an array of arrays")
-		local runCount = 0
-		for index, values in runs do
-			assert(type(index) == "number" and index >= 1 and index % 1 == 0, "series must hold dense arrays")
+		assert(Shape.denseRows(runs, #runs), "series must hold dense arrays")
+		for _, values in runs do
 			assert(type(values) == "table", "a series holds an array of arrays")
-			runCount += 1
-			local valueCount = 0
-			for position, value in values do
-				assert(
-					type(position) == "number" and position >= 1 and position % 1 == 0,
-					"series values must be a dense array"
-				)
-				assert(
-					type(value) == "number" and value == value and value > -math.huge and value < math.huge,
-					"series values must be finite numbers"
-				)
-				valueCount += 1
+			assert(Shape.denseRows(values, #values), "series values must be a dense array")
+			for _, value in values do
+				assert(Shape.finite(value), "series values must be finite numbers")
 			end
-			assert(valueCount == #values, "series values must be a dense array")
 		end
-		assert(runCount == #runs, "series must hold dense arrays")
 	end
 end
 
 local function summarize(input: Input): Summary
 	label(input.unit, "unit")
 	context(input.context)
-	if input.threshold ~= nil then
-		assert(nonnegative(input.threshold), "threshold must be finite and nonnegative")
-	end
+	assert(input.threshold == nil or nonnegative(input.threshold), "threshold must be finite and nonnegative")
 	local requested = checkedPercentiles(input.percentiles)
 	checkedSeries(input.series)
-	local count = 0
-	for index, value in input.samples do
-		assert(index >= 1 and index % 1 == 0 and index <= #input.samples, "samples must be a dense array")
+	local samples = input.samples
+	assert(Shape.denseRows(samples, #samples), "samples must be a dense array")
+	for _, value in samples do
 		assert(nonnegative(value), "samples must be finite and nonnegative")
-		count += 1
 	end
-	assert(count == #input.samples, "samples must be a dense array")
-	local sorted = table.clone(input.samples)
+	local count = #samples
+	local sorted = table.clone(samples)
 	table.sort(sorted)
-	local mean = 0
-	local total = 0
-	local above = 0
+	local mean, total, above, squares = 0, 0, 0, 0
 	for index, value in sorted do
 		total += value
 		mean += (value - mean) / index
@@ -157,7 +139,6 @@ local function summarize(input: Input): Summary
 			above += 1
 		end
 	end
-	local squares = 0
 	for _, value in sorted do
 		squares += (value - mean) ^ 2
 	end
@@ -168,10 +149,11 @@ local function summarize(input: Input): Summary
 		for _, percentile in requested do
 			local value = nearestRank(sorted, percentile)
 			if value ~= nil then
-				table.insert(collected, { percentile = percentile, value = value })
+				collected[#collected + 1] = { percentile = percentile, value = value }
 			end
 		end
 	end
+	local hasThreshold = input.threshold ~= nil and count > 0
 	return {
 		unit = input.unit,
 		context = table.clone(input.context),
@@ -186,8 +168,8 @@ local function summarize(input: Input): Summary
 		percentiles = extra,
 		maximum = sorted[count],
 		threshold = input.threshold,
-		aboveThresholdCount = if input.threshold ~= nil and count > 0 then above else nil,
-		aboveThresholdRatio = if input.threshold ~= nil and count > 0 then above / count else nil,
+		aboveThresholdCount = if hasThreshold then above else nil,
+		aboveThresholdRatio = if hasThreshold then above / count else nil,
 	}
 end
 
@@ -195,9 +177,9 @@ local function evaluate(summary: Summary, limits: Limits): Evaluation
 	label(summary.unit, "unit")
 	label(limits.unit, "limit unit")
 	context(summary.context)
-	assert(nonnegative(summary.sampleCount) and summary.sampleCount % 1 == 0, "sampleCount must be a whole count")
+	assert(Shape.nonnegativeInteger(summary.sampleCount), "sampleCount must be a whole count")
 	assert(
-		nonnegative(limits.minimumSamples) and limits.minimumSamples >= 1 and limits.minimumSamples % 1 == 0,
+		Shape.nonnegativeInteger(limits.minimumSamples) and limits.minimumSamples >= 1,
 		"minimumSamples must be a positive whole count"
 	)
 	local checks: { { metric: Metric, observed: number?, limit: number? } } = {
@@ -209,9 +191,7 @@ local function evaluate(summary: Summary, limits: Limits): Evaluation
 	}
 	local declared = 0
 	for _, check in checks do
-		if check.observed ~= nil then
-			assert(nonnegative(check.observed), "observed metrics must be finite and nonnegative")
-		end
+		assert(check.observed == nil or nonnegative(check.observed), "observed metrics must be finite and nonnegative")
 		if check.limit ~= nil then
 			assert(nonnegative(check.limit), "limits must be finite and nonnegative")
 			declared += 1
@@ -220,52 +200,36 @@ local function evaluate(summary: Summary, limits: Limits): Evaluation
 	assert(declared > 0 or limits.measureOnly == true, "at least one performance limit is required")
 	if limits.aboveThresholdRatio ~= nil then
 		assert(limits.aboveThresholdRatio <= 1, "ratio limit must not exceed one")
-		assert(
-			limits.threshold ~= nil and nonnegative(limits.threshold),
-			"ratio limit requires a finite nonnegative threshold"
-		)
+		assert(nonnegative(limits.threshold), "ratio limit requires a finite nonnegative threshold")
 	end
-	local result: Evaluation = { status = "unsupported", reason = "unmeasured", summary = summary, violations = {} }
-	if summary.sampleCount == 0 then
-		return result
+	local reason: Reason? = if summary.sampleCount == 0
+		then "unmeasured"
+		elseif summary.context.timing == "simulated" then "simulated"
+		elseif summary.unit ~= limits.unit then "unit_mismatch"
+		elseif summary.sampleCount < limits.minimumSamples then "insufficient_samples"
+		elseif limits.aboveThresholdRatio ~= nil and summary.threshold ~= limits.threshold then "threshold_mismatch"
+		else nil
+	if reason ~= nil then
+		return { status = "unsupported", reason = reason, summary = summary, violations = {} }
+	elseif declared == 0 then
+		return { status = "passed", reason = "measured", summary = summary, violations = {} }
 	end
-	if summary.context.timing == "simulated" then
-		result.reason = "simulated"
-		return result
-	end
-	if summary.unit ~= limits.unit then
-		result.reason = "unit_mismatch"
-		return result
-	end
-	if summary.sampleCount < limits.minimumSamples then
-		result.reason = "insufficient_samples"
-		return result
-	end
-	if limits.aboveThresholdRatio ~= nil and summary.threshold ~= limits.threshold then
-		result.reason = "threshold_mismatch"
-		return result
-	end
-	if declared == 0 then
-		result.status = "passed"
-		result.reason = "measured"
-		return result
-	end
+	local violations: { Violation } = {}
 	for _, check in checks do
 		if check.limit ~= nil then
 			if check.observed == nil then
-				return result
-			end
-			if check.observed > check.limit then
-				table.insert(
-					result.violations,
-					{ metric = check.metric, observed = check.observed, limit = check.limit }
-				)
+				return { status = "unsupported", reason = "unmeasured", summary = summary, violations = violations }
+			elseif check.observed > check.limit then
+				violations[#violations + 1] = { metric = check.metric, observed = check.observed, limit = check.limit }
 			end
 		end
 	end
-	result.status = if #result.violations == 0 then "passed" else "failed"
-	result.reason = if #result.violations == 0 then "within_limits" else "limit_exceeded"
-	return result
+	return {
+		status = if #violations == 0 then "passed" else "failed",
+		reason = if #violations == 0 then "within_limits" else "limit_exceeded",
+		summary = summary,
+		violations = violations,
+	}
 end
 
 return { summarize = summarize, evaluate = evaluate, checkSeries = checkedSeries }

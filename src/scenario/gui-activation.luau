@@ -3,7 +3,7 @@
 local Outcome = {}
 
 function Outcome.activationRoute(selected: boolean, isButton: boolean): "keyboard" | "pointer" | "refuse"
-	return if selected then "keyboard" else if isButton then "pointer" else "refuse"
+	return if selected then "keyboard" elseif isButton then "pointer" else "refuse"
 end
 
 function Outcome.awaitCompletion(
@@ -17,8 +17,7 @@ function Outcome.awaitCompletion(
 	while true do
 		if verify() then
 			return true
-		end
-		if now() >= deadline then
+		elseif now() >= deadline then
 			return false
 		end
 		pause(math.min(pollSeconds, deadline - now()))
@@ -30,7 +29,7 @@ function Outcome.needsPointerFallback(isButton: boolean, activated: boolean, com
 end
 
 function Outcome.beforeSelection(completed: boolean, attached: boolean): "complete" | "select" | "retired"
-	return if completed then "complete" else if attached then "select" else "retired"
+	return if completed then "complete" elseif attached then "select" else "retired"
 end
 
 function Outcome.needsPointerRetry(completed: boolean, attached: boolean): boolean

@@ -1,67 +1,12 @@
 --!strict
-
-local Datatypes = require "./datatypes"
+local D = require "./datatypes"
 local Types = require "./environment-types"
 
-local textChannelAccess: { [string]: "read" | "write" | "none" | "callback" } = { ShouldDeliverCallback = "callback" }
-local textChatServiceAccess: { [string]: "read" | "write" | "none" | "callback" } = { OnIncomingMessage = "callback" }
-local bindableFunctionAccess: { [string]: "read" | "write" | "none" | "callback" } = { OnInvoke = "callback" }
-local bindableFunctionMethods: { [string]: unknown } = { Invoke = true }
-local remoteFunctionAccess: { [string]: "read" | "write" | "none" | "callback" } =
-	{ OnServerInvoke = "callback", OnClientInvoke = "callback" }
-local remoteFunctionMethods: { [string]: unknown } = { InvokeServer = true, InvokeClient = true }
-local modelProperties: { [string]: unknown } = { PrimaryPart = false }
-local basePartProperties: { [string]: unknown } = { Transparency = 0, Anchored = false, CanCollide = true }
-local guiObjectProperties: { [string]: unknown } = {
-	Visible = true,
-	BackgroundTransparency = 0,
-	BackgroundColor3 = Datatypes.Color3.new(1, 1, 1),
-	LayoutOrder = 0,
-	ZIndex = 1,
-	Size = Datatypes.UDim2.new(0, 0, 0, 0),
-	Position = Datatypes.UDim2.new(0, 0, 0, 0),
-	AnchorPoint = Datatypes.Vector2.new(0, 0),
-	Active = false,
-	ClipsDescendants = false,
-}
-local canvasGroupProperties: { [string]: unknown } = { GroupTransparency = 0 }
-local scrollingFrameProperties: { [string]: unknown } = {
-	CanvasSize = Datatypes.UDim2.new(0, 0, 0, 0),
-	CanvasPosition = Datatypes.Vector2.new(0, 0),
-	ScrollingEnabled = true,
-	ScrollBarThickness = 12,
-}
-local scrollingFrameMethods: { [string]: unknown } = { GetScrollVelocity = true, ResetScrollVelocity = true }
-local textBoxProperties: { [string]: unknown } = { Text = "", PlaceholderText = "", ClearTextOnFocus = true }
-local uiListLayoutProperties: { [string]: unknown } =
-	{ Padding = Datatypes.UDim.new(0, 0), SortOrder = false, FillDirection = false }
-local uiPaddingProperties: { [string]: unknown } = {
-	PaddingLeft = Datatypes.UDim.new(0, 0),
-	PaddingRight = Datatypes.UDim.new(0, 0),
-	PaddingTop = Datatypes.UDim.new(0, 0),
-	PaddingBottom = Datatypes.UDim.new(0, 0),
-}
-local textLabelProperties: { [string]: unknown } = { Text = "" }
-local textButtonProperties: { [string]: unknown } = { Text = "" }
-local imageLabelProperties: { [string]: unknown } = { Image = "" }
-local imageButtonProperties: { [string]: unknown } = { Image = "" }
-local screenGuiProperties: { [string]: unknown } = { Enabled = true }
-local humanoidProperties: { [string]: unknown } = { Health = 100, MaxHealth = 100 }
-local animationProperties: { [string]: unknown } = { AnimationId = "" }
-local animationTrackProperties: { [string]: unknown } = {
-	Animation = false,
-	IsPlaying = false,
-	Speed = 1,
-	Weight = 1,
-	TimePosition = 0,
-	Looped = false,
-}
-
+local u0, u2, v2, c1 = D.UDim.new(0, 0), D.UDim2.new(0, 0, 0, 0), D.Vector2.new(0, 0), D.Color3.new(1, 1, 1)
+local txt: { [string]: unknown } = { Text = "" }
+local img: { [string]: unknown } = { Image = "" }
 local classes: { [string]: Types.ClassSpec } = {
-	Attachment = {
-		super = "Instance",
-		properties = { CFrame = Datatypes.CFrame.identity, Position = Datatypes.Vector3.zero },
-	},
+	Attachment = { super = "Instance", properties = { CFrame = D.CFrame.identity, Position = D.Vector3.zero } },
 	ProximityPrompt = {
 		super = "Instance",
 		properties = {
@@ -69,27 +14,27 @@ local classes: { [string]: Types.ClassSpec } = {
 			RequiresLineOfSight = true,
 			HoldDuration = 0,
 			MaxActivationDistance = 10,
-			KeyboardKeyCode = Datatypes.Enum.KeyCode.E,
-			GamepadKeyCode = Datatypes.Enum.KeyCode.ButtonX,
+			KeyboardKeyCode = D.Enum.KeyCode.E,
+			GamepadKeyCode = D.Enum.KeyCode.ButtonX,
 		},
 	},
 	Object = { creatable = false },
 	Instance = { super = "Object", creatable = false },
 	Folder = { super = "Instance" },
-	TextChannel = { super = "Instance", access = textChannelAccess },
-	TextChatService = { super = "Instance", creatable = false, access = textChatServiceAccess },
-	BindableFunction = { super = "Instance", access = bindableFunctionAccess, methods = bindableFunctionMethods },
+	TextChannel = { super = "Instance", access = { ShouldDeliverCallback = "callback" } },
+	TextChatService = { super = "Instance", creatable = false, access = { OnIncomingMessage = "callback" } },
+	BindableFunction = { super = "Instance", access = { OnInvoke = "callback" }, methods = { Invoke = true } },
 	RemoteFunction = {
 		super = "Instance",
-		access = remoteFunctionAccess,
-		methods = remoteFunctionMethods,
+		access = { OnServerInvoke = "callback", OnClientInvoke = "callback" },
+		methods = { InvokeServer = true, InvokeClient = true },
 	},
-	Model = { super = "Instance", properties = modelProperties },
+	Model = { super = "Instance", properties = { PrimaryPart = false } },
 	Configuration = { super = "Instance" },
 	BasePart = {
 		super = "Instance",
 		creatable = false,
-		properties = basePartProperties,
+		properties = { Transparency = 0, Anchored = false, CanCollide = true },
 		events = { "Touched", "TouchEnded" },
 	},
 	Part = { super = "BasePart" },
@@ -97,49 +42,52 @@ local classes: { [string]: Types.ClassSpec } = {
 	GuiObject = {
 		super = "Instance",
 		creatable = false,
-		properties = guiObjectProperties,
+		properties = {
+			Visible = true,
+			BackgroundTransparency = 0,
+			BackgroundColor3 = c1,
+			LayoutOrder = 0,
+			ZIndex = 1,
+			Size = u2,
+			Position = u2,
+			AnchorPoint = v2,
+			Active = false,
+			ClipsDescendants = false,
+		},
 		events = { "InputBegan", "InputChanged", "InputEnded", "MouseEnter", "MouseLeave", "MouseMoved" },
 	},
 	Frame = { super = "GuiObject" },
-	CanvasGroup = { super = "GuiObject", properties = canvasGroupProperties },
+	CanvasGroup = { super = "GuiObject", properties = { GroupTransparency = 0 } },
 	ScrollingFrame = {
 		super = "GuiObject",
-		properties = scrollingFrameProperties,
-		methods = scrollingFrameMethods,
+		properties = { CanvasSize = u2, CanvasPosition = v2, ScrollingEnabled = true, ScrollBarThickness = 12 },
+		methods = { GetScrollVelocity = true, ResetScrollVelocity = true },
 	},
 	TextBox = {
 		super = "GuiObject",
-		properties = textBoxProperties,
+		properties = { Text = "", PlaceholderText = "", ClearTextOnFocus = true },
 		events = { "Focused", "FocusLost" },
 	},
-	UIListLayout = {
-		super = "Instance",
-		properties = uiListLayoutProperties,
-	},
+	UIListLayout = { super = "Instance", properties = { Padding = u0, SortOrder = false, FillDirection = false } },
 	UIPadding = {
 		super = "Instance",
-		properties = uiPaddingProperties,
+		properties = { PaddingLeft = u0, PaddingRight = u0, PaddingTop = u0, PaddingBottom = u0 },
 	},
-	TextLabel = { super = "GuiObject", properties = textLabelProperties },
+	TextLabel = { super = "GuiObject", properties = txt },
 	TextButton = {
 		super = "GuiObject",
-		properties = textButtonProperties,
+		properties = txt,
 		events = { "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up" },
 	},
-	ImageLabel = { super = "GuiObject", properties = imageLabelProperties },
-	ImageButton = {
-		super = "GuiObject",
-		properties = imageButtonProperties,
-		events = { "Activated", "MouseButton1Click" },
-	},
-	ScreenGui = { super = "Instance", properties = screenGuiProperties },
-	Humanoid = { super = "Instance", properties = humanoidProperties },
-	Animation = { super = "Instance", properties = animationProperties },
+	ImageLabel = { super = "GuiObject", properties = img },
+	ImageButton = { super = "GuiObject", properties = img, events = { "Activated", "MouseButton1Click" } },
+	ScreenGui = { super = "Instance", properties = { Enabled = true } },
+	Humanoid = { super = "Instance", properties = { Health = 100, MaxHealth = 100 } },
+	Animation = { super = "Instance", properties = { AnimationId = "" } },
 	AnimationTrack = {
 		super = "Instance",
-		properties = animationTrackProperties,
+		properties = { Animation = false, IsPlaying = false, Speed = 1, Weight = 1, TimePosition = 0, Looped = false },
 		events = { "Stopped", "Ended", "DidLoop", "KeyframeReached" },
 	},
 }
-
 return table.freeze(classes)

@@ -1,5 +1,4 @@
 --!strict
-
 local Characters = require "./multiplayer-characters"
 local Courier = require "./multiplayer-courier"
 local DeviceProfiles = require "./device-profiles"
@@ -47,59 +46,69 @@ export type World<B> = {
 export type Visit = { subject: Subject, actor: string, ordinal: number, visit: number }
 
 local DEFAULT_VIEWPORT = { x = 1280, y = 720 }
+local WEAK_K = { __mode = "ks" }
 local SERVER_SERVICES: { [string]: { string } } = {
 	DataStoreService = { "GetDataStore", "GetOrderedDataStore", "GetGlobalDataStore" },
 	MemoryStoreService = { "GetHashMap" },
 }
+local MSG_METHODS = { "PublishAsync", "SubscribeAsync" }
+local OWNER_METHODS = { "SetNetworkOwner", "SetNetworkOwnershipAuto", "GetNetworkOwner" }
 
-local function serverService(service: string, method: string): (Instance) -> never
-	return function(_object: Instance): never
-		error(("%s:%s can only be called from the server"):format(service, method), 0)
+local function serverOnly(service: string, method: string): (Instance) -> never
+	local msg = ("%s:%s can only be called from the server"):format(service, method)
+	return function(_obj: Instance): never
+		error(msg, 0)
 	end
+end
+local function ownerServerOnly(): never
+	error("Network Ownership API can only be called from the Server", 0)
+end
+local function makePlayer(eng: Types.Engine, subject: Subject, children: { string }): (Instance, Instance)
+	local env, plr = eng.environment, eng.newInstance("Player", true)
+	env.poke(plr, "Name", subject.name)
+	env.poke(plr, "DisplayName", subject.name)
+	env.poke(plr, "UserId", subject.userId)
+	local gui = PlaceBoot.named(eng, "PlayerGui", "PlayerGui", plr)
+	for _, cls in children do
+		PlaceBoot.named(eng, cls, cls, plr)
+	end
+	return plr, gui
 end
 
 local function create<B>(world: World<B>, visit: Visit): Seat
 	local subject, actor, ordinal = visit.subject, visit.actor, visit.ordinal
-	local config, deps, seed = world.config, world.deps, world.seed
+	local cfg, deps, seed = world.config, world.deps, world.seed
 	local group, courier, remotes, ownership = world.group, world.courier, world.remotes, world.ownership
-	local server = world.server.engine
-	local serverEnvironment, workspace = server.environment, server.service "Workspace"
+	local server, workspace = world.server.engine, world.server.engine.service "Workspace"
 	local profile = if subject.device then DeviceProfiles.get(subject.device) else nil
 	assert(profile == nil or subject.viewport == nil, "choose a client device or a viewport, not both")
 	local viewport = if profile then { x = profile.width, y = profile.height } else subject.viewport or DEFAULT_VIEWPORT
 
-	local placed: Types.SeatRuntime? = nil
-	local interface: Instance? = nil
+	local placed: Types.SeatRuntime?, interface: Instance? = nil, nil
 	local bridge, member = world.newBridge(actor, {
 		roots = function(): { Instance }
 			return if interface then { interface } else {}
 		end,
 		viewport = function()
-			local size = assert(placed).device().viewport
-			return { X = size[1], Y = size[2] }
+			local s = assert(placed).device().viewport
+			return { X = s[1], Y = s[2] }
 		end,
 		screenArea = function(screen: Instance)
 			return assert(placed).screenArea(screen)
 		end,
 	})
-	local engine = bridge.placeEngine()
-	local environment: Environment.Environment = engine.environment
-	world.identify(engine)
+	local eng = bridge.placeEngine()
+	local env: Environment.Environment = eng.environment
+	world.identify(eng)
 	local layout = assert(bridge.layout, "newBridge must pass options.layout to the bridge of a client")
 	local label = actor .. ":" .. tostring(visit.visit)
-	local chosen: Network = subject.network or config.network or {}
+	local chosen: Network = subject.network or cfg.network or {}
 	local network: Network = table.clone(chosen)
 	network.seed = network.seed or seed
 
-	local serverPlayer = server.newInstance("Player", true)
-	serverEnvironment.poke(serverPlayer, "Name", subject.name)
-	serverEnvironment.poke(serverPlayer, "DisplayName", subject.name)
-	serverEnvironment.poke(serverPlayer, "UserId", subject.userId)
-	local serverGui = PlaceBoot.named(server, "PlayerGui", "PlayerGui", serverPlayer)
-	PlaceBoot.named(server, "Backpack", "Backpack", serverPlayer)
-	PlaceBoot.named(server, "StarterGear", "StarterGear", serverPlayer)
+	local serverPlayer, serverGui = makePlayer(server, subject, { "Backpack", "StarterGear" })
 	if subject.joinData then
-		TeleportFakes.setJoinData(serverEnvironment, serverPlayer, subject.joinData)
+		TeleportFakes.setJoinData(server.environment, serverPlayer, subject.joinData)
 	end
 
 	local bound: { mirror: Replication.Mirror?, seat: Seat? } = {}
@@ -121,14 +130,11 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 	}
 	local clientLink: Remotes.Link = {
 		actor = actor,
-		engine = engine,
+		engine = eng,
 		tag = { source = "network" },
 		refuse = refuse,
 		player = serverPlayer,
-		up = {
-			reliable = lanes.reliable,
-			unreliable = unreliable.up,
-		},
+		up = { reliable = lanes.reliable, unreliable = unreliable.up },
 		down = {
 			reliable = {
 				send = function(run: () -> ())
@@ -139,70 +145,61 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 			},
 			unreliable = unreliable.down,
 		},
-		toServer = function(object: Instance): Instance?
-			return mirrored().toServer(object)
+		toServer = function(o: Instance): Instance?
+			return mirrored().toServer(o)
 		end,
-		toClient = function(object: Instance): Instance?
-			return mirrored().toClient(object)
+		toClient = function(o: Instance): Instance?
+			return mirrored().toClient(o)
 		end,
-		receivedByServer = function(object: Instance): Instance?
-			return mirrored().receivedByServer(object)
+		receivedByServer = function(o: Instance): Instance?
+			return mirrored().receivedByServer(o)
 		end,
-		receivedByClient = function(object: Instance): Instance?
-			return mirrored().receivedByClient(object)
+		receivedByClient = function(o: Instance): Instance?
+			return mirrored().receivedByClient(o)
 		end,
-		retired = function(object: Instance): boolean
-			return mirrored().retired(object)
+		retired = function(o: Instance): boolean
+			return mirrored().retired(o)
 		end,
 	}
 	local methods = remotes.clientMethods(clientLink)
 	methods.Player = {
-		LoadCharacterAsync = serverService("Player", "LoadCharacterAsync"),
-		LoadCharacter = serverService("Player", "LoadCharacter"),
-		Kick = function(player: Instance)
-			if mirrored().toServer(player) ~= serverPlayer then
+		LoadCharacterAsync = serverOnly("Player", "LoadCharacterAsync"),
+		LoadCharacter = serverOnly("Player", "LoadCharacter"),
+		Kick = function(plr: Instance)
+			if mirrored().toServer(plr) ~= serverPlayer then
 				error("Cannot kick a non-local Player from a LocalScript", 0)
 			end
 			world.depart(actor)
 		end,
 	}
 	for service, names in SERVER_SERVICES do
-		methods[service] = {}
+		local t: { [string]: unknown } = {}
 		for _, name in names do
-			methods[service][name] = serverService(service, name)
+			t[name] = serverOnly(service, name)
 		end
+		methods[service] = t
 	end
 	methods.DataModel = {
 		IsLoaded = function(): boolean
 			return seated().phase == "loaded"
 		end,
-		BindToClose = serverService("DataModel", "BindToClose"),
+		BindToClose = serverOnly("DataModel", "BindToClose"),
 	}
-	for _, name in { "PublishAsync", "SubscribeAsync" } do
-		environment.fake("MessagingService." .. name, serverService("MessagingService", name))
+	for _, name in MSG_METHODS do
+		env.fake("MessagingService." .. name, serverOnly("MessagingService", name))
 	end
-	for _, name in { "SetNetworkOwner", "SetNetworkOwnershipAuto", "GetNetworkOwner" } do
-		environment.fake("BasePart." .. name, function(): never
-			error("Network Ownership API can only be called from the Server", 0)
-		end)
+	for _, name in OWNER_METHODS do
+		env.fake("BasePart." .. name, ownerServerOnly)
 	end
 
 	local sources: { [Instance]: string } = {}
-	setmetatable(sources, { __mode = "ks" })
-	local runtime = PlaceRuntime.create(engine, { root = engine.game, scripts = {}, sources = sources }, {
-		aliases = config.aliases,
+	setmetatable(sources, WEAK_K)
+	local runtime = PlaceRuntime.create(eng, { root = eng.game, scripts = {}, sources = sources }, {
+		aliases = cfg.aliases,
 		cache = deps.cache,
 		host = deps.host,
-		client = {
-			name = subject.name,
-			userId = subject.userId,
-			viewport = viewport,
-		},
-		beforeRender = if config.layoutEachFrame == false
-			then nil
-			else function()
-				layout.step()
-			end,
+		client = { name = subject.name, userId = subject.userId, viewport = viewport },
+		beforeRender = if cfg.layoutEachFrame == false then nil else layout.step,
 	}, {
 		role = "client",
 		ordinal = ordinal,
@@ -213,97 +210,86 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 	})
 	placed = runtime
 	if subject.device then
-		DeviceProfiles.apply(engine, subject.device)
+		DeviceProfiles.apply(eng, subject.device)
 	end
 
-	local players = engine.service "Players"
-	local player = engine.newInstance("Player", true)
-	environment.poke(player, "Name", subject.name)
-	environment.poke(player, "DisplayName", subject.name)
-	environment.poke(player, "UserId", subject.userId)
-	local playerGui = PlaceBoot.named(engine, "PlayerGui", "PlayerGui", player)
-	PlaceBoot.named(engine, "PlayerScripts", "PlayerScripts", player)
-	environment.poke(players, "LocalPlayer", player)
-	runtime.localPlayer = player
-	player.Parent = players
-	interface = playerGui
-	if config.engineProvidedInput then
-		PlaceBoot.mountCharacterInput(engine, player)
+	local players = eng.service "Players"
+	local player, playerGui = makePlayer(eng, subject, { "PlayerScripts" })
+	env.poke(players, "LocalPlayer", player)
+	runtime.localPlayer, player.Parent, interface = player, players, playerGui
+	if cfg.engineProvidedInput then
+		PlaceBoot.mountCharacterInput(eng, player)
 	end
 
 	local spawned = false
-	local function characterChanged(owner: Instance, value: unknown)
-		local previous = owner.Character
-		if previous ~= nil then
-			environment.fire(owner, "CharacterRemoving", previous)
-		end
-		environment.poke(owner, "Character", value)
-		if value == nil then
-			return
-		end
-		if owner == player then
-			if spawned and engine.service("StarterGui").ResetPlayerGuiOnSpawn ~= false then
-				Characters.clearInterface(playerGui, function(child: Instance): boolean
-					return mirrored().toServer(child) ~= nil
-				end)
-			end
-			spawned = true
-		end
-		environment.fire(owner, "CharacterAdded", value)
-		if owner == player then
-			local seat = seated()
-			seat.runner.open {}
-			if seat.phase == "loaded" and seat.stage ~= "character" then
-				world.reach(seat, "character")
-			end
-		end
-	end
 	local mirror = Replication.mirror(
 		{ engine = server, sources = world.sources, refuse = world.server.refuse },
-		{ engine = engine, sources = sources, refuse = refuse },
+		{ engine = eng, sources = sources, refuse = refuse },
 		{
-			created = function(object: Instance)
-				if object.ClassName == "Player" then
-					environment.fire(players, "PlayerAdded", object)
+			created = function(obj: Instance)
+				if obj.ClassName == "Player" then
+					env.fire(players, "PlayerAdded", obj)
 				end
 			end,
-			property = function(object: Instance, name: string, value: unknown): boolean
-				if name == "Character" and object.ClassName == "Player" then
-					characterChanged(object, value)
+			property = function(obj: Instance, name: string, value: unknown): boolean
+				if name == "Character" and obj.ClassName == "Player" then
+					if obj.Character ~= nil then
+						env.fire(obj, "CharacterRemoving", obj.Character)
+					end
+					env.poke(obj, "Character", value)
+					if value == nil then
+						return true
+					end
+					if obj == player then
+						if spawned and eng.service("StarterGui").ResetPlayerGuiOnSpawn ~= false then
+							Characters.clearInterface(playerGui, function(child: Instance): boolean
+								return mirrored().toServer(child) ~= nil
+							end)
+						end
+						spawned = true
+					end
+					env.fire(obj, "CharacterAdded", value)
+					if obj == player then
+						local s = seated()
+						s.runner.open {}
+						if s.phase == "loaded" and s.stage ~= "character" then
+							world.reach(s, "character")
+						end
+					end
 					return true
-				elseif name == "Playing" and object.ClassName == "Sound" then
-					environment.method(object, if value == true then "Play" else "Stop")(object)
+				elseif name == "Playing" and obj.ClassName == "Sound" then
+					env.method(obj, if value == true then "Play" else "Stop")(obj)
 					return true
 				end
 				return false
 			end,
-			removing = function(object: Instance)
-				if object.ClassName == "Player" then
-					environment.fire(players, "PlayerRemoving", object)
+			removing = function(obj: Instance)
+				if obj.ClassName == "Player" then
+					env.fire(players, "PlayerRemoving", obj)
 				end
 			end,
-			owns = function(object: Instance): "client" | "other" | "automatic"
-				if not object:IsDescendantOf(workspace) then
+			owns = function(obj: Instance): "client" | "other" | "automatic"
+				if not obj:IsDescendantOf(workspace) then
 					return "other"
 				end
-				local owner = ownership.ownerOf(object)
+				local owner = ownership.ownerOf(obj)
 				return if owner == "automatic" then "automatic" elseif owner == serverPlayer then "client" else "other"
 			end,
 			destroyedAt = world.destroyedAt,
-			carries = function(object: Instance): boolean
-				return ownership.carriedBy(object) == serverPlayer
+			carries = function(obj: Instance): boolean
+				return ownership.carriedBy(obj) == serverPlayer
 			end,
-			push = function(object: Instance, name: string, value: unknown, stamp: number)
-				local seat = seated()
-				local values = seat.values[object]
-				if values == nil then
-					values = {}
-					seat.values[object] = values
+			push = function(obj: Instance, name: string, value: unknown, stamp: number)
+				local s = seated()
+				local vals = s.values[obj]
+				if vals == nil then
+					vals = {}
+					s.values[obj] = vals
 				end
-				if values[name] == nil then
-					table.insert(seat.pushed, { object = object, member = name })
+				if vals[name] == nil then
+					s.pushed[#s.pushed + 1] = { object = obj, member = name }
 				end
-				values[name] = { value = value, stamp = stamp }
+				vals[name] = { value = value, stamp = stamp }
 			end,
 		}
 	)
@@ -311,9 +297,9 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 	mirror.pair(serverPlayer, player)
 	mirror.pair(serverGui, playerGui)
 
-	local health = Characters.watchHealth(engine, function() end)
+	local health = Characters.watchHealth(eng, function() end)
 	local scriptsRunner = Scripts.create {
-		engine = engine,
+		engine = eng,
 		runtime = runtime,
 		role = "client",
 		player = function(): Instance?
@@ -321,29 +307,29 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 		end,
 		sources = sources,
 	}
-	local input = InputHost.simulated(environment, {
+	local input = InputHost.simulated(env, {
 		playerGui = playerGui,
-		inputService = engine.service "UserInputService",
+		inputService = eng.service "UserInputService",
 		layout = layout,
 		inset = function()
 			local inset = runtime.device().guiInset
 			return { X = inset[1], Y = inset[2] }
 		end,
-		library = engine.datatypes,
+		library = eng.datatypes,
 		activationWindowSeconds = 0.5,
 		read = if bridge.ui then bridge.ui.styled else nil,
 	})
-	local camera = assert(engine.service("Workspace"):FindFirstChildOfClass "Camera")
-	if config.engineProvidedInput then
-		environment.poke(camera, "CameraType", engine.datatypes.Enum.CameraType.Custom)
+	local camera = assert(eng.service("Workspace"):FindFirstChildOfClass "Camera")
+	if cfg.engineProvidedInput then
+		env.poke(camera, "CameraType", eng.datatypes.Enum.CameraType.Custom)
 	end
 	local client: Client = {
 		actor = actor,
 		subject = subject,
-		engine = engine,
+		engine = eng,
 		runtime = runtime,
 		bridge = bridge,
-		run = world.runner(engine, actor, function(): boolean
+		run = world.runner(eng, actor, function(): boolean
 			return seated().connected
 		end),
 		scripts = scriptsRunner.names,

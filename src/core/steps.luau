@@ -1,8 +1,6 @@
 --!strict
-
 export type Recovery = "continued" | "replaced" | "stop"
 export type Status = "passed" | "failed" | "skipped"
-
 export type Row = {
 	step: string,
 	status: Status,
@@ -13,13 +11,11 @@ export type Row = {
 	afterFailure: string?,
 	unsafe: string?,
 }
-
 export type Options = {
 	collect: boolean,
 	recover: ((failure: string, step: string) -> (string, string?))?,
 	traceback: ((message: unknown) -> string)?,
 }
-
 export type Report = {
 	collect: boolean,
 	rows: { Row },
@@ -29,186 +25,136 @@ export type Report = {
 	stoppedAt: string?,
 	unsafeSince: string?,
 }
-
 export type Runner = {
 	step: (name: string, needs: { string }?, run: () -> ()) -> boolean,
 	passed: (name: string) -> boolean,
 	report: () -> Report,
 	failureSummary: () -> string?,
 }
+export type SubjectState = { deadlineExceeded: boolean, subjectAlive: boolean, sameSubject: boolean, replaced: boolean }
 
-export type SubjectState = {
-	deadlineExceeded: boolean,
-	subjectAlive: boolean,
-	sameSubject: boolean,
-	replaced: boolean,
-}
+local ERROR_LIMIT, SUMMARY_ERROR_LIMIT = 600, 200
 
-local ERROR_LIMIT = 600
-local SUMMARY_ERROR_LIMIT = 200
-
-local function clip(value: unknown): string
-	local text = tostring(value)
-	if #text > ERROR_LIMIT then
-		return string.sub(text, 1, ERROR_LIMIT)
-	end
-	return text
+local function clip(v: unknown): string
+	local t = tostring(v)
+	return if #t > ERROR_LIMIT then string.sub(t, 1, ERROR_LIMIT) else t
 end
 
-local function plainTraceback(message: unknown): string
-	return tostring(message)
-end
-
-local function new(options: Options): Runner
-	local collect = options.collect == true
-	local traceback = options.traceback or plainTraceback
-	local rows: { Row } = {}
-	local outcome: { [string]: Status } = {}
-	local firstFailure: string? = nil
-	local unsafeSince: string? = nil
-	local stoppedAt: string? = nil
-
+local function new(opts: Options): Runner
+	local collect, traceback = opts.collect == true, opts.traceback or tostring
+	local rows: { Row }, outcome: { [string]: Status } = {}, {}
+	local firstFailure: string?, unsafeSince: string?, stoppedAt: string? = nil, nil, nil
 	local function push(row: Row)
-		table.insert(rows, row)
+		rows[#rows + 1] = row
 		outcome[row.step] = row.status
 	end
-
-	local function unsafe(): string?
-		return if unsafeSince ~= nil then "replaced_after:" .. unsafeSince else nil
-	end
-
-	local function chooseRecovery(message: string, name: string): (Recovery, string?)
-		local recover = options.recover
-		if recover == nil then
+	local function chooseRecovery(msg: string, name: string): (Recovery, string?)
+		local rec = opts.recover
+		if rec == nil then
 			return "stop", nil
 		end
-		local ok, chosen, detail = pcall(recover, message, name)
+		local ok, chosen, detail = pcall(rec, msg, name)
 		if not ok then
 			return "stop", "recover_failed:" .. clip(chosen)
-		end
-		if chosen == "continued" or chosen == "replaced" or chosen == "stop" then
+		elseif chosen == "continued" or chosen == "replaced" or chosen == "stop" then
 			return chosen, detail
 		end
 		return "stop", "recover_unknown:" .. tostring(chosen)
 	end
-
-	local function step(name: string, needs: { string }?, run: () -> ()): boolean
-		assert(outcome[name] == nil, "step repeated: " .. name)
-		if not collect then
-			run()
-			outcome[name] = "passed"
-			return true
-		end
-		if stoppedAt ~= nil then
-			push { step = name, status = "skipped", blockedBy = "stopped:" .. stoppedAt }
-			return false
-		end
-		for _, need in needs or {} do
-			local state = outcome[need]
-			if state ~= "passed" then
-				push { step = name, status = "skipped", blockedBy = need .. ":" .. (state or "not_run") }
+	return {
+		step = function(name: string, needs: { string }?, run: () -> ()): boolean
+			assert(outcome[name] == nil, "step repeated: " .. name)
+			if not collect then
+				run()
+				outcome[name] = "passed"
+				return true
+			elseif stoppedAt ~= nil then
+				push { step = name, status = "skipped", blockedBy = "stopped:" .. stoppedAt }
 				return false
 			end
-		end
-		local ok, failure = xpcall(function(): string?
-			run()
-			return nil
-		end, traceback)
-		if ok then
-			push { step = name, status = "passed", afterFailure = firstFailure, unsafe = unsafe() }
-			return true
-		end
-		local message = clip(failure)
-		local row: Row = {
-			step = name,
-			status = "failed",
-			error = message,
-			afterFailure = firstFailure,
-			unsafe = unsafe(),
-		}
-		if firstFailure == nil then
-			firstFailure = name
-		end
-		local recovery, detail = chooseRecovery(message, name)
-		row.recovery = recovery
-		row.recoveryDetail = detail
-		push(row)
-		if recovery == "replaced" and unsafeSince == nil then
-			unsafeSince = name
-		elseif recovery == "stop" then
-			stoppedAt = name
-		end
-		return false
-	end
-
-	local function passed(name: string): boolean
-		return outcome[name] == "passed"
-	end
-
-	local function report(): Report
-		local failed: { string }, skipped: { string }, passedCount = {}, {}, 0
-		for _, row in rows do
-			if row.status == "failed" then
-				table.insert(failed, row.step)
-			elseif row.status == "skipped" then
-				table.insert(skipped, row.step)
-			else
-				passedCount += 1
+			if needs ~= nil then
+				for _, need in needs do
+					local st = outcome[need]
+					if st ~= "passed" then
+						push { step = name, status = "skipped", blockedBy = need .. ":" .. (st or "not_run") }
+						return false
+					end
+				end
 			end
-		end
-		local copied: { Row } = {}
-		for index, row in rows do
-			copied[index] = table.clone(row)
-		end
-		return {
-			collect = collect,
-			rows = copied,
-			failed = failed,
-			skipped = skipped,
-			passed = passedCount,
-			stoppedAt = stoppedAt,
-			unsafeSince = unsafeSince,
-		}
-	end
-
-	local function failureSummary(): string?
-		if not collect then
-			return nil
-		end
-		local parts: { string } = {}
-		for _, row in rows do
-			if row.status == "failed" then
-				table.insert(parts, ("%s: %s"):format(row.step, string.sub(row.error or "", 1, SUMMARY_ERROR_LIMIT)))
+			local ok, failure = xpcall(function(): string?
+				run()
+				return nil
+			end, traceback)
+			local unsafe = if unsafeSince ~= nil then "replaced_after:" .. unsafeSince else nil
+			if ok then
+				push { step = name, status = "passed", afterFailure = firstFailure, unsafe = unsafe }
+				return true
 			end
-		end
-		if #parts == 0 then
-			return nil
-		end
-		return ("%d failed step(s): %s"):format(#parts, table.concat(parts, " | "))
-	end
-
-	return {
-		step = step,
-		passed = passed,
-		report = report,
-		failureSummary = failureSummary,
+			local msg = clip(failure)
+			local rec, detail = chooseRecovery(msg, name)
+			push {
+				step = name,
+				status = "failed",
+				error = msg,
+				afterFailure = firstFailure,
+				unsafe = unsafe,
+				recovery = rec,
+				recoveryDetail = detail,
+			}
+			firstFailure = firstFailure or name
+			if rec == "replaced" and unsafeSince == nil then
+				unsafeSince = name
+			elseif rec == "stop" then
+				stoppedAt = name
+			end
+			return false
+		end,
+		passed = function(name: string): boolean
+			return outcome[name] == "passed"
+		end,
+		report = function(): Report
+			local failed: { string }, skipped: { string }, passed, copied: { Row } = {}, {}, 0, {}
+			for i, r in rows do
+				copied[i] = table.clone(r)
+				if r.status == "failed" then
+					failed[#failed + 1] = r.step
+				elseif r.status == "skipped" then
+					skipped[#skipped + 1] = r.step
+				else
+					passed += 1
+				end
+			end
+			return {
+				collect = collect,
+				rows = copied,
+				failed = failed,
+				skipped = skipped,
+				passed = passed,
+				stoppedAt = stoppedAt,
+				unsafeSince = unsafeSince,
+			}
+		end,
+		failureSummary = function(): string?
+			if not collect then
+				return nil
+			end
+			local parts: { string } = {}
+			for _, r in rows do
+				if r.status == "failed" then
+					parts[#parts + 1] = ("%s: %s"):format(r.step, string.sub(r.error or "", 1, SUMMARY_ERROR_LIMIT))
+				end
+			end
+			return if #parts == 0 then nil else ("%d failed step(s): %s"):format(#parts, table.concat(parts, " | "))
+		end,
 	}
 end
 
-local function recovery(state: SubjectState): Recovery
-	if state.deadlineExceeded then
-		return "stop"
-	end
-	if state.subjectAlive and state.sameSubject then
-		return "continued"
-	end
-	if state.replaced then
-		return "replaced"
-	end
-	return "stop"
+local function recovery(s: SubjectState): Recovery
+	return if s.deadlineExceeded
+		then "stop"
+		elseif s.subjectAlive and s.sameSubject then "continued"
+		elseif s.replaced then "replaced"
+		else "stop"
 end
 
-return table.freeze {
-	new = new,
-	recovery = recovery,
-}
+return table.freeze { new = new, recovery = recovery }

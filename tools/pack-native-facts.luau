@@ -10,7 +10,7 @@ local Faces = require "./lib/text-faces"
 local TextRecord = require "./lib/text-record"
 local Values = require "../src/roblox/ui-values"
 
-local ARCHIVE = "src/lute/fixtures/text/metrics.json"
+local ARCHIVE = "src/lute/fixtures/text/metrics.bin"
 local DEVICES = "src/roblox/device-facts.luau"
 local FIXTURES = "tests/fixtures/"
 
@@ -86,7 +86,7 @@ for _, id in ids do
 	profiles[id] = DeviceRecord.profile(id, assert(json.asObject(client[id])))
 end
 
-local archive = Archive.pack(faces)
+local archive = Archive.packBinary(faces)
 local source = DeviceRecord.source(profiles, version, fs.readFileToString(DEVICES))
 
 fs.writeStringToFile(ARCHIVE, archive)

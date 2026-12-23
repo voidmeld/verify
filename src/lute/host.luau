@@ -28,14 +28,10 @@ export type Options = {
 
 local function capabilities(runtime: Runtime?): { string }
 	local declared = { "local-luau", "worker" }
-	for _, capability in Bounded.capabilities(if runtime ~= nil then runtime.bounded else nil) do
-		table.insert(declared, capability)
+	for _, cap in Bounded.capabilities(if runtime ~= nil then runtime.bounded else nil) do
+		declared[#declared + 1] = cap
 	end
 	return declared
-end
-
-local function safeName(id: string): string
-	return (string.gsub(id, "[^%w%-_]", "-"))
 end
 
 local function create(options: Options, runtime: Runtime?): Verify.Host
@@ -43,32 +39,23 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 	if type(options) ~= "table" or type(options.worker) ~= "string" or options.worker == "" then
 		error("the host needs the path of a worker to start", 2)
 	end
-	local directory = options.directory or ".lute/tmp/verify"
-	local command = options.command or { "lute", "run" }
-	local files = Files.create(services.fs)
+	local directory, command, files =
+		options.directory or ".lute/tmp/verify", options.command or { "lute", "run" }, Files.create(services.fs)
 
 	local function runBatch(batch: PlanBatch): BatchOutcome
 		files.ensureDirectory(directory)
-		local stem = ("%s/%s"):format(directory, safeName(batch.id))
-		local batchPath = stem .. "-batch.json"
-		local resultPath = stem .. "-result.json"
-
+		local stem = directory .. "/" .. (string.gsub(batch.id, "[^%w%-_]", "-"))
+		local batchPath, resultPath = stem .. "-batch.json", stem .. "-result.json"
 		files.removeIfPresent(resultPath)
 		services.fs.write(batchPath, Batch.encode(batch))
-
 		local argv: { string } = table.clone(command)
-		table.insert(argv, options.worker)
-		table.insert(argv, batchPath)
-		table.insert(argv, resultPath)
-		local extras: { string } = if options.arguments ~= nil then options.arguments else {}
-		if #extras > 0 then
-			table.insert(argv, "--")
-			for _, extra in extras do
-				table.insert(argv, extra)
-			end
+		local n = #argv
+		argv[n + 1], argv[n + 2], argv[n + 3] = options.worker, batchPath, resultPath
+		if options.arguments and #options.arguments > 0 then
+			argv[n + 4] = "--"
+			table.move(options.arguments, 1, #options.arguments, n + 5, argv)
 		end
-
-		local started, result = pcall(
+		local started, outcome = pcall(
 			Bounded.runWith,
 			argv,
 			batch.deadlineSeconds or options.deadlineSeconds or 60,
@@ -77,20 +64,17 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 			services.bounded
 		)
 		if not started then
-			return { status = "faulted", detail = ("the worker could not be started: %s"):format(tostring(result)) }
+			return { status = "faulted", detail = "the worker could not be started: " .. tostring(outcome) }
 		end
-		local outcome = result
 		if outcome.timedOut then
 			return { status = "timed_out", detail = "worker process exceeded its enforced deadline" }
 		end
-		local diagnostics = outcome.stdout .. (if outcome.stderr ~= "" then "\n" .. outcome.stderr else "")
+		local diag = outcome.stdout .. (if outcome.stderr ~= "" then "\n" .. outcome.stderr else "")
+		local suffix = if diag ~= "" then ": " .. diag else ""
 		if not services.fs.exists(resultPath) then
 			return {
 				status = "faulted",
-				detail = ("the worker exited %d and wrote no report%s"):format(
-					outcome.exitcode,
-					if diagnostics ~= "" then ": " .. diagnostics else ""
-				),
+				detail = ("the worker exited %d and wrote no report%s"):format(outcome.exitcode, suffix),
 			}
 		end
 		if ExitStatus.killed(outcome.exitcode) then
@@ -98,7 +82,7 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 				status = "faulted",
 				detail = ("the worker was killed (exit %d), so its report does not count%s"):format(
 					outcome.exitcode,
-					if diagnostics ~= "" then ": " .. diagnostics else ""
+					suffix
 				),
 			}
 		end
@@ -112,7 +96,7 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 				status = "faulted",
 				detail = ("the worker wrote an unreadable report: %s%s"):format(
 					tostring(payload),
-					if diagnostics ~= "" then "; " .. diagnostics else ""
+					if diag ~= "" then "; " .. diag else ""
 				),
 			}
 		end
@@ -128,9 +112,14 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 		runBatch = runBatch,
 		cancelled = options.cancelled,
 	}
+	local function invoke(batch: PlanBatch): BatchOutcome
+		local ok, value = pcall(host.runBatch, batch)
+		return if ok
+			then value
+			else { status = "faulted", detail = "the host raised while running a batch: " .. tostring(value) }
+	end
 	host.runQueue = function(parallel: number, take: () -> PlanBatch?, deliver: (number, BatchOutcome) -> ())
-		local finished = 0
-		local errors: { string } = {}
+		local finished, errors: { string } = 0, {}
 		for _ = 1, parallel do
 			services.time.spawn(function()
 				local ran, thrown = pcall(function()
@@ -139,18 +128,11 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 						if batch == nil then
 							break
 						end
-						local ok, outcome = pcall(host.runBatch, batch)
-						local result: BatchOutcome = if ok
-							then outcome
-							else {
-								status = "faulted",
-								detail = "the host raised while running a batch: " .. tostring(outcome),
-							}
-						deliver(batch.index, result)
+						deliver(batch.index, invoke(batch))
 					end
 				end)
 				if not ran then
-					table.insert(errors, tostring(thrown))
+					errors[#errors + 1] = tostring(thrown)
 				end
 				finished += 1
 			end)
@@ -162,35 +144,22 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 			error(table.concat(errors, "\n"), 0)
 		end
 	end
-
 	host.runBatches = function(pending: { PlanBatch }, deliver: (number, BatchOutcome) -> ())
-		local outcomes: { [number]: BatchOutcome } = {}
-		local finished = 0
+		local outcomes: { [number]: BatchOutcome }, finished = {}, 0
 		for _, batch in pending do
 			services.time.spawn(function()
-				local ok, value = pcall(host.runBatch, batch)
-				outcomes[batch.index] = if ok
-					then value
-					else {
-						status = "faulted",
-						detail = "the host raised while running a batch: " .. tostring(value),
-					}
+				outcomes[batch.index] = invoke(batch)
 				finished += 1
 			end)
 		end
 		while finished < #pending do
 			services.time.wait(0.005)
 		end
-
 		for _, batch in pending do
 			deliver(batch.index, outcomes[batch.index])
 		end
 	end
-
 	return host
 end
 
-return {
-	capabilities = capabilities,
-	create = create,
-}
+return { capabilities = capabilities, create = create }

@@ -7,11 +7,9 @@ local function utf16(script: string): string
 	for _, code in utf8.codes(script) do
 		if code >= 0x10000 then
 			local rest = code - 0x10000
-			local high = 0xD800 + bit32.rshift(rest, 10)
-			local low = 0xDC00 + bit32.band(rest, 0x3FF)
-			table.insert(units, string.pack("<I2I2", high, low))
+			units[#units + 1] = string.pack("<I2I2", 0xD800 + bit32.rshift(rest, 10), 0xDC00 + bit32.band(rest, 0x3FF))
 		else
-			table.insert(units, string.pack("<I2", code))
+			units[#units + 1] = string.pack("<I2", code)
 		end
 	end
 	return table.concat(units)
@@ -29,6 +27,4 @@ local function command(script: string): { string }
 	}
 end
 
-return {
-	command = command,
-}
+return { command = command }

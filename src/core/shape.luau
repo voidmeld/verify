@@ -1,109 +1,89 @@
 --!strict
-
+local function ensure(condition: unknown, message: string, level: number?)
+	if not condition then
+		error(message, (level or 2) + 1)
+	end
+end
 local function fingerprint(text: string): string
 	local hash = 2166136261
-	for index = 1, #text do
-		hash = bit32.bxor(hash, string.byte(text, index))
-		hash = bit32.band(hash * 16777619, 0xFFFFFFFF)
+	for i = 1, #text do
+		hash = bit32.band(bit32.bxor(hash, string.byte(text, i)) * 16777619, 0xFFFFFFFF)
 	end
 	return ("%08x-%d"):format(hash, #text)
 end
-
 local function micros(seconds: number): number
 	return math.max(0, math.floor(seconds * 1e6 + 0.5))
 end
-
 local function sortedKeys<T>(map: { read [string]: T }): { string }
 	local keys: { string } = {}
 	for key in map do
-		table.insert(keys, key)
+		keys[#keys + 1] = key
 	end
 	table.sort(keys)
 	return keys
 end
-
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+local function finite(v: unknown): boolean
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
-
-local function finiteNonnegative(value: unknown): boolean
-	return type(value) == "number" and finite(value) and value >= 0
+local function finiteNonnegative(v: unknown): boolean
+	return type(v) == "number" and finite(v) and v >= 0
 end
-
-local function nonnegativeInteger(value: unknown): boolean
-	return type(value) == "number" and finiteNonnegative(value) and value % 1 == 0
+local function nonnegativeInteger(v: unknown): boolean
+	return type(v) == "number" and finiteNonnegative(v) and v % 1 == 0
 end
-
-local function positiveInteger(value: number?, fallback: number, label: string): number
-	local chosen = if value == nil then fallback else value
-	if type(chosen) ~= "number" or chosen < 1 or chosen % 1 ~= 0 then
-		error(label .. " must be a positive integer", 3)
-	end
-	return chosen
+local function positiveInteger(v: number?, fallback: number, label: string): number
+	local n = if v == nil then fallback else v
+	ensure(type(n) == "number" and n >= 1 and n % 1 == 0, label .. " must be a positive integer", 3)
+	return n
 end
-
-local function positiveFinite(value: number?, label: string): number?
-	if value ~= nil and (type(value) ~= "number" or not finite(value) or value <= 0) then
-		error(label .. " must be a positive finite number", 3)
-	end
-	return value
+local function positiveFinite(v: number?, label: string): number?
+	ensure(v == nil or (type(v) == "number" and finite(v) and v > 0), label .. " must be a positive finite number", 3)
+	return v
 end
-
-local function checkedNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
+local function checkedNumber(v: unknown): number
+	assert(type(v) == "number")
+	return v
 end
-
-local function checkedString(value: unknown): string
-	assert(type(value) == "string")
-	return value
+local function checkedString(v: unknown): string
+	assert(type(v) == "string")
+	return v
 end
-
-local function stringFields(value: unknown): { [string]: unknown }
-	assert(type(value) == "table", "expected a record")
-	local result: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			result[key] = item
+local function stringFields(v: unknown): { [string]: unknown }
+	assert(type(v) == "table", "expected a record")
+	local out: { [string]: unknown } = {}
+	for k, item in v do
+		if type(k) == "string" then
+			out[k] = item
 		end
 	end
-	return result
+	return out
 end
-
-local function record(value: unknown, label: string): { [string]: unknown }
-	assert(type(value) == "table", label .. " must be a table")
-	assert(getmetatable(value) == nil, label .. " must be a plain table")
-	return stringFields(value)
+local function record(v: unknown, label: string): { [string]: unknown }
+	assert(type(v) == "table", label .. " must be a table")
+	assert(getmetatable(v) == nil, label .. " must be a plain table")
+	return stringFields(v)
 end
-
-local function denseRows(value: unknown, count: number): boolean
-	if type(value) ~= "table" then
+local function plainRecord(v: unknown): { [string]: unknown }?
+	return if type(v) == "table" and getmetatable(v) == nil then stringFields(v) else nil
+end
+local function denseRows(v: unknown, count: number): boolean
+	if type(v) ~= "table" or getmetatable(v) ~= nil or #v ~= count then
 		return false
 	end
-	if getmetatable(value) ~= nil or #value ~= count then
-		return false
-	end
-	for key in value do
-		if type(key) == "userdata" then
-			continue
-		end
-		if type(key) ~= "number" or key < 1 or key > count or key % 1 ~= 0 then
+	for k in v do
+		if type(k) ~= "userdata" and (type(k) ~= "number" or k < 1 or k > count or k % 1 ~= 0) then
 			return false
 		end
 	end
 	return true
 end
-
-local function exactKeys(value: unknown, fields: { [string]: boolean }): boolean
-	if type(value) ~= "table" then
-		return false
-	end
-	if getmetatable(value) ~= nil then
+local function exactKeys(v: unknown, fields: { [string]: boolean }): boolean
+	if type(v) ~= "table" or getmetatable(v) ~= nil then
 		return false
 	end
 	local count = 0
-	for key in value do
-		if type(key) ~= "string" or fields[key] ~= true then
+	for k in v do
+		if type(k) ~= "string" or fields[k] ~= true then
 			return false
 		end
 		count += 1
@@ -113,41 +93,77 @@ local function exactKeys(value: unknown, fields: { [string]: boolean }): boolean
 	end
 	return count == 0
 end
-
-local function copyStrings(value: unknown, label: string): { string }
-	if type(value) ~= "table" then
-		error(label .. " must be an array", 3)
+local function copyStrings(v: unknown, label: string): { string }
+	ensure(type(v) == "table", label .. " must be an array", 3)
+	assert(type(v) == "table")
+	local out: { string } = {}
+	for i, item in v do
+		ensure(
+			type(i) == "number" and i == #out + 1 and type(item) == "string",
+			label .. " must be a dense string array",
+			3
+		)
+		out[#out + 1] = checkedString(item)
 	end
-	local result: { string } = {}
-	for index, item in value do
-		if type(index) ~= "number" or index ~= #result + 1 or type(item) ~= "string" then
-			error(label .. " must be a dense string array", 3)
-		end
-		table.insert(result, item)
+	return out
+end
+local function stringMap(v: unknown, label: string): { [string]: string }
+	ensure(type(v) == "table", label .. " must be a string map", 3)
+	assert(type(v) == "table")
+	local out: { [string]: string } = {}
+	for k, item in v do
+		ensure(type(k) == "string" and type(item) == "string", label .. " must contain only string keys and values", 3)
+		out[checkedString(k)] = checkedString(item)
 	end
-	return result
+	return out
 end
-
-local function nonemptyText(value: unknown, label: string): string
-	assert(type(value) == "string" and value:find "%S" ~= nil, label .. " must be a nonempty string")
-	return value
-end
-
-local function requiredString(value: unknown, label: string): string
-	if type(value) ~= "string" or value == "" then
-		error(label .. " must be a non-empty string", 3)
+local function denseRecords<T>(v: unknown, label: string, kind: string, parse: ({ [string]: unknown }, number) -> T): { T }
+	ensure(type(v) == "table", label .. " must be an array", 3)
+	assert(type(v) == "table")
+	local out: { T } = {}
+	for i, item in v do
+		ensure(
+			type(i) == "number" and i == #out + 1 and type(item) == "table",
+			label .. " must be a dense " .. kind .. " array",
+			3
+		)
+		out[#out + 1] = parse(record(item, label), checkedNumber(i))
 	end
-	return value
+	return out
 end
-
-local function nonnegativeNumber(value: unknown, label: string): number
-	if type(value) ~= "number" or not finiteNonnegative(value) then
-		error(label .. " must be a non-negative number", 3)
+local function denseNumbers(v: unknown, pred: (unknown) -> boolean, msg: string): { number }
+	assert(type(v) == "table", "evidence requires a dense array")
+	assert(denseRows(v, #v), "evidence requires a dense array")
+	local out: { number } = {}
+	for _, item in v do
+		assert(pred(item), msg)
+		out[#out + 1] = checkedNumber(item)
 	end
-	return value
+	return out
 end
-
+local function nonemptyText(v: unknown, label: string): string
+	assert(type(v) == "string" and v:find "%S" ~= nil, label .. " must be a nonempty string")
+	return v
+end
+local function requiredString(v: unknown, label: string): string
+	ensure(type(v) == "string" and v ~= "", label .. " must be a non-empty string", 3)
+	return checkedString(v)
+end
+local function optionalString(v: unknown, label: string): string?
+	return if v == nil then nil else requiredString(v, label)
+end
+local function enumValue<T>(v: unknown, valid: { [string]: T }, label: string, field: string, kind: string): T
+	local text = requiredString(v, label .. "." .. field)
+	local matched = valid[text]
+	ensure(matched ~= nil, label .. " contains an unknown " .. kind .. ": " .. text, 3)
+	return assert(matched)
+end
+local function nonnegativeNumber(v: unknown, label: string): number
+	ensure(finiteNonnegative(v), label .. " must be a non-negative number", 3)
+	return checkedNumber(v)
+end
 return {
+	ensure = ensure,
 	nonemptyText = nonemptyText,
 	positiveInteger = positiveInteger,
 	positiveFinite = positiveFinite,
@@ -156,10 +172,16 @@ return {
 	fingerprint = fingerprint,
 	micros = micros,
 	record = record,
+	plainRecord = plainRecord,
 	stringFields = stringFields,
+	stringMap = stringMap,
+	denseRecords = denseRecords,
+	denseNumbers = denseNumbers,
 	sortedKeys = sortedKeys,
 	copyStrings = copyStrings,
 	requiredString = requiredString,
+	optionalString = optionalString,
+	enumValue = enumValue,
 	nonnegativeNumber = nonnegativeNumber,
 	finite = finite,
 	finiteNonnegative = finiteNonnegative,

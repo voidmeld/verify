@@ -8,6 +8,7 @@ type Timer = { at: number, thread: thread, arguments: Arguments }
 type Ready = { thread: thread, arguments: Arguments, depth: number }
 local pack: (...unknown) -> Arguments = table.pack
 
+local EMPTY_ARGS: Arguments = pack()
 local MAX_DEFER_DEPTH = 80
 local MAX_WAITING = 100_000
 local ARRIVAL_ROUNDS = 100
@@ -234,10 +235,17 @@ local function createGroup(options: { strict: boolean }?): Group
 		if stopped then
 			return
 		end
-		ready[#ready + 1] = { thread = thread, arguments = pack(...), depth = depth }
+		ready[#ready + 1] = {
+			thread = thread,
+			arguments = if select("#", ...) == 0 then EMPTY_ARGS else pack(...),
+			depth = depth,
+		}
 	end
 
 	local function step()
+		if #ready == 0 then
+			return
+		end
 		local batch = ready
 		ready = {}
 		for _, entry in batch do
@@ -249,7 +257,11 @@ local function createGroup(options: { strict: boolean }?): Group
 			end
 			local outer = running
 			running = entry.depth
-			start(entry.thread, table.unpack(entry.arguments, 1, entry.arguments.n))
+			if entry.arguments.n == 0 then
+				start(entry.thread)
+			else
+				start(entry.thread, table.unpack(entry.arguments, 1, entry.arguments.n))
+			end
 			running = outer
 		end
 	end

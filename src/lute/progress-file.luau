@@ -37,7 +37,7 @@ local function read(path: string, runId: string): { Core.ProgressEvent }
 			if decoded then
 				local valid, event = pcall(Core.progress.valid, value, runId)
 				if valid then
-					table.insert(events, event)
+					events[#events + 1] = event
 				end
 			end
 		end

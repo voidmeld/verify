@@ -1,7 +1,6 @@
 --!strict
 
 local Shape = require "../core/shape"
-
 local LuteRuntime = require "./runtime"
 local Bounded = require "./bounded"
 local Files = require "./files"
@@ -32,12 +31,7 @@ export type Options = {
 	wait: ((seconds: number) -> ())?,
 	fixtures: { { name: string, acquire: () -> (), release: (() -> ())? } }?,
 }
-
-export type CliOptions = {
-	options: Options?,
-	usage: string?,
-}
-
+export type CliOptions = { options: Options?, usage: string? }
 export type Gate = {
 	DEFAULT_DIRECTORY: string,
 	run: (gate: Gate.Definition, options: Options?) -> Gate.Outcome,
@@ -46,16 +40,7 @@ export type Gate = {
 	cli: (draft: Gate.Draft, args: { string }, options: CliOptions?) -> number,
 }
 
-local checkedString = Shape.checkedString
-
-local function capabilities(runtime: Runtime?): { string }
-	local declared = { "local-luau", "process" }
-	for _, capability in Bounded.capabilities(if runtime ~= nil then runtime.bounded else nil) do
-		table.insert(declared, capability)
-	end
-	return declared
-end
-
+local DEFAULT_DIRECTORY = ".lute/tmp/verify/gate"
 local sequence = 0
 
 local function safeName(id: string): string
@@ -63,21 +48,15 @@ local function safeName(id: string): string
 end
 
 local function substitute(argv: { string }, reportPath: string, job: Gate.Job): { string }
-	local result: { string } = {}
-	for _, value in argv do
-		local replaced = string.gsub(value, "{report}", function()
-			return reportPath
-		end)
-		replaced = string.gsub(replaced, "{run}", function()
-			return job.runId
-		end)
-		replaced = string.gsub(replaced, "{tier}", function()
-			return table.concat(job.tiers, ",")
-		end)
-		replaced = string.gsub(replaced, "{cases}", function()
-			return table.concat(job.cases, ",")
-		end)
-		table.insert(result, replaced)
+	local map = {
+		report = reportPath,
+		run = job.runId,
+		tier = table.concat(job.tiers, ","),
+		cases = table.concat(job.cases, ","),
+	}
+	local result: { string } = table.create<<string>>(#argv)
+	for i, value in argv do
+		result[i] = (string.gsub(value, "{(%a+)}", map))
 	end
 	return result
 end
@@ -85,9 +64,9 @@ end
 local function numbers(value: unknown): { [string]: number }
 	local result: { [string]: number } = {}
 	if type(value) == "table" then
-		for key, entry in value do
-			if type(key) == "string" and type(entry) == "number" then
-				result[key] = entry
+		for k, v in value do
+			if type(k) == "string" and type(v) == "number" then
+				result[k] = v
 			end
 		end
 	end
@@ -104,40 +83,36 @@ local function readWeights(text: string): Cli.Weights
 end
 
 local function create(runtime: Runtime): Gate
-	local defaults = capabilities(runtime)
-	local files = Files.create(runtime.fs)
-
-	local function newRunId(): string
-		sequence += 1
-		return ("gate-%d-%d-%d"):format(os.time(), math.floor(runtime.time.clock() * 1e6) % 1000000, sequence)
+	local defaults = { "local-luau", "process" }
+	for _, cap in Bounded.capabilities(runtime.bounded) do
+		defaults[#defaults + 1] = cap
 	end
+	local files = Files.create(runtime.fs)
 
 	local function writeReport(path: string, runId: string, report: Verify.Report)
 		assert(runId ~= "", "a gate report needs the run id it was started with")
 		runtime.fs.write(path, Wire.encode { runId = runId, report = Verify.decode(report) })
 	end
 
-	local function executor(options: Options, directory: string, runId: string): Gate.Executor
-		local now = options.now or runtime.time.clock
-		local wait = options.wait or runtime.time.wait
+	local function executor(options: Options, directory: string): Gate.Executor
 		files.ensureDirectory(directory)
 		local limit = options.processLimit or math.huge
 		assert(
 			limit >= 1 and (options.processLimit == nil or (limit < math.huge and limit % 1 == 0)),
 			"processLimit must be a positive integer"
 		)
-		local active = 0
-		local waitingCommands = 0
+		local active, waitingCommands = 0, 0
+		local clock, wait = runtime.time.clock, runtime.time.wait
 
 		local function acquire(deadline: number, command: boolean): boolean
 			while active >= limit or (options.processLimit ~= nil and not command and waitingCommands > 0) do
-				local remaining = deadline - runtime.time.clock()
+				local remaining = deadline - clock()
 				if remaining <= 0 then
 					return false
 				end
-				runtime.time.wait(math.min(0.005, remaining))
+				wait(math.min(0.005, remaining))
 			end
-			if runtime.time.clock() >= deadline then
+			if clock() >= deadline then
 				return false
 			end
 			active += 1
@@ -145,36 +120,33 @@ local function create(runtime: Runtime): Gate
 		end
 
 		local function start(job: Gate.Job): Gate.Task
-			local stem = ("%s/%s"):format(directory, safeName(job.id))
+			local stem = directory .. "/" .. safeName(job.id)
 			local result: Gate.JobOutcome? = nil
-			local poll = function(): Gate.JobOutcome?
+			local function poll(): Gate.JobOutcome?
 				return result
 			end
 			if job.kind == "tests" then
 				local units: { Verify.PlanUnitDraft } = {}
-				for _, locator in job.locators do
-					table.insert(units, { id = job.id .. ":" .. locator, locator = locator })
+				for i, locator in job.locators do
+					units[i] = { id = job.id .. ":" .. locator, locator = locator }
 				end
 				local host = Host.create({
-					worker = checkedString(job.worker),
+					worker = Shape.checkedString(job.worker),
 					command = job.command or options.command,
 					directory = stem .. "-worker",
 					deadlineSeconds = job.deadlineSeconds,
 					name = "verify-gate-tests",
 					arguments = job.args,
 				}, runtime)
-				local started = runtime.time.clock()
-				local reports: { Verify.Report } = {}
-				local runBatch = host.runBatch
+				local started, reports, runBatch = clock(), {}, host.runBatch
 				host.runBatch = function(batch: Verify.PlanBatch): Verify.BatchOutcome
-					local deadline = started + job.deadlineSeconds
-					if not acquire(deadline, false) then
+					if not acquire(started + job.deadlineSeconds, false) then
 						return {
 							status = "timed_out",
 							detail = "not started: the producer deadline elapsed while waiting for a process slot",
 						}
 					end
-					local remaining = job.deadlineSeconds - (runtime.time.clock() - started)
+					local remaining = job.deadlineSeconds - (clock() - started)
 					if remaining <= 0 then
 						active -= 1
 						return { status = "timed_out", detail = "not started: the producer deadline elapsed" }
@@ -187,7 +159,7 @@ local function create(runtime: Runtime): Gate
 						error(outcome, 0)
 					end
 					if (job.isolate or job.workers > 1) and outcome.status == "returned" and outcome.report ~= nil then
-						table.insert(reports, Verify.decode(outcome.report))
+						reports[#reports + 1] = Verify.decode(outcome.report)
 					end
 					return outcome
 				end
@@ -206,11 +178,11 @@ local function create(runtime: Runtime): Gate
 						},
 					}
 					local ran, execution = pcall(function()
-						local execution = Verify.execute(plan, host)
+						local exec = Verify.execute(plan, host)
 						if job.isolate or job.workers > 1 then
 							Verify.merge(reports, host.name, host.environment)
 						end
-						return execution
+						return exec
 					end)
 					result = {
 						started = ran,
@@ -218,19 +190,18 @@ local function create(runtime: Runtime): Gate
 						timedOut = false,
 						stdout = "",
 						stderr = "",
-						report = if ran then (execution).report else nil,
+						report = if ran then execution.report else nil,
 						detail = if ran then nil else tostring(execution),
 					}
 				end)
 				return { poll = poll }
 			end
 
-			local reportPath = stem .. ".report.json"
-			local logPath = stem .. ".log"
+			local reportPath, logPath = stem .. ".report.json", stem .. ".log"
 			files.removeIfPresent(reportPath)
 			files.removeIfPresent(logPath)
 			local argv = substitute(job.argv, reportPath, job)
-			local deadline = runtime.time.clock() + job.deadlineSeconds
+			local deadline = clock() + job.deadlineSeconds
 			waitingCommands += 1
 			runtime.time.spawn(function()
 				local acquired = acquire(deadline, true)
@@ -239,7 +210,7 @@ local function create(runtime: Runtime): Gate
 				if acquired then
 					ran = Bounded.runWith(
 						argv,
-						math.max(0.001, deadline - runtime.time.clock()),
+						math.max(0.001, deadline - clock()),
 						runtime.process.run,
 						{ env = job.env, cwd = job.cwd },
 						runtime.bounded
@@ -298,28 +269,29 @@ local function create(runtime: Runtime): Gate
 			return { poll = poll }
 		end
 
-		return { now = now, wait = wait, start = start }
-	end
-
-	local function baseOf(settings: Options): string
-		return settings.directory or ".lute/tmp/verify/gate"
+		return { now = options.now or clock, wait = options.wait or wait, start = start }
 	end
 
 	local function run(gate: Gate.Definition, options: Options?): Gate.Outcome
-		local settings: Options = if options ~= nil then options else {}
-		local runId = settings.runId or newRunId()
-		local directory = ("%s/%s"):format(baseOf(settings), safeName(runId))
-		local declared: { string } = table.clone(defaults)
-		local extra: { string } = if settings.capabilities ~= nil then settings.capabilities else {}
-		for _, capability in extra do
-			table.insert(declared, capability)
+		local settings: Options = options or {}
+		local runId: string
+		if settings.runId then
+			runId = settings.runId
+		else
+			sequence += 1
+			runId = ("gate-%d-%d-%d"):format(os.time(), math.floor(runtime.time.clock() * 1e6) % 1000000, sequence)
+		end
+		local baseDir = settings.directory or DEFAULT_DIRECTORY
+		local directory = baseDir .. "/" .. safeName(runId)
+		local declared = table.clone(defaults)
+		for _, cap in settings.capabilities or {} do
+			declared[#declared + 1] = cap
 		end
 		local environment: { [string]: string } = { runtime = "lute" }
-		local supplied: { [string]: string } = if settings.environment ~= nil then settings.environment else {}
-		for key, value in supplied do
-			environment[key] = value
+		for k, v in settings.environment or {} do
+			environment[k] = v
 		end
-		local outcome = Gate.run(gate, executor(settings, directory, runId), {
+		local outcome = Gate.run(gate, executor(settings, directory), {
 			runId = runId,
 			build = settings.build,
 			selection = settings.selection,
@@ -334,12 +306,12 @@ local function create(runtime: Runtime): Gate
 		})
 		local encoded = Wire.encode(outcome)
 		runtime.fs.write(directory .. "/outcome.json", encoded)
-		runtime.fs.write(baseOf(settings) .. "/latest.json", encoded)
+		runtime.fs.write(baseDir .. "/latest.json", encoded)
 		return outcome
 	end
 
 	local function last(gate: Gate.Definition, options: Options?): (Gate.Outcome?, string?)
-		local path = baseOf(if options ~= nil then options else {}) .. "/latest.json"
+		local path = (if options and options.directory then options.directory else DEFAULT_DIRECTORY) .. "/latest.json"
 		if not runtime.fs.exists(path) then
 			return nil, "no earlier outcome at " .. path
 		end
@@ -361,8 +333,8 @@ local function create(runtime: Runtime): Gate
 	end
 
 	local function cli(draft: Gate.Draft, args: { string }, cliOptions: CliOptions?): number
-		local settings: CliOptions = if cliOptions ~= nil then cliOptions else {}
-		local base: Options = if settings.options ~= nil then table.clone(settings.options) else {}
+		local settings: CliOptions = cliOptions or {}
+		local base: Options = if settings.options then table.clone(settings.options) else {}
 		local say = runtime.stdio.print
 		local command, problem = Cli.parse(args)
 		if command == nil then
@@ -370,15 +342,13 @@ local function create(runtime: Runtime): Gate
 			say(settings.usage or Cli.USAGE)
 			return 2
 		end
-		local only = table.clone(command.only)
-		local files = command.files
+		local only, specFiles = table.clone(command.only), command.files
 		local slot = command.shard
 		if slot ~= nil then
-			local weights: Cli.Weights = { producers = {}, files = {} }
 			local path = command.weights
-			if path ~= nil and runtime.fs.exists(path) then
-				weights = readWeights(runtime.fs.read(path))
-			end
+			local weights: Cli.Weights = if path and runtime.fs.exists(path)
+				then readWeights(runtime.fs.read(path))
+				else { producers = {}, files = {} }
 			local share = Cli.shard(draft, slot, weights, command.tiers)
 			say(
 				("gate: shard %d/%d runs %d producer(s) and %d spec file(s), about %d weighted seconds"):format(
@@ -392,10 +362,9 @@ local function create(runtime: Runtime): Gate
 			if #share.only == 0 and #share.files == 0 then
 				return 0
 			end
-			only = share.only
-			files = share.files
+			only, specFiles = share.only, share.files
 		end
-		local narrowed, absent = Cli.narrow(draft, files, only)
+		local narrowed, absent = Cli.narrow(draft, specFiles, only)
 		if narrowed == nil then
 			say(tostring(absent))
 			return 2
@@ -438,29 +407,28 @@ local function create(runtime: Runtime): Gate
 			selection = selected
 		end
 		base.selection = selection
-		if base.observe == nil then
-			base.observe = function(record: Gate.Record)
+		base.observe = base.observe
+			or function(record: Gate.Record)
 				say(("-> %-12s %s"):format(record.status, record.id))
 			end
-		end
 		local outcome = run(gate, base)
 		local recordPath = command.recordWeights
 		if recordPath ~= nil then
-			local known: Cli.Weights = { producers = {}, files = {} }
-			if runtime.fs.exists(recordPath) then
-				known = readWeights(runtime.fs.read(recordPath))
-			end
+			local known: Cli.Weights = if runtime.fs.exists(recordPath)
+				then readWeights(runtime.fs.read(recordPath))
+				else { producers = {}, files = {} }
 			local producerTimes: { Cli.ProducerTime } = {}
-			for _, record in outcome.producers do
-				table.insert(producerTimes, {
+			for i, record in outcome.producers do
+				producerTimes[i] = {
 					id = record.id,
 					timed = record.status == "passed" and record.kind ~= "tests",
 					durationMicros = record.durationMicros,
-				})
+				}
 			end
+			local results = outcome.execution.report.results
 			local resultTimes: { Cli.ResultTime } = {}
-			for _, result in outcome.execution.report.results do
-				table.insert(resultTimes, { source = result.source, durationMicros = result.durationMicros })
+			for i, r in results do
+				resultTimes[i] = { source = r.source, durationMicros = r.durationMicros }
 			end
 			runtime.fs.write(recordPath, Wire.encode(Cli.measured(known, producerTimes, resultTimes)) .. "\n")
 		end
@@ -476,48 +444,39 @@ local function create(runtime: Runtime): Gate
 				end
 			end
 		end
-		for _, result in outcome.execution.report.results do
-			if result.status ~= "passed" and result.status ~= "skipped" and result.status ~= "unsupported" then
+		for _, r in outcome.execution.report.results do
+			if r.status ~= "passed" and r.status ~= "skipped" and r.status ~= "unsupported" then
 				say(
 					("case %s: %s %s"):format(
-						result.id,
-						result.status,
-						if result.failures[1] ~= nil then result.failures[1].message else ""
+						r.id,
+						r.status,
+						if r.failures[1] ~= nil then r.failures[1].message else ""
 					)
 				)
 			end
 		end
 		say(Gate.format(outcome))
-		local verdict = outcome.acceptance.verdict
-		if verdict == "failed" then
-			say(("gate: FAILED (%d producer(s))"):format(#outcome.acceptance.failed))
+		local acc = outcome.acceptance
+		if acc.verdict == "failed" then
+			say(("gate: FAILED (%d producer(s))"):format(#acc.failed))
 			return 1
-		elseif verdict == "selected" then
-			say(("gate: NARROWED run passed (%d producer(s)); this is not the gate"):format(#outcome.acceptance.passed))
-		elseif verdict == "deferred" then
-			say(
-				("gate: PASSED (%d producer(s); deferred: %s)"):format(
-					#outcome.acceptance.passed,
-					table.concat(outcome.acceptance.deferred, ", ")
-				)
-			)
-		else
-			say(("gate: PASSED (%d producer(s))"):format(#outcome.acceptance.passed))
 		end
+		say(
+			if acc.verdict == "selected"
+				then ("gate: NARROWED run passed (%d producer(s)); this is not the gate"):format(#acc.passed)
+				elseif acc.verdict == "deferred" then ("gate: PASSED (%d producer(s); deferred: %s)"):format(
+					#acc.passed,
+					table.concat(acc.deferred, ", ")
+				)
+				else ("gate: PASSED (%d producer(s))"):format(#acc.passed)
+		)
 		return 0
 	end
 
-	return {
-		cli = cli,
-		DEFAULT_DIRECTORY = baseOf {},
-		run = run,
-		writeReport = writeReport,
-		last = last,
-	}
+	return { cli = cli, DEFAULT_DIRECTORY = DEFAULT_DIRECTORY, run = run, writeReport = writeReport, last = last }
 end
 
 local bound = create(LuteRuntime)
-
 return {
 	create = create,
 	cli = bound.cli,

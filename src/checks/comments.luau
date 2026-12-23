@@ -9,7 +9,6 @@ local Text = require "./comment-text"
 local Repository = require "./repository"
 
 type Removal = { start: number, finish: number }
-
 export type Config = {
 	roots: { string }?,
 	files: { string }?,
@@ -22,9 +21,6 @@ export type Config = {
 }
 
 local function check(config: Config): { string }
-	local configFiles: { string } = config.configFiles or {}
-	local files: { string } = config.files or {}
-	local roots: { string } = config.roots or {}
 	local patterns: { string } = config.allowed or {}
 	local findings: { string } = {}
 	local seen: { [string]: boolean } = {}
@@ -34,21 +30,24 @@ local function check(config: Config): { string }
 		end
 		seen[path] = true
 		local text = fs.readFileToString(path)
-		local parsed = parser.parse(text)
-		local walk = visitor.create()
+		local parsed, walk = parser.parse(text), visitor.create()
 		local removals: { Removal } = {}
 		local offsets: { [number]: boolean } = {}
+		local lineStarts = { 1 }
+		local function lineStartOf(line: number): number
+			while #lineStarts < line do
+				local ending = assert((string.find(text, "\n", lineStarts[#lineStarts], true)))
+				lineStarts[#lineStarts + 1] = ending + 1
+			end
+			return lineStarts[line]
+		end
 		walk.visitToken = function(token: syntax.CstToken): boolean
 			for _, trivia in { token.leadingTrivia, token.trailingTrivia } do
 				for _, item in trivia do
 					if item.tag == "whitespace" then
 						continue
 					end
-					local lineStart = 1
-					for _ = 2, item.location.beginLine do
-						local ending = string.find(text, "\n", lineStart, true)
-						lineStart = assert(ending) + 1
-					end
+					local lineStart = lineStartOf(item.location.beginLine)
 					local start = lineStart + item.location.beginColumn - 1
 					local finish = start + #item.text - 1
 					assert(string.sub(text, start, finish) == item.text, "could not locate comment trivia")
@@ -60,30 +59,27 @@ local function check(config: Config): { string }
 						for _, pattern in patterns do
 							if string.match(item.text, pattern) ~= nil then
 								allowed = true
+								break
 							end
 						end
 					end
 					local fragments = config.licenseFragments
-					if fragments ~= nil then
+					if not allowed and fragments ~= nil then
 						local license = true
 						for _, fragment in fragments do
 							if string.find(item.text, fragment, 1, true) == nil then
 								license = false
+								break
 							end
 						end
-						if license then
-							allowed = true
-						end
+						allowed = license
 					end
-					if allowed then
-						continue
-					end
-					if offsets[start] then
+					if allowed or offsets[start] then
 						continue
 					end
 					offsets[start] = true
-					table.insert(removals, { start = start, finish = finish })
-					table.insert(findings, ("%s:%d: prohibited comment"):format(path, item.location.beginLine))
+					removals[#removals + 1] = { start = start, finish = finish }
+					findings[#findings + 1] = ("%s:%d: prohibited comment"):format(path, item.location.beginLine)
 				end
 			end
 			return true
@@ -91,38 +87,39 @@ local function check(config: Config): { string }
 		visitor.visit(parsed.root, walk)
 		walk.visitToken(parsed.eof)
 		if config.write then
-			table.sort(removals, function(left: Removal, right: Removal): boolean
-				return left.start > right.start
+			table.sort(removals, function(a: Removal, b: Removal): boolean
+				return a.start > b.start
 			end)
-			for _, removal in removals do
-				text = string.sub(text, 1, removal.start - 1)
-					.. string.gsub(string.sub(text, removal.start, removal.finish), "[^\n]", " ")
-					.. string.sub(text, removal.finish + 1)
+			for _, r in removals do
+				text = string.sub(text, 1, r.start - 1)
+					.. string.gsub(string.sub(text, r.start, r.finish), "[^\n]", " ")
+					.. string.sub(text, r.finish + 1)
 			end
 			fs.writeStringToFile(path, text)
 		end
 	end
-	for _, root in roots do
+	for _, root in config.roots or {} do
 		for _, path in Walk.paths(root, { ".luau" }) do
 			source(path)
 		end
 	end
-	for _, path in files do
+	for _, path in config.files or {} do
 		source(path)
 	end
 	if config.selection ~= nil then
+		local prefix = (config.selection.root or ".") .. "/"
 		for _, path in Repository.selected(config.selection) do
-			source((config.selection.root or ".") .. "/" .. path)
+			source(prefix .. path)
 		end
 	end
-	for _, path in configFiles do
+	for _, path in config.configFiles or {} do
 		if not fs.exists(path) then
 			continue
 		end
 		local text = fs.readFileToString(path)
 		local starts = Text.hashComments(text)
 		for _, start in starts do
-			table.insert(findings, ("%s:%d: prohibited config comment"):format(path, Walk.lineOf(text, start)))
+			findings[#findings + 1] = ("%s:%d: prohibited config comment"):format(path, Walk.lineOf(text, start))
 		end
 		if config.write then
 			fs.writeStringToFile(path, Text.withoutHashComments(text, starts))

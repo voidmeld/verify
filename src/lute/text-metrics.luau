@@ -62,7 +62,7 @@ local function preload()
 	if sources then
 		return
 	end
-	sources = Archive.open(fs.readFileToString(`{DIRECTORY}/metrics.json`))
+	sources = Archive.open(fs.readFileToString(`{DIRECTORY}/metrics.bin`))
 end
 
 local function faceOf(family: string, weight: string, style: string): Metrics.Face

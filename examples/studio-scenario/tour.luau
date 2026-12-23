@@ -26,8 +26,11 @@ local function run<N>(ports: Ports<N>): Scenario.RouteResult
 	}
 	local series: { [string]: { number } } = {}
 	local function record(name: string, value: number)
-		local values = series[name] or {}
-		series[name] = values
+		local values = series[name]
+		if values == nil then
+			values = {}
+			series[name] = values
+		end
 		table.insert(values, value)
 	end
 	local startedAt = emitter.activeNow()
