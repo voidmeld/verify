@@ -1,33 +1,51 @@
 --!strict
 local D = require "./datatypes"
+local Float = require "./datatypes/float"
 type Vec = D.Vector3Value
 type Frame = D.CFrameValue
 export type Shape = { frame: Frame, half: Vec, radius: number? }
 local V = D.Vector3
+local f32 = Float.f32
 
 local function closest(s: Shape, pt: Vec): Vec
 	local p, h = s.frame:PointToObjectSpace(pt), s.half
 	return s.frame * V.new(math.clamp(p.X, -h.X, h.X), math.clamp(p.Y, -h.Y, h.Y), math.clamp(p.Z, -h.Z, h.Z))
 end
-local function separating(a: Shape, b: Shape): { Vec }
-	local af, bf = a.frame, b.frame
-	local aa, bb = { af.RightVector, af.UpVector, af.ZVector }, { bf.RightVector, bf.UpVector, bf.ZVector }
-	local out = { aa[1], aa[2], aa[3], bb[1], bb[2], bb[3] }
-	for _, x in aa do
-		for _, y in bb do
-			local c = x:Cross(y)
-			if c.Magnitude > 1e-7 then
-				out[#out + 1] = c.Unit
+local function basis(frame: Frame, out: { number }, at: number)
+	local _, _, _, r1, r2, r3, r4, r5, r6, r7, r8, r9 = frame:GetComponents()
+	out[at + 1], out[at + 2], out[at + 3] = r1, r4, r7
+	out[at + 4], out[at + 5], out[at + 6] = r2, r5, r8
+	out[at + 7], out[at + 8], out[at + 9] = r3, r6, r9
+end
+local function separating(a: Shape, b: Shape): ({ number }, number)
+	local out = table.create(45, 0)
+	basis(a.frame, out, 0)
+	basis(b.frame, out, 9)
+	local count = 18
+	for i = 0, 6, 3 do
+		local x1, y1, z1 = out[i + 1], out[i + 2], out[i + 3]
+		for j = 9, 15, 3 do
+			local x2, y2, z2 = out[j + 1], out[j + 2], out[j + 3]
+			local cx, cy, cz = f32(y1 * z2 - z1 * y2), f32(z1 * x2 - x1 * z2), f32(x1 * y2 - y1 * x2)
+			local length = math.sqrt(cx * cx + cy * cy + cz * cz)
+			if f32(length) > 1e-7 then
+				local inverse = f32(1 / f32(length))
+				out[count + 1], out[count + 2], out[count + 3] = f32(cx * inverse), f32(cy * inverse), f32(cz * inverse)
+				count += 3
 			end
 		end
 	end
-	return out
+	return out, count
 end
-local function proj(s: Shape, ax: Vec): number
-	local f, h = s.frame, s.half
-	return h.X * math.abs(f.RightVector:Dot(ax))
-		+ h.Y * math.abs(f.UpVector:Dot(ax))
-		+ h.Z * math.abs(f.ZVector:Dot(ax))
+local function proj(axes: { number }, at: number, h: Vec, x: number, y: number, z: number): number
+	return h.X * math.abs(f32(axes[at + 1] * x + axes[at + 2] * y + axes[at + 3] * z))
+		+ h.Y * math.abs(f32(axes[at + 4] * x + axes[at + 5] * y + axes[at + 6] * z))
+		+ h.Z * math.abs(f32(axes[at + 7] * x + axes[at + 8] * y + axes[at + 9] * z))
+end
+local function offset(a: Shape, b: Shape): (number, number, number)
+	local ax, ay, az = a.frame:GetComponents()
+	local bx, by, bz = b.frame:GetComponents()
+	return f32(ax - bx), f32(ay - by), f32(az - bz)
 end
 local function overlaps(a: Shape, b: Shape): boolean
 	if a.radius and b.radius then
@@ -37,9 +55,14 @@ local function overlaps(a: Shape, b: Shape): boolean
 	elseif b.radius then
 		return overlaps(b, a)
 	end
-	local delta = a.frame.Position - b.frame.Position
-	for _, ax in separating(a, b) do
-		if math.abs(delta:Dot(ax)) > proj(a, ax) + proj(b, ax) then
+	local dx, dy, dz = offset(a, b)
+	local axes, count = separating(a, b)
+	for i = 0, count - 3, 3 do
+		local x, y, z = axes[i + 1], axes[i + 2], axes[i + 3]
+		if
+			math.abs(f32(dx * x + dy * y + dz * z))
+			> proj(axes, 0, a.half, x, y, z) + proj(axes, 9, b.half, x, y, z)
+		then
 			return false
 		end
 	end
@@ -154,20 +177,25 @@ local function cast(a: Shape, dir: Vec, b: Shape): (number?, Vec?, Vec?)
 		end
 		return nil, nil, nil
 	end
-	local delta, near, far, norm = a.frame.Position - b.frame.Position, -math.huge, math.huge, V.zero
-	for _, ax in separating(a, b) do
-		local r, off, spd = proj(a, ax) + proj(b, ax), delta:Dot(ax), dir:Dot(ax)
+	local dx, dy, dz = offset(a, b)
+	local vx, vy, vz = dir.X, dir.Y, dir.Z
+	local near, far, normal, sign = -math.huge, math.huge, -1, 1
+	local axes, count = separating(a, b)
+	for i = 0, count - 3, 3 do
+		local x, y, z = axes[i + 1], axes[i + 2], axes[i + 3]
+		local r = proj(axes, 0, a.half, x, y, z) + proj(axes, 9, b.half, x, y, z)
+		local off, spd = f32(dx * x + dy * y + dz * z), f32(vx * x + vy * y + vz * z)
 		if math.abs(spd) < 1e-9 then
 			if math.abs(off) > r then
 				return nil, nil, nil
 			end
 		else
-			local t0, t1, face = (-r - off) / spd, (r - off) / spd, -ax
+			local t0, t1, face = (-r - off) / spd, (r - off) / spd, -1
 			if t0 > t1 then
-				t0, t1, face = t1, t0, ax
+				t0, t1, face = t1, t0, 1
 			end
 			if t0 > near then
-				near, norm = t0, face
+				near, normal, sign = t0, i, face
 			end
 			far = math.min(far, t1)
 			if near > far then
@@ -178,6 +206,9 @@ local function cast(a: Shape, dir: Vec, b: Shape): (number?, Vec?, Vec?)
 	if near < 0 or near > 1 then
 		return nil, nil, nil
 	end
+	local norm = if normal < 0
+		then V.zero
+		else V.new(sign * axes[normal + 1], sign * axes[normal + 2], sign * axes[normal + 3])
 	local moved: Shape, pts: { Vec } = { frame = a.frame + dir * near, half = a.half }, {}
 	contactSide(moved, b, pts)
 	contactSide(b, moved, pts)

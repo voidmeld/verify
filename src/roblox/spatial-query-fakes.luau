@@ -1,6 +1,7 @@
 --!strict
 local D = require "./datatypes"
 local Frames = require "./datatypes/cframe"
+local Float = require "./datatypes/float"
 local Vectors = require "./datatypes/vector"
 local Enums = require "./datatypes/enum"
 local Names = require "./datatypes/names"
@@ -33,6 +34,10 @@ local function vec(v: Vec): Vec
 	assert((v.X * 0 + v.Y * 0 + v.Z * 0) == 0, "query values must be finite")
 	return v
 end
+local f32 = Float.f32
+local function length(x: number, y: number, z: number): number
+	return f32(math.sqrt(x * x + y * y + z * z))
+end
 local function frm(v: Frame): Frame
 	assert(D.typeName(v) == "CFrame", "query requires CFrame")
 	local a, b, c, d, e, f, g, h, i, j, k, l = v:GetComponents()
@@ -40,13 +45,13 @@ local function frm(v: Frame): Frame
 		(a * 0 + b * 0 + c * 0 + d * 0 + e * 0 + f * 0 + g * 0 + h * 0 + i * 0 + j * 0 + k * 0 + l * 0) == 0,
 		"query values must be finite"
 	)
-	local x, y, z = v.RightVector, v.UpVector, v.ZVector
+	local cx, cy, cz = f32(g * k - j * h), f32(j * e - d * k), f32(d * h - g * e)
 	assert(
-		math.abs(x.Magnitude - 1) < 1e-4
-			and math.abs(y.Magnitude - 1) < 1e-4
-			and math.abs(z.Magnitude - 1) < 1e-4
-			and math.abs(x:Dot(y)) < 1e-4
-			and (x:Cross(y) - z).Magnitude < 1e-4,
+		math.abs(length(d, g, j) - 1) < 1e-4
+			and math.abs(length(e, h, k) - 1) < 1e-4
+			and math.abs(length(f, i, l) - 1) < 1e-4
+			and math.abs(f32(d * e + g * h + j * k)) < 1e-4
+			and length(f32(cx - f), f32(cy - i), f32(cz - l)) < 1e-4,
 		"unsupported: query requires an orthonormal CFrame"
 	)
 	return v

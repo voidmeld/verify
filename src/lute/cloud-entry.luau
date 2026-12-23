@@ -66,7 +66,7 @@ return function(payload, runId, root)
 			if writes[p] then return writes[p] end
 			if p == config.reflection then return root.Reflection.Value end
 			local doc = root.Documents:FindFirstChild(p)
-			if doc then return if p:match("%.rbxm$") then buffer.tostring(encoding:Base64Decode(buffer.fromstring(doc.Value))) else doc.Value end
+			if doc then return if doc:GetAttribute("Base64") then buffer.tostring(encoding:Base64Decode(buffer.fromstring(doc.Value))) else doc.Value end
 			return assert(index.modules[p], "unbundled project input " .. p)
 		end
 		local function kind(p)

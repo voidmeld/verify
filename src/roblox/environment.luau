@@ -152,6 +152,7 @@ local function create(options: Options?): Environment
 	local sharedDefaults = model.sharedDefaults
 	local defaultValueOf = model.defaultValueOf
 	local readProp = Types.readProp
+	local NIL_OVERRIDE = Types.NIL_OVERRIDE
 	local writeProp = Types.writeProp
 
 	type Observer = {
@@ -276,6 +277,42 @@ local function create(options: Options?): Environment
 		end
 	end
 
+	local nameEpoch = Types.epoch
+	local function childNamed(state: State, name: unknown): Instance?
+		local kids = state.children
+		if kids == nil then
+			return nil
+		end
+		local count = #kids
+		if count >= 16 and type(name) == "string" then
+			local epoch = nameEpoch.names
+			if state.nameEpoch == epoch then
+				local index = state.nameIndex
+				if index ~= nil then
+					return index[name]
+				end
+				local built: { [string]: Instance } = {}
+				for position = count, 1, -1 do
+					local child = kids[position]
+					local childName = readProp(stateOf(child), "Name")
+					if type(childName) == "string" then
+						built[childName] = child
+					end
+				end
+				state.nameIndex = built
+				return built[name]
+			end
+			state.nameEpoch, state.nameIndex = epoch, nil
+		end
+		for position = 1, count do
+			local child = kids[position]
+			if readProp(stateOf(child), "Name") == name then
+				return child
+			end
+		end
+		return nil
+	end
+
 	local function valueOf(state: State, key: string): unknown
 		local value = readProp(state, key)
 		if value == nil and state.withheld ~= nil and state.withheld[key] ~= nil then
@@ -355,14 +392,20 @@ local function create(options: Options?): Environment
 	end
 
 	local memberWrites: { [string]: { { callback: (Instance, string) -> (), connected: boolean } } } = {}
+	local propertyKeys: { [string]: string } = {}
 
 	local function announce(state: State, property: string)
+		local key = propertyKeys[property]
+		if key == nil then
+			key = "prop:" .. property
+			propertyKeys[property] = key
+		end
 		if not isA(state.className, "ValueBase") then
 			fireSignal(state, "Changed", property)
-			fireSignal(state, "prop:" .. property)
+			fireSignal(state, key)
 			return
 		end
-		fireSignal(state, "prop:" .. property)
+		fireSignal(state, key)
 		if property == "Value" then
 			fireSignal(state, "Changed", readProp(state, "Value"))
 		end
@@ -573,6 +616,7 @@ local function create(options: Options?): Environment
 		if previous == parent then
 			return
 		end
+		nameEpoch.names += 1
 		local hasKids = state.children ~= nil and #state.children > 0
 		local objects: { Instance } = if hasKids then subtree(object) else { object }
 		local leaving: { Instance } = if previous ~= nil then ancestors(previous) else {}
@@ -778,6 +822,7 @@ local function create(options: Options?): Environment
 		instanceOf = instanceOf,
 		cloneHooks = cloneHooks,
 		stateOf = stateOf,
+		childNamed = childNamed,
 		isObject = isObject,
 		signalFor = signalFor,
 		fireSignal = fireSignal,
@@ -811,10 +856,21 @@ local function create(options: Options?): Environment
 
 	local plainReads = model.plainReads
 	local function readMember(object: Instance, key: string): unknown
-		local state = stateOf(object)
+		local found = objectStates[object]
+		local state = if found ~= nil and found.owner == stateKey then found else stateOf(object)
 		local plain = plainReads[state.className]
 		if plain ~= nil and plain[key] and (state.doubles == nil or state.doubles[key] == nil) then
-			return valueOf(state, key)
+			local overrides = state.values
+			local value = if overrides ~= nil then overrides[key] else nil
+			if value == nil then
+				value = state.classDefaults[key]
+			elseif value == NIL_OVERRIDE then
+				value = nil
+			end
+			if value == nil and state.withheld ~= nil and state.withheld[key] ~= nil then
+				error(state.withheld[key], 0)
+			end
+			return value
 		end
 		if key == "ClassName" or key == "Parent" and state.class.instance then
 			local access = state.class.access[key]
@@ -925,12 +981,9 @@ local function create(options: Options?): Environment
 		if state.class.properties[key] ~= nil or (state.extras ~= nil and state.extras[key]) then
 			return valueOf(state, key)
 		end
-		if state.children ~= nil then
-			for _, child in state.children do
-				if readProp(stateOf(child), "Name") == key then
-					return child
-				end
-			end
+		local child = childNamed(state, key)
+		if child ~= nil then
+			return child
 		end
 		if settings.undeclaredReads == "nil" then
 			return nil
@@ -1059,12 +1112,7 @@ local function create(options: Options?): Environment
 	Names.registerMeta(instanceMetatable, "Instance")
 	Names.registerMeta(objectMetatable, "Object")
 
-	local minted: unknown
-	local mint: { Instance } = setmetatable({}, {
-		__index = function(): unknown
-			return minted
-		end,
-	})
+	local mint = Names.lens<<Instance>>()
 
 	function newObject(
 		className: string,
@@ -1089,9 +1137,7 @@ local function create(options: Options?): Environment
 			values = freshValues
 		end
 		local storage: Storage = {}
-		minted = setmetatable(storage, if class.instance then instanceMetatable else objectMetatable)
-		local object = mint[1]
-		minted = nil
+		local object = mint(setmetatable(storage, if class.instance then instanceMetatable else objectMetatable))
 		local state: State = {
 			owner = stateKey,
 			object = object,

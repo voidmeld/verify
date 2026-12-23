@@ -44,12 +44,12 @@ local RectValueMeta: {
 
 export type RectValue = typeof(setmetatable(RectValueFields, RectValueMeta))
 
-local UDimKind = Names.behavior("UDim", { quoted = true })
+local UDimKind = Names.behavior("UDim", { quoted = true, direct = true })
 local UDim2Kind = Names.behavior "UDim2"
 local RectKind = Names.behavior("Rect", { quoted = true })
 
 local function udim(scale: number, offset: number): UDimValue
-	return Names.make(UDimKind, { f32(scale), Float.int32(offset) })
+	return Names.make(UDimKind, { Scale = f32(scale), Offset = Float.int32(offset) })
 end
 
 local function fieldParts(fields: Names.Fields): (number, number, number, number)
@@ -64,7 +64,7 @@ end
 
 local function udimParts(value: unknown): (number, number)
 	local fields = Names.fields(value)
-	local s, o = fields[1], fields[2]
+	local s, o = fields.Scale, fields.Offset
 	assert(type(s) == "number" and type(o) == "number")
 	return s, o
 end
@@ -89,12 +89,7 @@ local function scale(value: number): string
 	return Float.general(value, 9)
 end
 
-UDimKind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "Scale" then
-		return fields[1]
-	elseif key == "Offset" then
-		return fields[2]
-	end
+UDimKind.fields.__index = function(_fields: Names.Fields, key: unknown): unknown
 	return Names.missing(UDimKind, key)
 end
 UDimKind.meta.__add = function(a: UDimValue, b: UDimValue): UDimValue

@@ -39,6 +39,10 @@ type AccessMode = "read" | "write" | "none" | "callback"
 
 local resolvedDatabases: { [Database]: Resolved } = setmetatable({}, { __mode = "ks" })
 local TERRAIN_PLACEMENT = { "CFrame", "Position", "Orientation", "Rotation", "PivotOffset" }
+local ENUM_TYPES: { [string]: string } = {}
+local function isClass(v: unknown, exp: string): boolean
+	return v == nil or (Environment.isInstance(v) and Environment.assertInstance(v):IsA(exp))
+end
 local NUMERIC = {
 	float = true,
 	double = true,
@@ -143,6 +147,10 @@ local function create(opts: Options): Environment.Environment
 		defs[name] = merged
 	end
 	local doubles: { [string]: boolean }, cVal, cDef = {}, opts.validateProperty, opts.defaultProperty
+	local function isEnum(v: unknown, exp: string, enum: string): boolean
+		local found = if opts.enumType then opts.enumType(v) else ""
+		return found == exp or found == enum
+	end
 	local env = Environment.create {
 		scheduler = opts.scheduler,
 		builtins = false,
@@ -172,26 +180,34 @@ local function create(opts: Options): Environment.Environment
 			local known = if k == "Parent" or doubles[cls] then nil else props[cls]
 			local prop = if known then known[k] else nil
 			if prop then
-				local exp, act = prop.Datatype, if Environment.isInstance(v) then "Instance" else opts.typeName(v)
+				local exp = prop.Datatype
 				local ok = if NUMERIC[exp]
 					then type(v) == "number"
 					elseif exp == "bool" or exp == "Bool" then type(v) == "boolean"
-					elseif exp == "Content" or exp == "ContentId" then act == "string" or act == exp
-					elseif exp == "Ref" then v == nil or Environment.isInstance(v)
-					elseif exp == "PhysicalProperties" then v == nil or act == "PhysicalProperties"
-					elseif exp == "OptionalCFrame" then v == nil or act == "CFrame"
-					elseif exp:sub(1, 5) == "Enum." then (function(): boolean
-						local et = if act == "EnumItem" and opts.enumType then opts.enumType(v) else ""
-						return et == exp or et == exp:sub(6)
-					end)()
-					elseif defs[exp] then v == nil or (Environment.isInstance(v) and Environment.assertInstance(v)
-						:IsA(exp))
-					else act == exp or (exp == "String" and act == "string")
-				if ok and exp == "Ref" and v ~= nil and opts.referenceClass then
-					local tgt = opts.referenceClass(cls, k)
-					ok = if tgt then Environment.assertInstance(v):IsA(tgt) else ok
+					elseif exp == "string" or exp == "String" then type(v) == "string"
+					else nil
+				if ok ~= true then
+					local act = if Environment.isInstance(v) then "Instance" else opts.typeName(v)
+					local enum = ENUM_TYPES[exp]
+					if enum == nil then
+						enum = if exp:sub(1, 5) == "Enum." then exp:sub(6) else ""
+						ENUM_TYPES[exp] = enum
+					end
+					ok = if ok == false
+						then false
+						elseif exp == "Content" or exp == "ContentId" then act == "string" or act == exp
+						elseif exp == "Ref" then v == nil or Environment.isInstance(v)
+						elseif exp == "PhysicalProperties" then v == nil or act == "PhysicalProperties"
+						elseif exp == "OptionalCFrame" then v == nil or act == "CFrame"
+						elseif enum ~= "" then act == "EnumItem" and isEnum(v, exp, enum)
+						elseif defs[exp] then isClass(v, exp)
+						else act == exp
+					if ok and exp == "Ref" and v ~= nil and opts.referenceClass then
+						local tgt = opts.referenceClass(cls, k)
+						ok = if tgt then Environment.assertInstance(v):IsA(tgt) else ok
+					end
+					assert(ok, cls .. "." .. k .. " requires " .. exp .. ", received " .. act)
 				end
-				assert(ok, cls .. "." .. k .. " requires " .. exp .. ", received " .. act)
 			end
 			if cVal then
 				return cVal(cls, k, v, op)

@@ -19,6 +19,7 @@ export type Dependencies = {
 	cloneHooks: { { callback: Types.CloneHook, connected: boolean } },
 	root: () -> Instance,
 	stateOf: (unknown) -> State,
+	childNamed: (State, unknown) -> Instance?,
 	isObject: (unknown) -> boolean,
 	signalFor: (State, string) -> Signal,
 	fireSignal: (State, string, ...unknown) -> (),
@@ -44,6 +45,7 @@ local function create(dependencies: Dependencies)
 	local instanceOf = dependencies.instanceOf
 	local cloneHooks = dependencies.cloneHooks
 	local stateOf = dependencies.stateOf
+	local childNamed = dependencies.childNamed
 	local isObject = dependencies.isObject
 	local signalFor = dependencies.signalFor
 	local fireSignal = dependencies.fireSignal
@@ -132,12 +134,9 @@ local function create(dependencies: Dependencies)
 				if timeout ~= nil and timeout <= 0 then
 					error("illegal argument #2 (timeOut must be greater than 0)", 2)
 				end
-				if state.children ~= nil then
-					for _, child in state.children do
-						if readProp(stateOf(child), "Name") == name then
-							return child
-						end
-					end
+				local present = childNamed(state, name)
+				if present ~= nil then
+					return present
 				end
 				local result = scheduler.block(function(waiter: thread)
 					local finished = false
@@ -220,18 +219,22 @@ local function create(dependencies: Dependencies)
 		elseif key == "FindFirstChild" or key == "FindFirstChildOfClass" or key == "FindFirstChildWhichIsA" then
 			return function(_self: Instance, name: string, recursive: boolean?): Instance?
 				local function search(parent: Instance): Instance?
-					local kids = stateOf(parent).children
+					local parentState = stateOf(parent)
+					local kids = parentState.children
 					if kids == nil then
 						return nil
 					end
-					for _, child in kids do
-						local candidate = stateOf(child)
-						if
-							(key == "FindFirstChild" and readProp(candidate, "Name") == name)
-							or (key ~= "FindFirstChild" and candidate.className == name)
-							or (key == "FindFirstChildWhichIsA" and isA(candidate.className, name))
-						then
-							return child
+					if key == "FindFirstChild" then
+						local found = childNamed(parentState, name)
+						if found ~= nil or recursive ~= true then
+							return found
+						end
+					else
+						for _, child in kids do
+							local className = stateOf(child).className
+							if className == name or (key == "FindFirstChildWhichIsA" and isA(className, name)) then
+								return child
+							end
 						end
 					end
 					if key ~= "FindFirstChildOfClass" and recursive == true then

@@ -114,41 +114,32 @@ local function checkEpsilon(epsilon: number?): number
 	return value
 end
 
-local Vector2Kind = Names.behavior "Vector2"
-local Vector3Kind = Names.behavior "Vector3"
+local Vector2Kind = Names.behavior("Vector2", { direct = true })
+local Vector3Kind = Names.behavior("Vector3", { direct = true })
 local Vector2int16Kind = Names.behavior("Vector2int16", { quoted = true })
 local Vector3int16Kind = Names.behavior("Vector3int16", { quoted = true })
 
-local castSlot: unknown
-local cast2: { Vector2Value } = setmetatable({}, {
-	__index = function(): unknown
-		return castSlot
-	end,
-})
-local cast3: { Vector3Value } = setmetatable({}, {
-	__index = function(): unknown
-		return castSlot
-	end,
-})
+local cast2 = Names.lens<<Vector2Value>>()
+local cast3 = Names.lens<<Vector3Value>>()
 
 local function make2(x: number, y: number): Vector2Value
-	return Names.make(Vector2Kind, { f32(x), f32(y) })
+	return Names.make(Vector2Kind, { X = f32(x), Y = f32(y) })
 end
 
 local function make3(x: number, y: number, z: number): Vector3Value
-	return Names.make(Vector3Kind, { f32(x), f32(y), f32(z) })
+	return Names.make(Vector3Kind, { X = f32(x), Y = f32(y), Z = f32(z) })
 end
 
 local function xy(value: unknown): (number, number)
 	local f = Names.fields(value)
-	local x, y = f[1], f[2]
+	local x, y = f.X, f.Y
 	assert(type(x) == "number" and type(y) == "number")
 	return x, y
 end
 
 local function xyz(value: unknown): (number, number, number)
 	local f = Names.fields(value)
-	local x, y, z = f[1], f[2], f[3]
+	local x, y, z = f.X, f.Y, f.Z
 	assert(type(x) == "number" and type(y) == "number" and type(z) == "number")
 	return x, y, z
 end
@@ -157,20 +148,14 @@ local function expect2(value: unknown, position: number): Vector2Value
 	if not Names.is(value, Vector2Kind) then
 		return Names.argument(position, "Vector2", value)
 	end
-	castSlot = value
-	local found = cast2[1]
-	castSlot = nil
-	return found
+	return cast2(value)
 end
 
 local function expect3(value: unknown, position: number): Vector3Value
 	if not Names.is(value, Vector3Kind) then
 		return Names.argument(position, "Vector3", value)
 	end
-	castSlot = value
-	local found = cast3[1]
-	castSlot = nil
-	return found
+	return cast3(value)
 end
 
 local methods2: Methods = {}
@@ -296,10 +281,10 @@ function methods3.FuzzyEq(self: Vector3Value, other: unknown, epsilon: number?):
 end
 
 Vector2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "X" or key == "x" then
-		return fields[1]
-	elseif key == "Y" or key == "y" then
-		return fields[2]
+	if key == "x" then
+		return fields.X
+	elseif key == "y" then
+		return fields.Y
 	end
 	local method = methods2[key]
 	if method ~= nil then
@@ -316,12 +301,12 @@ Vector2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unkno
 end
 
 Vector3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "X" or key == "x" then
-		return fields[1]
-	elseif key == "Y" or key == "y" then
-		return fields[2]
-	elseif key == "Z" or key == "z" then
-		return fields[3]
+	if key == "x" then
+		return fields.X
+	elseif key == "y" then
+		return fields.Y
+	elseif key == "z" then
+		return fields.Z
 	end
 	local method = methods3[key]
 	if method ~= nil then
@@ -472,27 +457,19 @@ Vector3Kind.meta.__tostring = function(v: Vector3Value): string
 	return Float.shortest(v.X) .. ", " .. Float.shortest(v.Y) .. ", " .. Float.shortest(v.Z)
 end
 
-local integerComponents: { [unknown]: Components } = {}
-Names.weak(integerComponents)
-
 local function makeInt2(x: number, y: number): Vector2int16Value
-	local fields: Components = { X = Float.int16(x), Y = Float.int16(y) }
-	local made: Vector2int16Value = Names.make(Vector2int16Kind, fields)
-	integerComponents[made] = fields
-	return made
+	return Names.make(Vector2int16Kind, { X = Float.int16(x), Y = Float.int16(y) })
 end
 
 local function makeInt3(x: number, y: number, z: number): Vector3int16Value
-	local fields: Components = { X = Float.int16(x), Y = Float.int16(y), Z = Float.int16(z) }
-	local made: Vector3int16Value = Names.make(Vector3int16Kind, fields)
-	integerComponents[made] = fields
-	return made
+	return Names.make(Vector3int16Kind, { X = Float.int16(x), Y = Float.int16(y), Z = Float.int16(z) })
 end
 
 local function components(value: unknown): Components
-	local fields = integerComponents[value]
-	local z = rawget(fields, "Z")
-	return { X = fields.X, Y = fields.Y, Z = if type(z) == "number" then z else nil }
+	local fields = Names.fields(value)
+	local x, y, z = fields.X, fields.Y, fields.Z
+	assert(type(x) == "number" and type(y) == "number")
+	return { X = x, Y = y, Z = if type(z) == "number" then z else nil }
 end
 
 local function integer(
@@ -629,10 +606,7 @@ return {
 		if not Names.is(value, Vector3Kind) then
 			return nil
 		end
-		castSlot = value
-		local found = cast3[1]
-		castSlot = nil
-		return found
+		return cast3(value)
 	end,
 	expect2 = expect2,
 	expect3 = expect3,

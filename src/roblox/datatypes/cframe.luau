@@ -56,43 +56,49 @@ local ROTATION = {}
 local UNIT_TOLERANCE = 1e-5
 local IDENTITY = table.freeze { 1, 0, 0, 0, 1, 0, 0, 0, 1 }
 
-local CFrameKind = Names.behavior "CFrame"
+local CFrameKind = Names.behavior("CFrame", { direct = true })
 
-local frames: { [unknown]: CFrameValue? } = {}
-local rotations: { [unknown]: Rotation } = {}
-Names.weak(frames)
-Names.weak(rotations)
+local asFrame = Names.lens<<CFrameValue>>()
+local asRotation = Names.lens<<Rotation>>()
 
 local function make(x: number, y: number, z: number, rotation: Rotation): CFrameValue
 	local r = table.create(9, 0)
 	for index = 1, 9 do
 		r[index] = f32(rotation[index])
 	end
-	local fields: Names.Fields = { X = f32(x), Y = f32(y), Z = f32(z), [ROTATION] = table.freeze(r) }
-	local made: CFrameValue = Names.make(CFrameKind, fields)
-	frames[made], frames[fields] = made, made
-	rotations[made], rotations[fields] = r, r
-	return made
+	return Names.make(CFrameKind, { X = f32(x), Y = f32(y), Z = f32(z), [ROTATION] = table.freeze(r) })
+end
+
+local function rotationIn(fields: Names.Fields): Rotation
+	return asRotation(fields[ROTATION])
 end
 
 local function rotationOf(frame: CFrameValue): Rotation
-	return rotations[frame]
+	return rotationIn(Names.fields(frame))
 end
 
 local function expectFrame(value: unknown, position: number): CFrameValue
-	local found = frames[value]
-	if not found then
+	if not Names.is(value, CFrameKind) then
 		return Names.argument(position, "CFrame", value)
 	end
-	return found
+	return asFrame(value)
 end
 
 local function expectVector(value: unknown, position: number): Vector3Value
 	return Vector.expect3(value, position)
 end
 
+local scratch = buffer.create(4)
+
 local function dot(a1: number, b1: number, a2: number, b2: number, a3: number, b3: number): number
-	return f32(f32(f32(a1 * b1) + f32(a2 * b2)) + f32(a3 * b3))
+	buffer.writef32(scratch, 0, a1 * b1)
+	local p = buffer.readf32(scratch, 0)
+	buffer.writef32(scratch, 0, a2 * b2)
+	buffer.writef32(scratch, 0, p + buffer.readf32(scratch, 0))
+	p = buffer.readf32(scratch, 0)
+	buffer.writef32(scratch, 0, a3 * b3)
+	buffer.writef32(scratch, 0, p + buffer.readf32(scratch, 0))
+	return buffer.readf32(scratch, 0)
 end
 
 local function multiply(ar: Rotation, br: Rotation): Rotation
@@ -385,11 +391,9 @@ CFrameKind.fields.__index = function(fields: Names.Fields, key: unknown): unknow
 	if method ~= nil then
 		return method
 	end
-	local frame = frames[fields]
-	assert(frame ~= nil)
-	local r = rotations[fields]
+	local r = rotationIn(fields)
 	if key == "Position" or key == "p" then
-		return Vector3.new(frame.X, frame.Y, frame.Z)
+		return Vector3.new(fields.X, fields.Y, fields.Z)
 	elseif key == "Rotation" then
 		return make(0, 0, 0, r)
 	elseif key == "RightVector" or key == "XVector" then

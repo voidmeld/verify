@@ -236,6 +236,7 @@ return {
 	factory = Bundle.factory,
 	resolve = Bundle.resolve,
 	archive = Bundle.archive,
+	document = Bundle.document,
 	dispatch = dispatch,
 	reports = reports,
 	deliver = deliver,

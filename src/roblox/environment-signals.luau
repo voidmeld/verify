@@ -10,12 +10,8 @@ type Meter = {
 	connect: ((...unknown) -> (), early: boolean?) -> Connection,
 }
 
-local WEAK, heldWait: unknown = { __mode = "ks" }, nil
-local waitSlot: { <A...>(Signal<A...>) -> A... } = setmetatable({}, {
-	__index = function(): unknown
-		return heldWait
-	end,
-})
+type Wait = <A...>(Signal<A...>) -> A...
+local WEAK, asWait = { __mode = "ks" }, Names.lens<<Wait>>()
 local function first(...: unknown): unknown
 	local v = ...
 	return v
@@ -51,8 +47,24 @@ local function create(sched: Scheduler.Scheduler, errors: { string }, raising: b
 		end
 	end
 	local function newSignal<A...>(initFires: number?): Signal<A...>
-		type Rec = { run: (A...) -> (), connected: boolean, early: boolean, connection: Connection, context: unknown }
+		type Rec = {
+			handler: (A...) -> (),
+			connected: boolean,
+			early: boolean,
+			connection: Connection,
+			context: unknown,
+		}
 		local live: { Rec }, leading, fired = {}, 0, initFires or 0
+		local function invoke(r: Rec, ...: A...)
+			local ok, err: unknown = pcall(r.handler, ...)
+			if not ok then
+				local msg = tostring(err)
+				errors[#errors + 1] = msg
+				if not raising then
+					collected(msg)
+				end
+			end
+		end
 		local function attach(handler: (A...) -> (), early: boolean?): Connection
 			local conn: Connection
 			local rec: Rec
@@ -74,16 +86,7 @@ local function create(sched: Scheduler.Scheduler, errors: { string }, raising: b
 			}
 			Names.register(conn, "RBXScriptConnection")
 			rec = {
-				run = function(...: A...)
-					local ok, err: unknown = pcall(handler, ...)
-					if not ok then
-						local msg = tostring(err)
-						errors[#errors + 1] = msg
-						if not raising then
-							collected(msg)
-						end
-					end
-				end,
+				handler = handler,
 				connected = true,
 				early = early == true,
 				connection = conn,
@@ -117,9 +120,9 @@ local function create(sched: Scheduler.Scheduler, errors: { string }, raising: b
 			if not r.connected then
 				return
 			elseif r.context ~= nil then
-				sched.spawnTagged(r.context, r.run, ...)
+				sched.spawnTagged(r.context, invoke, r, ...)
 			else
-				sched.spawn(r.run, ...)
+				sched.spawn(invoke, r, ...)
 			end
 		end
 		local function dispatch(_: Signal<A...>, ...: A...)
@@ -144,9 +147,7 @@ local function create(sched: Scheduler.Scheduler, errors: { string }, raising: b
 				end
 			end
 		end
-		heldWait = wait
-		local typedWait = waitSlot[1]
-		heldWait = nil
+		local typedWait = asWait(wait)
 		local signal: Signal<A...> = {
 			Connect = function(_: Signal<A...>, h: (A...) -> ()): Connection
 				return attach(h)

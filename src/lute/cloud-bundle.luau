@@ -51,6 +51,19 @@ local function stringValue(value: string): Record
 	return { ["$className"] = "StringValue", ["$properties"] = { Value = value } }
 end
 
+function Bundle.binary(path: string): boolean
+	return path:match "%.rbxm$" ~= nil or path:match "%.bin$" ~= nil
+end
+
+function Bundle.document(path: string, bytes: string): Record
+	if not Bundle.binary(path) then
+		return stringValue(bytes)
+	end
+	local node = stringValue(Base64.encode(bytes))
+	node["$attributes"] = { Base64 = true }
+	return node
+end
+
 local SUPPLIED = [[
 game workspace Workspace script require getfenv setfenv Instance typeof type print warn task wait spawn delay tick time elapsedTime os utf8 debug shared _G UserSettings
 Vector2 Vector3 Vector2int16 Vector3int16 CFrame Ray Region3 RaycastParams Random OverlapParams Color3 BrickColor UDim UDim2 Rect NumberRange NumberSequence NumberSequenceKeypoint ColorSequence ColorSequenceKeypoint Font TweenInfo Content FloatCurveKey Path2DControlPoint Enum
@@ -138,7 +151,7 @@ local function mountProject(project: Project, tree: Record, files: Map, data: Ma
 	local documentTree: Record = { ["$className"] = "Folder" }
 	for path, bytes in documents do
 		safe(path)
-		documentTree[path] = stringValue(if path:match "%.rbxm$" then Base64.encode(bytes) else bytes)
+		documentTree[path] = Bundle.document(path, bytes)
 	end
 	tree.Documents = documentTree
 	tree.Project =

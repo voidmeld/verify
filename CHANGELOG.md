@@ -3,6 +3,23 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.23.0
+
+- Cloud bundles now base64-encode `.bin` project documents (such as `fixtures/text/metrics.bin`) as well as `.rbxm`,
+  and mark encoded documents with a `Base64` attribute so the cloud entry restores identical bytes;
+  `Lute.cloudChecks.document` exposes the encoder.
+- Simulated `Vector2`, `Vector3`, `Color3`, `UDim` and `CFrame` values keep genuine `userdata` but index their fields
+  through a direct table, so component reads skip two Luau calls (named fields cost `Vector3`/`Color3` +80 B per
+  value); `CFrame` and `Vector*int16` drop four and one per-value weak side tables (CFrame heap −12%).
+- Spatial queries run separating-axis tests and orthonormal checks on f32-rounded numbers instead of temporary
+  `Vector3` values, with bit-identical results (the spatial index spec runs 3.8× faster).
+- `FindFirstChild`, `WaitForChild` and child member reads use an epoch-checked name index for parents with at least 16
+  children (`FindFirstChild` over 3,000 children is 130× faster).
+- Reflection property validation checks numeric, boolean and string types before it resolves a type name and caches
+  `Enum.` prefixes; signal connections share one dispatcher; property announcements cache `prop:` keys.
+- Shared one generic `Names.lens` cast across datatypes, the engine adapter, signals and instance minting.
+- Fixed `src/scenario/frame-timing.luau` typechecking under `luau-lsp@1.70.1`.
+
 ## 0.22.3
 
 - Replaced `string:format` with string interpolation in `src/lute/studio-scenario.luau` for clean `luau-lsp@1.70.1`

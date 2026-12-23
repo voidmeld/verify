@@ -132,15 +132,15 @@ local function interpolate(a: unknown, b: unknown, t: number): unknown
 		return lerp(Values.number(left[slot]), Values.number(right[slot]), t)
 	end
 	if kind == "Color3" then
-		return Datatypes.Color3.new(at(1), at(2), at(3))
+		return Datatypes.Color3.new(c "R", c "G", c "B")
 	elseif kind == "Vector2" then
-		return Datatypes.Vector2.new(at(1), at(2))
+		return Datatypes.Vector2.new(c "X", c "Y")
 	elseif kind == "Vector2int16" then
 		return Datatypes.Vector2int16.new(c "X", c "Y")
 	elseif kind == "Vector3" then
-		return Datatypes.Vector3.new(at(1), at(2), at(3))
+		return Datatypes.Vector3.new(c "X", c "Y", c "Z")
 	elseif kind == "UDim" then
-		return Datatypes.UDim.new(at(1), math.round(at(2)))
+		return Datatypes.UDim.new(c "Scale", math.round(c "Offset"))
 	elseif kind == "UDim2" then
 		return Datatypes.UDim2.new(at(1), math.round(at(2)), at(3), math.round(at(4)))
 	elseif kind == "Rect" then
