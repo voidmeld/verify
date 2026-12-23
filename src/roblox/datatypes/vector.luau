@@ -295,7 +295,7 @@ function methods3.FuzzyEq(self: Vector3Value, other: unknown, epsilon: number?):
 	return fuzzy(self.X, v.X, limit) and fuzzy(self.Y, v.Y, limit) and fuzzy(self.Z, v.Z, limit)
 end
 
-Vector2Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+Vector2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "X" or key == "x" then
 		return fields[1]
 	elseif key == "Y" or key == "y" then
@@ -315,7 +315,7 @@ Vector2Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
 	return Names.invalid(key, "Vector2")
 end
 
-Vector3Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+Vector3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "X" or key == "x" then
 		return fields[1]
 	elseif key == "Y" or key == "y" then

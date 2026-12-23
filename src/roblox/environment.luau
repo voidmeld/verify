@@ -611,6 +611,12 @@ local function create(options: Options?): Environment
 			local descendantState = stateOf(descendant)
 			descendantState.removing = false
 			if previous ~= nil and descendant == object then
+				local oldOrder = descendantState.parentOrder
+				if oldOrder ~= nil and table.find(leaving, previous) == nil then
+					local orders: { [Instance]: number } = descendantState.ancestryOrders or {}
+					descendantState.ancestryOrders = orders
+					orders[previous] = oldOrder
+				end
 				descendantState.parentOrder = nil
 			end
 			if descendantState.ancestryOrders ~= nil then

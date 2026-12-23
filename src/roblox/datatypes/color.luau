@@ -177,7 +177,7 @@ local methods: { [unknown]: unknown } = {
 	ToHex = toHex,
 }
 
-Color3Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+Color3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "R" or key == "r" then
 		return fields[1]
 	elseif key == "G" or key == "g" then

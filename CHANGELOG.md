@@ -3,6 +3,14 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.22.2
+
+- Restored genuine `userdata` (`newproxy(true)`) representation for simulated Roblox datatypes in `datatypes/names.luau`
+  while keeping compact array storage and lazy `UDim` sub-objects, ensuring `type(v) == "userdata"` everywhere outside
+  `place-runtime`.
+- Fixed `environment.luau` `move()` to preserve `parentOrder` in `ancestryOrders` when reparenting under a descendant of
+  the previous parent.
+
 ## 0.22.1
 
 - Made `environment` layout invalidation (`stampDown`) O(depth) via `downStamp` instead of O(subtree), eliminating

@@ -18,9 +18,10 @@ local registered: { [unknown]: string } = {}
 weak(registered)
 local registeredMeta: { [unknown]: string } = {}
 local kindByMeta: { [unknown]: Behavior } = {}
+local fieldStore: { [unknown]: Fields } = setmetatable({}, { __mode = "ks" })
 
 local function behaviorOf(value: unknown): Behavior?
-	if type(value) ~= "table" then
+	if type(value) ~= "userdata" and type(value) ~= "table" then
 		return nil
 	end
 	return kindByMeta[proxyMetatable(value)]
@@ -31,7 +32,7 @@ local function registeredOf(value: unknown): string?
 	if direct ~= nil then
 		return direct
 	end
-	if type(value) == "table" then
+	if type(value) == "userdata" or type(value) == "table" then
 		return registeredMeta[proxyMetatable(value)]
 	end
 	return nil
@@ -92,13 +93,13 @@ local function behavior(name: string, options: BehaviorOptions?): Behavior
 		end,
 	}
 	local meta: { [string]: unknown } = {
-		__index = function(self: Fields, key: unknown): unknown
+		__index = function(self: unknown, key: unknown): unknown
 			local lookup = fieldMeta.__index
 			if type(lookup) == "function" then
 				rawBox[1] = lookup
 				local fn: (Fields, unknown) -> unknown = makeBox[1]
 				rawBox[1] = nil
-				return fn(self, key)
+				return fn(fieldStore[self], key)
 			end
 			return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
 		end,
@@ -150,18 +151,21 @@ local function missing(kind: Behavior, key: unknown): never
 end
 
 local function make(kind: Behavior, fields: Fields)
-	rawBox[1] = setmetatable(fields, kind.meta)
-	local out = makeBox[1]
-	rawBox[1] = nil
-	return out
+	local proxy = newproxy(true)
+	local mt = proxyMetatable(proxy)
+	if type(mt) == "table" then
+		for key, handler in kind.meta do
+			mt[key] = handler
+		end
+	end
+	fieldStore[proxy] = fields
+	return proxy
 end
 
 local function fields(value: unknown): Fields
-	assert(type(value) == "table")
-	rawBox[1] = value
-	local out: Fields = makeBox[1]
-	rawBox[1] = nil
-	return out
+	local stored = fieldStore[value]
+	assert(stored ~= nil)
+	return stored
 end
 
 local function of(value: unknown): string?
