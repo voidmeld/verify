@@ -2,6 +2,7 @@
 local Environment = require "./environment"
 local Datatypes = require "./datatypes"
 local Vm = require "./value"
+local Names = require "./datatypes/names"
 
 export type Connection = { Disconnect: (Connection) -> () }
 export type Signal<A... = ...unknown> = { Connect: (Signal<A...>, (A...) -> ()) -> Connection }
@@ -51,24 +52,11 @@ export type Library = {
 	},
 }
 
-local held: unknown
-local lens = {
-	__index = function(): unknown
-		return held
-	end,
-}
-local instanceSlot: { Instance } = setmetatable({}, lens)
-local frameValueSlot: { CFrame } = setmetatable({}, lens)
-local signalSlot: { Signal<()> } = setmetatable({}, lens)
-local frameSlot: { Signal<number> } = setmetatable({}, lens)
+local asInstance = Names.lens<<Instance>>()
+local asFrame = Names.lens<<CFrame>>()
+local asSignal = Names.lens<<Signal<()>>>()
+local asFrameSignal = Names.lens<<Signal<number>>>()
 local DEFAULT_LIB: Library = { typeName = Environment.typeName, datatypes = Datatypes }
-
-local function take<T>(slot: { T }, value: unknown): T
-	held = value
-	local out = slot[1]
-	held = nil
-	return out
-end
 local function callMethod(value: unknown, name: string, ...: unknown): Vm.Value
 	local target = Vm.value(value)
 	return (Vm.invoke(Vm.read(target, name), target, ...))
@@ -79,16 +67,16 @@ local function create(env: Environment.Environment, library: Library?): Engine
 	local dt = src.datatypes
 	return {
 		new = function(cls: string): Instance
-			return take(instanceSlot, env.createInstance(cls))
+			return asInstance(env.createInstance(cls))
 		end,
-		heartbeat = take(frameSlot, env.heartbeat),
+		heartbeat = asFrameSignal(env.heartbeat),
 		clock = env.now,
 		typeName = src.typeName,
 		destroy = function(v: unknown)
 			callMethod(v, "Destroy")
 		end,
 		propertyChanged = function(v: unknown, prop: string): Signal<()>
-			return take(signalSlot, callMethod(v, "GetPropertyChangedSignal", prop))
+			return asSignal(callMethod(v, "GetPropertyChangedSignal", prop))
 		end,
 		datatypes = {
 			Vector2 = dt.Vector2.new,
@@ -98,7 +86,7 @@ local function create(env: Environment.Environment, library: Library?): Engine
 			UDim2 = dt.UDim2.new,
 			CFrame = function(pos: Vector3, rot: { number }): CFrame
 				assert(#rot == 9, "CFrame rotation requires nine components")
-				return take(frameValueSlot, dt.CFrame.new(pos.X, pos.Y, pos.Z, table.unpack(rot, 1, 9)))
+				return asFrame(dt.CFrame.new(pos.X, pos.Y, pos.Z, table.unpack(rot, 1, 9)))
 			end,
 		},
 		readCFrame = function(v: CFrame): (number, number, number, { number })

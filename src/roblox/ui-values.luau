@@ -30,12 +30,12 @@ end
 
 local function vector(value: unknown): Vector
 	local valueFields = fields(value, "Vector2")
-	return { X = number(valueFields[1]), Y = number(valueFields[2]) }
+	return { X = number(valueFields.X), Y = number(valueFields.Y) }
 end
 
 local function dimension(value: unknown): Dimension
 	local valueFields = fields(value, "UDim")
-	return { Scale = number(valueFields[1]), Offset = number(valueFields[2]) }
+	return { Scale = number(valueFields.Scale), Offset = number(valueFields.Offset) }
 end
 
 local function dimensions(value: unknown): Dimensions

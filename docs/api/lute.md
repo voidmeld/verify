@@ -129,7 +129,7 @@ Source: [cloud-checks](../../src/lute/cloud-checks.luau), [planner](../../src/lu
 | `balance(groups, localSecondsByPath, slots, limits, secondsPerSlot)` | Selects cloud subset when local execution saves a start window. |
 | `pack(groups, commit, limits)` / `plan(groups, commit, limits)` | Packs `CloudBatch`es or builds `CloudPlan` (`paths`, `batches`, `covered` journeys). Invalid budgets/duplicates/oversized raise. |
 | `build(paths, directory, options)` | Writes entry, module tree, and binary model in a fresh private absolute directory; returns model path. |
-| `resolve(options, file, target)` / `factory(source)` / `archive(bytes)` | Resolves imports, binds module factories, or chunks large binaries; escaping/unresolved imports raise. |
+| `resolve(options, file, target)` / `factory(source)` / `archive(bytes)` / `document(path, bytes)` | Resolves imports, binds module factories, chunks large binaries, or builds a project document node (`.rbxm`/`.bin` bytes are base64 with a `Base64` attribute and decode byte-exact in the cloud entry); escaping/unresolved imports raise. |
 | `dispatch(host, places, bundleBytes, batches, runId, receive?)` | Runs one `bundleHost` call with optional `receive(index, result)` callback; mismatched run IDs/foreign reports raise. |
 | `reports(batch, report, covered?)` | Extracts validated per-group reports (preserves failures; covered journeys require passing owner and exact IDs). |
 | `deliver(workerBatch, group, report, commit)` | Validates whole-spec report for one `Core.PlanBatch` unit (`group.id .. ":" .. locator`). |

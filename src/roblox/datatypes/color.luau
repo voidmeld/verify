@@ -52,35 +52,27 @@ export type BrickColorConstructor = {
 	Blue: () -> BrickColorValue,
 }
 
-local Color3Kind = Names.behavior "Color3"
+local Color3Kind = Names.behavior("Color3", { direct = true })
 local BrickColorKind = Names.behavior("BrickColor", { quoted = true })
 
 local function make(r: number, g: number, b: number): Color3Value
-	return Names.make(Color3Kind, { f32(r), f32(g), f32(b) })
+	return Names.make(Color3Kind, { R = f32(r), G = f32(g), B = f32(b) })
 end
 
 local function rgb(value: unknown): (number, number, number)
 	local f = Names.fields(value)
-	local r, g, b = f[1], f[2], f[3]
+	local r, g, b = f.R, f.G, f.B
 	assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
 	return r, g, b
 end
 
-local colorSlot: unknown
-local colorBox: { Color3Value } = setmetatable({}, {
-	__index = function(): unknown
-		return colorSlot
-	end,
-})
+local asColor = Names.lens<<Color3Value>>()
 
 local function expect(value: unknown, position: number): Color3Value
 	if not Names.is(value, Color3Kind) then
 		return Names.argument(position, "Color3", value)
 	end
-	colorSlot = value
-	local out = colorBox[1]
-	colorSlot = nil
-	return out
+	return asColor(value)
 end
 
 local function expectRgb(value: unknown, position: number): (number, number, number)
@@ -178,12 +170,12 @@ local methods: { [unknown]: unknown } = {
 }
 
 Color3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "R" or key == "r" then
-		return fields[1]
-	elseif key == "G" or key == "g" then
-		return fields[2]
-	elseif key == "B" or key == "b" then
-		return fields[3]
+	if key == "r" then
+		return fields.R
+	elseif key == "g" then
+		return fields.G
+	elseif key == "b" then
+		return fields.B
 	end
 	local method = methods[key]
 	if method ~= nil then

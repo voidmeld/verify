@@ -252,12 +252,19 @@ it("binds project globals per factory and refuses escaped and unknown host impor
 		return {
 			mounts = { data },
 			dataModules = { [data] = true },
-			documents = { ["sample.rbxm"] = "bytes" },
+			documents = { ["sample.rbxm"] = "bytes", ["metrics.bin"] = "\0\255" },
 			manifests = { ["test.project.json"] = Lute.encode { tree = { Scripts = { ["$path"] = mount } } } },
 		}
 	end
 	options.moduleBytes = 1
+	local documents = ""
+	local write = options.model
+	options.model = function(tree: { [string]: unknown }, output: string)
+		documents = if tree.Documents ~= nil then Lute.encode(tree.Documents) else documents
+		write(tree, output)
+	end
 	local output = Checks.build({ file }, directory, options)
+	expect(documents):toContain(Lute.encode(Checks.document("metrics.bin", "\0\255")))
 	expect(fs.metadata(output).size > 0):toBe(true)
 	expect(fs.exists(directory .. "/Place1.rbxm")):toBe(true)
 	expect(fs.exists(directory .. "/M1.rbxm")):toBe(true)
@@ -275,5 +282,31 @@ it("binds project globals per factory and refuses escaped and unknown host impor
 	local _, name = first()
 	expect(name):toBe "one"
 	expect(second()):toBe "server"
+end)
+
+it("base64-encodes every binary cloud document and restores identical bytes", function()
+	local Base64 = require "../src/codec/base64"
+	local all = table.create(256)
+	for i = 0, 255 do
+		all[i + 1] = string.char(i)
+	end
+	local cases: { [string]: string } = {
+		["fixtures/text/metrics.bin"] = fs.readFileToString "src/lute/fixtures/text/metrics.bin",
+		["a.bin"] = table.concat(all),
+		["m.rbxm"] = "\0x",
+	}
+	for path, bytes in cases do
+		local encoded = Base64.encode(bytes)
+		expect(Checks.document(path, bytes)):toEqual {
+			["$className"] = "StringValue",
+			["$properties"] = { Value = encoded },
+			["$attributes"] = { Base64 = true },
+		}
+		expect(Base64.decode(encoded) == bytes):toBe(true)
+	end
+	expect(Checks.document("notes.txt", "\0plain")):toEqual {
+		["$className"] = "StringValue",
+		["$properties"] = { Value = "\0plain" },
+	}
 end)
 return nil

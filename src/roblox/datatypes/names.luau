@@ -5,6 +5,7 @@ export type Behavior = {
 	name: string,
 	label: string,
 	quoted: boolean,
+	direct: boolean,
 	fields: { [string]: unknown },
 	meta: { [string]: unknown },
 }
@@ -71,17 +72,26 @@ local function compareDefault(operator: string): (unknown, unknown) -> never
 	end
 end
 
-export type BehaviorOptions = { owner: string?, quoted: boolean? }
+export type BehaviorOptions = { owner: string?, quoted: boolean?, direct: boolean? }
 
-local rawBox: { unknown } = {}
-local initSlot: unknown = rawBox
-local initMeta: { { typeof(newproxy(false)) } } = setmetatable({}, {
-	__index = function(): unknown
-		return initSlot
-	end,
-})
-local makeBox = initMeta[1]
-initSlot = nil
+local function lens<T>(): (unknown) -> T
+	local held: unknown
+	local view: { T } = setmetatable({}, {
+		__index = function(): unknown
+			return held
+		end,
+	})
+	return function(value: unknown): T
+		held = value
+		local out = view[1]
+		held = nil
+		return out
+	end
+end
+
+type Reader = (Fields, unknown) -> unknown
+local asReader = lens<<Reader>>()
+local asFields = lens<<Fields>>()
 
 local function behavior(name: string, options: BehaviorOptions?): Behavior
 	local settings: BehaviorOptions = options or {}
@@ -92,6 +102,7 @@ local function behavior(name: string, options: BehaviorOptions?): Behavior
 			return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
 		end,
 	}
+	local cachedLookup: unknown, cachedReader: Reader? = nil, nil
 	local meta: { [string]: unknown } = {
 		__index = function(self: unknown, key: unknown): unknown
 			local stored = fieldStore[self]
@@ -102,10 +113,11 @@ local function behavior(name: string, options: BehaviorOptions?): Behavior
 				end
 			end
 			local lookup = fieldMeta.__index
-			if type(lookup) == "function" then
-				rawBox[1] = lookup
-				local fn: (Fields, unknown) -> unknown = makeBox[1]
-				rawBox[1] = nil
+			if lookup == cachedLookup and cachedReader ~= nil then
+				return cachedReader(stored, key)
+			elseif type(lookup) == "function" then
+				local fn = asReader(lookup)
+				cachedLookup, cachedReader = lookup, fn
 				return fn(stored, key)
 			end
 			return invalid(if quoted then "'" .. tostring(key) .. "'" else key, label)
@@ -139,6 +151,7 @@ local function behavior(name: string, options: BehaviorOptions?): Behavior
 		name = name,
 		label = label,
 		quoted = quoted,
+		direct = settings.direct == true,
 		fields = fieldMeta,
 		meta = meta,
 	}
@@ -164,6 +177,10 @@ local function make(kind: Behavior, fields: Fields)
 		for key, handler in kind.meta do
 			mt[key] = handler
 		end
+		if kind.direct then
+			setmetatable(fields, kind.fields)
+			mt.__index = fields
+		end
 	end
 	fieldStore[proxy] = fields
 	return proxy
@@ -175,10 +192,7 @@ local function fields(value: unknown): Fields
 		return stored
 	end
 	assert(type(value) == "table")
-	rawBox[1] = value
-	local out: Fields = makeBox[1]
-	rawBox[1] = nil
-	return out
+	return asFields(value)
 end
 
 local function readField(value: unknown, key: unknown): unknown
@@ -194,10 +208,7 @@ local function readField(value: unknown, key: unknown): unknown
 	if found ~= nil then
 		local lookup = found.fields.__index
 		if type(lookup) == "function" then
-			rawBox[1] = lookup
-			local fn: (Fields, unknown) -> unknown = makeBox[1]
-			rawBox[1] = nil
-			return fn(stored, key)
+			return asReader(lookup)(stored, key)
 		end
 	end
 	return stored[key]
@@ -222,6 +233,7 @@ end
 
 return {
 	weak = weak,
+	lens = lens,
 	registered = registeredOf,
 	register = function(value: unknown, name: string)
 		registered[value] = name

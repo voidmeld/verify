@@ -124,17 +124,20 @@ local function configure(measuredPhases: { string }, durationPhases: { string },
 				v[#v + 1] = text
 			end
 		end
+		local function check(name: string, p: Summary)
+			add(p.invalidSampleCount > 0, ("%s:invalid=%d"):format(name, p.invalidSampleCount))
+			add(p.sampleCount < MIN_SAMPLES, ("%s:samples=%d"):format(name, p.sampleCount))
+			add(p.p95Ms > p95Limit, ("%s:p95=%.2f"):format(name, p.p95Ms))
+			add(p.p99Ms > P99_LIMIT, ("%s:p99=%.2f"):format(name, p.p99Ms))
+			add(p.maxMs > MAX_LIMIT, ("%s:max=%.2f"):format(name, p.maxMs))
+			add(p.over50MsRatio > OVER50_LIMIT, ("%s:over50ratio=%.4f"):format(name, p.over50MsRatio))
+		end
 		for _, name in if whole then ROUTE_ONLY else measuredPhases do
 			local p = phaseOf(r, name, whole)
 			if p == nil then
 				v[#v + 1] = name .. ":missing"
 			else
-				add(p.invalidSampleCount > 0, ("%s:invalid=%d"):format(name, p.invalidSampleCount))
-				add(p.sampleCount < MIN_SAMPLES, ("%s:samples=%d"):format(name, p.sampleCount))
-				add(p.p95Ms > p95Limit, ("%s:p95=%.2f"):format(name, p.p95Ms))
-				add(p.p99Ms > P99_LIMIT, ("%s:p99=%.2f"):format(name, p.p99Ms))
-				add(p.maxMs > MAX_LIMIT, ("%s:max=%.2f"):format(name, p.maxMs))
-				add(p.over50MsRatio > OVER50_LIMIT, ("%s:over50ratio=%.4f"):format(name, p.over50MsRatio))
+				check(name, p)
 			end
 		end
 		if not whole then
@@ -149,8 +152,8 @@ local function configure(measuredPhases: { string }, durationPhases: { string },
 		return v
 	end
 	local function renderHealth(render: Report?, whole: boolean?): FrameHealth
-		local v = if render ~= nil then violationsOf(render, whole) else nil
-		local ok = v ~= nil and #v == 0
+		local v: { string } = if render ~= nil then violationsOf(render, whole) else {}
+		local ok = render ~= nil and #v == 0
 		return {
 			ok = ok,
 			reason = if render == nil
@@ -161,7 +164,7 @@ local function configure(measuredPhases: { string }, durationPhases: { string },
 			detail = if render == nil
 				then "render channel not sampled"
 				elseif ok then "render frame budget holds"
-				else table.concat(assert(v), ","),
+				else table.concat(v, ","),
 			signal = if render ~= nil then render.signal else "render",
 			sampleCount = if render ~= nil then render.sampleCount else 0,
 			p50Ms = if render ~= nil then render.p50Ms else 0,

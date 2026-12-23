@@ -275,12 +275,15 @@ export type State = {
 	doubles: { [string]: Override }?,
 	defaults: { [string]: InstanceMethod }?,
 	bound: { [string]: unknown }?,
+	nameIndex: { [string]: Instance }?,
+	nameEpoch: number?,
 	destroyed: boolean,
 	destroying: boolean,
 	removing: boolean,
 }
 
 local NIL_OVERRIDE = {}
+local epoch = { names = 0 }
 
 local function readProp(state: State, key: string): unknown
 	local overrides = state.values
@@ -294,6 +297,9 @@ local function readProp(state: State, key: string): unknown
 end
 
 local function writeProp(state: State, key: string, value: unknown)
+	if key == "Name" and state.parent ~= nil then
+		epoch.names += 1
+	end
 	local overrides = state.values
 	if overrides == nil then
 		local created: { [string]: unknown } = {}
@@ -311,6 +317,7 @@ end
 return {
 	CALLBACK_GONE = "Script that implemented this callback has been destroyed while calling async callback",
 	NIL_OVERRIDE = NIL_OVERRIDE,
+	epoch = epoch,
 	readProp = readProp,
 	writeProp = writeProp,
 }
