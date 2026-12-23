@@ -95,7 +95,7 @@ local function timing(value: unknown): Timing?
 	end
 	assert(Names.kind(value) == "TweenInfo", "unsupported_ui_style: transition requires TweenInfo or a TweenInfo token")
 	local f = Names.fields(value)
-	local duration, delay = Values.number(f.Time), Values.number(f.DelayTime)
+	local duration, delay = Values.number(f[1]), Values.number(f[6])
 	assert(
 		duration >= 0 and duration < math.huge,
 		"unsupported_ui_style: transition duration must be finite and nonnegative"
@@ -104,8 +104,8 @@ local function timing(value: unknown): Timing?
 	return {
 		time = duration,
 		delay = delay,
-		style = Values.enumName(f.EasingStyle, "EasingStyle"),
-		direction = Values.enumName(f.EasingDirection, "EasingDirection"),
+		style = Values.enumName(f[2], "EasingStyle"),
+		direction = Values.enumName(f[3], "EasingDirection"),
 	}
 end
 

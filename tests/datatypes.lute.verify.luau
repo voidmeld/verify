@@ -148,7 +148,7 @@ describe("datatype values", function()
 		}
 		local names: { string } = {}
 		for _, value in values do
-			expect(type(value)):toBe "table"
+			expect(type(value)):toBe "userdata"
 			table.insert(names, Roblox.typeName(value))
 		end
 		expect(names):toEqual {
