@@ -488,7 +488,7 @@ describe("reflection snapshot exported from Studio", function()
 		label.TextXAlignment = types.Enum.TextXAlignment.Left
 		label.TextColor3 = types.Color3.fromHSV(0.5, 0.5, 0.5)
 		label.FontFace = types.Font.fromName("GothamSSm", types.Enum.FontWeight.Bold)
-		expect(Names.fields(label.FontFace).Bold):toBe(true)
+		expect(Names.read(label.FontFace, "Bold")):toBe(true)
 		local verdicts = {
 			accepts(function(): unknown
 				label.TextXAlignment = types.Enum.FontWeight.Bold
