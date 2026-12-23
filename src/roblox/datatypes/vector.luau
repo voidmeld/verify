@@ -295,7 +295,7 @@ function methods3.FuzzyEq(self: Vector3Value, other: unknown, epsilon: number?):
 	return fuzzy(self.X, v.X, limit) and fuzzy(self.Y, v.Y, limit) and fuzzy(self.Z, v.Z, limit)
 end
 
-Vector2Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+Vector2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "X" or key == "x" then
 		return fields[1]
 	elseif key == "Y" or key == "y" then
@@ -315,7 +315,7 @@ Vector2Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
 	return Names.invalid(key, "Vector2")
 end
 
-Vector3Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+Vector3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "X" or key == "x" then
 		return fields[1]
 	elseif key == "Y" or key == "y" then
@@ -418,9 +418,9 @@ end
 
 Vector3Kind.meta.__add = function(left: unknown, right: unknown): Vector3Value
 	if
-		type(left) == "table"
+		type(left) == "userdata"
 		and getmetatable(left) == Vector3Kind
-		and type(right) == "table"
+		and type(right) == "userdata"
 		and getmetatable(right) == Vector3Kind
 	then
 		local ax, ay, az = xyz(left)
@@ -431,9 +431,9 @@ Vector3Kind.meta.__add = function(left: unknown, right: unknown): Vector3Value
 end
 Vector3Kind.meta.__sub = function(left: unknown, right: unknown): Vector3Value
 	if
-		type(left) == "table"
+		type(left) == "userdata"
 		and getmetatable(left) == Vector3Kind
-		and type(right) == "table"
+		and type(right) == "userdata"
 		and getmetatable(right) == Vector3Kind
 	then
 		local ax, ay, az = xyz(left)
@@ -443,8 +443,8 @@ Vector3Kind.meta.__sub = function(left: unknown, right: unknown): Vector3Value
 	return Names.arithmetic("sub", left, right)
 end
 Vector3Kind.meta.__mul = function(left: unknown, right: unknown): Vector3Value
-	local leftIs = type(left) == "table" and getmetatable(left) == Vector3Kind
-	local rightIs = type(right) == "table" and getmetatable(right) == Vector3Kind
+	local leftIs = type(left) == "userdata" and getmetatable(left) == Vector3Kind
+	local rightIs = type(right) == "userdata" and getmetatable(right) == Vector3Kind
 	if leftIs and type(right) == "number" then
 		local ax, ay, az = xyz(left)
 		local s = f32(right)

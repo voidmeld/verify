@@ -89,7 +89,7 @@ local function scale(value: number): string
 	return Float.general(value, 9)
 end
 
-UDimKind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+UDimKind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "Scale" then
 		return fields[1]
 	elseif key == "Offset" then
@@ -142,7 +142,7 @@ local udim2Methods: { [unknown]: unknown } = {
 	end,
 }
 
-UDim2Kind.meta.__index = function(fields: Names.Fields, key: unknown): unknown
+UDim2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	if key == "X" or key == "Width" then
 		local xs, xo = fieldParts(fields)
 		return udim(xs, xo)

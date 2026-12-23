@@ -611,6 +611,12 @@ local function create(options: Options?): Environment
 			local descendantState = stateOf(descendant)
 			descendantState.removing = false
 			if previous ~= nil and descendant == object then
+				local oldOrder = descendantState.parentOrder
+				if oldOrder ~= nil and table.find(leaving, previous) == nil then
+					local orders: { [Instance]: number } = descendantState.ancestryOrders or {}
+					descendantState.ancestryOrders = orders
+					orders[previous] = oldOrder
+				end
 				descendantState.parentOrder = nil
 			end
 			if descendantState.ancestryOrders ~= nil then
@@ -1904,7 +1910,7 @@ local function read(value: unknown, key: unknown): unknown
 		return state.object[key]
 	end
 	if Names.of(value) ~= nil then
-		return Names.fields(value)[key]
+		return Names.read(value, key)
 	end
 	assert(type(value) == "table", "expected a table or simulated datatype")
 	for name, item in value do
