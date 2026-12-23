@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.22.1
+
+- Narrowed optional table/string/callback types across `execution`, `environment`, `multiplayer-replication`,
+  `multiplayer-remotes`, `progress-channel`, `gate-outcome`, `studio-scenario`, `temporary-directory`, and `provenance`
+  for clean strict typechecking under both `luau-lsp` 1.70.1 and 1.71.0.
+
 ## 0.22.0
 
 - Simulated Roblox datatypes now share immutable metatables and compact array storage (12–14× lower heap footprint and

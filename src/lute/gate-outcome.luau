@@ -60,7 +60,17 @@ local function mapRecords<T>(v: unknown, fn: ({ [string]: unknown }) -> T): { T 
 end
 
 local function producer(raw: { [string]: unknown }): Gate.Record
-	local log = if raw.log ~= nil then Wire.record(raw.log) else nil
+	local logEntry: { stdout: string, stderr: string, bytes: number, truncated: boolean, reference: string? }? = nil
+	if raw.log ~= nil then
+		local log = Wire.record(raw.log)
+		logEntry = {
+			stdout = str(log.stdout),
+			stderr = str(log.stderr),
+			bytes = num(log.bytes),
+			truncated = bool(log.truncated),
+			reference = optStr(log.reference),
+		}
+	end
 	return {
 		id = str(raw.id),
 		kind = choice(raw.kind, KINDS),
@@ -73,15 +83,7 @@ local function producer(raw: { [string]: unknown }): Gate.Record
 		timedOut = bool(raw.timedOut),
 		durationMicros = num(raw.durationMicros),
 		detail = optStr(raw.detail),
-		log = if log == nil
-			then nil
-			else {
-				stdout = str(log.stdout),
-				stderr = str(log.stderr),
-				bytes = num(log.bytes),
-				truncated = bool(log.truncated),
-				reference = optStr(log.reference),
-			},
+		log = logEntry,
 		reportAccounted = bool(raw.reportAccounted),
 		caseIds = strings(raw.caseIds),
 		deselected = strings(raw.deselected),

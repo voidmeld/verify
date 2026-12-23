@@ -832,7 +832,9 @@ local function mirror(server: Side, client: Side, hooks: Hooks): Mirror
 				end
 				local ok, failure = false, nil
 				env.scheduler.spawnTagged(tag, function()
-					ok, failure = pcall(Every.run, step, perform)
+					ok, failure = pcall(function()
+						Every.run(step, perform)
+					end)
 				end)
 				rethrow(ok, failure)
 			end)

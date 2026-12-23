@@ -357,7 +357,7 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 				return nil
 			end
 			stopped = shouldStop()
-			if stopped ~= nil then
+			if type(stopped) == "string" then
 				return nil
 			end
 			local src = chunk[cursor]
@@ -423,7 +423,7 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 		local retryQueue: { number }, cursor = {}, 1
 		while cursor <= #queue and stopped == nil do
 			stopped = shouldStop()
-			if stopped ~= nil then
+			if type(stopped) == "string" then
 				break
 			end
 			local chunk: { PlanBatch }, queued = {}, adapter.runQueue ~= nil and parallel > 1
@@ -541,7 +541,7 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 		end
 	end
 
-	if stopped ~= nil then
+	if type(stopped) == "string" then
 		if STOP_FACT[stopKind] ~= nil then
 			fact(STOP_FACT[stopKind], selected.id, stopped)
 		end

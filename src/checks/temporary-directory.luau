@@ -41,7 +41,7 @@ function TemporaryDirectory.run<T>(parent: string, prefix: string, body: (string
 		process.run { "attrib", "-R", (string.gsub(path, "/", "\\")) .. "\\*", "/S", "/D" }
 		cleanupError = removeTree(path)
 	end
-	if cleanupError ~= nil then
+	if type(cleanupError) == "string" then
 		error("temporary-directory: cleanup failed for " .. path .. ": " .. cleanupError, 0)
 	elseif not ok then
 		error(result, 0)

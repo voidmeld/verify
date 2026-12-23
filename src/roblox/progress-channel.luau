@@ -25,20 +25,22 @@ local function collect(rows: { unknown }, token: string, runId: string): Collect
 		if row.loggerFullPath ~= LOGGER then
 			continue
 		end
-		local ctx = if type(row.context) == "table" then Shape.record(row.context, "progress context") else nil
-		if ctx == nil then
+		if type(row.context) ~= "table" then
 			out.rejected += 1
 			out.first = out.first or "progress context is missing"
-		elseif ctx.token ~= token then
-			out.foreign += 1
 		else
-			local ok, ev = pcall(Core.progress.valid, ctx.event, runId)
-			if not ok then
-				out.rejected += 1
-				out.first = out.first or "progress context is not a valid event of this run"
-			elseif not seen[ev.sequence] then
-				seen[ev.sequence] = true
-				out.events[#out.events + 1] = ev
+			local ctx = Shape.record(row.context, "progress context")
+			if ctx.token ~= token then
+				out.foreign += 1
+			else
+				local ok, ev = pcall(Core.progress.valid, ctx.event, runId)
+				if not ok then
+					out.rejected += 1
+					out.first = out.first or "progress context is not a valid event of this run"
+				elseif not seen[ev.sequence] then
+					seen[ev.sequence] = true
+					out.events[#out.events + 1] = ev
+				end
 			end
 		end
 	end
