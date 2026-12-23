@@ -224,7 +224,8 @@ local function cases(viewports: { read [number]: Viewport }, axes: { read [numbe
 				for other, chosen in case.values do
 					values[other] = chosen
 				end
-				local name = Common.sanitize(("%s-%s_%s"):format(case.name, axis.name, tostring(value)))
+				local label: string = ("%s-%s_%s"):format(case.name, axis.name, tostring(value))
+				local name = Common.sanitize(label)
 				assert(not taken[name], ("sweep axis %s repeats the value %s"):format(axis.name, tostring(value)))
 				taken[name] = true
 				table.insert(grown, { name = name, viewport = case.viewport, values = values })

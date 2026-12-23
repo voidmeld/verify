@@ -390,8 +390,10 @@ local function create(options: Options): Remotes
 					end
 				end)
 			end
-			local ok, failure = pcall(Every.run, due, function(run: () -> ())
-				run()
+			local ok, failure = pcall(function()
+				Every.run(due, function(run: () -> ())
+					run()
+				end)
 			end)
 			local kept: { Backlog } = {}
 			for _, backlog in inbox.backlogs do

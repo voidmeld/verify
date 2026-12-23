@@ -81,11 +81,10 @@ local function check(config: Config): { string }
 	local root = config.root
 	if root ~= nil then
 		local expectedNotices, scriptExceptions = config.expectedNotices, config.scriptExceptions
-		for _, path in
-			Walk.pathsSkipping(root, { "" }, function(rel, kind)
-				return kind == "dir" and skipped(rel .. "/")
-			end)
-		do
+		local files = Walk.pathsSkipping(root, { "" }, function(rel: string, kind: string): boolean
+			return kind == "dir" and skipped(rel .. "/")
+		end)
+		for _, path in files do
 			local rel = string.sub(path, #root + 2)
 			if skipped(rel) then
 				continue
