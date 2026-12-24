@@ -13,6 +13,23 @@ Validation policy fields:
 
 Rejects mismatched builds, stale/future captures, missing coverage, wrong identity, duplicate/conflicting observations, tampered/missing artifacts, and missing/unbound/failed reviews. Empty policies or invalid clocks raise.
 
+### Player-visible review
+
+Link each row to its approved target render. Give a fresh, independent judge who did not build the shot the entire live capture and the target.
+Improving on the previous frame earns permission to scale the work. Pass only when the judge finds zero gaps a player would notice against the target.
+Reopen the row when its target changes.
+
+For motion, require the judge to step through every frame of the full-frame-rate clip in order beside the previous clip.
+Stills and sampled frames cannot establish a motion pass. Record the frame number or timestamp of every weak, floaty or late moment.
+
+Record the judge in `reviewer` and identify the target, comparison material and findings in `detail`.
+Use `unreviewed` for missing evidence or incomplete review and `failed` for any gap.
+If the model causes the gap, replace it using Blender, native Studio generation or Compose design. Never hide the defect with lighting or layout. Capture the result and repeat the review.
+
+Require `reviews = { "visual" }` and set the motion requirement's `mediaType` to the exact video type, such as `"video/mp4"`.
+Bind the judged live artifacts at the checkpoint with [`Evidence.bindReview`](#evidencebindreview).
+The consumer verifies independence, playback and quality. Verify checks the declared media type, review status and bound hashes.
+
 ### `Evidence.seal`
 
 Source: [src/evidence/seal.luau](../../src/evidence/seal.luau).

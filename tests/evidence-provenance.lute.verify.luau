@@ -37,6 +37,7 @@ type Fixture = {
 }
 
 type Setup = {
+	mediaType: string?,
 	build: Core.EvidenceBuild?,
 	device: string?,
 	sink: Core.EvidenceSink?,
@@ -46,7 +47,7 @@ type Setup = {
 	status: string?,
 }
 
-local function produce(files: { [string]: string }): Core.Report
+local function produce(files: { [string]: string }, mediaType: string?): Core.Report
 	local harness = Core.createHarness { now = os.clock }
 	harness:case("flow", function(context)
 		context:checkpoint("client-1", "view")
@@ -67,7 +68,7 @@ local function produce(files: { [string]: string }): Core.Report
 					return nil
 				end,
 				capture = function(actor: string, name: string): { Core.Artifact }
-					return { { name = "view", reference = files[actor], mediaType = "image/png" } }
+					return { { name = "view", reference = files[actor], mediaType = mediaType or "image/png" } }
 				end,
 				judge = function()
 					return { status = "passed", reviewer = "reviewer-1", detail = "looks right" }
@@ -80,9 +81,16 @@ end
 local function build(caseContext: Core.Context, setup: Setup?): Fixture
 	local options: Setup = setup or {}
 	local root = temporary(caseContext, "verify-provenance-tests")
-	fs.writeStringToFile(root .. "/one.png", "png-one\000bytes")
-	fs.writeStringToFile(root .. "/two.png", "png-two\000bytes")
-	local original = produce { ["client-1"] = root .. "/one.png", ["client-2"] = root .. "/two.png" }
+	local extension = if options.mediaType == "video/mp4" then "mp4" else "png"
+	local files: { [string]: string } = {}
+	local judged: { [string]: string } = {}
+	for index, name in { "one", "two" } do
+		local actor = "client-" .. index
+		files[actor] = root .. "/" .. name .. "." .. extension
+		judged[actor] = extension .. "-" .. name .. "\000bytes"
+		fs.writeStringToFile(files[actor], judged[actor])
+	end
+	local original = produce(files, options.mediaType)
 	local sink = options.sink or Core.memorySink(Store.sha256)
 	local sealed = Store.seal(original, {
 		runId = "run-1",
@@ -95,7 +103,6 @@ local function build(caseContext: Core.Context, setup: Setup?): Fixture
 	})
 	local report = sealed.report
 	if options.bind ~= false then
-		local judged: { [string]: string } = { ["client-1"] = "png-one\000bytes", ["client-2"] = "png-two\000bytes" }
 		for actor, bytes in judged do
 			report = Evidence.bindReview(report, {
 				caseId = report.results[1].id,
@@ -497,6 +504,20 @@ describe("evidence tamper and availability", function()
 end)
 
 describe("review binding", function()
+	it("a motion requirement rejects reviewed stills and requires a bound video", function(_, caseContext)
+		local fixture = build(caseContext)
+		requirement(fixture).mediaType = "video/mp4"
+		rejects(caseContext, fixture, "missing_observation")
+
+		local video = build(caseContext, { mediaType = "video/mp4" })
+		requirement(video).mediaType = "video/mp4"
+		expect(Evidence.validate(video.report, video.policy).ok):toEqual(true)
+		local evidence = video.report.results[1].evidence
+		assert(evidence)
+		evidence.reviews[1].judged = {}
+		rejects(caseContext, video, "review_unbound")
+	end)
+
 	it("a required review that was never recorded is rejected", function(_, caseContext)
 		rejects(caseContext, build(caseContext, { bind = false }), "missing_review")
 	end)
