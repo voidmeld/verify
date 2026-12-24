@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.24.0
+
+- The [player-visible review contract](docs/api/evidence.md#player-visible-review) covers target renders, sequential clip review and model replacement. Consumers can apply it with existing evidence policies.
+
 ## 0.23.0
 
 - Cloud bundles now base64-encode `.bin` project documents (such as `fixtures/text/metrics.bin`) as well as `.rbxm`,

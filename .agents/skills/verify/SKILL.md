@@ -41,6 +41,7 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 | Simulate several players | [`SimulatedPlayers.run`](../../../docs/api/simulated-players.md#simulatedplayersrun) |
 | Implement a host | [Host boundary](../../../docs/execution.md#host-boundary) |
 | Seal or judge host observations | [Host observations](../../../docs/api/core.md#host-observations) and [evidence provenance](../../../docs/api/evidence.md#evidence-provenance) |
+| Judge a player-visible shot or motion clip | [Player-visible review](../../../docs/api/evidence.md#player-visible-review) |
 | Read a report or its claim | [API](../../../docs/api.md) and [laws](../../../docs/laws.md) |
 | Evaluate coding agents or audit a Roblox interface | [Agent evaluation](../../../docs/agent-eval.md). Supply the tasks, arms, hidden checks and thresholds. Own execution and acceptance in the consumer. |
 
