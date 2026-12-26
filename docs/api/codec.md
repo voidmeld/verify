@@ -12,7 +12,7 @@ Source: [src/codec/base64.luau](../../src/codec/base64.luau).
 ### `Codec.image`
 
 Source: [src/codec/image.luau](../../src/codec/image.luau).
-`mediaType(bytes) -> string?`; `pngSize(bytes) -> (number?, number?)` — detects image MIME type or PNG dimensions (`nil` if unrecognized; does not render or fully validate).
+`mediaType(bytes) -> string?`; `pngSize(bytes) -> (number?, number?)`; `jpegSize(bytes) -> (number?, number?)`; `size(bytes) -> (number?, number?)` — detects image MIME type and PNG or JPEG header dimensions (`nil` if unrecognized; does not render or fully validate).
 
 ### `Codec.xml`
 

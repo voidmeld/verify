@@ -5,18 +5,104 @@ local Checks = require "../scenario/checks"
 local Metrics = require "../scenario/metrics"
 local RunRecord = require "../scenario/run-record"
 local Shape = require "../core/shape"
+local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
+export type Checkpoint = {
+	name: string,
+	at: number?,
+	image: Reply.Image?,
+	detail: string?,
+	late: boolean?,
+}
+export type Recording = {
+	name: string,
+	from: string,
+	to: string,
+	status: string,
+	path: string?,
+	seconds: number?,
+	detail: string?,
+}
 export type Saved = {
 	path: string,
+	runId: string?,
 	scenarioId: string?,
+	commit: string?,
+	tree: string?,
 	viewport: string?,
 	case: { [string]: string },
+	checkpoints: { Checkpoint },
+	recordings: { Recording },
+	missingImages: { string },
+	unobserved: { string },
+	evidence: string?,
 	run: RunRecord.Record & { read measurements: { [string]: Metrics.Summary } },
 }
 
 local function text(v: unknown): string?
 	return if type(v) == "string" then v else nil
+end
+
+local function readCheckpoints(raw: unknown, path: string): { Checkpoint }
+	local list: { Checkpoint } = {}
+	if raw == nil then
+		return list
+	end
+	if type(raw) ~= "table" then
+		error("checkpoints in " .. path .. " must be an array", 0)
+	end
+	for _, item in raw do
+		local row = Shape.record(item, "a checkpoint in " .. path)
+		local name = text(row.name)
+		if name == nil or name == "" then
+			error("a checkpoint in " .. path .. " has no name", 0)
+		end
+		local image: Reply.Image? = nil
+		if row.image ~= nil then
+			local img = Shape.record(row.image, "a checkpoint image in " .. path)
+			local reference = text(img.reference)
+			if reference == nil then
+				error("a checkpoint image in " .. path .. " has no reference", 0)
+			end
+			image = { reference = reference, mediaType = text(img.mediaType) or "" }
+		end
+		list[#list + 1] = {
+			name = name,
+			at = if type(row.at) == "number" then row.at else nil,
+			image = image,
+			detail = text(row.detail),
+			late = if type(row.late) == "boolean" then row.late else nil,
+		}
+	end
+	return list
+end
+
+local function readRecordings(raw: unknown, path: string): { Recording }
+	local list: { Recording } = {}
+	if raw == nil then
+		return list
+	end
+	if type(raw) ~= "table" then
+		error("recordings in " .. path .. " must be an array", 0)
+	end
+	for _, item in raw do
+		local row = Shape.record(item, "a recording in " .. path)
+		local name, from, to, status = text(row.name), text(row.from), text(row.to), text(row.status)
+		if name == nil or from == nil or to == nil or status == nil then
+			error("a recording in " .. path .. " is missing identity or status", 0)
+		end
+		list[#list + 1] = {
+			name = name,
+			from = from,
+			to = to,
+			status = status,
+			path = text(row.path),
+			seconds = if type(row.seconds) == "number" then row.seconds else nil,
+			detail = text(row.detail),
+		}
+	end
+	return list
 end
 
 local function read(path: string): Saved
@@ -55,9 +141,21 @@ local function read(path: string): Saved
 	end
 	return {
 		path = path,
+		runId = text(fields.runId),
 		scenarioId = text(fields.scenarioId),
+		commit = text(fields.commit),
+		tree = text(fields.tree),
 		viewport = text(fields.viewport),
 		case = case,
+		checkpoints = readCheckpoints(fields.checkpoints, path),
+		recordings = readRecordings(fields.recordings, path),
+		missingImages = if fields.missingImages == nil
+			then {}
+			else Shape.copyStrings(fields.missingImages, "missingImages in " .. path),
+		unobserved = if fields.unobserved == nil
+			then {}
+			else Shape.copyStrings(fields.unobserved, "unobserved in " .. path),
+		evidence = text(fields.evidence),
 		run = run,
 	}
 end

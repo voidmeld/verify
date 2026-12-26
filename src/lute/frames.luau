@@ -56,7 +56,7 @@ local function resolve(path: string, options: Options): Request
 	if fps == nil then
 		local bytes = Files.readArtifact(path)
 		assert(Image.mediaType(bytes) ~= nil, path .. " is not an image; give fps to read a clip")
-		local wide, high = Image.pngSize(bytes)
+		local wide, high = Image.size(bytes)
 		if wide ~= nil and high ~= nil and crop ~= nil then
 			assert(
 				crop.x + crop.width <= wide and crop.y + crop.height <= high,
