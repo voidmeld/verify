@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.25.0
+
+- Added `Codec.image.jpegSize` and `Codec.image.size` (PNG and JPEG header dimensions) and wired `Lute.frames.read` to infer JPEG dimensions automatically.
+- Enriched `Lute.scenario.readRun` (`ScenarioRun`) with `runId`, `commit`, `tree`, `checkpoints`, `recordings`, `missingImages`, `unobserved`, and `evidence` while preserving full compatibility.
+- Added pre-judge scenario readiness checks (`Lute.scenario.checkReady`, `Lute.scenario.explainReady`) to validate saved `run.json` receipts against revision, viewport coverage, actual PNG/JPEG image sizes on disk, motion clips, declared checks, `Scenario.metrics` limits, and evidence presence before visual review.
+
 ## 0.24.0
 
 - The [player-visible review contract](docs/api/evidence.md#player-visible-review) covers target renders, sequential clip review and model replacement. Consumers can apply it with existing evidence policies.

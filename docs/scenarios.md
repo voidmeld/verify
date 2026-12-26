@@ -48,6 +48,8 @@ Declare required checks as data with `Scenario.checks.define { limits = { ... },
 
 `Lute.scenario.sweep` runs `record` once per `(viewport, axis values)` combination (each its own attachment, directory, and sealed receipt), merging into `{ ok, entries, failed, skipped }`. Pass `stopAfterFailure = true` to halt on first failure.
 
+Before sending saved receipts to visual review, call `Lute.scenario.checkReady(inputs, contract)` to reject commit or tree drift, missing viewports, wrong PNG/JPEG dimensions, incomplete clips, failed checks, or metric-limit breaches deterministically (`Lute.scenario.explainReady` formats findings).
+
 ## Judge saved frames
 
 `Lute.frames.read` decodes saved stills/clips via a caller decoder (`Lute.frames.raw` wraps any command writing raw pixels) into frames for [`Scenario.pixels`](#measure).

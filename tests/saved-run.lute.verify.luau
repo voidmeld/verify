@@ -37,7 +37,22 @@ describe("saved runs", function()
 		expect(Place.runRecord.refusal(receipt)):toBe(nil)
 		expect(Place.runRecord.passed(receipt)):toBe(false)
 		local saved = Lute.scenario.readRun(receipt.path)
-		expect({ saved.path, saved.scenarioId, saved.case }):toEqual { receipt.path, "visit", { hour = "13" } }
+		expect({ saved.path, saved.runId, saved.scenarioId, saved.case }):toEqual {
+			receipt.path,
+			config.runId,
+			"visit",
+			{ hour = "13" },
+		}
+		expect(saved.viewport):toBe(nil)
+		expect(saved.commit):toBe "abc"
+		expect(saved.tree):toBe "def"
+		expect(#saved.checkpoints):toBe(1)
+		expect(saved.checkpoints[1].name):toBe "entry"
+		local image = saved.checkpoints[1].image
+		expect(image ~= nil and image.reference ~= ""):toBe(true)
+		expect(saved.missingImages):toEqual {}
+		expect(saved.unobserved):toEqual {}
+		expect(saved.evidence):toBe(root .. "/" .. config.runId .. "/evidence.json")
 		expect(saved.run.checks):toEqual { { name = "walks_fast", ok = false, detail = "failed without a detail" } }
 		expect(saved.run.measurements.gap.mean):toBe(2)
 	end)

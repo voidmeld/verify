@@ -121,6 +121,7 @@ return table.freeze {
 	"tests/scenario-judgments.lute.verify.luau",
 	"tests/scenario-measure.verify.luau",
 	"tests/scenario-path-walk.verify.luau",
+	"tests/scenario-ready.lute.verify.luau",
 	"tests/scenario-receipts.lute.verify.luau",
 	"tests/scenario-result.verify.luau",
 	"tests/scenario-route.verify.luau",

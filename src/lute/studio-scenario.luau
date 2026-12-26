@@ -8,6 +8,7 @@ local Checks = require "../scenario/checks"
 local RunRecord = require "../scenario/run-record"
 local Files = require "./files"
 local SavedRun = require "./saved-run"
+local ScenarioReady = require "./scenario-ready"
 local Readback = require "./scenario-readback"
 local Attach = require "./studio-attach"
 local Checkpoints = require "./studio-checkpoints"
@@ -24,6 +25,12 @@ export type Judgment = Receipt.Judgment
 export type Lock = { read path: string, read owner: string }
 export type Receipt = Receipt.Receipt
 export type SavedRun = SavedRun.Saved
+export type SavedCheckpoint = SavedRun.Checkpoint
+export type SavedRecording = SavedRun.Recording
+export type ReadySize = ScenarioReady.Size
+export type ReadyContract = ScenarioReady.Contract
+export type ReadyFinding = ScenarioReady.Finding
+export type ReadyResult = ScenarioReady.Result
 export type RecordOptions = {
 	attach: Attach.Options,
 	place: Place,
@@ -311,6 +318,8 @@ return {
 	record = record,
 	checkLock = checkLock,
 	readRun = SavedRun.read,
+	checkReady = ScenarioReady.check,
+	explainReady = ScenarioReady.explain,
 	viewport = Viewport,
 	missingImages = Receipt.missingImages,
 	sources = Readback.sources,

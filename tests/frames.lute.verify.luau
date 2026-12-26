@@ -197,6 +197,16 @@ describe("decoded frames", function()
 			)
 		end)):toContain "failed"
 	end)
+
+	it("infers dimensions automatically for JPEG stills", function(_, context)
+		local root = temporary(context, "verify-frame-jpeg")
+		local path = root .. "/still.jpg"
+		local sof = string.pack(">BBHBHHB", 0xFF, 0xC0, 11, 8, 2, 4, 1) .. "\1\17\0"
+		fs.writeStringToFile(path, "\255\216" .. sof .. "\255\217")
+		local frames = Lute.frames.read(path, writing("255", 4 * 2 * 4, 4))
+		expect(#frames):toBe(1)
+		expect({ frames[1].width, frames[1].height }):toEqual { 4, 2 }
+	end)
 end)
 
 return nil
