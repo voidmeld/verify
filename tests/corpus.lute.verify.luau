@@ -204,6 +204,69 @@ describe("corpus fixture grouping", function()
 			expect(home["C.verify.luau"]):toEqual(home["A.verify.luau"])
 		end
 	end)
+	it("joins single-key groups without transitively bridging unrelated keys across multi-key files", function()
+		local keys: { [string]: { string } } = {
+			["a.verify.luau"] = { "dewmere" },
+			["b.verify.luau"] = { "dewmere" },
+			["bridge.verify.luau"] = { "dewmere", "sunderfall" },
+			["c.verify.luau"] = { "sunderfall" },
+			["d.verify.luau"] = { "sunderfall" },
+			["plain.verify.luau"] = {},
+		}
+		local joined = Corpus.groupBySingleKey({
+			{ "a.verify.luau" },
+			{ "b.verify.luau" },
+			{ "bridge.verify.luau" },
+			{ "c.verify.luau" },
+			{ "d.verify.luau" },
+			{ "plain.verify.luau" },
+		}, function(file: string): { string }
+			return keys[file] or {}
+		end)
+		expect(joined):toEqual {
+			{ "a.verify.luau", "b.verify.luau" },
+			{ "bridge.verify.luau" },
+			{ "c.verify.luau", "d.verify.luau" },
+			{ "plain.verify.luau" },
+		}
+	end)
+
+	it("caps heavy shared groups into balanced chunks while keeping required atoms together", function()
+		local sources = reader {
+			["a.verify.luau"] = 'require("@units/b.verify")',
+			["b.verify.luau"] = "",
+			["c.verify.luau"] = "",
+			["d.verify.luau"] = "",
+			["heavy.verify.luau"] = "",
+		}
+		local weights: { [string]: number } = {
+			["a.verify.luau"] = 60,
+			["b.verify.luau"] = 60,
+			["c.verify.luau"] = 90,
+			["d.verify.luau"] = 80,
+			["heavy.verify.luau"] = 300,
+		}
+		local capped = Corpus.capGroups(
+			{ { "a.verify.luau", "b.verify.luau", "c.verify.luau", "d.verify.luau", "heavy.verify.luau" } },
+			function(group: { string }): { { string } }
+				return Corpus.groupByRequire(group, sources, REQUIRE_PATTERN)
+			end,
+			weights,
+			180
+		)
+		expect(capped):toEqual {
+			{ "a.verify.luau", "b.verify.luau" },
+			{ "c.verify.luau", "d.verify.luau" },
+			{ "heavy.verify.luau" },
+		}
+	end)
+
+	it("scales single-producer deadlines for heavy weights within the floor and cap", function()
+		expect((Corpus.producerDeadline(600, nil, 3, 1800))):toEqual(600)
+		expect((Corpus.producerDeadline(600, 120, 3, 1800))):toEqual(600)
+		expect((Corpus.producerDeadline(600, 206.1, 3, 1800))):toEqual(619)
+		expect((Corpus.producerDeadline(600, 900, 3, 1800))):toEqual(1800)
+	end)
 end)
 
 describe("corpus worker counts", function()
