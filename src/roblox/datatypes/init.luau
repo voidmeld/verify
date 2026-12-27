@@ -160,7 +160,9 @@ local function create(catalog: Catalog?): Library
 		Region3 = Spatial.Region3,
 		RaycastParams = Query.raycast(enums),
 		Random = Random,
-		DateTime = DateTime.constructor(os.time),
+		DateTime = DateTime.constructor(function(): number
+			return os.time()
+		end),
 		OverlapParams = Query.overlap(enums),
 		Color3 = Color.Color3,
 		BrickColor = Color.brickColor(source.brickColors),

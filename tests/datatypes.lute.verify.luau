@@ -190,7 +190,7 @@ describe("DateTime", function()
 		for _, iso in invalid do
 			expect(DateTime.fromIsoDate(iso)):toBeNil()
 		end
-		for _, ms in { -17987443200001, 253402300800000, math.huge, 0 / 0 } do
+		for _, ms in { -17987443200001, 253402300800000, math.huge, math.nan } do
 			expect((pcall(DateTime.fromUnixTimestampMillis, ms))):toBe(false)
 		end
 	end)
