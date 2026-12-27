@@ -259,6 +259,14 @@ local function describe(proc: Proc): Studio?
 			)
 		end
 	end
+	local protocol = flags.protocolString
+	if protocol and string.match(protocol, "^roblox%-studio:1%+") then
+		for name, value in string.gmatch(protocol, "%+(%w+):([^+]+)") do
+			if name == "task" or name == "placeId" or name == "universeId" then
+				flags[name] = flags[name] or value
+			end
+		end
+	end
 	return {
 		pid = proc.pid,
 		ppid = proc.ppid,
