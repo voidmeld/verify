@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.25.4
+
+- Updated `Lute.openCloud.bundleHost` to retry transient HTTP `408`/`500`/`502`/`504` responses on idempotent `poll`, `logs`, and `download` calls (keeping non-idempotent `submit` strictly retrying `429`/`503`) so transient Open Cloud poll errors no longer drop healthy running batches.
+- Added optional `timeoutSeconds` (default `240`, up to `300`) to `OpenCloudBundleInput` and `Lute.cloudChecks.dispatch` options.
+
 ## 0.25.3
 
 - Added `Lute.corpus.groupBySingleKey`, `Lute.corpus.capGroups`, and `Lute.corpus.producerDeadline` to group specs by single shared fixture keys without transitive cross-fixture chaining, bin-pack heavy shared groups into balanced parallel chunks while preserving require-linked atoms, and scale producer deadlines for legitimately heavy specs within strict floor/cap bounds.

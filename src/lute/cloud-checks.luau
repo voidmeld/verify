@@ -174,13 +174,15 @@ local function deliver(batch: Core.PlanBatch, group: Group, report: Core.Report,
 	return checked
 end
 
+export type DispatchOptions = { timeoutSeconds: number? }
 local function dispatch(
 	host: Host,
 	places: { Cloud.Place },
 	bundle: string,
 	batches: { Batch },
 	runId: string,
-	receive: Receive?
+	receive: Receive?,
+	options: DispatchOptions?
 ): { Cloud.BatchResult }
 	assert(runId ~= "" and #places > 0 and #batches > 0, "expected a cloud run, runners and batches")
 	local versions: { [string]: string } = {}
@@ -188,7 +190,12 @@ local function dispatch(
 		assert(not versions[place.placeId], "duplicate cloud runner")
 		versions[place.placeId] = place.versionId
 	end
-	local input: Cloud.BundleInput = { entry = "Checks", bundle = bundle, batches = {} }
+	local input: Cloud.BundleInput = {
+		entry = "Checks",
+		bundle = bundle,
+		timeoutSeconds = if options then options.timeoutSeconds else nil,
+		batches = {},
+	}
 	for index, batch in batches do
 		assert(batch.commit == batches[1].commit and #batch.groups > 0, "inconsistent cloud plan")
 		local groups: { unknown } = table.create(#batch.groups)

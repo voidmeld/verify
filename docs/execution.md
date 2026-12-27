@@ -175,7 +175,8 @@ local results = run { bundle = modelBytes, entry = "Checks", batches = { { runId
 ```
 
 - Deserializes a fresh copy under `ServerScriptService`; `entry` (root or direct child `ModuleScript`) exports `(payload, runId, root) -> Core.Report`. Returns `{ outcome, attempts }` per batch in order (optional `onBatch(index, result)` callback). Only terminal/report failures fetch logs.
-- Uploads once per run, rotates places (10 slots/place, 240s task timeout), and enforces rolling minute limits (5 inputs, 5 submits, 200 polls, 45 log reads). Retries 429/503 with 1/2/4/8/16s backoff (keep entries side-effect-free) and replaces only terminal `INTERNAL_ERROR` up to 3 total attempts.
+- Uploads once per run, rotates places (10 slots/place, 240s default task timeout, optional `timeoutSeconds <= 300`), and enforces rolling minute limits (5 inputs, 5 submits, 200 polls, 45 log reads).
+- Retries 429/503 (plus 408/500/502/504 on read-only `poll`/`logs`/`download`) with 1/2/4/8/16s backoff, and replaces only terminal `INTERNAL_ERROR` up to 3 total attempts.
 - Direct sessions accept `binaryInput = Lute.openCloud.uploadInput(options, bytes)` (<=100 MiB, 15 min TTL) and `enableBinaryOutput = true` (<=256 MiB downloaded into `outcome.binaryOutput`). Authorize API origin for `input`/`submit`/`poll`/`logs` and storage HTTPS origins for `upload`/`download` (omit auth headers on signed storage URLs; keep raw tasks private). See [service reference](https://create.roblox.com/docs/cloud/reference/features/luau-execution).
 
 ### Cloud checks
