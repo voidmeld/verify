@@ -66,7 +66,7 @@ end
 
 local SUPPLIED = [[
 game workspace Workspace script require getfenv setfenv Instance typeof type print warn task wait spawn delay tick time elapsedTime os utf8 debug shared _G UserSettings
-Vector2 Vector3 Vector2int16 Vector3int16 CFrame Ray Region3 RaycastParams Random OverlapParams Color3 BrickColor UDim UDim2 Rect NumberRange NumberSequence NumberSequenceKeypoint ColorSequence ColorSequenceKeypoint Font TweenInfo Content FloatCurveKey Path2DControlPoint Enum
+Vector2 Vector3 Vector2int16 Vector3int16 CFrame Ray Region3 RaycastParams Random DateTime OverlapParams Color3 BrickColor UDim UDim2 Rect NumberRange NumberSequence NumberSequenceKeypoint ColorSequence ColorSequenceKeypoint Font TweenInfo Content FloatCurveKey Path2DControlPoint Enum
 ]]
 local BUILTINS: Map = { ["@std/tableext"] = "Table", ["@std/task"] = "Task", ["@std/json"] = "Json" }
 local FIXTURE_IMPORTS: Map = { ["@std/fs"] = "Files", ["@std/path"] = "Path", ["@lute/luau"] = "Compiler" }

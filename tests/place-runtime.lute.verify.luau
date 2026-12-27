@@ -378,6 +378,26 @@ it("place defaults preserve configured service behavior and release their own ov
 	release()
 end)
 
+it("scripts read DateTime from the same virtual clock as os.time", function()
+	local fixture = sourceFixture {
+		["date.luau"] = [[
+			return function()
+				local now = DateTime.now()
+				assert(typeof(now) == "DateTime" and now.UnixTimestamp == os.time())
+				assert(DateTime.fromIsoDate(now:ToIsoDate()) == now)
+				assert(DateTime.fromUnixTimestampMillis(now.UnixTimestampMillis) == now)
+				assert(DateTime.fromUnixTimestamp(os.time()) <= now)
+				return now.UnixTimestampMillis
+			end
+		]],
+	}
+	local read = method(fixture.run("Date", "date.luau"))
+	local first = number(read())
+	fixture.runtime.step(0.25)
+	expect(number(read()) - first):toBe(250)
+	fixture.close()
+end)
+
 it("place services follow virtual time and input while retaining content URIs", function()
 	local binding = Lute.fixture.bridge().placeEngine()
 	local fixture = sourceFixture({

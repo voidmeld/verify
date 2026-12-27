@@ -124,6 +124,78 @@ describe("Roblox datatypes compared with Studio", function()
 	end)
 end)
 
+describe("DateTime", function()
+	local DateTime = Roblox.datatypes.DateTime
+
+	it("compares immutable values across constructors at millisecond precision", function()
+		local epoch = DateTime.fromUnixTimestamp()
+		local same = library().DateTime.fromUnixTimestampMillis(0)
+		local later = DateTime.fromUnixTimestampMillis(1)
+		expect(type(epoch)):toBe "userdata"
+		expect(Roblox.typeName(epoch)):toBe "DateTime"
+		expect(Roblox.datatypes.typeof(DateTime.now())):toBe "DateTime"
+		expect(epoch:ToIsoDate()):toBe "1970-01-01T00:00:00Z"
+		expect(epoch == same and epoch <= same and epoch >= same):toBe(true)
+		expect(epoch ~= later and epoch < later and later > same):toBe(true)
+		expect(later.UnixTimestamp):toBe(0)
+		expect(DateTime.fromUnixTimestamp(1.5).UnixTimestampMillis):toBe(1000)
+		expect(thrown(function(): unknown
+			epoch.UnixTimestamp = 1
+			return nil
+		end)):toContain "read-only"
+	end)
+
+	it("round trips UTC instants across the epoch, leap days and supported year limits", function()
+		local samples: { [string]: number } = {
+			["1400-01-01T00:00:00Z"] = -17987443200000,
+			["1969-12-31T23:59:59.999Z"] = -1,
+			["2001-09-09T01:46:40Z"] = 1000000000000,
+			["2024-02-29T13:05:09.007Z"] = 1709211909007,
+			["9999-12-31T23:59:59.999Z"] = 253402300799999,
+		}
+		for iso, ms in samples do
+			local value = assert(DateTime.fromIsoDate(iso))
+			expect(value.UnixTimestampMillis):toBe(ms)
+			expect(DateTime.fromUnixTimestampMillis(ms):ToIsoDate()):toBe(iso)
+		end
+		local leap = assert(DateTime.fromIsoDate "2000-02-29T01:02:03.4Z")
+		expect(leap:ToUniversalTime()):toEqual {
+			Year = 2000,
+			Month = 2,
+			Day = 29,
+			Hour = 1,
+			Minute = 2,
+			Second = 3,
+			Millisecond = 400,
+		}
+	end)
+
+	it("formats UTC tokens, literals and composite dates", function()
+		local value = DateTime.fromUnixTimestampMillis(1709211909007)
+		expect(value:FormatUniversalTime("YYYY-MM-DD[T]HH:mm:ss.SSS[Z]", "en-us")):toBe(value:ToIsoDate())
+		expect(value:FormatUniversalTime("ddd DDDD hh:mm a", "en-us")):toBe "Thu 060 01:05 pm"
+		expect(value:FormatUniversalTime("LLLL", "en-us")):toBe "Thursday, February 29, 2024 1:05 PM"
+		expect(value:FormatUniversalTime("L LTS", "en-gb")):toBe "29/02/2024 13:05:09"
+	end)
+
+	it("returns nil for malformed dates and rejects out-of-range timestamps", function()
+		local invalid = {
+			"invalid",
+			"1900-02-29T00:00:00Z",
+			"2024-04-31T00:00:00Z",
+			"2024-01-01T24:00:00Z",
+			"2024-01-01T00:00:00.Z",
+			"2024-01-01T00:00:00Zextra",
+		}
+		for _, iso in invalid do
+			expect(DateTime.fromIsoDate(iso)):toBeNil()
+		end
+		for _, ms in { -17987443200001, 253402300800000, math.huge, 0 / 0 } do
+			expect((pcall(DateTime.fromUnixTimestampMillis, ms))):toBe(false)
+		end
+	end)
+end)
+
 describe("datatype values", function()
 	it("are userdata that Verify names like the engine does", function()
 		local types = library()
@@ -179,7 +251,7 @@ describe("datatype values", function()
 
 	it("keep their constructors readonly, as one place shares them between its actors", function()
 		local globals = environment(library())
-		for _, name in { "Vector3", "CFrame", "Color3", "UDim2", "Font", "TweenInfo" } do
+		for _, name in { "Vector3", "CFrame", "Color3", "UDim2", "Font", "TweenInfo", "DateTime" } do
 			local write = Lute.chunk.load(name .. ".extra = 1", { environment = globals })
 			expect(thrown(function(): unknown
 				write()

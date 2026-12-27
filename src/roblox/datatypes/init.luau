@@ -2,6 +2,7 @@
 
 local CFrame = require "@self/cframe"
 local Color = require "@self/color"
+local DateTime = require "@self/datetime"
 local Enum = require "@self/enum"
 local Font = require "@self/font"
 local Misc = require "@self/misc"
@@ -22,6 +23,7 @@ export type RayValue = Spatial.RayValue
 export type Region3Value = Spatial.Region3Value
 export type RaycastParamsValue = Query.RaycastParamsValue
 export type RandomValue = Random.RandomValue
+export type DateTimeValue = DateTime.DateTimeValue
 export type OverlapParamsValue = Query.OverlapParamsValue
 export type Color3Value = Color.Color3Value
 export type BrickColorValue = Color.BrickColorValue
@@ -61,6 +63,7 @@ export type Library = {
 	Region3: typeof(Spatial.Region3),
 	RaycastParams: Query.RaycastParamsConstructor,
 	Random: typeof(Random),
+	DateTime: DateTime.Constructor,
 	OverlapParams: Query.OverlapParamsConstructor,
 	Color3: typeof(Color.Color3),
 	BrickColor: Color.BrickColorConstructor,
@@ -118,6 +121,7 @@ local function protect(library: Library): Library
 		library.Region3,
 		library.RaycastParams,
 		library.Random,
+		library.DateTime,
 		library.OverlapParams,
 		library.Color3,
 		library.BrickColor,
@@ -156,6 +160,7 @@ local function create(catalog: Catalog?): Library
 		Region3 = Spatial.Region3,
 		RaycastParams = Query.raycast(enums),
 		Random = Random,
+		DateTime = DateTime.constructor(os.time),
 		OverlapParams = Query.overlap(enums),
 		Color3 = Color.Color3,
 		BrickColor = Color.brickColor(source.brickColors),
@@ -194,6 +199,7 @@ return {
 	Region3 = library.Region3,
 	RaycastParams = library.RaycastParams,
 	Random = library.Random,
+	DateTime = library.DateTime,
 	OverlapParams = library.OverlapParams,
 	Color3 = library.Color3,
 	BrickColor = library.BrickColor,
