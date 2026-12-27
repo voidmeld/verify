@@ -227,6 +227,23 @@ describe("Studio process inventory", function()
 		expect(result.studios[3].executable):toBe(STUDIO)
 	end)
 
+	it("reads launch protocol fields while preserving explicit flags", function()
+		local protocol = "roblox-studio:1+task:EditPlace+placeId:123+universeId:456+other:ignored"
+		local command = STUDIO .. " -protocolString " .. protocol
+		local result = Processes.inventory(listed({
+			{ pid = 1, ppid = 0, command = command },
+			{ pid = 2, ppid = 0, command = command .. " -placeId 789" },
+		}, nil))
+		assert(result.status == "ok")
+		expect(result.studios[1].flags):toEqual {
+			protocolString = protocol,
+			task = "EditPlace",
+			placeId = "123",
+			universeId = "456",
+		}
+		expect(result.studios[2].flags.placeId):toBe "789"
+	end)
+
 	it("keeps quoted arguments whole and reads Windows backslashes as slashes", function()
 		if system.win32 then
 			local command = '"C:\\Roblox\\RobloxStudioBeta.exe" -localPlaceFile "C:\\Game files\\a.rbxlx"'

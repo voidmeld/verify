@@ -7,6 +7,7 @@ local Scheduler = require "./scheduler"
 local Environment = require "./environment"
 local Utf8Library = require "./utf8-library"
 local SeatGlobals = require "./seat-globals"
+local DateTime = require "./datatypes/datetime"
 
 export type Chunk = Types.Chunk
 export type Instance = Types.Instance
@@ -385,10 +386,14 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	globals.tick = scheduler.clock
 	globals.time = scheduler.clock
 	globals.elapsedTime = scheduler.clock
+	local function wall(): number
+		return SeatGlobals.EPOCH + scheduler.clock()
+	end
+	globals.DateTime = table.freeze(DateTime.constructor(wall))
 	globals.os = {
 		clock = scheduler.clock,
 		time = function(): number
-			return math.floor(1700000000 + scheduler.clock())
+			return math.floor(wall())
 		end,
 		date = os.date,
 		difftime = os.difftime,

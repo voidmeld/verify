@@ -32,6 +32,20 @@ Test.it("attachment world transforms follow translated and rotated ancestral par
 	Test.expect(attachment.WorldPosition):toBe(vector.new(42, 53, 64))
 end)
 
+Test.it("attachments on workspace terrain use world coordinates", function(own)
+	local engine = fixture(own)
+	local workspace, vector = engine.service "Workspace", engine.datatypes.Vector3
+	local terrain = engine.newInstance("Terrain", true)
+	terrain.Parent = workspace
+	engine.environment.poke(workspace, "Terrain", terrain)
+	local attachment = engine.newInstance "Attachment"
+	attachment.Parent = engine.environment.assertInstance(workspace.Terrain)
+	attachment.Position = vector.new(2, 3, 4)
+	Test.expect(attachment.WorldPosition):toBe(attachment.Position)
+	attachment.WorldPosition = vector.new(5, 6, 7)
+	Test.expect(attachment.Position):toBe(vector.new(5, 6, 7))
+end)
+
 Test.it("nested and detached attachments use their nearest spatial ancestor", function(own)
 	local engine = fixture(own)
 	local frame, vector = engine.datatypes.CFrame, engine.datatypes.Vector3

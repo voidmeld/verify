@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.25.1
+
+- Added the simulated `DateTime` datatype (`DateTime.now`, `fromUnixTimestamp`, `fromUnixTimestampMillis`, `fromIsoDate`, `UnixTimestamp`, `UnixTimestampMillis`, `ToIsoDate`, `ToUniversalTime`, `FormatUniversalTime`, and ordering/equality) and exposed `DateTime` in headless Roblox place runtimes backed by the runtime clock.
+- Updated `Lute.studioProcesses` to extract `placeId`, `universeId`, and `task` from macOS `-protocolString roblox-studio:...` command lines while preserving explicit CLI flag precedence.
+- Added regression coverage for `Attachment` world coordinates (`WorldPosition`, `WorldCFrame`) when parented to `Workspace.Terrain`.
+
 ## 0.25.0
 
 - Added `Codec.image.jpegSize` and `Codec.image.size` (PNG and JPEG header dimensions) and wired `Lute.frames.read` to infer JPEG dimensions automatically.
