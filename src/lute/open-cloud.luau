@@ -76,6 +76,7 @@ export type BundleInput = {
 	onBatch: ((number, BatchResult) -> ())?,
 	bundle: string,
 	entry: string,
+	timeoutSeconds: number?,
 	batches: { { runId: string, payload: unknown, requires: { string }? } },
 }
 export type Submission = BaseResult & {
@@ -221,6 +222,15 @@ local function sendOnce(c: Config, call: Call, seconds: number): Sent
 	end
 	return { exchange = slot.ex, refused = false, expired = c.now() >= limit }
 end
+local function retryableStatus(purpose: Purpose, code: number?): boolean
+	if code == 429 or code == 503 then
+		return true
+	end
+	if purpose == "poll" or purpose == "logs" or purpose == "download" then
+		return code == 408 or code == 500 or code == 502 or code == 504
+	end
+	return false
+end
 local function send(c: Config, call: Call, seconds: number, deadline: number?): Sent
 	local reserve = c.reserve
 	if not reserve then
@@ -233,7 +243,7 @@ local function send(c: Config, call: Call, seconds: number, deadline: number?): 
 		end
 		local sent = sendOnce(c, call, if deadline then math.min(seconds, deadline - c.now()) else seconds)
 		local ex = sent.exchange
-		if ex.status ~= "answered" or (ex.httpStatus ~= 429 and ex.httpStatus ~= 503) or delay > 16 then
+		if ex.status ~= "answered" or not retryableStatus(call.purpose, ex.httpStatus) or delay > 16 then
 			return sent
 		end
 		c.sleep(if deadline then math.clamp(deadline - c.now(), 0, delay) else delay)
@@ -689,6 +699,8 @@ local function bundleHost(conn: Connection, places: { Place }): (BundleInput) ->
 	end
 	return function(input: BundleInput): { BatchResult }
 		assert(input.entry ~= "" and #input.batches > 0, "expected a bundle entry and batches")
+		local timeoutSeconds = finiteSec(input.timeoutSeconds, 240)
+		assert(timeoutSeconds <= 300, "Open Cloud task timeout cannot exceed 300 seconds")
 		local ids: { [string]: boolean }, scripts: { string } = {}, table.create<<string>>(#input.batches)
 		for i, b in input.batches do
 			assert(b.runId ~= "" and not ids[b.runId], "expected unique, nonempty batch run IDs")
@@ -714,7 +726,7 @@ local function bundleHost(conn: Connection, places: { Place }): (BundleInput) ->
 							code = scripts[i],
 							runId = b.runId,
 							binaryInput = path,
-							timeoutSeconds = 240,
+							timeoutSeconds = timeoutSeconds,
 						}
 						local ran, out = pcall(createSession(cfg).run, req)
 						active -= 1

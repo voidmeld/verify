@@ -830,13 +830,18 @@ describe("Open Cloud bundle host", function()
 		assert(#result.attempts == 2 and result.outcome.passed and count(self, "upload") == 1)
 		expect(result.attempts[1].logs):toContain "case done"
 
-		for _, state in { "script", "ambiguous", "http", "foreign", "denied" } do
+		for _, state in { "script", "ambiguous", "submit500", "http", "foreign", "denied" } do
 			local f = fake()
+			if state == "http" then
+				f.options.pollSeconds = 60
+			end
 			local runF = bundled(f, function(call)
 				if state == "ambiguous" then
 					return { status = "unanswered" }
 				elseif state == "denied" then
 					return answer(403, {})
+				elseif state == "submit500" and call.purpose == "submit" then
+					return answer(500, {})
 				elseif call.purpose == "submit" then
 					return answer(200, { path = PATH, state = "QUEUED" })
 				elseif state == "http" then
@@ -846,8 +851,37 @@ describe("Open Cloud bundle host", function()
 				end
 				return answer(200, { path = PATH, state = "FAILED", error = { code = "SCRIPT_ERROR" } })
 			end)
-			assert(runF(work(1))[1].outcome.status == "faulted" and count(f, "submit") == 1 and count(f, "poll") <= 1)
+			local outcome = runF(work(1))[1].outcome
+			assert(outcome.status == "faulted" and count(f, "submit") == 1)
+			if state == "http" then
+				assert(count(f, "poll") == 6)
+			else
+				assert(count(f, "poll") <= 1)
+			end
 		end
+
+		local pollBlip, blipped = fake(), false
+		local runBlip = bundled(pollBlip, function(call)
+			if call.purpose == "submit" then
+				return answer(200, { path = pathFor(call), state = "QUEUED" })
+			elseif not blipped then
+				blipped = true
+				return answer(500, { code = "INTERNAL", message = "unknown exception" })
+			end
+			return answer(
+				200,
+				{ path = pathFor(call), state = "COMPLETE", output = { results = { report("r1", "case", true) } } }
+			)
+		end)
+		local timed = work(1)
+		timed.timeoutSeconds = 300
+		local recovered = runBlip(timed)[1]
+		assert(
+			recovered.outcome.passed
+				and count(pollBlip, "submit") == 1
+				and count(pollBlip, "poll") == 2
+				and Wire.record(Wire.parse(assert(pollBlip.calls[3].body))).timeout == "300s"
+		)
 
 		local vFake = fake()
 		local runV = bundled(vFake, vFake.submit)
@@ -855,7 +889,9 @@ describe("Open Cloud bundle host", function()
 		dup.batches[2].runId = "r1"
 		local badCap = work(1)
 		badCap.batches[1].requires = { "native-physics" }
-		assert(not pcall(runV, dup) and not pcall(runV, badCap) and #vFake.calls == 0)
+		local overTimeout = work(1)
+		overTimeout.timeoutSeconds = 301
+		assert(not pcall(runV, dup) and not pcall(runV, badCap) and not pcall(runV, overTimeout) and #vFake.calls == 0)
 	end)
 end)
 
