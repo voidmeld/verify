@@ -16,8 +16,10 @@ local fields: {
 	UnixTimestamp: number,
 	UnixTimestampMillis: number,
 	ToUniversalTime: (DateTimeValue) -> UniversalTime,
+	ToLocalTime: (DateTimeValue) -> UniversalTime,
 	ToIsoDate: (DateTimeValue) -> string,
 	FormatUniversalTime: (DateTimeValue, string, string) -> string,
+	FormatLocalTime: (DateTimeValue, string, string) -> string,
 }
 local meta: {
 	__eq: (DateTimeValue, DateTimeValue) -> boolean,
@@ -30,6 +32,8 @@ export type Constructor = {
 	now: () -> DateTimeValue,
 	fromUnixTimestamp: (number?) -> DateTimeValue,
 	fromUnixTimestampMillis: (number?) -> DateTimeValue,
+	fromUniversalTime: (number?, number?, number?, number?, number?, number?, number?) -> DateTimeValue,
+	fromLocalTime: (number?, number?, number?, number?, number?, number?, number?) -> DateTimeValue,
 	fromIsoDate: (string) -> DateTimeValue?,
 }
 
@@ -57,22 +61,30 @@ local function fromMillis(ms: number): DateTimeValue
 	return Names.make(kind, { UnixTimestamp = ms // 1000, UnixTimestampMillis = ms })
 end
 
-local function fromIsoDate(iso: string): DateTimeValue?
-	local y, m, d, h, min, s, tail = string.match(iso, "^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)Z$")
-	if not y or not tail or (tail ~= "" and not string.match(tail, "^%.%d+$")) then
-		return nil
-	end
-	local year, month, day = assert(tonumber(y)), assert(tonumber(m)), assert(tonumber(d))
-	local hour, minute, second = assert(tonumber(h)), assert(tonumber(min)), assert(tonumber(s))
+local function fromComponents(
+	year: number,
+	month: number,
+	day: number,
+	hour: number,
+	minute: number,
+	second: number,
+	millisecond: number
+): DateTimeValue?
 	if
 		year < 1400
+		or year > 9999
 		or month < 1
 		or month > 12
 		or day < 1
 		or day > monthDays(year, month)
+		or hour < 0
 		or hour > 23
+		or minute < 0
 		or minute > 59
+		or second < 0
 		or second > 59
+		or millisecond < 0
+		or millisecond > 999
 	then
 		return nil
 	end
@@ -80,8 +92,39 @@ local function fromIsoDate(iso: string): DateTimeValue?
 	for i = 1, month - 1 do
 		days += monthDays(year, i)
 	end
+	return fromMillis((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millisecond)
+end
+
+local function fromUniversalTime(
+	year: number?,
+	month: number?,
+	day: number?,
+	hour: number?,
+	minute: number?,
+	second: number?,
+	millisecond: number?
+): DateTimeValue
+	local built = fromComponents(
+		math.floor(year or 1970),
+		math.floor(month or 1),
+		math.floor(day or 1),
+		math.floor(hour or 0),
+		math.floor(minute or 0),
+		math.floor(second or 0),
+		math.floor(millisecond or 0)
+	)
+	return assert(built, "DateTime components out of range")
+end
+
+local function fromIsoDate(iso: string): DateTimeValue?
+	local y, m, d, h, min, s, tail = string.match(iso, "^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)Z$")
+	if not y or not tail or (tail ~= "" and not string.match(tail, "^%.%d+$")) then
+		return nil
+	end
+	local year, month, day = assert(tonumber(y)), assert(tonumber(m)), assert(tonumber(d))
+	local hour, minute, second = assert(tonumber(h)), assert(tonumber(min)), assert(tonumber(s))
 	local ms = if tail == "" then 0 else assert(tonumber(string.sub(tail .. "000", 2, 4)))
-	return fromMillis((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + ms)
+	return fromComponents(year, month, day, hour, minute, second, ms)
 end
 
 local function universal(self: DateTimeValue): UniversalTime
@@ -196,8 +239,10 @@ end
 
 local methods: { [unknown]: unknown } = {
 	ToUniversalTime = universal,
+	ToLocalTime = universal,
 	ToIsoDate = isoDate,
 	FormatUniversalTime = formatUniversal,
+	FormatLocalTime = formatUniversal,
 }
 kind.fields.__index = function(_fields: Names.Fields, key: unknown): unknown
 	return methods[key] or Names.missing(kind, key)
@@ -226,6 +271,8 @@ local function constructor(clock: () -> number): Constructor
 		fromUnixTimestampMillis = function(ms: number?): DateTimeValue
 			return fromMillis(math.floor(ms or 0))
 		end,
+		fromUniversalTime = fromUniversalTime,
+		fromLocalTime = fromUniversalTime,
 		fromIsoDate = fromIsoDate,
 	}
 end

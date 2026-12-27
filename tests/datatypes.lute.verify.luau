@@ -176,6 +176,14 @@ describe("DateTime", function()
 		expect(value:FormatUniversalTime("ddd DDDD hh:mm a", "en-us")):toBe "Thu 060 01:05 pm"
 		expect(value:FormatUniversalTime("LLLL", "en-us")):toBe "Thursday, February 29, 2024 1:05 PM"
 		expect(value:FormatUniversalTime("L LTS", "en-gb")):toBe "29/02/2024 13:05:09"
+		expect(value:ToLocalTime()):toEqual(value:ToUniversalTime())
+		expect(value:FormatLocalTime("YYYY-MM-DD HH:mm:ss", "en-us")):toBe "2024-02-29 13:05:09"
+		expect(DateTime.fromUniversalTime(2024, 2, 29, 13, 5, 9, 7)):toEqual(value)
+		expect(DateTime.fromLocalTime(2024, 2, 29, 13, 5, 9, 7)):toEqual(value)
+		expect(DateTime.fromUniversalTime().UnixTimestampMillis):toBe(0)
+		expect((pcall(function(): unknown
+			return DateTime.fromUniversalTime(1900, 2, 29)
+		end))):toBe(false)
 	end)
 
 	it("returns nil for malformed dates and rejects out-of-range timestamps", function()
