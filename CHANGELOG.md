@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.25.2
+
+- Completed the simulated `DateTime` surface with `ToLocalTime`, `FormatLocalTime`, `fromUniversalTime`, and `fromLocalTime` so adopters calling local-time or component constructors on simulated `DateTime` values succeed deterministically.
+
 ## 0.25.1
 
 - Added the simulated `DateTime` datatype (`DateTime.now`, `fromUnixTimestamp`, `fromUnixTimestampMillis`, `fromIsoDate`, `UnixTimestamp`, `UnixTimestampMillis`, `ToIsoDate`, `ToUniversalTime`, `FormatUniversalTime`, and ordering/equality) and exposed `DateTime` in headless Roblox place runtimes backed by the runtime clock.
