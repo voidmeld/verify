@@ -53,8 +53,8 @@ Source: [src/lute/chunk.luau](../../src/lute/chunk.luau).
 ### `Lute.corpus`
 
 Source: [src/lute/corpus.luau](../../src/lute/corpus.luau).
-`discover(spec)`; `groupByRequire(files, readFile, aliasPattern)`; `workers(threadCount, override, fileCount, margin, cap)`; `selection(files, query?)`; `literal(text)`; `lockText(sections)`.
-Provides discovery, require-affinity grouping, worker sizing, selection, escaping, and lock text.
+`discover(spec)`; `groupByRequire(files, readFile, aliasPattern)`; `groupBySingleKey(groups, keysOf)`; `capGroups(groups, atomsOf, weights, maxSeconds)`; `producerDeadline(baseSeconds, weight, factor, capSeconds)`; `workers(threadCount, override, fileCount, margin, cap)`; `selection(files, query?)`; `literal(text)`; `lockText(sections)`.
+Provides discovery, require-affinity and single-key shared grouping, weight-capped chunking, producer deadline scaling, worker sizing, selection, escaping, and lock text.
 
 ### `Lute.evidence`
 

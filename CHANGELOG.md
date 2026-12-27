@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.25.3
+
+- Added `Lute.corpus.groupBySingleKey`, `Lute.corpus.capGroups`, and `Lute.corpus.producerDeadline` to group specs by single shared fixture keys without transitive cross-fixture chaining, bin-pack heavy shared groups into balanced parallel chunks while preserving require-linked atoms, and scale producer deadlines for legitimately heavy specs within strict floor/cap bounds.
+
 ## 0.25.2
 
 - Completed the simulated `DateTime` surface with `ToLocalTime`, `FormatLocalTime`, `fromUniversalTime`, and `fromLocalTime` so adopters calling local-time or component constructors on simulated `DateTime` values succeed deterministically.

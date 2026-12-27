@@ -121,6 +121,142 @@ local function groupByRequire(files: { string }, readFile: ReadFile, aliasPatter
 	return groups
 end
 
+local function groupBySingleKey(groups: { { string } }, keysOf: (file: string) -> { string }): { { string } }
+	assert(type(keysOf) == "function", "single-key grouping needs a key extractor")
+	local parent = table.create<<number>>(#groups)
+	for index in groups do
+		parent[index] = index
+	end
+	local function find(node: number): number
+		while parent[node] ~= node do
+			parent[node] = parent[parent[node]]
+			node = parent[node]
+		end
+		return node
+	end
+	local owner: { [string]: number } = {}
+	for index, group in groups do
+		local seen: { [string]: boolean } = {}
+		local single: string? = nil
+		local count = 0
+		for _, file in group do
+			for _, key in keysOf(file) do
+				if key ~= "" and not seen[key] then
+					seen[key] = true
+					single = key
+					count += 1
+				end
+			end
+		end
+		if count == 1 and single ~= nil then
+			local first = owner[single]
+			if first == nil then
+				owner[single] = index
+			else
+				local left, right = find(first), find(index)
+				if left ~= right then
+					parent[right] = left
+				end
+			end
+		end
+	end
+	local byRoot: { [number]: { string } } = {}
+	local joined: { { string } } = {}
+	for index, group in groups do
+		local root = find(index)
+		local target = byRoot[root]
+		if target == nil then
+			target = {}
+			byRoot[root] = target
+			joined[#joined + 1] = target
+		end
+		for _, file in group do
+			target[#target + 1] = file
+		end
+	end
+	for _, group in joined do
+		table.sort(group)
+	end
+	table.sort(joined, function(left: { string }, right: { string }): boolean
+		return left[1] < right[1]
+	end)
+	return joined
+end
+
+type WeightedGroup = { files: { string }, seconds: number }
+
+local function capGroups(
+	groups: { { string } },
+	atomsOf: (group: { string }) -> { { string } },
+	weights: { [string]: number },
+	maxSeconds: number
+): { { string } }
+	assert(type(atomsOf) == "function", "capping groups needs an atom splitter")
+	assert(maxSeconds > 0 and maxSeconds < math.huge, "maxSeconds must be positive and finite")
+	local function groupWeight(group: { string }): number
+		local total = 0
+		for _, file in group do
+			total += weights[file] or 1
+		end
+		return total
+	end
+	local out: { { string } } = {}
+	for _, group in groups do
+		if #group <= 1 or groupWeight(group) <= maxSeconds then
+			out[#out + 1] = group
+			continue
+		end
+		local atoms = atomsOf(group)
+		if #atoms <= 1 then
+			out[#out + 1] = group
+			continue
+		end
+		local weighted: { WeightedGroup } = {}
+		for _, atom in atoms do
+			local sorted = table.clone(atom)
+			table.sort(sorted)
+			weighted[#weighted + 1] = { files = sorted, seconds = groupWeight(sorted) }
+		end
+		table.sort(weighted, function(left: WeightedGroup, right: WeightedGroup): boolean
+			if left.seconds ~= right.seconds then
+				return left.seconds > right.seconds
+			end
+			return left.files[1] < right.files[1]
+		end)
+		local chunks: { WeightedGroup } = {}
+		for _, atom in weighted do
+			local best: WeightedGroup? = nil
+			if atom.seconds < maxSeconds then
+				for _, chunk in chunks do
+					if chunk.seconds + atom.seconds <= maxSeconds and (best == nil or chunk.seconds < best.seconds) then
+						best = chunk
+					end
+				end
+			end
+			if best ~= nil then
+				table.move(atom.files, 1, #atom.files, #best.files + 1, best.files)
+				best.seconds += atom.seconds
+			else
+				chunks[#chunks + 1] = { files = table.clone(atom.files), seconds = atom.seconds }
+			end
+		end
+		for _, chunk in chunks do
+			table.sort(chunk.files)
+			out[#out + 1] = chunk.files
+		end
+	end
+	table.sort(out, function(left: { string }, right: { string }): boolean
+		return left[1] < right[1]
+	end)
+	return out
+end
+
+local function producerDeadline(baseSeconds: number, weight: number?, factor: number, capSeconds: number): number
+	assert(baseSeconds > 0 and capSeconds >= baseSeconds and factor > 0, "invalid deadline bounds")
+	local scaled = if weight ~= nil and weight > 0 then math.ceil(weight * factor) else 0
+	return math.max(baseSeconds, math.min(capSeconds, scaled))
+end
+
 local function workers(threadCount: number, override: number?, fileCount: number, margin: number, cap: number): number
 	return math.min(math.max(1, override or threadCount - margin), cap, math.max(1, fileCount))
 end
@@ -177,6 +313,9 @@ end
 return {
 	discover = discover,
 	groupByRequire = groupByRequire,
+	groupBySingleKey = groupBySingleKey,
+	capGroups = capGroups,
+	producerDeadline = producerDeadline,
 	workers = workers,
 	literal = literal,
 	selection = selection,
