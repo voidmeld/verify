@@ -48,7 +48,7 @@ local function printed(place: Place, actor: string): { string }
 	return lines
 end
 
-local function watched(own: (() -> ()) -> ()): (Place, (label: string, object: unknown) -> (), () -> { string })
+local function watched(own: (() -> ...unknown) -> ()): (Place, (label: string, object: unknown) -> (), () -> { string })
 	local place = boot(own, { ["server/a.server.luau"] = SERVER, ["client/b.client.luau"] = WATCHER })
 	local server = place.server.engine
 	local event = assert(server.service("ReplicatedStorage"):FindFirstChild "Event")

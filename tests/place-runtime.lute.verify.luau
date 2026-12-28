@@ -2,6 +2,8 @@
 --!nolint LocalUnused
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local it, expect = Test.it, Test.expect
 
 local json = require "@std/json"
@@ -36,9 +38,7 @@ end
 local function memoryFiles(exists: (string) -> boolean)
 	return {
 		exists = exists,
-		fileType = function(): string
-			return "file"
-		end,
+		fileType = constant "file",
 		listDirectory = function(): { { name: string, type: string } }
 			return {}
 		end,
@@ -72,9 +72,7 @@ local function engine(): Roblox.PlaceBootEngine
 	end
 	local game = make "DataModel"
 	local services: { [string]: Instance }, diagnostics: { PlaceRuntime.Diagnostic } = {}, {}
-	local source = function(): string
-		return "fixture"
-	end
+	local source = constant "fixture"
 	return {
 		environment = environment,
 		game = game,
@@ -353,9 +351,7 @@ it("place defaults preserve configured service behavior and release their own ov
 		return "configured store"
 	end)
 	local run = binding.service "RunService"
-	local release = binding.environment.fakeOn(run, "IsStudio", function()
-		return true
-	end)
+	local release = binding.environment.fakeOn(run, "IsStudio", constant(true))
 	local fixture = sourceFixture({
 		["services.luau"] = "return function() return {game:GetService('DataStoreService'):GetDataStore('isolated'), game:GetService('RunService'):IsStudio(), workspace:GetServerTimeNow()} end",
 	}, { "DataModel", "DataStoreService", "RunService", "Workspace" }, { engine = binding })
@@ -948,9 +944,7 @@ it("boots mounted scripts and validates frame cadence and final viewport dimensi
 	expect((pcall(Roblox.buildPlaceTree, report.engine, "fixture.json", {
 		host = fixture.host,
 		cache = Roblox.createPlaceCache(fixture.host),
-		files = memoryFiles(function()
-			return false
-		end),
+		files = memoryFiles(constant(false)),
 	}))):toBe(false)
 
 	baseConfig.projectPath = "empty.json"
@@ -978,20 +972,14 @@ it("boots mounted scripts and validates frame cadence and final viewport dimensi
 	local before = created
 	for _, bad in { 0, -1, math.huge, math.nan } do
 		baseConfig.frameSeconds = bad
-		expect(function()
-			Roblox.bootPlace(baseConfig, deps)
-		end):toThrow "frame duration must be positive and finite"
+		throws("frame duration must be positive and finite", Roblox.bootPlace, baseConfig, deps)
 	end
 	baseConfig.frameSeconds = 1 / 30
 	for _, dim in { 0, -1, math.huge, math.nan } do
 		baseConfig.finalViewport = { x = dim, y = 480 }
-		expect(function()
-			Roblox.bootPlace(baseConfig, deps)
-		end):toThrow "final viewport width must be positive and finite"
+		throws("final viewport width must be positive and finite", Roblox.bootPlace, baseConfig, deps)
 		baseConfig.finalViewport = { x = 640, y = dim }
-		expect(function()
-			Roblox.bootPlace(baseConfig, deps)
-		end):toThrow "final viewport height must be positive and finite"
+		throws("final viewport height must be positive and finite", Roblox.bootPlace, baseConfig, deps)
 	end
 	expect(created):toBe(before)
 end)

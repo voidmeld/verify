@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local asString = Brief.asString
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local temporary = require "./temporary"
 
@@ -29,11 +31,6 @@ type Fake = {
 	states: { Lute.OpenCloudExchange },
 	logs: Lute.OpenCloudExchange,
 }
-
-local function asString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
 
 local function frozen(): number
 	return 0

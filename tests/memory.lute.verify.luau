@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -72,9 +74,7 @@ describe("retained heap estimates", function()
 			now = function()
 				return clock
 			end,
-			heap = function()
-				return 100
-			end,
+			heap = constant(100),
 			witness = function()
 				local weak: { token: {}? } = { token = {} }
 				return setmetatable(weak, { __mode = "" })
@@ -98,9 +98,7 @@ describe("retained heap estimates", function()
 			end):toThrow "cycles"
 		end
 		local memory = Lute.memory.create {
-			now = function()
-				return 0
-			end,
+			now = constant(0),
 			heap = function()
 				return math.nan
 			end,
@@ -119,9 +117,7 @@ describe("retained heap estimates", function()
 		local cleaned = false
 		expect(function()
 			Lute.memory.measure {
-				setup = function()
-					return 1
-				end,
+				setup = constant(1),
 				run = function(_state: number)
 					error("workload failed", 0)
 				end,
@@ -141,9 +137,7 @@ describe("rehearsed lifecycles", function()
 		local function measured(rehearsals: number): number
 			local cache: { buffer } = {}
 			local result = Lute.memory.measure({
-				setup = function()
-					return true
-				end,
+				setup = constant(true),
 				run = function(_state: boolean)
 					if #cache == 0 then
 						table.insert(cache, buffer.create(2 * 1024 * 1024))
@@ -164,9 +158,7 @@ describe("rehearsed lifecycles", function()
 	it("still finds growth that repeats every lifecycle", function()
 		local held: { buffer } = {}
 		local result = Lute.memory.measure({
-			setup = function()
-				return true
-			end,
+			setup = constant(true),
 			run = function(_state: boolean)
 				table.insert(held, buffer.create(1024 * 1024))
 			end,
@@ -186,9 +178,7 @@ describe("rehearsed lifecycles", function()
 				now += 1
 				return now
 			end,
-			heap = function()
-				return 1
-			end,
+			heap = constant(1),
 			witness = function()
 				table.insert(steps, "settle")
 				local weak: { token: {}? } = { token = nil }
@@ -222,9 +212,7 @@ describe("rehearsed lifecycles", function()
 				now += 1
 				return now
 			end,
-			heap = function()
-				return 1
-			end,
+			heap = constant(1),
 			witness = function()
 				table.insert(steps, "settle")
 				local weak: { token: {}? } = { token = nil }
@@ -306,9 +294,7 @@ describe("rehearsed lifecycles", function()
 	it("rejects a negative rehearsal count", function()
 		expect(function()
 			Lute.memory.measure {
-				setup = function()
-					return true
-				end,
+				setup = constant(true),
 				run = function(_state: boolean) end,
 				teardown = function(_state: boolean) end,
 				iterations = 1,

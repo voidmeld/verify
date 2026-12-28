@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Wire = require "../src/lute/wire"
@@ -16,11 +18,7 @@ local Platform = require "../src/lute/platform"
 local system = require "@std/system"
 
 local function reportBytes(runId: string): string
-	local harness = Verify.createHarness {
-		now = function()
-			return 0
-		end,
-	}
+	local harness = Verify.createHarness { now = constant(0) }
 	harness:case("native fixture", function() end)
 	local report = harness:run { executor = "player", capabilities = {}, environment = { runtime = "roblox-player" } }
 	local lines: { string } = {}
@@ -200,11 +198,7 @@ describe("Player launcher", function()
 end)
 
 local function envelope(runId: string): unknown
-	local harness = Verify.createHarness {
-		now = function()
-			return 0
-		end,
-	}
+	local harness = Verify.createHarness { now = constant(0) }
 	harness:case("stored fixture", function() end)
 	return Channel.envelope(runId, harness:run { executor = "player", capabilities = {} })
 end
@@ -217,10 +211,7 @@ local function store(): (Store, Player.ReadReport)
 		function(runId: string, deadline: number): unknown
 			table.insert(self.reads, runId)
 			table.insert(self.deadlines, deadline)
-			if #self.reads <= self.readyAfter then
-				return nil
-			end
-			return self.entries[runId]
+			return if #self.reads <= self.readyAfter then nil else self.entries[runId]
 		end
 end
 

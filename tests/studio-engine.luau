@@ -17,10 +17,7 @@ local function text(value: unknown): string
 	if type(value) == "string" then
 		return value
 	end
-	if value == nil then
-		return ""
-	end
-	return Wire.encode(value)
+	return if value == nil then "" else Wire.encode(value)
 end
 
 local function new(globals: { [string]: unknown }, extra: { [string]: unknown }?): Engine

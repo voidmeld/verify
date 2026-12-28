@@ -178,10 +178,7 @@ local exitCode = GateRuntime.cli(
 		policy = { deferrals = deferrals, concurrency = 4, commandDeadlineSeconds = 900, deadlineSeconds = 3600 },
 	},
 	flags,
-	{
-		usage = USAGE,
-		options = { directory = DIRECTORY, capabilities = if native then { "native-studio" } else {} },
-	}
+	{ usage = USAGE, options = { directory = DIRECTORY, capabilities = if native then { "native-studio" } else {} } }
 )
 if exitCode ~= 0 then
 	process.exit(exitCode)

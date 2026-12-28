@@ -5,6 +5,7 @@ local Facts = require "../../src/roblox/device-facts"
 local Values = require "../../src/roblox/ui-values"
 
 local TURNED = "Portrait"
+local FLAGS = { "touch", "keyboard", "mouse", "gamepad", "tenFoot" }
 
 local function object(value: json.Value, label: string): json.Object
 	return assert(json.asObject(value), label .. " is missing from the device capture")
@@ -80,12 +81,7 @@ local function profile(id: string, reading: json.Object): Facts.Profile
 		result[orientation] = {
 			viewport = viewport,
 			trim = trimOf(orientation, requests[orientation]),
-			notch = {
-				-none[1],
-				-none[2] - inset[2],
-				none[3] - viewport[1],
-				none[4] - viewport[2] + inset[2],
-			},
+			notch = { -none[1], -none[2] - inset[2], none[3] - viewport[1], none[4] - viewport[2] + inset[2] },
 			topbar = { topbar[1], inset[2] },
 		}
 	end
@@ -127,18 +123,22 @@ local function source(profiles: { [string]: Facts.Profile }, engineVersion: stri
 	table.sort(ids)
 	for _, id in ids do
 		local entry = profiles[id]
-		table.insert(lines, if string.match(id, "^[%a_][%w_]*$") then `{id} = \{` else ("[%q] = {"):format(id))
-		if entry.orientation ~= nil then
-			table.insert(lines, ("orientation = %q,"):format(entry.orientation))
+		local flags: { string } = {}
+		for index, on in { entry.touch, entry.keyboard, entry.mouse, entry.gamepad, entry.tenFoot } do
+			if on then
+				table.insert(flags, FLAGS[index])
+			end
 		end
-		table.insert(lines, ("displaySize = %q,"):format(entry.displaySize))
-		table.insert(lines, ("preferredInput = %q,"):format(entry.preferredInput))
-		table.insert(lines, `touch = {entry.touch},`)
-		table.insert(lines, `keyboard = {entry.keyboard},`)
-		table.insert(lines, `mouse = {entry.mouse},`)
-		table.insert(lines, `gamepad = {entry.gamepad},`)
-		table.insert(lines, `tenFoot = {entry.tenFoot},`)
-		table.insert(lines, "shapes = {")
+		table.insert(
+			lines,
+			("%s = profile(%s, %q, %q, %q, {"):format(
+				if string.match(id, "^[%a_][%w_]*$") then id else ("[%q]"):format(id),
+				if entry.orientation then ("%q"):format(entry.orientation) else "nil",
+				entry.displaySize,
+				entry.preferredInput,
+				table.concat(flags, " ")
+			)
+		)
 		local orientations: { string } = {}
 		for orientation in entry.shapes do
 			table.insert(orientations, orientation)
@@ -148,16 +148,16 @@ local function source(profiles: { [string]: Facts.Profile }, engineVersion: stri
 			local shape = entry.shapes[orientation]
 			table.insert(
 				lines,
-				("%s = { viewport = %s, %snotch = %s, topbar = %s },"):format(
+				("%s = shape(%s, %s, %s, %s),"):format(
 					orientation,
 					list(shape.viewport),
-					if shape.trim then "trim = " .. list(shape.trim) .. ", " else "",
+					if shape.trim then list(shape.trim) else "nil",
 					list(shape.notch),
 					list(shape.topbar)
 				)
 			)
 		end
-		table.insert(lines, "},\n},")
+		table.insert(lines, "}),")
 	end
 	table.insert(lines, "}")
 	table.insert(lines, ("\nreturn { engineVersion = %q, profiles = profiles }"):format(engineVersion))

@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -167,15 +169,9 @@ describe("clip stitcher", function()
 				.. "[0:a:0]atrim=start=0.500:end=2.000,asetpts=PTS-STARTPTS[a0];"
 		)
 		expect(fs.readFileToString(output)):toContain "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
-		expect(function()
-			Stitcher.stitch(plan, output, encoder())
-		end):toThrow "already exists"
-		expect(function()
-			Stitcher.stitch(plan, root .. "/broken.mp4", encoder())
-		end):toThrow "no such filter"
-		expect(function()
-			Stitcher.stitch(plan, root .. "/silent.mp4", encoder())
-		end):toThrow "wrote no clip"
+		throws("already exists", Stitcher.stitch, plan, output, encoder())
+		throws("no such filter", Stitcher.stitch, plan, root .. "/broken.mp4", encoder())
+		throws("wrote no clip", Stitcher.stitch, plan, root .. "/silent.mp4", encoder())
 		plan.sound = false
 		expect(table.find(Stitcher.arguments(plan, "o.mp4", { command = { "encoder" } }), "[a]")):toBe(nil)
 	end)

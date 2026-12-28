@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local asString, constant = Brief.asString, Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Fixture = require "./reflection-fixture"
 
@@ -11,11 +13,6 @@ local Reflection = require "../src/roblox/reflection"
 local UiFakes = require "../src/roblox/ui-fakes"
 
 local function noop(...: unknown) end
-
-local function asString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
 
 local function invoke(callback: unknown, ...: unknown): ...unknown
 	return Environment.vm.invoke(Environment.vm.value(callback), ...)
@@ -263,9 +260,7 @@ describe("connection counts and per-instance method doubles", function()
 		local call = first.IsKeyDown
 		assert(invoke(call, first, "A") == true and invoke(call, first, "B") == false and seen[1] == first)
 		expectThrow("is not a valid member", pcall(readMember, second, "IsKeyDown"))
-		env.fakeOn(first, "IsKeyDown", function(): boolean
-			return false
-		end)
+		env.fakeOn(first, "IsKeyDown", constant(false))
 		expect(invoke(first.IsKeyDown, first, "A")):toBe(false)
 
 		for _, name in { "Count", "Pinged", "Parent", "ClassName" } do
@@ -273,9 +268,7 @@ describe("connection counts and per-instance method doubles", function()
 		end
 		expectThrow("is not a valid member", pcall(writeMember, first, "GetGuiInset", noop))
 
-		env.fakeOn(first, "Probe", function(): number
-			return 1
-		end)
+		env.fakeOn(first, "Probe", constant(1))
 		expectThrow("is not a valid member", pcall(readMember, assert(first:Clone()), "Probe"))
 
 		local dEnv = plain { functionDoubles = true }
@@ -284,9 +277,7 @@ describe("connection counts and per-instance method doubles", function()
 			return self
 		end
 		assert(invoke(dw.GetFocusedTextBox, dw) == dw)
-		dw.GetFocusedTextBox = function(): unknown
-			return "second"
-		end
+		dw.GetFocusedTextBox = constant "second"
 		expect(invoke(dw.GetFocusedTextBox, dw)):toBe "second"
 		expectThrow("is not a valid member", pcall(readMember, other, "GetFocusedTextBox"))
 		expectThrow("is not a valid member", pcall(writeMember, dw, "Missing", 5))
@@ -478,9 +469,7 @@ describe("computed properties, undeclared access and observation", function()
 					table.insert(seen, object)
 					return Datatypes.Vector2.new(#asString(object.Text) * 8, 16)
 				end,
-				["TextLabel.TextFits"] = function(): unknown
-					return true
-				end,
+				["TextLabel.TextFits"] = constant(true),
 			},
 		}
 		local conn = built.environment.onClone(function(_src, copy)
@@ -516,12 +505,8 @@ describe("computed properties, undeclared access and observation", function()
 					end
 					return depth
 				end,
-				["Widget.Count"] = function(): unknown
-					return 1
-				end,
-				["Folder.OnlyFolder"] = function(): unknown
-					return 1
-				end,
+				["Widget.Count"] = constant(1),
+				["Folder.OnlyFolder"] = constant(1),
 				["Widget.Fits"] = {
 					get = function(): unknown
 						return answer

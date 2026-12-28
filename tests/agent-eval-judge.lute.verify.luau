@@ -204,11 +204,7 @@ describe("agent evaluation judge", function()
 		expect(forfeit.status):toBe "forfeit"
 		expect(forfeit.winner):toBe "treatment"
 		expect(forfeit.scoreA):toBe(1)
-		local empty = AgentEval.judge.compare(comparison({}, {}), {
-			transport = never,
-			decode = Lute.parse,
-			seed = 1,
-		})
+		local empty = AgentEval.judge.compare(comparison({}, {}), { transport = never, decode = Lute.parse, seed = 1 })
 		expect(empty.status):toBe "skipped"
 		expect(empty.winner):toBe(nil)
 		expect(empty.scoreA):toBe(nil)
@@ -231,10 +227,7 @@ describe("agent evaluation judge", function()
 			end,
 			apiKey = "test-key",
 			read = function(path: string): string
-				if path == "/not-image.txt" then
-					return "plain text"
-				end
-				return PNG
+				return if path == "/not-image.txt" then "plain text" else PNG
 			end,
 			encode = Lute.encode,
 			decode = Lute.parse,

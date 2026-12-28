@@ -1,11 +1,8 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
-
-local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
+local Client = require "./client-probe"
+local it = Test.it
 
 local complete = [=[
 local screen = Instance.new("ScreenGui")
@@ -63,60 +60,11 @@ screen:Destroy()
 return true
 ]=]
 
-local function runs(own: (() -> ()) -> (), source: string)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
-	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Settling", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui"))
-	local finished = false
-	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-layout-settling" }, function()
-		finished = Lute.chunk.load(source, { environment = runtime.globals })() == true
-	end)
-	own(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 30 do
-		if finished or #scheduler.failures > 0 then
-			break
-		end
-		runtime.step(1 / 60)
-	end
-	expect(scheduler.failures):toEqual {}
-	expect(engine.diagnostics):toEqual {}
-	expect(finished):toBe(true)
-end
+it("a handler sees every size of one layout pass", Client.matches("Settling", "ui-layout-settling", 30, { complete }))
 
-it("a handler sees every size of one layout pass", function(own)
-	runs(own, complete)
-end)
-
-it("a layout that a handler changes on every pass ends and goes on in the next frame", function(own)
-	runs(own, endless)
-end)
+it(
+	"a layout that a handler changes on every pass ends and goes on in the next frame",
+	Client.matches("Settling", "ui-layout-settling", 30, { endless })
+)
 
 return nil

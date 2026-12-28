@@ -56,10 +56,7 @@ export type Policy = {
 
 export type Result = { ok: boolean, issues: { Issue }, verified: number }
 
-local MEDIA_PREFIXES: { [string]: { string } } = {
-	visual = { "image/", "video/" },
-	audio = { "audio/", "video/" },
-}
+local MEDIA_PREFIXES: { [string]: { string } } = { visual = { "image/", "video/" }, audio = { "audio/", "video/" } }
 
 local function matchesKind(artifact: Artifact, kind: string): boolean
 	local mediaType = artifact.mediaType

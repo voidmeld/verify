@@ -29,7 +29,7 @@ local SERVICES: { [string]: string } = {
 }
 
 local function boot(
-	own: (() -> ()) -> (),
+	own: (() -> ...unknown) -> (),
 	sources: { [string]: string },
 	options: Options?,
 	extra: Tree?,

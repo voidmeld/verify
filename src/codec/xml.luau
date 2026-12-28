@@ -9,13 +9,7 @@ export type Element = {
 	closeStart: number?,
 }
 
-local ENTITIES: { [string]: string } = {
-	lt = "<",
-	gt = ">",
-	amp = "&",
-	quot = '"',
-	apos = "'",
-}
+local ENTITIES: { [string]: string } = { lt = "<", gt = ">", amp = "&", quot = '"', apos = "'" }
 
 local function decode(text: string): string
 	if string.find(text, "&", 1, true) == nil then
@@ -163,8 +157,4 @@ local function first(parent: Element, tag: string): Element?
 	return nil
 end
 
-return table.freeze {
-	parse = parse,
-	children = children,
-	first = first,
-}
+return table.freeze { parse = parse, children = children, first = first }

@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Experience = require "../src/core/operations"
@@ -13,9 +15,7 @@ local function engine(now: (() -> number)?): RobloxHost.Engine
 		placeId = 0,
 		gameId = 0,
 		version = "test-engine",
-		now = now or function(): number
-			return 0
-		end,
+		now = now or constant(0),
 	}
 end
 
@@ -61,9 +61,7 @@ describe("Roblox experience reference host", function()
 			false
 		)
 		expect(host.environment["roblox.version"]):toBe "test-engine"
-		expect(function()
-			host.invoke(invocation("server", "visible", "false"))
-		end):toThrow "expected boolean"
+		throws("expected boolean", host.invoke, invocation("server", "visible", "false"))
 		expect(function()
 			RobloxHost.create {
 				engine = engine(),
@@ -90,18 +88,10 @@ describe("Roblox experience reference host", function()
 				queries = {},
 			},
 		}
-		expect(function()
-			host.invoke(invocation("stranger", "missing", nil))
-		end):toThrow "unknown actor"
-		expect(function()
-			host.invoke(invocation("server", "missing", nil))
-		end):toThrow "unavailable action"
-		expect(function()
-			host.invoke(invocation("server", "reserved", nil))
-		end):toThrow "unavailable capability"
-		expect(function()
-			host.invoke(invocation("client", "reserved", nil))
-		end):toThrow "supplied transport"
+		throws("unknown actor", host.invoke, invocation("stranger", "missing", nil))
+		throws("unavailable action", host.invoke, invocation("server", "missing", nil))
+		throws("unavailable capability", host.invoke, invocation("server", "reserved", nil))
+		throws("supplied transport", host.invoke, invocation("client", "reserved", nil))
 		expect(host.capture):toBe(nil)
 		expect(host.judge):toBe(nil)
 	end)
@@ -132,16 +122,12 @@ describe("Roblox experience reference host", function()
 		}
 		expect(host.invoke(invocation("client", "answer", nil))):toBe(7)
 		wrong = true
-		expect(function()
-			host.invoke(invocation("client", "answer", nil))
-		end):toThrow "correlation mismatch"
+		throws("correlation mismatch", host.invoke, invocation("client", "answer", nil))
 		assert(host.close ~= nil)
 		host.close()
 		host.close()
 		expect(closed):toBe(1)
-		expect(function()
-			host.invoke(invocation("client", "answer", nil))
-		end):toThrow "host is closed"
+		throws("host is closed", host.invoke, invocation("client", "answer", nil))
 	end)
 
 	it("rejects stale work and late responses", function()
@@ -166,14 +152,10 @@ describe("Roblox experience reference host", function()
 				queries = {},
 			},
 		}
-		expect(function()
-			host.invoke(invocation("server", "advance", nil))
-		end):toThrow "deadline expired"
+		throws("deadline expired", host.invoke, invocation("server", "advance", nil))
 		expect(called):toBe(0)
 		clock = 0
-		expect(function()
-			host.invoke(invocation("server", "advance", nil))
-		end):toThrow "exceeded its deadline"
+		throws("exceeded its deadline", host.invoke, invocation("server", "advance", nil))
 		expect(called):toBe(1)
 	end)
 
@@ -193,24 +175,18 @@ describe("Roblox experience reference host", function()
 				queries = {},
 			},
 			{},
-			function(): number
-				return 0
-			end,
+			constant(0),
 			"server",
 			function(caller: unknown): boolean
 				return caller == trusted
 			end
 		)
 		local envelope: RobloxHost.Envelope = { id = "client:1", request = wire("server", "act", nil) }
-		expect(function()
-			responder({ caller = trusted }, envelope)
-		end):toThrow "unauthorized"
+		throws("unauthorized", responder, { caller = trusted }, envelope)
 		expect(calls):toBe(0)
 		expect(responder(trusted, envelope).value):toBe "done"
 		envelope.request.actor = "client"
-		expect(function()
-			responder(trusted, envelope)
-		end):toThrow "wrong actor"
+		throws("wrong actor", responder, trusted, envelope)
 		expect(calls):toBe(1)
 	end)
 
@@ -219,15 +195,17 @@ describe("Roblox experience reference host", function()
 			actions = {
 				act = RobloxHost.endpoint(function(value: unknown): unknown
 					return value
-				end, function(): unknown
-					return "done"
-				end),
+				end, constant "done"),
 			},
 			queries = {},
 		}
-		local reply = RobloxHost.respond(registry, {}, function(): number
-			return 1000
-		end, "server", { id = "client:1", request = wire("server", "act", nil) })
+		local reply = RobloxHost.respond(
+			registry,
+			{},
+			constant(1000),
+			"server",
+			{ id = "client:1", request = wire("server", "act", nil) }
+		)
 		expect(reply.value):toBe "done"
 		local host: Experience.Host? = nil
 		registry.actions.nested = RobloxHost.endpoint(function(value: unknown): unknown

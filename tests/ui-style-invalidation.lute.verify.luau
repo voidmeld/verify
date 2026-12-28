@@ -1,12 +1,14 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local it, expect = Test.it, Test.expect
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 local Transition = require "../src/roblox/ui-style-transition"
 
-local function fixture(own: (() -> ()) -> (), shared: boolean?)
+local function fixture(own: (() -> ...unknown) -> (), shared: boolean?)
 	local roots: { Roblox.Instance } = {}
 	local reads: { [Roblox.Instance]: number } = {}
 	local layoutReads: { [Roblox.Instance]: number } = {}
@@ -24,17 +26,11 @@ local function fixture(own: (() -> ()) -> (), shared: boolean?)
 				end
 				return readStyled(object, property)
 			end,
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant(roots),
+			viewport = constant { X = 800, Y = 600 },
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local env, ui, layout = bridge.environment, assert(bridge.ui), assert(bridge.layout)
 	local types = bridge.placeEngine().datatypes
 	readStyled = ui.styled

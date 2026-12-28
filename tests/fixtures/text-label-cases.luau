@@ -349,61 +349,35 @@ for _, width in { 0, 100, 333 } do
 	bounds("Hello world, ", 14, width, 200)
 end
 
-local function scaled(within: { number }, more: Case)
+local function scaled(within: { number }, change: ((Case) -> ())?)
 	for _, text in { FOX, "Ready", "one two \nthree four" } do
 		for _, automatic in { "None", "X", "Y", "XY" } do
 			for _, box in { { 90, 30 }, { 40, 9 } } do
-				local case = table.clone(more)
-				case.text, case.automatic, case.within = text, automatic, within
-				case.width, case.height, case.wrapped, case.scaled = box[1], box[2], true, true
+				local case: Case = { family = "BuilderSans", size = 16, text = text, width = box[1], height = box[2] }
+				case.automatic, case.within, case.wrapped, case.scaled = automatic, within, true, true
+				if change then
+					change(case)
+				end
 				table.insert(cases, case)
 			end
 		end
 	end
 end
-local BASE: Case = { family = "BuilderSans", size = 16, text = "", width = 0, height = 0 }
-local function based(change: (Case) -> ()): Case
-	local case = table.clone(BASE)
-	change(case)
-	return case
+scaled { 500, 300 }
+for _, at in { { { 100, 50 } }, { { 100, 50 }, { 0.5, 0.5 } }, { { 500, 300 }, { 1, 1 } } } do
+	scaled({ 500, 300 }, function(case)
+		case.offset, case.anchor = at[1], at[2]
+	end)
 end
-scaled({ 500, 300 }, BASE)
-scaled(
-	{ 500, 300 },
-	based(function(case)
-		case.offset = { 100, 50 }
-	end)
-)
-scaled(
-	{ 500, 300 },
-	based(function(case)
-		case.offset, case.anchor = { 100, 50 }, { 0.5, 0.5 }
-	end)
-)
-scaled(
-	{ 500, 300 },
-	based(function(case)
-		case.offset, case.anchor = { 500, 300 }, { 1, 1 }
-	end)
-)
-scaled(
-	{ 500, 300 },
-	based(function(case)
-		case.canvas = { 900, 700 }
-	end)
-)
-scaled(
-	{ 500, 300 },
-	based(function(case)
-		case.outset = 20
-	end)
-)
-scaled(
-	{ 200, 100 },
-	based(function(case)
-		case.smallest, case.largest = 2, 30
-	end)
-)
+scaled({ 500, 300 }, function(case)
+	case.canvas = { 900, 700 }
+end)
+scaled({ 500, 300 }, function(case)
+	case.outset = 20
+end)
+scaled({ 200, 100 }, function(case)
+	case.smallest, case.largest = 2, 30
+end)
 for box = 1, 6 do
 	table.insert(cases, {
 		family = "BuilderSans",

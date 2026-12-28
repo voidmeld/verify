@@ -51,17 +51,11 @@ local function matches(fault: Fault, batch: PlanBatch, attempt: number): boolean
 	if fault.batch ~= nil and fault.batch ~= batch.id then
 		return false
 	end
-	if fault.attempt ~= nil and fault.attempt ~= attempt then
-		return false
-	end
-	return true
+	return if fault.attempt ~= nil and fault.attempt ~= attempt then false else true
 end
 
 local function contains(values: { string }?, value: string): boolean
-	if values == nil then
-		return false
-	end
-	return table.find(values, value) ~= nil
+	return if values == nil then false else table.find(values, value) ~= nil
 end
 
 local function create(options: Options): FakeHost
@@ -207,6 +201,4 @@ local function create(options: Options): FakeHost
 	return host
 end
 
-return {
-	create = create,
-}
+return { create = create }

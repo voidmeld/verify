@@ -6,11 +6,9 @@ local Roblox = require "../src/roblox"
 local Frames = require "../src/roblox/datatypes/cframe"
 local Vectors = require "../src/roblox/datatypes/vector"
 
-local function fixture(own: (() -> ()) -> ())
+local function fixture(own: (() -> ...unknown) -> ())
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	return bridge.placeEngine()
 end
 

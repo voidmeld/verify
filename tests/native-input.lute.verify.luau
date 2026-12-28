@@ -21,12 +21,7 @@ local GRAPH = {
 	ENTRY,
 }
 local REFUSAL = "The current thread cannot call 'getfenv' - the target uses APIs not available in the current sandbox"
-local MODULES = {
-	ReplicatedStorage = {
-		["$className"] = "ReplicatedStorage",
-		Input = { ["$path"] = "src/roblox" },
-	},
-}
+local MODULES = { ReplicatedStorage = { ["$className"] = "ReplicatedStorage", Input = { ["$path"] = "src/roblox" } } }
 
 local function graph(entry: string): { string }
 	local seen: { [string]: boolean } = {}

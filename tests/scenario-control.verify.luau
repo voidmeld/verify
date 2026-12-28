@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Scenario = require "../src/scenario"
@@ -168,9 +170,7 @@ describe("using a control", function()
 			return outcome.reason
 		end
 		expect(reasonOf(function(self)
-			self.blocked = function(): boolean
-				return true
-			end
+			self.blocked = constant(true)
 		end)):toBe "covered"
 		expect(reasonOf(function(self)
 			self.seen = { rect = rect(0, 0, 9, 9), shown = nil, visible = false, enabled = true }
@@ -226,9 +226,7 @@ describe("using a control", function()
 			top += if toward == "down" then -40 else 40
 			show()
 		end
-		tall.blocked = function(): boolean
-			return true
-		end
+		tall.blocked = constant(true)
 		show()
 		local outcome = press(tall)
 		expect({ outcome.ok, outcome.reason, outcome.presses }):toEqual { false, "covered", 0 }

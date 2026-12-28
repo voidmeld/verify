@@ -91,7 +91,4 @@ RegionKind.meta.__eq = function(a: Region3Value, b: Region3Value): boolean
 	return a.CFrame == b.CFrame and a.Size == b.Size
 end
 
-return {
-	Ray = { new = ray },
-	Region3 = { new = region },
-}
+return { Ray = { new = ray }, Region3 = { new = region } }

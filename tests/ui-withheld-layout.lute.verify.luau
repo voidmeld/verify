@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -12,16 +13,7 @@ local REFUSAL = "unsupported_text_metrics: character U+4F60 at byte 1"
 
 local function mounted(caseContext: Core.Context)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 	caseContext:defer(function()
 		bridge.close()
 	end)

@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Detached = require "../src/lute/studio-detached"
@@ -31,9 +33,7 @@ local function world(): (World, Reconnect.Connection)
 			error("cannot reopen", 0)
 		end
 		return {
-			alive = function(): boolean
-				return true
-			end,
+			alive = constant(true),
 			close = function()
 				self.closes += 1
 			end,
@@ -75,9 +75,7 @@ describe("Studio MCP lifetime", function()
 			open = function(_deadline): Reconnect.Connection
 				self.opens += 1
 				return {
-					alive = function(): boolean
-						return true
-					end,
+					alive = constant(true),
 					close = function()
 						self.closes += 1
 					end,
@@ -86,9 +84,7 @@ describe("Studio MCP lifetime", function()
 					end,
 				}
 			end,
-			now = function(): number
-				return 0
-			end,
+			now = constant(0),
 			wait = function() end,
 		})
 		local before = self.opens
@@ -117,9 +113,7 @@ describe("Studio MCP lifetime", function()
 				end
 				return primary
 			end,
-			now = function(): number
-				return 0
-			end,
+			now = constant(0),
 			wait = function() end,
 		})
 		expect(connection.callRaw("read", "{}", 10).status):toBe "answered"
@@ -141,9 +135,7 @@ describe("Studio MCP lifetime", function()
 					end
 					return replacementConnection
 				end,
-				now = function(): number
-					return 0
-				end,
+				now = constant(0),
 				wait = function()
 					if during == "wait" then
 						(assert(connection)).close()
@@ -196,10 +188,7 @@ describe("Studio MCP lifetime", function()
 		second.reply = { status = "answered", result = "resumed" }
 		expect(secondConnection.callRaw("read", '{"studio_id":"second"}', 10).status):toBe "answered"
 		expect(thirdConnection.callRaw("read", '{"studio_id":"third"}', 10).status):toBe "answered"
-		expect(second.calls):toEqual {
-			'execute_luau:{"studio_id":"second"}:10',
-			'read:{"studio_id":"second"}:10',
-		}
+		expect(second.calls):toEqual { 'execute_luau:{"studio_id":"second"}:10', 'read:{"studio_id":"second"}:10' }
 		expect(third.calls):toEqual { 'read:{"studio_id":"third"}:10' }
 		expect(third.opens):toBe(1)
 		expect(third.closes):toBe(0)
@@ -257,9 +246,7 @@ describe("Studio MCP lifetime", function()
 			local function open(_deadline: number): Reconnect.Connection
 				opens += 1
 				return {
-					alive = function(): boolean
-						return true
-					end,
+					alive = constant(true),
 					close = function() end,
 					callRaw = function(_name, code, _limit): Reconnect.Exchange
 						local text = engine.run("Server", code)
@@ -280,12 +267,7 @@ describe("Studio MCP lifetime", function()
 						assert(type(reply.result) == "string")
 						text = reply.result
 					end
-					return {
-						ok = reply.status == "answered",
-						text = text,
-						lost = reply.lost == true,
-						expired = false,
-					}
+					return { ok = reply.status == "answered", text = text, lost = reply.lost == true, expired = false }
 				end,
 				datamodel = "Server",
 				code = "return body()",

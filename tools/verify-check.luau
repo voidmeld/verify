@@ -58,10 +58,7 @@ for _, root in roots do
 		local name = if slash ~= nil then string.sub(root, slash + 1) else root
 		scanRoot = parent
 		trueListDir = function(path: string): { Consumer.DirEntry }
-			if path == parent then
-				return { { name = name, type = "file" } }
-			end
-			return listDir(path)
+			return if path == parent then { { name = name, type = "file" } } else listDir(path)
 		end
 	end
 

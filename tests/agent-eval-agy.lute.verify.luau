@@ -261,10 +261,7 @@ describe("agent evaluation Agy adapter", function()
 		expect(transcript.durationSeconds):toBe(6.6)
 		expect(transcript.toolCalls):toBe(2)
 		expect(transcript.toolErrors):toBe(1)
-		expect(transcript.toolNames):toEqual {
-			mcp__studio__execute_luau = 1,
-			mcp__studio__screen_capture = 1,
-		}
+		expect(transcript.toolNames):toEqual { mcp__studio__execute_luau = 1, mcp__studio__screen_capture = 1 }
 		expect(transcript.permissionDenials):toBe(1)
 		expect(transcript.messages):toBe(2)
 		expect(transcript.turns):toBe(2)
@@ -296,10 +293,7 @@ describe("agent evaluation Agy adapter", function()
 		local failed = AgentEval.transcript.parseAgyStream({
 			{
 				at = nil,
-				text = Fakes.json {
-					event = "result",
-					result = { status = "ERROR", error = "quota exceeded" },
-				},
+				text = Fakes.json { event = "result", result = { status = "ERROR", error = "quota exceeded" } },
 			},
 			{ at = nil, text = "not json" },
 		}, Lute.parse)

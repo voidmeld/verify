@@ -1,8 +1,7 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local it, expect = Test.it, Test.expect
 
 local Cli = require "../src/lute/gate-cli"
 local Gate = require "../src/gate"

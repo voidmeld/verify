@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local find = Brief.find
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -10,14 +12,6 @@ local boot = require "./multiplayer-fixture"
 
 type Instance = Roblox.Instance
 type Actor = Roblox.MultiplayerPlaceActor
-
-local function find(root: Instance, path: string): Instance
-	local current = root
-	for name in string.gmatch(path, "[^%.]+") do
-		current = assert(current:FindFirstChild(name), "missing " .. name .. " in " .. current:GetFullName())
-	end
-	return current
-end
 
 local function ws(actor: Actor): Instance
 	return actor.engine.service "Workspace"
@@ -609,9 +603,7 @@ end)
 
 describe("limits of a multiplayer place", function()
 	it("refuses instance streaming until the caller accepts full replication", function(own)
-		local tree = {
-			Workspace = { ["$className"] = "Workspace", ["$properties"] = { StreamingEnabled = true } },
-		}
+		local tree = { Workspace = { ["$className"] = "Workspace", ["$properties"] = { StreamingEnabled = true } } }
 		expectThrow(
 			"streaming is not modelled",
 			pcall(function(): unknown

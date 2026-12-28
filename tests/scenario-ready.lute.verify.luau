@@ -54,10 +54,7 @@ local function makeFixture(
 			{
 				name = "arrival",
 				at = 1.5,
-				image = {
-					reference = imagePath,
-					mediaType = if ext == "png" then "image/png" else "image/jpeg",
-				},
+				image = { reference = imagePath, mediaType = if ext == "png" then "image/png" else "image/jpeg" },
 			},
 		},
 		recordings = {
@@ -121,18 +118,12 @@ describe("scenario review readiness", function()
 				expectedTree = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 				expectedScenarioId = "town.arrival",
 				requiredViewports = { "desktop", "phone_portrait" },
-				viewportSizes = {
-					desktop = desktopProfile,
-					phone_portrait = { width = 390, height = 844 },
-				},
+				viewportSizes = { desktop = desktopProfile, phone_portrait = { width = 390, height = 844 } },
 				requiredCheckpoints = { "arrival" },
 				requiredClips = { "arrival-walk" },
 				minClipSeconds = 2,
 				requiredChecks = { "zero_console_errors", "exact_product_sha" },
-				limits = {
-					subject_under_hud_px = { max = 0 },
-					actor_foot_gap_studs = { max = 0.2 },
-				},
+				limits = { subject_under_hud_px = { max = 0 }, actor_foot_gap_studs = { max = 0.2 } },
 				requireEvidence = true,
 			})
 			expect(result.ready):toBe(true)
@@ -146,9 +137,7 @@ describe("scenario review readiness", function()
 		local root = temporary(context, "verify-ready-saved")
 		local failing = makeFixture(root, "diag-run", "desktop", png(1920, 1080), "png", {
 			ok = false,
-			checks = {
-				{ name = "zero_console_errors", ok = false, detail = "1 error" },
-			},
+			checks = { { name = "zero_console_errors", ok = false, detail = "1 error" } },
 		})
 		local saved = Lute.scenario.readRun(failing.receiptPath)
 		local blocked = Lute.scenario.checkReady({ saved }, {})
@@ -165,25 +154,19 @@ describe("scenario review readiness", function()
 			commit = "cccccccccccccccccccccccccccccccccccccccc",
 			tree = "dddddddddddddddddddddddddddddddddddddddd",
 			scenarioId = "other.scene",
-			measurements = Place.metrics.reduceAll {
-				subject_under_hud_px = { 0, 14 },
-			},
+			measurements = Place.metrics.reduceAll { subject_under_hud_px = { 0, 14 } },
 		})
 		local result = Lute.scenario.checkReady({ phone.receiptPath }, {
 			expectedCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			expectedTree = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 			expectedScenarioId = "town.arrival",
 			requiredViewports = { "desktop", "phone_portrait" },
-			viewportSizes = {
-				phone_portrait = { width = 390, height = 844 },
-			},
+			viewportSizes = { phone_portrait = { width = 390, height = 844 } },
 			requiredCheckpoints = { "arrival", "combat" },
 			requiredClips = { "arrival-walk", "combat-clash" },
 			minClipSeconds = 5,
 			requiredChecks = { "zero_console_errors", "visible_map" },
-			limits = {
-				subject_under_hud_px = { max = 0 },
-			},
+			limits = { subject_under_hud_px = { max = 0 } },
 		})
 		expect(result.ready):toBe(false)
 		expect(codes(result)):toEqual {
@@ -238,9 +221,7 @@ describe("scenario review readiness", function()
 					seconds = 3,
 				},
 			},
-			checks = {
-				{ name = "console", ok = false, detail = "boom" },
-			},
+			checks = { { name = "console", ok = false, detail = "boom" } },
 			ok = false,
 			missingImages = { "hero_shot" },
 			unobserved = { "outro" },

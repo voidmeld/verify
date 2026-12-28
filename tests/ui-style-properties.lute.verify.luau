@@ -1,8 +1,8 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Vector = require "../src/roblox/datatypes/vector"
 local Roblox = require "../src/roblox"
@@ -71,16 +71,7 @@ end)
 
 it("hit queries observe style changes between queries", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 	own(bridge.close)
 	local env = bridge.environment
 	local library = bridge.placeEngine().datatypes
@@ -106,70 +97,24 @@ it("hit queries observe style changes between queries", function(own)
 	expect(layout.objectsAtPosition(screen, 10, 10)):toEqual { front, back }
 end)
 
-it("style property resolution matches the same native conformance assertions", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		ui = { measureBounds = false, measureText = false },
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
-	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Grid", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui"))
-	local complete = false
-	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-style-properties" }, function()
-		complete = Lute.chunk.load(probe, { environment = runtime.globals })() == true
-	end)
-	own(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 240 do
-		if complete or #scheduler.failures > 0 then
-			break
-		end
-		runtime.step(1 / 60)
-	end
-	expect(engine.diagnostics):toEqual {}
-	expect(complete):toBe(true)
-end)
+it(
+	"style property resolution matches the same native conformance assertions",
+	Client.matches(
+		"Grid",
+		"ui-style-properties",
+		240,
+		{ probe },
+		{ ui = { measureBounds = false, measureText = false } }
+	)
+)
 
 it("updates a populated unstyled screen after layout within its interaction budget", function(own)
 	local roots: { Roblox.Instance } = {}
 	local bridge = Lute.fixture.bridge(nil, {
 		ui = { measureBounds = false, measureText = false },
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
+		layout = Client.layout(roots),
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local screen = engine.newInstance "ScreenGui"
 	table.insert(roots, screen)

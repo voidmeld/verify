@@ -40,11 +40,7 @@ local function sample(id: string, run: string?, red: boolean?, source: string?):
 	end)
 	return h:run {
 		executor = if run then "cloud" else "lute",
-		environment = {
-			commit = "rev",
-			runner = "2",
-			runId = run or "local",
-		},
+		environment = { commit = "rev", runner = "2", runId = run or "local" },
 	}
 end
 local function observed(id: string, run: string, seconds: number): Lute.CloudObservation

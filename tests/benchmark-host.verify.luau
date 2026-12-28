@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Verify = require "../src/core"
@@ -54,11 +56,7 @@ local function spec(timeline: Timeline, durations: { number }, host: Benchmark.H
 end
 
 local function execute(benchmark: Benchmark.Spec): Verify.Report
-	local harness = Verify.createHarness {
-		now = function()
-			return 0
-		end,
-	}
+	local harness = Verify.createHarness { now = constant(0) }
 	harness:case("bench", Benchmark.case(benchmark))
 	return harness:run { executor = "bench-test" }
 end
@@ -326,11 +324,7 @@ describe("benchmark host contention guard", function()
 				return timeline.now
 			end,
 		}
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("group", Benchmark.collection(collection))
 		local result = harness:run({ executor = "bench-test" }).results[1]
 		expect(result.status):toEqual "unsupported"

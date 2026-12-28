@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local asString = Brief.asString
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Audit = require "../src/roblox/ui-audit"
@@ -11,11 +13,6 @@ type Fake = { [string]: unknown, Parent: Fake? }
 
 local WHITE, BLACK = { r = 1, g = 1, b = 1 }, { r = 0, g = 0, b = 0 }
 local EMPTY_TEXT = { content = "", size = 18, bounds = { width = 0, height = 0 }, color = WHITE }
-
-local function asString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
 
 local function merge(base: Object, extra: Object?): Object
 	if extra ~= nil then

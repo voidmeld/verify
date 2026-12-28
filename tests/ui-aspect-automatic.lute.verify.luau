@@ -1,8 +1,8 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
@@ -10,16 +10,7 @@ local Roblox = require "../src/roblox"
 for _, axis in { "X", "Y", "XY", "invalid" } do
 	it("unmodeled aspect sizing refuses before publication: " .. axis, function(own)
 		local roots: { Roblox.Instance } = {}
-		local bridge = Lute.fixture.bridge(nil, {
-			layout = {
-				roots = function()
-					return roots
-				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
-			},
-		})
+		local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 		own(bridge.close)
 		local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
 		local env, layout = bridge.environment, assert(bridge.layout)

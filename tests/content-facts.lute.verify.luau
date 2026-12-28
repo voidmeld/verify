@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local array = Brief.array
 local it, expect = Test.it, Test.expect
 local Lute = require "../src/lute"
 local Facts = require "../src/roblox/content-facts"
@@ -18,15 +20,6 @@ end
 
 local function child(object: unknown, name: string): Environment.Instance
 	return assert(Environment.assertInstance(object):FindFirstChild(name))
-end
-
-local function array(value: unknown): { unknown }
-	assert(type(value) == "table")
-	local result: { unknown } = {}
-	for _, item in value do
-		table.insert(result, item)
-	end
-	return result
 end
 
 local function copy(): Facts.Capture

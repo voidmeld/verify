@@ -1,6 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 local Values = require "../src/roblox/ui-values"
@@ -12,9 +15,7 @@ local function fixture(own: Bdd.Own, client: PlaceRuntime.Client?)
 	local runtime: Roblox.PlaceRuntime? = nil
 	local bridge = Lute.fixture.bridge(nil, {
 		layout = {
-			roots = function()
-				return roots
-			end,
+			roots = constant(roots),
 			viewport = function()
 				local viewport = assert(runtime).device().viewport
 				return { X = viewport[1], Y = viewport[2] }
@@ -24,32 +25,18 @@ local function fixture(own: Bdd.Own, client: PlaceRuntime.Client?)
 			end,
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local created = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = client or { name = "Layout", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
+	local created =
+		Client.runtime(own, bridge, engine, client or { name = "Layout", userId = 1, viewport = { x = 800, y = 600 } })
 	runtime = created
-	own(function()
-		for index = #created.closeHandlers, 1, -1 do
-			created.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(created.localPlayer):FindFirstChild "PlayerGui"))
+	Client.mount(roots, created)
 	return bridge, engine, created, roots[1]
 end
 
 Test.it("a desktop fixture exposes a medium display class before a runtime is installed", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	Test.expect(engine.service("GuiService").ViewportDisplaySize):toBe(engine.datatypes.Enum.DisplaySize.Medium)
 end)
@@ -122,9 +109,7 @@ Test.it("explicit service doubles provide protected leave events and mobile plat
 			},
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local gui, input = engine.service "GuiService", engine.service "UserInputService"
 	local calls = 0

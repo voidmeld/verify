@@ -45,10 +45,7 @@ local function face(capture: Capture.Capture, identity: Faces.Face, engineVersio
 	local recorded = metrics(capture)
 	local model = Metrics.create(recorded)
 	for _, comparison in
-		{
-			Conformance.alone(model, capture),
-			Conformance.replay(model, capture.texts, capture.readings),
-		}
+		{ Conformance.alone(model, capture), Conformance.replay(model, capture.texts, capture.readings) }
 	do
 		assert(
 			comparison.differing == 0,

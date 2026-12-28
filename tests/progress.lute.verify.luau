@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local temporary = require "./temporary"
@@ -238,17 +240,11 @@ describe("Studio progress history", function()
 		end)
 		publisher.publish("case", "client", string.rep("x", 40000), "started", nil)
 		local native = historyReader(rows)
-		expect(function()
-			native.run("Client", Roblox.progressChannel.readPage("token", 0))
-		end):toThrow "page limit"
+		throws("page limit", native.run, "Client", Roblox.progressChannel.readPage("token", 0))
 		for _, cursor in { -1, 1.5, math.huge, math.nan } do
-			expect(function()
-				Roblox.progressChannel.readPage("token", cursor)
-			end):toThrow "cursor"
+			throws("cursor", Roblox.progressChannel.readPage, "token", cursor)
 		end
-		expect(function()
-			Roblox.progressChannel.readPage("", 0)
-		end):toThrow "token"
+		throws("token", Roblox.progressChannel.readPage, "", 0)
 	end)
 
 	it("reports overwritten history while appending each surviving sequence once", function(_, caseContext)

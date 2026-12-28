@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Benchmark = require "../src/benchmark"
@@ -146,15 +148,11 @@ local function recordOf(outcome: Gate.Outcome, id: string): Gate.Record
 end
 
 local function expectDefineThrows(draft: Gate.Draft, needle: string)
-	expect(function()
-		Gate.define(draft)
-	end):toThrow(needle)
+	throws(needle, Gate.define, draft)
 end
 
 local function expectGoThrows(gate: Gate.Definition, options: Go, needle: string, fake: Fake?)
-	expect(function()
-		go(gate, fake, options)
-	end):toThrow(needle)
+	throws(needle, go, gate, fake, options)
 end
 
 describe("gate definition", function()
@@ -165,15 +163,11 @@ describe("gate definition", function()
 				if boundary == "report duration" then
 					local report = reportOf {}
 					report.durationMicros = value
-					expect(function()
-						Verify.decode(report)
-					end):toThrow "durationMicros"
+					throws("durationMicros", Verify.decode, report)
 				elseif boundary == "plan deadline" then
 					local plan: Verify.PlanDraft =
 						{ id = "p", units = { { id = "a", locator = "a" } }, policy = { deadlineSeconds = value } }
-					expect(function()
-						Plan.validate(plan)
-					end):toThrow "deadlineSeconds"
+					throws("deadlineSeconds", Plan.validate, plan)
 				else
 					expectDefineThrows(
 						{ id = "g", producers = { command "a" }, policy = { deadlineSeconds = value } },
@@ -785,12 +779,7 @@ describe("scope, census and explanation", function()
 		expect(outcome.acceptance.deselected):toEqual { "two" }
 		expect(sourced({ "one", "two" }, { ids = { "one" } }).total):toEqual(1)
 
-		local deliberate = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-			prefixIds = false,
-		}
+		local deliberate = Verify.createHarness { now = constant(0), prefixIds = false }
 		deliberate:skip("later", "needs a device")
 		local skipped = deliberate:run { executor = "child" }
 		skipped.results[1].source = "a.verify.luau"

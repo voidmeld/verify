@@ -177,16 +177,7 @@ describe("checkpoint viewport", function()
 		expect(mode):toBe "FitToWindow"
 		expect(execute(Scenario.viewport.source(view))):toBe "viewport|portrait|400x800"
 		expect(execute(Scenario.viewport.reset(view, mode))):toBe "viewport-reset"
-		expect(calls):toEqual {
-			"hd_1080",
-			"compact",
-			"new-id",
-			"portrait",
-			"actual",
-			"820x400",
-			"fit",
-			"stop",
-		}
+		expect(calls):toEqual { "hd_1080", "compact", "new-id", "portrait", "actual", "820x400", "fit", "stop" }
 		table.clear(calls)
 		expect(execute(Scenario.viewport.reset(view, mode))):toBe "viewport-reset"
 		expect(calls):toEqual { "hd_1080", "fit", "stop" }

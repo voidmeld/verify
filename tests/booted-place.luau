@@ -5,7 +5,7 @@ local Overlay = require "../examples/multiplayer-place/overlay"
 local Roblox = require "../src/roblox"
 
 return function(
-	own: (() -> ()) -> (),
+	own: (() -> ...unknown) -> (),
 	sources: { [string]: string }?,
 	tree: { [string]: unknown }?
 ): Roblox.PlaceBootView
@@ -16,9 +16,7 @@ return function(
 	local overlay = Overlay(files)
 	local host = overlay.host
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local report = Roblox.bootPlace({
 		projectPath = "place.project.json",
 		identity = { universeId = 0, placeId = 0, placeVersion = 0 },

@@ -211,10 +211,7 @@ local function create(settings: Types.Options)
 
 	local function defaultValueOf(className: string, class: Resolved, key: string): unknown
 		local cached = cachedDefaults(className, class)
-		if cached.isFresh[key] then
-			return defaultOf(className, class, key)
-		end
-		return cached.values[key]
+		return if cached.isFresh[key] then defaultOf(className, class, key) else cached.values[key]
 	end
 
 	local function defaultsOf(className: string, class: Resolved): { [string]: unknown }

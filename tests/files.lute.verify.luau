@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -151,9 +153,7 @@ describe("platform paths", function()
 		local made: { string } = {}
 		local present: { [string]: boolean } = { ["C:"] = true }
 		local bound = Files.create {
-			read = function(): string
-				return ""
-			end,
+			read = constant "",
 			write = function() end,
 			exists = function(path: string): boolean
 				return present[path] == true
@@ -174,9 +174,7 @@ describe("platform paths", function()
 	it("resolves, names and places paths in the form of the host platform", function()
 		expect(Paths.collapse "C:/work/../run/./case"):toEqual "C:/run/case"
 		expect(Paths.collapse "/../../case"):toEqual "/case"
-		expect(function()
-			Paths.collapse("../case", "outside root")
-		end):toThrow "outside root"
+		throws("outside root", Paths.collapse, "../case", "outside root")
 		local cwd = tostring(process.cwd())
 		if system.win32 then
 			local slashed = string.gsub(cwd, "\\", "/")

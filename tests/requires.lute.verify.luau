@@ -98,10 +98,7 @@ local function resolve(path: string, request: string): string?
 	if fs.exists(candidate .. ".luau") then
 		return candidate .. ".luau"
 	end
-	if fs.exists(candidate .. "/init.luau") then
-		return candidate
-	end
-	return nil
+	return if fs.exists(candidate .. "/init.luau") then candidate else nil
 end
 
 local function packageOf(path: string): string

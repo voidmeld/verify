@@ -28,10 +28,7 @@ describe("Studio place identity", function()
 			end,
 		}, { __index = model })
 		local environment: { [string]: unknown } = { assert = assert, game = service }
-		local execute = Lute.chunk.load(source, {
-			injectGlobals = false,
-			environment = environment,
-		})
+		local execute = Lute.chunk.load(source, { injectGlobals = false, environment = environment })
 		local result: unknown = execute()
 		expect(result):toBe "verify-studio-identity-ok"
 		expect(table.concat(calls, ",")):toBe "place,universe"

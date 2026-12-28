@@ -16,10 +16,7 @@ local CLOCK: Scenario.Clock = { now = os.clock, sleep = task.wait }
 local QUICK: Scenario.MetricLimit = { p90 = 0.5, count = 3 }
 local LIMITS: Scenario.CheckLimits = { door_seconds = table.freeze(QUICK) }
 local BY_CHECK: { read [string]: Scenario.CheckLimits } = { the_door_opens_quickly = table.freeze(LIMITS) }
-local DECLARATION = table.freeze {
-	limits = table.freeze(BY_CHECK),
-	reported = table.freeze { "the_door_was_seen" },
-}
+local DECLARATION = table.freeze { limits = table.freeze(BY_CHECK), reported = table.freeze { "the_door_was_seen" } }
 local TIMES = table.freeze { 0.2, 0.3, 0.4 }
 local SEEN: Scenario.ReportedCheck = { name = "the_door_was_seen", ok = true }
 local ROWS = table.freeze { table.freeze(SEEN) }
@@ -49,9 +46,4 @@ local summaries = Scenario.metrics.reduceAll({ door_seconds = TIMES }, { door_se
 local verdict = Scenario.checks.judge(declared, summaries, ROWS)
 local report = Scenario.metrics.report(summaries, LIMITS)
 
-return {
-	names = names,
-	outcome = outcome,
-	ok = verdict.ok and report.ok,
-	mean = Scenario.metrics.reduce(TIMES).mean,
-}
+return { names = names, outcome = outcome, ok = verdict.ok and report.ok, mean = Scenario.metrics.reduce(TIMES).mean }

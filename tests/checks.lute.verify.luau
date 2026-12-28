@@ -1,8 +1,9 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local constant = Brief.constant
+local it, expect = Test.it, Test.expect
 
 local fs = require "@std/fs"
 local process = require "@std/process"
@@ -51,9 +52,7 @@ it("passes the complete maintained file list to one parallel lint invocation", f
 	lint(function(argv)
 		table.insert(commands, argv)
 		return { ok = true, stderr = "", stdout = if argv[1] == "git" then table.concat(paths, "\0") else "" }
-	end, function()
-		return true
-	end)
+	end, constant(true))
 	expect(#commands):toBe(2)
 	local lintCommand = commands[2]
 	expect(table.find(lintCommand, "--sequential")):toBe(nil)
@@ -136,9 +135,7 @@ it("checks temporary directory cleans exceptions and rejects traversal", functio
 	expect(tostring(failure)):toContain "body failed"
 	expect(fs.exists(allocated)):toBe(false)
 	expect(pcall(function()
-		Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "../escape", function()
-			return true
-		end)
+		Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "../escape", constant(true))
 	end)):toBe(false)
 end)
 
@@ -217,9 +214,7 @@ it("checks public surface detects undocumented stale failed and nested exports",
 			"Sample.stop is exported but undocumented",
 		}
 		write(root, "more.md", "### `Sample.stop`\n### `Sample.run`\n")
-		expect(surfaceOf(pages)):toEqual {
-			`Sample.run is documented in {pages[1]} and {pages[2]}`,
-		}
+		expect(surfaceOf(pages)):toEqual { `Sample.run is documented in {pages[1]} and {pages[2]}` }
 		expect((pcall(surfaceOf, {}))):toBe(false)
 		write(root, "api.md", "`Sample.nested.call` `Sample.Item`\n")
 		packages[1].load = function(): unknown

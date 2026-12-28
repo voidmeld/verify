@@ -98,10 +98,7 @@ end
 
 local methods = setmetatable({}, {
 	__index = function(_: unknown, k: unknown)
-		if k == "actual" then
-			return nil
-		end
-		return error(("unknown matcher %q"):format(tostring(k)), 2)
+		return if k == "actual" then nil else error(("unknown matcher %q"):format(tostring(k)), 2)
 	end,
 })
 local positiveMeta, negativeMeta = { __index = methods }, { __index = methods }

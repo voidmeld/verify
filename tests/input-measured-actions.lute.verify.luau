@@ -1,6 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
+local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -15,15 +18,13 @@ type Options = { touch: boolean?, controller: boolean? }
 
 local ORDER = { "Button", "ActiveFrame", "Frame", "Label", "Box", "ScrollerEmpty", "Inner", "World" }
 
-local function world(own: (() -> ()) -> (), options: Options?)
+local function world(own: (() -> ...unknown) -> (), options: Options?)
 	local roots: { Instance } = {}
 	local placed: Roblox.PlaceRuntime? = nil
 	local bridge = Lute.fixture.bridge(Lute.fixture.load(), {
 		handlerErrors = "raise",
 		layout = {
-			roots = function()
-				return roots
-			end,
+			roots = constant(roots),
 			viewport = function()
 				local v = assert(placed).device().viewport
 				return { X = v[1], Y = v[2] }
@@ -33,25 +34,11 @@ local function world(own: (() -> ()) -> (), options: Options?)
 			end,
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine, env = bridge.placeEngine(), bridge.environment
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Measured", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
+	local runtime = Client.runtime(own, bridge, engine, "Measured")
 	placed = runtime
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
-	table.insert(roots, playerGui)
+	local playerGui = Client.mount(roots, runtime)
 	local library = engine.datatypes
 	if options and options.touch then
 		local sim = engine.service "StudioDeviceSimulatorService"
@@ -315,9 +302,7 @@ it("routes left/right mouse buttons and preserves origin decision on cross-targe
 	expect(right):toEqual { "Pressed", "Released" }
 	expect(processed):toEqual { true, true, false, false }
 	for _, name in { "ActiveFrame", "Box", "Frame" } do
-		expect(function()
-			w.ptr(at[name].X, at[name].Y, true, "right")
-		end):toThrow "unsupported_simulated_input"
+		throws("unsupported_simulated_input", w.ptr, at[name].X, at[name].Y, true, "right")
 	end
 
 	local w2 = world(own)
@@ -804,20 +789,8 @@ end)
 
 it("Tab treats a StarterGui without a CoreGui simulation as the PlayerList default", function(own)
 	local roots: { Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		handlerErrors = "raise",
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
+	local bridge = Lute.fixture.bridge(nil, { handlerErrors = "raise", layout = Client.layout(roots) })
+	own(bridge.close)
 	local engine, env = bridge.placeEngine(), bridge.environment
 	local library, starter = engine.datatypes, engine.service "StarterGui"
 	local playerGui = env.createEngineInstance "PlayerGui"
@@ -827,9 +800,7 @@ it("Tab treats a StarterGui without a CoreGui simulation as the PlayerList defau
 		playerGui = playerGui,
 		inputService = engine.service "UserInputService",
 		layout = assert(bridge.layout),
-		inset = function()
-			return { X = 0, Y = 0 }
-		end,
+		inset = constant { X = 0, Y = 0 },
 		library = library,
 		activationWindowSeconds = 0.5,
 	})
@@ -855,9 +826,7 @@ it("Tab treats a StarterGui without a CoreGui simulation as the PlayerList defau
 	tabStep(true)
 	tabStep(false)
 	assert(#log == 0 and #env.scheduler.failures == 0 and began == 1)
-	own(env.fakeOn(starter, "GetCoreGuiEnabled", function(): boolean
-		return false
-	end))
+	own(env.fakeOn(starter, "GetCoreGuiEnabled", constant(false)))
 	tabStep(true)
 	expect(log):toEqual { "Pressed" }
 	tabStep(false)

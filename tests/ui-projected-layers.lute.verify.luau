@@ -1,8 +1,10 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
@@ -10,31 +12,11 @@ local Types = require "../src/roblox/datatypes"
 
 it("projected layers and text agree with native geometry across camera distances and culling", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Projection", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui"))
+	local runtime = Client.runtime(own, bridge, engine, "Projection")
+	Client.mount(roots, runtime)
 	table.insert(roots, engine.service "Workspace")
 	local complete = false
 	local scheduler = bridge.environment.scheduler
@@ -71,12 +53,8 @@ it("missing camera and adornee data refuse before publishing any root geometry",
 		local environment: Roblox.Environment? = nil
 		local bridge = Lute.fixture.bridge(nil, {
 			layout = {
-				roots = function()
-					return roots
-				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
+				roots = constant(roots),
+				viewport = constant { X = 800, Y = 600 },
 				read = function(object, property)
 					if missing == "SizeOffset" and property == "SizeOffset" then
 						return nil
@@ -150,15 +128,7 @@ it("host projection revisions invalidate mounted geometry without instance mutat
 		end,
 	}
 	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-			projection = projection,
-		},
+		layout = { roots = constant(roots), viewport = constant { X = 800, Y = 600 }, projection = projection },
 	})
 	own(bridge.close)
 	local env = bridge.environment

@@ -6,9 +6,7 @@ local Roblox = require "../src/roblox"
 
 Test.it("opt-in controller motion follows the configured direction and stops on disconnect", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
 		aliases = {},
@@ -42,9 +40,7 @@ end)
 
 Test.it("controller floor sensing uses the host raycast and preserves manual sensors", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
 		aliases = {},

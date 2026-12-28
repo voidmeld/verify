@@ -24,9 +24,7 @@ describe("reusable instance adapter", function()
 		local report = Worker.runBatch({
 			id = "instances",
 			index = 1,
-			units = {
-				{ id = "instance-case", locator = "instance-case", tags = {}, requires = {}, weight = 1 },
-			},
+			units = { { id = "instance-case", locator = "instance-case", tags = {}, requires = {}, weight = 1 } },
 		}, {
 			now = simulation.host.now,
 			load = function(): unknown

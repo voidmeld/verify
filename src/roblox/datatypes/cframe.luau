@@ -518,8 +518,4 @@ local function read(value: CFrameValue): (number, number, number, { number })
 	return value.X, value.Y, value.Z, table.clone(rotationOf(value))
 end
 
-return {
-	expect = expectFrame,
-	CFrame = CFrame,
-	read = read,
-}
+return { expect = expectFrame, CFrame = CFrame, read = read }

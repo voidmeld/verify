@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Scenario = require "../src/scenario"
@@ -46,9 +48,7 @@ local function interface(): Interface
 						then { rect = rect, shown = rect, visible = true, enabled = true, scroll = nil }
 						else nil
 				end,
-				reaches = function(): boolean
-					return true
-				end,
+				reaches = constant(true),
 			}
 		end,
 		pointer = {
@@ -143,12 +143,8 @@ describe("world stage", function()
 			end,
 		}
 		expect(invoke("one", "place", 7, nil)):toBe "one at 7"
-		expect(function()
-			invoke("one", "erase", nil, nil)
-		end):toThrow "no verb erase"
-		expect(function()
-			invoke("one", 4, nil, nil)
-		end):toThrow "no verb 4"
+		throws("no verb erase", invoke, "one", "erase", nil, nil)
+		throws("no verb 4", invoke, "one", 4, nil, nil)
 	end)
 
 	it("reaches conditions in order inside one budget and names the missing one", function()
@@ -191,9 +187,7 @@ describe("world stage", function()
 				cancelled += 1
 				coroutine.close(running)
 			end,
-			trace = function(): string
-				return "the bridge"
-			end,
+			trace = constant "the bridge",
 		}
 		expect(Stage.guard(threads, 5, function() end).reason):toBe "finished"
 		local failed = Stage.guard(threads, 5, function()

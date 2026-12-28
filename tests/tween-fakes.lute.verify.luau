@@ -1,8 +1,7 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
 local Environment = require "../src/roblox/environment"
@@ -23,7 +22,7 @@ local function fixture()
 end
 
 it("tweens interpolate after the delay with the declared easing", function()
-	local env, engine, create = fixture()
+	local env, _, create = fixture()
 	local Enum, TweenInfo = D.Enum, D.TweenInfo
 	local frame = env.createEngineInstance "Frame"
 	frame.BackgroundTransparency = 1
@@ -68,7 +67,7 @@ it("tweens interpolate after the delay with the declared easing", function()
 end)
 
 it("pause holds progress and cancellation restarts from the held position", function()
-	local env, engine, create = fixture()
+	local env, _, create = fixture()
 	local Enum, TweenInfo = D.Enum, D.TweenInfo
 	local frame = env.createEngineInstance "Frame"
 	local tween = create(frame, TweenInfo.new(1, Enum.EasingStyle.Linear), { Position = D.UDim2.fromOffset(100, 200) })
@@ -109,7 +108,7 @@ it("pause holds progress and cancellation restarts from the held position", func
 end)
 
 it("destroying a playing tween releases the clock and rejects unsupported tweens", function()
-	local env, engine, create = fixture()
+	local env, _, create = fixture()
 	local TweenInfo = D.TweenInfo
 	local frame = env.createEngineInstance "Frame"
 	local tween = create(frame, TweenInfo.new(1), { BackgroundTransparency = 0.5 })

@@ -44,11 +44,7 @@ local function database(withMedia: boolean): Reflection.Database
 end
 
 local function create(withMedia: boolean, ui: UiFakes.Options?): Bridge.Bridge
-	return Bridge.create {
-		database = database(withMedia),
-		typeName = typeof,
-		ui = ui,
-	}
+	return Bridge.create { database = database(withMedia), typeName = typeof, ui = ui }
 end
 
 local function succeeds(body: () -> ...unknown): boolean
@@ -193,9 +189,7 @@ describe("generic fixture bridge", function()
 		service.SelectedObject = nil
 		expect(selections):toBe(1)
 		expect(acted):toBe(1)
-		local relaxed = create(true, {
-			validate = false,
-		})
+		local relaxed = create(true, { validate = false })
 		local hidden = relaxed.environment.createInstance("TextButton", { Visible = false })
 		local target = relaxed.environment.createEngineInstance "GuiService"
 		target.SelectedObject = hidden

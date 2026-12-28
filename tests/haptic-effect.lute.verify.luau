@@ -8,9 +8,7 @@ local Roblox = require "../src/roblox"
 it("haptic effects accept native waveform keys and reject non-custom edits", function(own)
 	local snapshot = Lute.fixture.load()
 	local bridge = Lute.fixture.bridge(snapshot)
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local library = Roblox.reflectionSnapshot.library(snapshot)
 	local globals: { [string]: unknown } = {
@@ -26,9 +24,7 @@ it("a host without haptic hardware reports no motors and emits no completion", f
 	local snapshot = Lute.fixture.load()
 	local library = Roblox.reflectionSnapshot.library(snapshot)
 	local bridge = Lute.fixture.bridge(snapshot)
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local service = engine.service "HapticService"
 	local vibration = bridge.environment.method(service, "IsVibrationSupported")

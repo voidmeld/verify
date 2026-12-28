@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -204,14 +206,10 @@ describe("acceptance sweep", function()
 	end)
 
 	it("refuses a foreign checkpoint, an unplanned sample and a broken plan", function()
-		expect(function()
-			Sweep.resume(Sweep.fresh { commit = "def" }, IDENTITY, PLAN)
-		end):toThrow "another sweep identity"
+		throws("another sweep identity", Sweep.resume, Sweep.fresh { commit = "def" }, IDENTITY, PLAN)
 		local foreign = Sweep.fresh(IDENTITY)
 		foreign.inflight = { step = "E2", sample = 2, since = 0 }
-		expect(function()
-			Sweep.resume(foreign, IDENTITY, PLAN)
-		end):toThrow "unplanned sample E2#2"
+		throws("unplanned sample E2#2", Sweep.resume, foreign, IDENTITY, PLAN)
 		expect(function()
 			Sweep.decode {
 				identity = IDENTITY,
@@ -278,19 +276,13 @@ describe("blind packet", function()
 	end)
 
 	it("refuses a missing frame and an item that its files give away", function()
-		expect(function()
-			Packet.build(lineup "closeup", { seed = 1, frames = frames "in" })
-		end):toThrow "give it away"
+		throws("give it away", Packet.build, lineup "closeup", { seed = 1, frames = frames "in" })
 		local short = frames "in"
 		short.tall = {}
-		expect(function()
-			Packet.build(lineup(), { seed = 1, frames = short })
-		end):toThrow "the view tall has no frame"
+		throws("the view tall has no frame", Packet.build, lineup(), { seed = 1, frames = short })
 		local mixed = frames "in"
 		mixed.wide.bear_1 = "in/bear.jpg"
-		expect(function()
-			Packet.build(lineup(), { seed = 1, frames = mixed })
-		end):toThrow "give it away"
+		throws("give it away", Packet.build, lineup(), { seed = 1, frames = mixed })
 	end)
 
 	it("writes the packet apart from its key", function(_, context)
@@ -310,9 +302,7 @@ describe("blind packet", function()
 		expect(function()
 			Packet.write(root .. "/other", root .. "/other/key.json", packet, files, Lute.encode)
 		end):toThrow "outside the packet"
-		expect(function()
-			Packet.write(root .. "/packet", root .. "/key.json", packet, files, Lute.encode)
-		end):toThrow "already exists"
+		throws("already exists", Packet.write, root .. "/packet", root .. "/key.json", packet, files, Lute.encode)
 	end)
 
 	it("grades reviewers against a quorum", function()

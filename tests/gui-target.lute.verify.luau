@@ -1,6 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -110,41 +113,23 @@ return {
 }
 ]==]
 
-local function stage(own: (() -> ()) -> (), inset: { X: number, Y: number }): Stage
+local function stage(own: (() -> ...unknown) -> (), inset: { X: number, Y: number }): Stage
 	local roots: { Roblox.Instance } = {}
 	local placed: Roblox.PlaceRuntime? = nil
 	local bridge = Lute.fixture.bridge(nil, {
 		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant(roots),
+			viewport = constant { X = 800, Y = 600 },
 			screenArea = function(screen)
 				return assert(placed).screenArea(screen)
 			end,
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Controls", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
+	local runtime = Client.runtime(own, bridge, engine, "Controls")
 	placed = runtime
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
-	table.insert(roots, playerGui)
+	local playerGui = Client.mount(roots, runtime)
 	local input = Roblox.inputHost.simulated(bridge.environment, {
 		playerGui = playerGui,
 		inputService = engine.service "UserInputService",
@@ -238,9 +223,7 @@ describe("a GUI object as a control", function()
 	end)
 
 	it("adds the inset on both axes and shows only what every clipping ancestor leaves", function()
-		local built = Lute.chunk.load(OBJECTS, {
-			environment = { string = string, table = table },
-		})()
+		local built = Lute.chunk.load(OBJECTS, { environment = { string = string, table = table } })()
 		local services = Vm.read(built, "services")
 		local target = Roblox.guiTarget.of(function(): unknown
 			return Vm.read(built, "button")

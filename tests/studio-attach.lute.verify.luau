@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local asString, constant = Brief.asString, Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local temporary = require "./temporary"
 
@@ -26,11 +28,6 @@ local Wire = require "../src/lute/wire"
 local Roblox = require "../src/roblox"
 local Channel = require "../src/roblox/report-channel"
 local StudioEngine = require "./studio-engine"
-
-local function asString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
 
 it("loads host helpers without importing unrelated transport implementations", function()
 	local Chunk = require "../src/lute/chunk"
@@ -346,9 +343,7 @@ end
 local function waitless()
 	return {
 		spawn = function(_callback: () -> ()) end,
-		wait = function(_seconds: number?): number
-			return 100
-		end,
+		wait = constant(100),
 	}
 end
 
@@ -382,14 +377,7 @@ describe("attach to an open Studio", function()
 			options,
 			place,
 			function(): (Lute.StudioCheckpointOptions, string)
-				return {
-					directory = "frames",
-					poll = "poll",
-					release = function()
-						return "release"
-					end,
-				},
-					"tour"
+				return { directory = "frames", poll = "poll", release = constant "release" }, "tour"
 			end
 		)
 		assert(outcome.status == "done" and cleanup.acknowledged and metadata == "tour" and id == "studio-b")
@@ -1335,9 +1323,7 @@ describe("one authored case, launched or attached", function()
 			attach = { authorize = allow, studioId = "studio-a", transport = fake(ONE).transport },
 			capabilities = { "studio" },
 			directory = temporary(caseContext, "verify-attach-tests"),
-			codeForBatch = function(): string
-				return "return 1"
-			end,
+			codeForBatch = constant "return 1",
 		}
 		expect(host.runBatch({ id = "b", index = 1, units = {}, deadlineSeconds = 5 }).status):toEqual "returned"
 	end)

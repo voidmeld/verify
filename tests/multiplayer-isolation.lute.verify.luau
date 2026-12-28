@@ -1,20 +1,14 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local find = Brief.find
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
 
 type Client = Roblox.MultiplayerPlaceClient
-
-local function find(root: Roblox.Instance, path: string): Roblox.Instance
-	local current = root
-	for name in string.gmatch(path, "[^%.]+") do
-		current = assert(current:FindFirstChild(name), "missing " .. name .. " in " .. current:GetFullName())
-	end
-	return current
-end
 
 local function pair(place: Roblox.MultiplayerPlace): (Client, Client)
 	return place.client "client-1", place.client "client-2"

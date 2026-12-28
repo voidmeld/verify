@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -54,9 +56,7 @@ describe("checkpoint drive observers", function()
 			{ name = "ledger", context = "Server", install = "watch ledger", read = "read ledger" },
 			{ name = "door", read = "read exit", at = "exit" },
 		}, function(options)
-			options.result = function(): string
-				return "page"
-			end
+			options.result = constant "page"
 		end)
 		expect(outcome.status):toBe "done"
 		expect(outcome.warnings):toEqual {}
@@ -354,12 +354,7 @@ describe("checkpoint drive observers", function()
 		self.replies.page = ""
 		local outcome = drive(self, root, {
 			{ name = "frames", read = "read frames" },
-			{
-				name = "trace",
-				read = function(): string
-					return "read frames"
-				end,
-			},
+			{ name = "trace", read = constant "read frames" },
 		})
 		for _, record in outcome.observations do
 			expect({ record.status, record.detail, record.text }):toEqual { "failed", "read: returned nothing" }

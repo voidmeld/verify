@@ -2,6 +2,8 @@
 --!nolint LocalUnused
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -16,11 +18,9 @@ local function familyUrl(family: string): string
 	return `rbxasset://fonts/families/{family}.json`
 end
 
-local function textService(own: (() -> ()) -> (), font: string?, size: number?, width: number?)
+local function textService(own: (() -> ...unknown) -> (), font: string?, size: number?, width: number?)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
 	local params = bridge.environment.createInstance("GetTextBoundsParams", {
 		Font = library.Font.new(familyUrl(font or "BuilderSans")),
@@ -30,21 +30,12 @@ local function textService(own: (() -> ()) -> (), font: string?, size: number?, 
 	return bridge, library, params, bridge.placeEngine().service "TextService"
 end
 
-local function layoutFixture(own: (() -> ()) -> (), width: number, height: number, ui: Lute.FixtureOptions?)
+local function layoutFixture(own: (() -> ...unknown) -> (), width: number, height: number, ui: Lute.FixtureOptions?)
 	local roots: { Roblox.Instance } = {}
 	local opts: Lute.FixtureOptions = if ui ~= nil then table.clone(ui) else {}
-	opts.layout = {
-		roots = function()
-			return roots
-		end,
-		viewport = function()
-			return { X = width, Y = height }
-		end,
-	}
+	opts.layout = { roots = constant(roots), viewport = constant { X = width, Y = height } }
 	local bridge = Lute.fixture.bridge(nil, opts)
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	return bridge, roots
 end
 
@@ -194,9 +185,7 @@ it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping b
 	params.Size = 15
 	for _, text in { utf8.char(0x1F984), "A" .. utf8.char(0x1F984) .. "V" } do
 		params.Text = text
-		expect(function()
-			call(service, "GetTextBoundsAsync", params)
-		end):toThrow "unsupported_text_metrics"
+		throws("unsupported_text_metrics", call, service, "GetTextBoundsAsync", params)
 	end
 	params.Text = "return 42"
 	for _, font in
@@ -207,9 +196,7 @@ it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping b
 		}
 	do
 		params.Font = font
-		expect(function()
-			call(service, "GetTextBoundsAsync", params)
-		end):toThrow "unsupported_text_metrics"
+		throws("unsupported_text_metrics", call, service, "GetTextBoundsAsync", params)
 	end
 
 	local function measured(family: string, weight: string, text: string, size: number)
@@ -245,9 +232,7 @@ it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping b
 		local w = xComponent(measured("BuilderSans", weight, "A", 14))
 		assert(type(w) == "number" and w > 0)
 		for _, text in { utf8.char(0x1F984), "A" .. utf8.char(0x1F984) .. "V" } do
-			expect(function()
-				measured("BuilderSans", weight, text, 14)
-			end):toThrow "unsupported_text_metrics: character U+1F984"
+			throws("unsupported_text_metrics: character U+1F984", measured, "BuilderSans", weight, text, 14)
 		end
 	end
 
@@ -273,9 +258,7 @@ it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping b
 			expect(actual):toEqual(library.Vector2.new(widest, 6 * 14))
 			continue
 		end
-		expect(function()
-			call(service, "GetTextBoundsAsync", params)
-		end):toThrow "unsupported_text_metrics"
+		throws("unsupported_text_metrics", call, service, "GetTextBoundsAsync", params)
 	end
 end)
 
@@ -586,9 +569,7 @@ it(
 			end
 			publish(object, key, value)
 		end
-		expect(function()
-			pLayout.step()
-		end):toThrow "interrupted publication"
+		throws("interrupted publication", pLayout.step)
 		pEnv.publish = publish
 		pLayout.step()
 		expect(pFrame.AbsoluteSize):toEqual(Roblox.datatypes.Vector2.new(27, 33))
@@ -644,9 +625,7 @@ it(
 		aLayout.step()
 		expect(frame.AbsoluteSize):toEqual(library.Vector2.new(200, 200))
 		for _, prop in { "TextBounds", "TextFits", "AbsoluteSize" } do
-			expect(function()
-				aEnv.propertyOf(label, prop)
-			end):toThrow "unsupported_text_metrics"
+			throws("unsupported_text_metrics", aEnv.propertyOf, label, prop)
 		end
 	end
 )

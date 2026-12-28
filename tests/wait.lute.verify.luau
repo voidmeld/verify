@@ -1,8 +1,9 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local constant = Brief.constant
+local it, expect = Test.it, Test.expect
 
 local Core = require "../src/core"
 local Wait = require "../src/core/wait"
@@ -33,12 +34,8 @@ it("bounded waits retain terminal outcomes and clamp the final sleep", function(
 		return true, false, nil
 	end
 	expect(Core.waitUntil(spec, ops).observed):toBe(false)
-	expect(Core.awaitValue(function(): boolean?
-		return false
-	end, 1, 0.1, ops)):toBe(false)
-	expect(Core.awaitValue(function(): boolean?
-		return false
-	end, 0, 0.1, ops, true)):toBe(nil)
+	expect(Core.awaitValue(constant(false), 1, 0.1, ops)):toBe(false)
+	expect(Core.awaitValue(constant(false), 0, 0.1, ops, true)):toBe(nil)
 	expect((pcall(Core.waitUntil, { name = "invalid", deadlineSeconds = 1, pollSeconds = 0, probe = spec.probe }, ops))):toBe(
 		false
 	)
@@ -53,9 +50,7 @@ it("bounded waits retain terminal outcomes and clamp the final sleep", function(
 	expect(Core.waitUntil(spec, {
 		now = ops.now,
 		sleep = ops.sleep,
-		cancelled = function(): boolean
-			return true
-		end,
+		cancelled = constant(true),
 	}).reason):toBe "cancelled"
 end)
 

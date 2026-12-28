@@ -1,8 +1,10 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local throws = Brief.throws
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Core = require "../src/core"
 local Lute = require "../src/lute"
@@ -12,16 +14,7 @@ local function fixture(caseContext: Core.Context)
 	local snapshot = Lute.fixture.load()
 	local library = Roblox.reflectionSnapshot.library(snapshot)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(snapshot, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(snapshot, { layout = Client.layout(roots) })
 	caseContext:defer(function()
 		bridge.close()
 	end)
@@ -92,13 +85,9 @@ it("a grid that is not modeled withholds its size or its cells and nothing else"
 			grid.CellSize = library.UDim2.fromOffset(-1, 20)
 		end
 		assert(bridge.layout).step()
-		expect(function()
-			env.propertyOf(child, "AbsoluteSize")
-		end):toThrow "unsupported_ui_layout"
+		throws("unsupported_ui_layout", env.propertyOf, child, "AbsoluteSize")
 		if scenario == "scaled automatic axis" then
-			expect(function()
-				env.propertyOf(root, "AbsoluteSize")
-			end):toThrow "unsupported_ui_layout"
+			throws("unsupported_ui_layout", env.propertyOf, root, "AbsoluteSize")
 		else
 			env.propertyOf(root, "AbsoluteSize")
 		end

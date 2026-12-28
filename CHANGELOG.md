@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.26.1
+
+- Reduced repeated code with no change to a public path, signature, result or behavior. Specifications that boot a simulated client now share one test helper, and the generated device facts hold one compact row per device orientation.
+
 ## 0.26.0
 
 - Added `AgentEval.sweep` (resumable acceptance-row captures), `AgentEval.blindPacket` (coded lineups, a separate key and quorum grading) and `AgentEval.ledger` (judge records compiled into row standings, a dashboard and a ledger diff).

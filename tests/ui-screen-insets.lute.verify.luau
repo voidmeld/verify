@@ -1,8 +1,10 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
@@ -49,51 +51,21 @@ it("screen insets place each ScreenGui in its captured device area", function(ow
 	local runtime: Roblox.PlaceRuntime? = nil
 	local bridge = Lute.fixture.bridge(nil, {
 		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant(roots),
+			viewport = constant { X = 800, Y = 600 },
 			screenArea = function(screen: Roblox.Instance)
 				return assert(runtime).screenArea(screen)
 			end,
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local created = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Insets", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
+	local created = Client.runtime(own, bridge, engine, "Insets")
 	runtime = created
-	own(function()
-		for index = #created.closeHandlers, 1, -1 do
-			created.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(created.localPlayer):FindFirstChild "PlayerGui"))
-	local complete = false
-	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-screen-insets" }, function()
-		complete = Lute.chunk.load(probe, { environment = created.globals })() == true
-	end)
-	own(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 600 do
-		if complete or #scheduler.failures > 0 then
-			break
-		end
-		created.step(1 / 60)
-	end
+	Client.mount(roots, created)
+	local complete = Client.run(own, bridge, created, "ui-screen-insets", 600, { probe })
 	expect(created.device().guiInset):toEqual { 0, 58, 0, 0 }
-	expect(scheduler.failures):toEqual {}
+	expect(bridge.environment.scheduler.failures):toEqual {}
 	expect(engine.diagnostics):toEqual {}
 	expect(complete):toBe(true)
 end)

@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Benchmark = require "../src/benchmark"
@@ -324,16 +326,12 @@ describe("benchmark execution", function()
 		expect(assert(Benchmark.run(spec(dLine, steady(), { yardstick = tool })).failure)):toContain "warmup failed"
 		for _, bad in { 0, -1, 1.5, math.huge } do
 			tool.iterations = bad
-			expect(function()
-				Benchmark.run(spec(dLine, steady(), { yardstick = tool }))
-			end):toThrow "yardstick.iterations"
+			throws("yardstick.iterations", Benchmark.run, spec(dLine, steady(), { yardstick = tool }))
 		end
 		tool.iterations = 1
 		for _, bad in { -1, 1.5, math.huge } do
 			tool.warmup = bad
-			expect(function()
-				Benchmark.run(spec(dLine, steady(), { yardstick = tool }))
-			end):toThrow "yardstick.warmup"
+			throws("yardstick.warmup", Benchmark.run, spec(dLine, steady(), { yardstick = tool }))
 		end
 	end)
 
@@ -375,14 +373,10 @@ describe("benchmark execution", function()
 		local base = spec(timeline(), steady())
 		local noSamples = table.clone(base)
 		noSamples.samples = 0
-		expect(function()
-			Benchmark.run(noSamples)
-		end):toThrow "samples"
+		throws("samples", Benchmark.run, noSamples)
 		local noEnv = table.clone(base)
 		noEnv.environment = { observed = " " }
-		expect(function()
-			Benchmark.run(noEnv)
-		end):toThrow "environment"
+		throws("environment", Benchmark.run, noEnv)
 	end)
 end)
 
@@ -413,9 +407,7 @@ describe("benchmark measurement without a budget", function()
 
 		local both = table.clone(recorded)
 		both.value = 2
-		expect(function()
-			Benchmark.run(spec(timeline(), steady(), { baseline = both }))
-		end):toThrow "either a value or recorded samples"
+		throws("either a value or recorded samples", Benchmark.run, spec(timeline(), steady(), { baseline = both }))
 		expect(Benchmark.run(spec(timeline(), { 1, 3, 1, 3, 1, 3, 1, 3 })).summary.deviation):toBeCloseTo(1, 1e-9)
 	end)
 end)
@@ -516,9 +508,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		local stillBad = executeCollection(collection({ 1, 1, 3, 3, 1, 1, 3, 3 }, 0.2, 2)).results[1]
 		assert(stillBad.status == "unsupported" and #stillBad.artifacts == 1)
 		for _, bad in { 0, 5, 1.5, math.huge, math.nan } do
-			expect(function()
-				Benchmark.collect(collection({ 1, 1, 1, 1 }, 0.2, bad))
-			end):toThrow "calibrationAttempts"
+			throws("calibrationAttempts", Benchmark.collect, collection({ 1, 1, 1, 1 }, 0.2, bad))
 		end
 
 		local calls, broken = 0, collection({ 1, 1, 3, 3 }, 0.2, 2)
@@ -578,14 +568,10 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 
 		local owned = collection({ 1, 1, 1, 1 }, 0.2)
 		owned.benchmarks[1].yardstick = owned.yardstick
-		expect(function()
-			Benchmark.collect(owned)
-		end):toThrow "owns the yardstick"
+		throws("owns the yardstick", Benchmark.collect, owned)
 		local empty = collection({ 1, 1, 1, 1 }, 0.2)
 		empty.benchmarks = {}
-		expect(function()
-			Benchmark.collect(empty)
-		end):toThrow "at least one benchmark"
+		throws("at least one benchmark", Benchmark.collect, empty)
 	end)
 
 	it("normalizes cross-machine baselines by yardstick statistic and honors floors", function()
@@ -622,9 +608,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		expect(Benchmark.run(unnorm).invalid[1].reason):toEqual "baseline_mismatch"
 		local lacking = measured(4, { 2, 2 }, 1)
 		lacking.yardstick = nil
-		expect(function()
-			Benchmark.run(lacking)
-		end):toThrow "declare a yardstick"
+		throws("declare a yardstick", Benchmark.run, lacking)
 
 		local byMedian = assert(Benchmark.run(measured(10, { 1, 1, 1, 5 })).comparison)
 		expect(byMedian.observed):toBeCloseTo(10, 1e-9)
@@ -651,16 +635,12 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 
 		local undeclared = measured(8, { 1, 1 })
 		assert(undeclared.baseline).floor = { limit = 10, metric = "p95" }
-		expect(function()
-			Benchmark.run(undeclared)
-		end):toThrow "baseline.floor needs recorded"
+		throws("baseline.floor needs recorded", Benchmark.run, undeclared)
 
 		local orphan = measured(8, { 1, 1 })
 		assert(orphan.baseline).yardstick = nil
 		assert(orphan.baseline).yardstickStatistic = "p95"
-		expect(function()
-			Benchmark.run(orphan)
-		end):toThrow "yardstickStatistic needs baseline.yardstick"
+		throws("yardstickStatistic needs baseline.yardstick", Benchmark.run, orphan)
 	end)
 
 	it("applies judges, untimed hooks, teardown on failure and heap probes", function()

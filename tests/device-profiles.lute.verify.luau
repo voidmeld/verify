@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local Client = require "./client-probe"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -130,21 +131,9 @@ describe("named device profiles", function()
 
 	it("names the simulated device while one is set and default after it stops", function(own)
 		local bridge = Lute.fixture.bridge()
-		own(function()
-			bridge.close()
-		end)
+		own(bridge.close)
 		local engine = bridge.placeEngine()
-		local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-			aliases = {},
-			cache = Roblox.createPlaceCache(Lute.fixture.host),
-			host = Lute.fixture.host,
-			client = { name = "Device", userId = 1, viewport = { x = 800, y = 600 } },
-		})
-		own(function()
-			for index = #runtime.closeHandlers, 1, -1 do
-				runtime.closeHandlers[index]()
-			end
-		end)
+		local runtime = Client.runtime(own, bridge, engine, "Device")
 		local simulator = engine.service "StudioDeviceSimulatorService"
 		local method = engine.environment.method
 		local function active(): unknown

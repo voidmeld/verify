@@ -60,10 +60,7 @@ local function resolveAlias(aliases: { [string]: string }, target: string): stri
 		return nil
 	end
 	local root = aliases[alias]
-	if root == nil then
-		return nil
-	end
-	return root .. "/" .. (rest or "")
+	return if root == nil then nil else root .. "/" .. (rest or "")
 end
 
 local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, seat: Types.Seat?): Types.SeatRuntime
@@ -577,8 +574,4 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	return runtime
 end
 
-return {
-	createCache = createCache,
-	resolveAlias = resolveAlias,
-	create = create,
-}
+return { createCache = createCache, resolveAlias = resolveAlias, create = create }

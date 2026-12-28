@@ -1,5 +1,4 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
@@ -101,7 +100,7 @@ for _, method in { "Raycast", "Blockcast", "Spherecast", "Shapecast" } do
 			return engine, world, target, source, folder, query, params
 		end
 		it("returns nearest rotated surface geometry and material without moving the source", function()
-			local engine, world, target, source, _, query, params = fixture()
+			local engine, _, target, source, _, query, params = fixture()
 			target.CFrame = CF.Angles(0, 0, math.pi / 6)
 			target.Material = engine.datatypes.Enum.Material.Wood
 			local hit = assert(query(params))

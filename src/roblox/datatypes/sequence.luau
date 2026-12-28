@@ -155,10 +155,7 @@ end
 
 local function sequenceKind(kind: Names.Behavior, owner: string)
 	kind.fields.__index = function(fields: { [unknown]: unknown }, key: unknown): unknown
-		if key == "Keypoints" then
-			return table.clone(storedKeypoints[fields])
-		end
-		return Names.missing(kind, key)
+		return if key == "Keypoints" then table.clone(storedKeypoints[fields]) else Names.missing(kind, key)
 	end
 	local meta = kind.meta
 	meta.__eq = function(a: unknown, b: unknown): boolean

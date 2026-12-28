@@ -1,8 +1,7 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local it, expect = Test.it, Test.expect
 
 local function asNumber(value: unknown): number
 	assert(type(value) == "number")

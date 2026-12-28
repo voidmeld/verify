@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Benchmark = require "../src/benchmark"
@@ -32,11 +34,7 @@ local function rounded(values: { number }): { number }
 end
 
 local function execute(spec: Benchmark.Spec): Verify.Report
-	local harness = Verify.createHarness {
-		now = function()
-			return 0
-		end,
-	}
+	local harness = Verify.createHarness { now = constant(0) }
 	harness:case("bench", Benchmark.case(spec))
 	return harness:run { executor = "phases-test" }
 end
@@ -347,11 +345,7 @@ describe("benchmark phases", function()
 		local collected = Benchmark.collect(collection)
 		expect(#collected.results[1].phases):toEqual(2)
 		expect(assert(collected.results[1].phases[1].comparison).regressed):toEqual(true)
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("group", Benchmark.collection(collection))
 		local report = harness:run { executor = "phases-test" }
 		expect(report.results[1].status):toEqual "failed"
@@ -499,11 +493,7 @@ describe("benchmark auxiliary series and percentiles", function()
 		expect(recording({ math.huge }, "frame").failure):toContain "finite"
 		expect(recording({ 1 }, " ").failure):toContain "needs a name"
 		expect(recording({ 1 }, "frame").failure):toBeNil()
-		local forged = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local forged = Verify.createHarness { now = constant(0) }
 		forged:case("forged", function(context)
 			context:measure("bench", "forged", {
 				samples = { 1 },

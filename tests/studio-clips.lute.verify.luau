@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -34,9 +36,7 @@ local function settings(self: Fake, root: string): Scenario.RecordOptions
 			local drive = options(self, directory, { { from = "entry" } })
 			drive.expected = { "entry" }
 			drive.reset = "reset"
-			drive.result = function()
-				return "page"
-			end
+			drive.result = constant "page"
 			return drive, { commit = "abc", tree = "def", clean = true, digest = "build-id" }
 		end,
 		judge = function(outcome)
@@ -214,9 +214,7 @@ describe("scenario viewport sweeps", function()
 		expect((pcall(Scenario.sweep, sweepOptions(self, root, {})))):toBe(false)
 		expect((pcall(Scenario.sweep, sweepOptions(self, root, { desktop, desktop })))):toBe(false)
 		local sameIds = sweepOptions(self, root, { desktop, Viewport.profile "console" })
-		sameIds.runId = function(): string
-			return "same"
-		end
+		sameIds.runId = constant "same"
 		expect((pcall(Scenario.sweep, sameIds))):toBe(false)
 		expect(#self.events):toBe(0)
 	end)
@@ -334,9 +332,7 @@ describe("checkpoint clips", function()
 		expect(#outcome.checkpoints):toBe(2)
 		expect(outcome.clips[1].status):toBe "failed"
 		expect(outcome.clips[1].path):toBeNil()
-		expect(outcome.warnings):toEqual {
-			"clip strike: start recording: video capture is unavailable (answered)",
-		}
+		expect(outcome.warnings):toEqual { "clip strike: start recording: video capture is unavailable (answered)" }
 		expect(at(self, "stop recording")):toBeNil()
 	end)
 

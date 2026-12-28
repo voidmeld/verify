@@ -246,10 +246,7 @@ local function check(inputs: { read [number]: string | SavedRun.Saved }, contrac
 			return lvp < rvp
 		end
 		local ls, rs = left.subject or "", right.subject or ""
-		if ls ~= rs then
-			return ls < rs
-		end
-		return left.detail < right.detail
+		return if ls ~= rs then ls < rs else left.detail < right.detail
 	end)
 
 	return { ready = #findings == 0, findings = findings, runs = runs }

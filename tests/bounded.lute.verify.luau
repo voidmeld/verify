@@ -439,10 +439,7 @@ describe("bounded process trees", function()
 
 	it("declares process tree kill for both mechanisms and process groups only for POSIX", function()
 		expect(Bounded.capabilities(nil)):toEqual { "posix-process-groups", "process-tree-kill" }
-		expect(Bounded.capabilities { mechanism = "auto" }):toEqual {
-			"posix-process-groups",
-			"process-tree-kill",
-		}
+		expect(Bounded.capabilities { mechanism = "auto" }):toEqual { "posix-process-groups", "process-tree-kill" }
 		expect(Bounded.capabilities { mechanism = "tree" }):toEqual { "process-tree-kill" }
 		local declared: { [string]: boolean } = {}
 		for _, capability in Host.capabilities(Runtime) do
