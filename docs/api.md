@@ -24,6 +24,9 @@ Use sessions, plans and host adapters to coordinate sources or collect observati
 | Compose reflection, UI fakes and the engine seam | [Reflection and explicit UI fakes](api/roblox-fakes.md#reflection-and-explicit-ui-fakes) |
 | Capture native models, meshes and animations for the engine double | [Native content facts](api/roblox-place.md#native-content-facts) |
 | Score a Roblox interface or evaluate coding agents | [Agent evaluation](api/agent-eval.md#agent-evaluation) |
+| Capture and judge a ledger of acceptance rows | [Acceptance sweeps](api/agent-eval.md#acceptance-sweeps) |
+| Score decoded frames or recorded sound | [Frame and audio metrics](api/codec.md#frame-and-audio-metrics) |
+| Measure an interface, a camera or a cast in a session | [Session measurements](api/scenario.md#session-measurements) |
 | Measure benchmark samples and regressions | [Benchmarks](api/benchmark.md#benchmarks) |
 | Inspect consumer specifications | [Consumer diagnostics](api/consumer.md#consumer-diagnostics) |
 | Check a repository | [Repository checks](api/checks.md#repository-checks) |

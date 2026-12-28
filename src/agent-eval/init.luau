@@ -3,9 +3,11 @@
 local Adapters = require "@self/adapters"
 local Agy = require "@self/agy"
 local Base64 = require "./codec/base64"
+local BlindPacket = require "@self/blind-packet"
 local Codex = require "@self/codex"
 local Judge = require "@self/judge"
 local Judging = require "@self/judging"
+local LedgerCompiler = require "@self/ledger-compiler"
 local Lute = require "@self/lute"
 local Model = require "@self/model"
 local Random = require "./core/random"
@@ -13,6 +15,7 @@ local Result = require "@self/result"
 local Runner = require "@self/runner"
 local Services = require "@self/services"
 local Stats = require "@self/stats"
+local SweepRunner = require "@self/sweep-runner"
 local Transcript = require "@self/transcript"
 
 export type Suite = Model.Suite
@@ -41,6 +44,24 @@ export type Judgment = Judge.Judgment
 export type Label = Judge.Label
 export type Verdict = Judge.Verdict
 export type JudgeOptions = Judging.Options
+export type BlindLineup = BlindPacket.Lineup
+export type BlindItem = BlindPacket.Item
+export type BlindPacket = BlindPacket.Packet
+export type BlindKey = BlindPacket.Key
+export type BlindGrade = BlindPacket.Grade
+export type LedgerDocument = LedgerCompiler.Document
+export type LedgerRow = LedgerCompiler.Row
+export type LedgerRecord = LedgerCompiler.Record
+export type LedgerEvidence = LedgerCompiler.Evidence
+export type LedgerSources = LedgerCompiler.Sources
+export type LedgerResult = LedgerCompiler.Result
+export type SweepPlan = SweepRunner.Plan
+export type SweepStep = SweepRunner.Step
+export type SweepCheckpoint = SweepRunner.Checkpoint
+export type SweepCapture = SweepRunner.Capture
+export type SweepGroup = SweepRunner.Group
+export type SweepDeps = SweepRunner.Deps
+export type SweepReport = SweepRunner.Report
 
 return {
 	SCHEMA_VERSION = Model.SCHEMA_VERSION,
@@ -79,6 +100,9 @@ return {
 		decodeRubric = Judge.decodeRubric,
 		calibrate = Judge.calibrate,
 	},
+	blindPacket = BlindPacket,
+	ledger = LedgerCompiler,
+	sweep = SweepRunner,
 	stats = Stats,
 	base64 = Base64,
 	random = Random,

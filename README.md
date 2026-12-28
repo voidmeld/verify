@@ -67,14 +67,14 @@ in Studio through a Roblox host and produce the same report shape.
 | `Bdd` | [`src/bdd.luau`](src/bdd.luau) | Any Luau | `describe` and `it` registration over Core |
 | `Roblox` | [`src/roblox`](src/roblox) | Any Luau | The simulated engine, datatypes, reflection, UI fakes and Roblox hosts |
 | `Lute` | [`src/lute`](src/lute) | Lute | Loader, fixtures, memory measurement, platform runs, Studio, Player and Open Cloud |
-| `Codec` | [`src/codec`](src/codec) | Any Luau | Base64, PNG metadata and XML parsing |
+| `Codec` | [`src/codec`](src/codec) | Any Luau | Base64, image metadata, XML parsing, and frame and audio metrics |
 | `Gate` | [`src/gate`](src/gate) | Host side | Declarative gates and verdicts |
-| `Evidence` | [`src/evidence`](src/evidence) | Host side | Evidence provenance, sinks and reviews |
+| `Evidence` | [`src/evidence`](src/evidence) | Host side | Evidence provenance, sinks, reviews, acceptance row pins and the prejudge gate |
 | `Benchmark` | [`src/benchmark/init.luau`](src/benchmark/init.luau) | Host side | Benchmark cases, samples and comparisons |
 | `Consumer` | [`src/consumer`](src/consumer) | Any Luau | Diagnostics for a consumer's specifications |
-| `AgentEval` | [`src/agent-eval`](src/agent-eval) | Lute | Saved coding-agent runs, transcripts and judging |
+| `AgentEval` | [`src/agent-eval`](src/agent-eval) | Lute | Saved coding-agent runs, transcripts, judging, blind packets, acceptance sweeps and ledgers |
 | `Checks` | [`src/checks`](src/checks) | Lute | Repository checks |
-| `Scenario` | [`src/scenario`](src/scenario) | Any Luau | Scenario input, movement, checkpoints, declared checks, measurements and readback |
+| `Scenario` | [`src/scenario`](src/scenario) | Any Luau | Scenario input, movement, checkpoints, declared checks, HUD, camera, footing and cast measurements, and readback |
 | `SimulatedPlayers` | [`src/simulated-players.luau`](src/simulated-players.luau) | Any Luau | Simulated clients over one server authority |
 
 Require one of these roots. Modules under `src` that the API reference does not list are

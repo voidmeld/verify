@@ -55,6 +55,16 @@ Source: [src/roblox/place-boot.luau](../../src/roblox/place-boot.luau).
 Source: [src/roblox/place-boot.luau](../../src/roblox/place-boot.luau).
 `bootPlace<B>(config, dependencies) -> Report` — runs bounded boot stages and returns stages, diagnostics, and observed roots ([headless place boot](../experience.md#headless-place-boot), [example](../../examples/place-boot.luau)).
 
+### `Roblox.groundSampler`
+
+Source: [src/roblox/place-boot.luau](../../src/roblox/place-boot.luau).
+`groundSampler(engine, options?) -> GroundSampler`
+
+Casts straight down in the simulated `Workspace` of a booted place or a fixture engine. It uses the spatial queries above and has their limits.
+- `at(x, z)` returns `{ y, slopeDegrees, instance, material }`, or `nil` without ground.
+- `survey({ minX, maxX, minZ, maxZ, step })` returns `{ samples, misses, lowest?, highest?, steepest? }`.
+- `GroundOptions` is `{ top? (4096), depth? (8192), ignore?, only?, includeWater?, respectCanCollide?, collisionGroup? }`. Setting both `ignore` and `only` raises.
+
 ### `Roblox.bootMultiplayerPlace`
 
 Source: [src/roblox/multiplayer-place.luau](../../src/roblox/multiplayer-place.luau). See [multiplayer guide](../multiplayer.md) and [example](../../examples/multiplayer-place.luau).

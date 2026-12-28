@@ -1,13 +1,17 @@
 --!strict
 
 local CameraAim = require "@self/camera-aim"
+local CameraClearance = require "@self/camera-clearance"
 local Checkpoints = require "@self/checkpoints"
 local Checks = require "@self/checks"
 local Contact = require "@self/contact"
 local Control = require "@self/control"
+local FootingContact = require "@self/footing-contact"
 local FrameSamples = require "@self/frame-samples"
 local FrameTiming = require "@self/frame-timing"
+local FrameTrace = require "@self/frame-trace"
 local GuiActivation = require "@self/gui-activation"
+local HudMeasure = require "@self/hud-measure"
 local Input = require "@self/input"
 local InputLog = require "@self/input-log"
 local Metrics = require "@self/metrics"
@@ -17,9 +21,12 @@ local Pixels = require "@self/pixels"
 local Player = require "@self/player"
 local Readback = require "@self/readback"
 local Route = require "@self/route"
+local RosterAudit = require "@self/roster-audit"
 local RunRecord = require "@self/run-record"
+local ScreenDriver = require "@self/screen-driver"
 local WalkArrival = require "@self/walk-arrival"
 local WalkTraversal = require "@self/walk-traversal"
+local WorldStage = require "@self/world-stage"
 
 export type Device = Player.Device
 export type MouseButton = Player.Button
@@ -88,6 +95,27 @@ export type PathWalkOutcome = PathWalk.Outcome
 export type AimContext = CameraAim.Context
 export type AimPitchContext = CameraAim.PitchContext
 export type AimPanContext = CameraAim.PanContext
+export type HudElement = HudMeasure.Element
+export type HudLayout = HudMeasure.Layout
+export type HudReading = HudMeasure.Reading
+export type SightSubject = CameraClearance.Subject
+export type SightReading = CameraClearance.SightReading
+export type CameraTracker = CameraClearance.Tracker
+export type FrameTrace = FrameTrace.Trace
+export type FrameTraceOptions = FrameTrace.Options
+export type FrameTraceReport = FrameTrace.Report
+export type FootingGap = FootingContact.Gap
+export type FootingReduction = FootingContact.Reduction
+export type RosterExpected = RosterAudit.Expected
+export type RosterObserved = RosterAudit.Observed
+export type RosterReading = RosterAudit.Reading
+export type ScreenDriver = ScreenDriver.Driver
+export type ScreenOptions = ScreenDriver.Options
+export type ScreenPage = ScreenDriver.Page
+export type StageVerb<P> = WorldStage.Verb<P>
+export type StageCondition = WorldStage.Condition
+export type StageThreads<T> = WorldStage.Threads<T>
+export type StageOwner = WorldStage.Owner
 
 return table.freeze {
 	player = Player,
@@ -110,4 +138,11 @@ return table.freeze {
 	control = Control,
 	route = Route,
 	runRecord = RunRecord,
+	hudMeasure = HudMeasure,
+	cameraClearance = CameraClearance,
+	frameTrace = FrameTrace,
+	footingContact = FootingContact,
+	rosterAudit = RosterAudit,
+	screenDriver = ScreenDriver,
+	worldStage = WorldStage,
 }

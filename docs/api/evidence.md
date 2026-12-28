@@ -54,3 +54,27 @@ Source: [src/evidence/validation.luau](../../src/evidence/validation.luau).
 
 Source: [src/evidence/validation.luau](../../src/evidence/validation.luau).
 `explain(result) -> string` — formats a validation result as readable text.
+
+## Gates before review
+
+### `Evidence.rowPins`
+
+Source: [src/evidence/row-pins.luau](../../src/evidence/row-pins.luau).
+`cells(line) -> { string }`; `rows(text, file, format) -> { AcceptanceRow }`; `pinned(row, known) -> boolean`; `judge(rows, policy) -> RowVerdict`; `explain(verdict) -> string`
+
+Checks that acceptance rows in a Markdown table cite proof that exists. A pin is a backticked name in the proof cell.
+- `RowFormat` is `{ id, minimumCells? (3), pinCell? (-2), statusCell? (-1), plannedMarker?, passing?, contradictions? }`. `id` is a Lua pattern for the first cell. Negative cells count from the end. Pins after `plannedMarker` do not exist yet.
+- `RowPolicy` is `{ known, baseline? (0), mustExist? }`. The caller finds the known names.
+- A passing row needs at least one pin, every pin known and none planned. Its status must not also name a failed or unmeasured view. An open row needs one known pin, or counts against `baseline`.
+- Findings carry `duplicate-row`, `missing-pin`, `contradicted-pass` or `unpinned-pass`.
+
+### `Evidence.prejudge`
+
+Source: [src/evidence/prejudge.luau](../../src/evidence/prejudge.luau).
+`gate(capture, policy, readers) -> PrejudgeResult`; `explain(result) -> string`; `snap(frames, options?) -> { frame, step }?`; `viewOf(path, views) -> string?`; `recordedSize(size, block?) -> { width, height }`
+
+Refuses a capture that no judge should spend time on. Run it after [`Lute.scenario.checkReady`](lute.md#lutescenario), which checks the receipts themselves.
+- `PrejudgeCapture` is `{ frames, clips, receipts ({ path, commit? }), counts?, present? }`. `readers` decode one path at a time and return `nil, reason` on failure.
+- `PrejudgePolicy` is `{ commit, views, clipBlock? (16), bandShare? (0.6), bandHalfWidth?, snap?, zeroCounts?, requiredPresent?, allowNoFrames? }`. Each path must name one view. A clip may lose up to one encoder block per side.
+- `snap` finds a camera cut in the last `tailFrames` (12) of a clip: a mean luma step of at least `minimumStep` (16) and `medianRatio` (6) times the median step.
+- A count in `zeroCounts` that nobody took fails, as does a nonzero one. `ok` states that the capture is fit to judge. It never states quality.

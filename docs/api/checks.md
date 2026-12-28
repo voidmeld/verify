@@ -39,6 +39,15 @@ Source: [src/checks/denylist.luau](../../src/checks/denylist.luau).
 Source: [src/checks/repository.luau](../../src/checks/repository.luau).
 `boundary(config) -> { string }` — source-boundary findings; invalid/missing roots raise unless allowed.
 
+### `Checks.harnessBoundary`
+
+Source: [src/checks/harness-boundary.luau](../../src/checks/harness-boundary.luau).
+`check(config) -> { string }`; `scan(source, resolve, isHarness) -> { edges, gated }`
+
+Finds modules that a shipped build carries only for a test harness, unused modules, and eager requires that the build leaves out.
+- `config` is `{ modules, entries, read, resolve, isHarness, external? }`. `isHarness(name)` recognizes the globals, fields, attribute names and strings that mark a harness run.
+- `scan` follows conditions, early exits, `assert`, locals and short circuits. An unknown condition counts as live, so the check never hides a live module. Dynamic requires are not seen.
+
 ### `Checks.leakage`
 
 Source: [src/checks/repository.luau](../../src/checks/repository.luau).

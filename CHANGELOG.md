@@ -3,6 +3,16 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.26.0
+
+- Added `AgentEval.sweep` (resumable acceptance-row captures), `AgentEval.blindPacket` (coded lineups, a separate key and quorum grading) and `AgentEval.ledger` (judge records compiled into row standings, a dashboard and a ledger diff).
+- Added `Evidence.rowPins` (acceptance rows must cite proof that exists) and `Evidence.prejudge` (a gate over views, flat frames, clip cuts, build commits and declared counts before a judge sees a capture).
+- Added `Codec.frameLuminance`, `Codec.pixelMetrics` (value band, tonal signature, patch and text contrast, lit to shadow ratio, silhouette fit and flashes) and `Codec.audioAlignment`.
+- Added `Lute.clipStitcher` (joins segmented takes through a caller encoder) and `Lute.multiRunner` (registered multi-client cases with a receipt for every outcome).
+- Added `Roblox.groundSampler` for ground height, slope and area surveys in a booted place.
+- Added `Checks.harnessBoundary`, which reports modules that a build ships only for its test harness.
+- Added `Scenario.hudMeasure`, `Scenario.cameraClearance`, `Scenario.frameTrace`, `Scenario.footingContact`, `Scenario.rosterAudit`, `Scenario.screenDriver` and `Scenario.worldStage`.
+
 ## 0.25.5
 
 - `Lute.cloudChecks.deliver` now accepts journey groups as well as whole specs. It binds the worker unit, commit and registered case digest, and requires the report to hold exactly the journey's selected cases in order.
