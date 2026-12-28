@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.27.1
+
+- Fixed three type errors that luau-lsp 1.70.1 reported in the library source under the new solver, so a consumer pinned to that version now analyzes `src` with no errors. No public path, signature or result changes.
+
 ## 0.27.0
 
 - Added `Checks.bloat` and `Checks.bloatCli`, which refuse oversized files, growing legacy files and directory trees, dumped table literals and dated entries in timeless documents, all from one policy file.

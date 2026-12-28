@@ -424,7 +424,7 @@ local function run(plan: Plan, checkpoint: Checkpoint, deps: Deps, options: Opti
 			end
 		end
 		local directory = if deps.recover ~= nil then deps.recover(steps[flight.step], flight, known) else nil
-		if directory ~= nil then
+		if type(directory) == "string" then
 			local sample = entry(flight.step, flight.sample)
 			sample.state, sample.directory, sample.detail = "captured", directory, "recovered after an interruption"
 		end
