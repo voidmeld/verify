@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -113,9 +115,7 @@ describe("saved runs", function()
 			local receipt = Scenario.record(config)
 			expect(receipt.ok):toBe(false)
 			expect(tostring(Place.runRecord.refusal(receipt))):toContain(case.refusal)
-			expect(function()
-				Lute.scenario.readRun(receipt.path)
-			end):toThrow(case.refusal)
+			throws(case.refusal, Lute.scenario.readRun, receipt.path)
 		end
 	end)
 
@@ -124,9 +124,7 @@ describe("saved runs", function()
 		local function refused(fields: { [string]: unknown }, reason: string)
 			local path = root .. "/run.json"
 			fs.writeStringToFile(path, Lute.encode(fields))
-			expect(function()
-				Lute.scenario.readRun(path)
-			end):toThrow(reason)
+			throws(reason, Lute.scenario.readRun, path)
 		end
 		local slow = { { name = "walks_fast", ok = false, detail = "" } }
 		refused({ status = "faulted", stage = "attach", detail = "no Studio" }, "the run stopped at attach: no Studio")

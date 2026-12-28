@@ -92,13 +92,7 @@ describe("camera clearance", function()
 	it("measures the hidden share of a subject and names the blockers", function()
 		local reading = Camera.sight {
 			eye = point(0, 0, 0),
-			subject = {
-				center = point(0, 0, -10),
-				right = point(1, 0, 0),
-				up = point(0, 1, 0),
-				width = 4,
-				height = 6,
-			},
+			subject = { center = point(0, 0, -10), right = point(1, 0, 0), up = point(0, 1, 0), width = 4, height = 6 },
 			blocker = function(_: Scenario.Point3, to: Scenario.Point3): string?
 				return if to.X < -0.01 then "wall" else nil
 			end,

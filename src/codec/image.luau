@@ -90,9 +90,4 @@ local function size(bytes: string): (number?, number?)
 	return jpegSize(bytes)
 end
 
-return {
-	mediaType = mediaType,
-	pngSize = pngSize,
-	jpegSize = jpegSize,
-	size = size,
-}
+return { mediaType = mediaType, pngSize = pngSize, jpegSize = jpegSize, size = size }

@@ -115,10 +115,7 @@ end
 function SimulatedPlayers.playerOf(actor: string, players: number): number?
 	local digits = string.match(actor, "^client%-(%d+)$")
 	local index = if digits ~= nil then tonumber(digits) else nil
-	if index == nil or index < 1 or index > players then
-		return nil
-	end
-	return index
+	return if index == nil or index < 1 or index > players then nil else index
 end
 
 local function serve(authority: Authority)

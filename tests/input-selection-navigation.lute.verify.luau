@@ -1,8 +1,10 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
@@ -51,16 +53,7 @@ local padTextSelectionProbe = string.gsub(textSelectionProbe, "local pad = false
 
 it("selection publication preserves authored layout changes in selection handlers", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 	own(bridge.close)
 	local env, engine = bridge.environment, bridge.placeEngine()
 	local library = engine.datatypes
@@ -85,9 +78,7 @@ it("selection publication preserves authored layout changes in selection handler
 		library = library,
 		activationWindowSeconds = 0.5,
 		virtualController = true,
-		inset = function()
-			return { X = 0, Y = 0 }
-		end,
+		inset = constant { X = 0, Y = 0 },
 		read = assert(bridge.ui).styled,
 	})
 	own(input.close)
@@ -147,16 +138,7 @@ end)
 
 it("a hot-plugged virtual controller connects, takes primacy on pad input and disconnects", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 	own(bridge.close)
 	local env, engine = bridge.environment, bridge.placeEngine()
 	local library = engine.datatypes
@@ -175,9 +157,7 @@ it("a hot-plugged virtual controller connects, takes primacy on pad input and di
 		layout = assert(bridge.layout),
 		library = library,
 		activationWindowSeconds = 0.5,
-		inset = function()
-			return { X = 0, Y = 0 }
-		end,
+		inset = constant { X = 0, Y = 0 },
 		read = assert(bridge.ui).styled,
 	})
 	own(input.close)
@@ -256,16 +236,7 @@ end)
 
 it("gamepad state publication keeps authored geometry revisions for callback writes", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
 	own(bridge.close)
 	local env, library = bridge.environment, bridge.placeEngine().datatypes
 	local screen = env.createInstance "ScreenGui"
@@ -586,34 +557,11 @@ return true
 do
 	it(case.name, function(own)
 		local roots: { Roblox.Instance } = {}
-		local bridge = Lute.fixture.bridge(nil, {
-			layout = {
-				roots = function()
-					return roots
-				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
-			},
-		})
-		own(function()
-			bridge.close()
-		end)
+		local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
+		own(bridge.close)
 		local engine = bridge.placeEngine()
-		local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-			aliases = {},
-			cache = Roblox.createPlaceCache(Lute.fixture.host),
-			host = Lute.fixture.host,
-			client = { name = "SelectionNavigation", userId = 1, viewport = { x = 800, y = 600 } },
-			beforeRender = assert(bridge.layout).step,
-		})
-		own(function()
-			for index = #runtime.closeHandlers, 1, -1 do
-				runtime.closeHandlers[index]()
-			end
-		end)
-		local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
-		table.insert(roots, playerGui)
+		local runtime = Client.runtime(own, bridge, engine, "SelectionNavigation")
+		local playerGui = Client.mount(roots, runtime)
 		local inputService = engine.service "UserInputService"
 		local priorGamepad, priorPreferred = inputService.GamepadEnabled, inputService.PreferredInput
 		local priorKeyboard, priorMouse = inputService.KeyboardEnabled, inputService.MouseEnabled
@@ -624,9 +572,7 @@ do
 			playerGui = playerGui,
 			inputService = engine.service "UserInputService",
 			layout = assert(bridge.layout),
-			inset = function()
-				return { X = 0, Y = 0 }
-			end,
+			inset = constant { X = 0, Y = 0 },
 			library = engine.datatypes,
 			activationWindowSeconds = 0.5,
 			read = assert(bridge.ui).styled,
@@ -634,21 +580,8 @@ do
 		own(input.close)
 		expect(inputService.KeyboardEnabled):toBe(priorKeyboard)
 		expect(inputService.MouseEnabled):toBe(priorMouse)
-		local complete = false
-		local scheduler = bridge.environment.scheduler
-		local thread = scheduler.spawnTagged({ context = "client", source = "input-selection-navigation" }, function()
-			complete = Lute.chunk.load(case.source, { environment = runtime.globals })() == true
-		end)
-		own(function()
-			scheduler.cancel(thread)
-		end)
-		for _ = 1, 600 do
-			if complete or #scheduler.failures > 0 then
-				break
-			end
-			runtime.step(1 / 60)
-		end
-		expect(scheduler.failures):toEqual {}
+		local complete = Client.run(own, bridge, runtime, "input-selection-navigation", 600, { case.source })
+		expect(bridge.environment.scheduler.failures):toEqual {}
 		expect(engine.diagnostics):toEqual {}
 		expect(complete):toBe(true)
 		local restored: unknown = nil

@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local array = Brief.array
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Environment = require "../src/roblox/environment"
 local UI = require "../src/roblox/ui-fakes"
@@ -10,14 +12,6 @@ local Frames = require "../src/roblox/datatypes/cframe"
 local Enum = Datatypes.Enum
 local function invoke(env: Environment.Environment, object: Environment.Instance, name: string, ...: unknown): unknown
 	return (env.method(object, name)(object, ...))
-end
-local function array(value: unknown): { unknown }
-	assert(type(value) == "table")
-	local result: { unknown } = {}
-	for _, item in value do
-		table.insert(result, item)
-	end
-	return result
 end
 local function create(): Environment.Environment
 	return Environment.create { classes = UI.classes, validateProperty = UI.validateProperty }
@@ -420,7 +414,7 @@ local function near(value: unknown, expected: number)
 	expect(math.abs(number(value) - expected) < 0.00001):toBe(true)
 end
 
-local function fixture(own: (() -> ()) -> ())
+local function fixture(own: (() -> ...unknown) -> ())
 	local options: Environment.Options = { classes = UI.classes }
 	local env = Environment.create(options)
 	local ui = UI.attach(env)

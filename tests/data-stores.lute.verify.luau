@@ -16,7 +16,7 @@ local function printed(place: Roblox.MultiplayerPlace): { string }
 	return lines
 end
 
-local function check(own: (() -> ()) -> (), source: string): { string }
+local function check(own: (() -> ...unknown) -> (), source: string): { string }
 	local place = boot(own, {
 		["server/a.server.luau"] = "local stores = game:GetService('DataStoreService')\n" .. source,
 	}, { keepLines = true })

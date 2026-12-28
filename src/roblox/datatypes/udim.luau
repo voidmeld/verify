@@ -37,10 +37,7 @@ local UDim2ValueMeta: {
 export type UDim2Value = typeof(setmetatable(UDim2ValueFields, UDim2ValueMeta))
 
 local RectValueFields: { Min: Vector2Value, Max: Vector2Value, Width: number, Height: number }
-local RectValueMeta: {
-	__eq: (RectValue, RectValue) -> boolean,
-	__tostring: (RectValue) -> string,
-}
+local RectValueMeta: { __eq: (RectValue, RectValue) -> boolean, __tostring: (RectValue) -> string }
 
 export type RectValue = typeof(setmetatable(RectValueFields, RectValueMeta))
 
@@ -146,10 +143,7 @@ UDim2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 		return udim(ys, yo)
 	end
 	local method = udim2Methods[key]
-	if method ~= nil then
-		return method
-	end
-	return Names.invalid(key, "UDim2")
+	return if method ~= nil then method else Names.invalid(key, "UDim2")
 end
 UDim2Kind.meta.__add = function(a: UDim2Value, b: UDim2Value): UDim2Value
 	expect(b, UDim2Kind, "UDim2", 2)

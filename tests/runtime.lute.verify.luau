@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -24,13 +26,7 @@ type Memory = {
 
 local function memory(arguments: { string }, script: Script?): Memory
 	local files: { [string]: string } = {}
-	local state: Memory = {
-		files = files,
-		writes = {},
-		exited = {},
-		printed = {},
-		runtime = table.clone(Runtime),
-	}
+	local state: Memory = { files = files, writes = {}, exited = {}, printed = {}, runtime = table.clone(Runtime) }
 	local runtime = state.runtime
 	runtime.bounded = nil
 	runtime.fs = {
@@ -64,9 +60,7 @@ local function memory(arguments: { string }, script: Script?): Memory
 		end,
 	}
 	runtime.time = {
-		clock = function(): number
-			return 0
-		end,
+		clock = constant(0),
 		spawn = function(body: () -> ())
 			body()
 		end,
@@ -81,19 +75,7 @@ local function memory(arguments: { string }, script: Script?): Memory
 end
 
 local function batchOf(id: string, locator: string): Verify.PlanBatch
-	return {
-		id = id,
-		index = 1,
-		units = {
-			{
-				id = locator,
-				locator = locator,
-				tags = {},
-				requires = {},
-				weight = 1,
-			},
-		},
-	}
+	return { id = id, index = 1, units = { { id = locator, locator = locator, tags = {}, requires = {}, weight = 1 } } }
 end
 
 local operations: Worker.Operations = {
@@ -217,11 +199,7 @@ describe("worker host", function()
 end)
 
 it("refuses a resource with no release method", function()
-	local harness = Verify.createHarness {
-		now = function(): number
-			return 0
-		end,
-	}
+	local harness = Verify.createHarness { now = constant(0) }
 	harness:case("owns nothing releasable", function(context)
 		Lute.chunk.load "local context = ...; context:own({handle = true})"(context)
 	end)

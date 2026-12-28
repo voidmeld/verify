@@ -1,6 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Datatypes = require "../src/roblox/datatypes"
@@ -40,9 +43,7 @@ describe("reflection snapshot loaded under Lute", function()
 	it("bundled TextChannel preserves write-only delivery callbacks", function()
 		local environment = Lute.fixture.bridge().environment
 		local channel = environment.createInstance "TextChannel"
-		local deliver = function(): boolean
-			return false
-		end
+		local deliver = constant(false)
 		channel.ShouldDeliverCallback = deliver
 		expect(environment.propertyOf(channel, "ShouldDeliverCallback") == deliver):toBe(true)
 		expect(accepts(function(): unknown
@@ -77,9 +78,7 @@ describe("reflection snapshot loaded under Lute", function()
 					superclass = "Instance",
 					tags = { "NotCreatable" },
 					defaults = {},
-					properties = {
-						Position = { datatype = "Vector3", scriptability = "ReadWrite", tags = {} },
-					},
+					properties = { Position = { datatype = "Vector3", scriptability = "ReadWrite", tags = {} } },
 				},
 			},
 		}
@@ -127,14 +126,8 @@ describe("reflection snapshot loaded under Lute", function()
 		local snapshot = Lute.fixture.load(FIXTURE)
 		snapshot.classes.Part.methods = { "NativeOnly", "Configured" }
 		snapshot.classes.Instance.methods = { "InheritedOnly" }
-		local methods: { [string]: unknown } = {
-			Configured = function(): number
-				return 42
-			end,
-		}
-		local options: Lute.FixtureOptions = {
-			classes = { Part = { methods = methods } },
-		}
+		local methods: { [string]: unknown } = { Configured = constant(42) }
+		local options: Lute.FixtureOptions = { classes = { Part = { methods = methods } } }
 		local bridge = Lute.fixture.bridge(snapshot, options)
 		local env = bridge.environment
 		local part = env.createInstance "Part"
@@ -147,9 +140,7 @@ describe("reflection snapshot loaded under Lute", function()
 			expect(ok):toBe(false)
 			expect(tostring(problem)):toContain "unsupported_method"
 		end
-		local close = env.fakeOn(part, "NativeOnly", function(): string
-			return "configured"
-		end)
+		local close = env.fakeOn(part, "NativeOnly", constant "configured")
 		expect(env.method(part, "NativeOnly")(part)):toBe "configured"
 		close()
 		expect(accepts(function()
@@ -183,16 +174,7 @@ describe("reflection snapshot loaded under Lute", function()
 
 	it("steps layout over mounted snapshot instances and updates after resize", function()
 		local roots: { Roblox.Instance } = {}
-		local bridge = Lute.fixture.bridge(FIXTURE, {
-			layout = {
-				roots = function()
-					return roots
-				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
-			},
-		})
+		local bridge = Lute.fixture.bridge(FIXTURE, { layout = Client.layout(roots) })
 		local env = bridge.environment
 		local root = env.createInstance("Frame", { Size = Datatypes.UDim2.fromOffset(120, 80) })
 		local child = env.createInstance("Frame", {
@@ -219,16 +201,7 @@ describe("reflection snapshot loaded under Lute", function()
 		local roots: { Roblox.Instance } = {}
 		local snapshot = Lute.fixture.load(FIXTURE)
 		local types = Roblox.reflectionSnapshot.library(snapshot)
-		local bridge = Roblox.reflectionSnapshot.bridge(snapshot, {
-			layout = {
-				roots = function()
-					return roots
-				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
-			},
-		})
+		local bridge = Roblox.reflectionSnapshot.bridge(snapshot, { layout = Client.layout(roots) })
 		local env = bridge.environment
 		local root = env.createInstance("Frame", { Size = types.UDim2.fromOffset(120, 80) })
 		env.createInstance("TextLabel", { Parent = root, AutomaticSize = types.Enum.AutomaticSize.XY })
@@ -415,9 +388,7 @@ describe("reflection snapshot loaded under Lute", function()
 				Pivot = {
 					superclass = "Instance",
 					tags = {},
-					properties = {
-						Offset = { datatype = "OptionalCFrame", scriptability = "ReadWrite", tags = {} },
-					},
+					properties = { Offset = { datatype = "OptionalCFrame", scriptability = "ReadWrite", tags = {} } },
 					defaults = {},
 				},
 			},

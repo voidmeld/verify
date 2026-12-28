@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -54,9 +56,7 @@ local function report(observed: { string }, fail: boolean?): Core.Report
 		environment = {},
 		now = os.clock,
 		sleep = function() end,
-		invoke = function(): unknown
-			return true
-		end,
+		invoke = constant(true),
 	})
 end
 
@@ -90,9 +90,7 @@ describe("multi-client runner", function()
 			root = root,
 			runId = "run-1",
 			revision = "abc",
-			basePlace = function(): string
-				return "base.rbxlx"
-			end,
+			basePlace = constant "base.rbxlx",
 			platform = function(options)
 				given = options
 				return { report = report { "server", "client-1" }, directory = root, reportPath = "" }

@@ -117,10 +117,7 @@ TweenInfoKind.meta.__tostring = function(a: TweenInfoValue): string
 end
 
 ContentKind.fields.__index = function(_: unknown, key: unknown): unknown
-	if key == "Uri" or key == "Object" then
-		return nil
-	end
-	return Names.missing(ContentKind, key)
+	return if key == "Uri" or key == "Object" then nil else Names.missing(ContentKind, key)
 end
 ContentKind.meta.__eq = function(a: ContentValue, b: ContentValue): boolean
 	return a.SourceType == b.SourceType and a.Uri == b.Uri and rawequal(a.Object, b.Object)

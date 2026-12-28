@@ -20,11 +20,9 @@ local function answered(ok: boolean, value: string): Lute.StudioResponse
 	}
 end
 
-local function drive(own: (() -> ()) -> (), directory: string): Lute.StudioCheckpointOutcome
+local function drive(own: (() -> ...unknown) -> (), directory: string): Lute.StudioCheckpointOutcome
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local boot = Roblox.bootPlace({
 		projectPath = "tests/fixtures/scenario-place/default.project.json",
 		identity = { universeId = 0, placeId = 0, placeVersion = 0 },

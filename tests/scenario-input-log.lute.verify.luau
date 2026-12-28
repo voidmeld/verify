@@ -305,10 +305,7 @@ describe("scenario input logs", function()
 		end
 		local startedAt = environment.scheduler.clock()
 		local replay = Log.replay(
-			{
-				{ t = 0.5, kind = "key", code = "E", down = true },
-				{ t = 1, kind = "key", code = "E", down = false },
-			},
+			{ { t = 0.5, kind = "key", code = "E", down = true }, { t = 1, kind = "key", code = "E", down = false } },
 			device,
 			{
 				now = environment.scheduler.clock,

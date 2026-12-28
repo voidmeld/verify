@@ -72,17 +72,11 @@ describe("execution plan", function()
 
 	it("refuses a duplicate unit id and a duplicate locator", function()
 		local duplicateId = pcall(function()
-			return validate {
-				id = "p",
-				units = { unit "a", { id = "a", locator = "b.verify.luau" } },
-			}
+			return validate { id = "p", units = { unit "a", { id = "a", locator = "b.verify.luau" } } }
 		end)
 		expect(duplicateId):toEqual(false)
 		local duplicateLocator = pcall(function()
-			return validate {
-				id = "p",
-				units = { unit "a", { id = "b", locator = "a.verify.luau" } },
-			}
+			return validate { id = "p", units = { unit "a", { id = "b", locator = "a.verify.luau" } } }
 		end)
 		expect(duplicateLocator):toEqual(false)
 	end)
@@ -101,11 +95,7 @@ describe("execution plan", function()
 
 	it("refuses more than one attempt with nothing eligible", function()
 		local ok = pcall(function()
-			return validate {
-				id = "p",
-				policy = { retry = { maxAttempts = 2, on = {} } },
-				units = { unit "a" },
-			}
+			return validate { id = "p", policy = { retry = { maxAttempts = 2, on = {} } }, units = { unit "a" } }
 		end)
 		expect(ok):toEqual(false)
 	end)
@@ -170,11 +160,7 @@ describe("execution plan", function()
 		local reordered = table.clone(BASE)
 		reordered.units = { BASE.units[2], BASE.units[1], BASE.units[3], BASE.units[4], BASE.units[5] }
 		assert(Plan.digest(reordered) ~= base)
-		local retagged: Verify.PlanDraft = {
-			id = "example",
-			policy = { failFast = true },
-			units = BASE.units,
-		}
+		local retagged: Verify.PlanDraft = { id = "example", policy = { failFast = true }, units = BASE.units }
 		assert(Plan.digest(retagged) ~= base)
 	end)
 end)

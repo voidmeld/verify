@@ -1,12 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local asString, constant = Brief.asString, Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
-
-local function asString(value: unknown): string
-	assert(type(value) == "string")
-	return value
-end
 
 local temporary = require "./temporary"
 
@@ -139,11 +136,7 @@ describe("host-side checks", function()
 				context:attach("n" .. index .. ".txt", "text/plain", "abc")
 			end
 		end)
-		local report = harness:run {
-			executor = "fake-engine",
-			capabilities = {},
-			attachments = { maxCount = 5 },
-		}
+		local report = harness:run { executor = "fake-engine", capabilities = {}, attachments = { maxCount = 5 } }
 		local _, issues = Lute.attachments.materialize(
 			report,
 			{ directory = Files.temporary "verify-attachment-unused", limits = { maxCount = 2 } }
@@ -201,18 +194,14 @@ describe("host-side checks", function()
 			build = BUILD,
 			device = "phone",
 			directory = root .. "/store",
-			now = function()
-				return 100
-			end,
+			now = constant(100),
 		})
 		expect(#sealed.issues):toEqual(0)
 		local policy: Lute.EvidenceValidateOptions = {
 			runId = "run-1",
 			build = { digest = "build-1", commit = "c0ffee", tree = "7ee", requireClean = true },
 			directory = root .. "/store",
-			now = function()
-				return 105
-			end,
+			now = constant(105),
 			maxAgeSeconds = 60,
 			maxSkewSeconds = 5,
 			required = {

@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local failure = Brief.failure
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
@@ -13,11 +15,7 @@ type Client = Roblox.MultiplayerPlaceClient
 type Place = Roblox.MultiplayerPlace
 
 local SHARED = {
-	{
-		name = "simultaneous touches",
-		path = "tests/fixtures/input-device-touches.luau",
-		device = "phone_landscape",
-	},
+	{ name = "simultaneous touches", path = "tests/fixtures/input-device-touches.luau", device = "phone_landscape" },
 	{
 		name = "mouse moves, buttons, drags and wheel",
 		path = "tests/fixtures/input-device-mouse.luau",
@@ -25,18 +23,9 @@ local SHARED = {
 	},
 }
 
-local function alone(own: (() -> ()) -> (), device: string?): (Place, Client)
+local function alone(own: (() -> ...unknown) -> (), device: string?): (Place, Client)
 	local place = boot(own, {}, { clients = { { name = "Ada", userId = 1, device = device } } })
 	return place, place.client "client-1"
-end
-
-local function failure(body: () -> ()): string
-	local ok, reason = pcall(function(): nil
-		body()
-		return nil
-	end)
-	expect(ok):toBe(false)
-	return tostring(reason)
 end
 
 local function listen(client: Client): { string }
@@ -286,11 +275,7 @@ describe("pointer and touch limits", function()
 		expect(#pinch):toBe(1)
 		expect(pinch[1]):toBeNear(40 * 60, 1e-6)
 		ada.device.finger(2, 440, 200, "end")
-		expect(position):toEqual {
-			types.Vector2.new(300, 200),
-			types.Vector2.new(-1, -1),
-			types.Vector2.new(300, 200),
-		}
+		expect(position):toEqual { types.Vector2.new(300, 200), types.Vector2.new(-1, -1), types.Vector2.new(300, 200) }
 		ada.device.finger(2, 400, 200, "begin")
 		expect(failure(function()
 			ada.device.finger(3, 500, 200, "begin")

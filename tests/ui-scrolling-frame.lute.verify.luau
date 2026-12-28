@@ -1,8 +1,8 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
@@ -35,16 +35,7 @@ end)
 
 local function scrollingFixture()
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 1000, Y = 1000 }
-			end,
-		},
-	})
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots, 1000, 1000) })
 	local root = bridge.environment.createInstance("ScreenGui", { Name = "ScrollScreen" })
 	table.insert(roots, root)
 	local frame = bridge.environment.createInstance("ScrollingFrame", {
@@ -119,10 +110,7 @@ it("clamps fully measured scrolling frames on the first pass and after authored 
 	local D = Roblox.datatypes
 	frame.Size = D.UDim2.fromOffset(386, 386)
 	frame.CanvasPosition = D.Vector2.new(900, 900)
-	local child = bridge.environment.createInstance("Frame", {
-		Parent = frame,
-		Size = D.UDim2.fromOffset(10, 10),
-	})
+	local child = bridge.environment.createInstance("Frame", { Parent = frame, Size = D.UDim2.fromOffset(10, 10) })
 	local layout = assert(bridge.layout)
 	layout.step()
 	expect(frame.CanvasPosition):toEqual(D.Vector2.new(386, 386))
@@ -200,68 +188,15 @@ assert(got == want, got)
 return true
 ]==]
 
-it("ScrollingFrames size their window, canvas, border gutters and scroll offset as Studio does", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
-	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Scrolling", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
-	table.insert(roots, playerGui)
-	local input = Roblox.inputHost.simulated(bridge.environment, {
-		playerGui = playerGui,
-		inputService = engine.service "UserInputService",
-		layout = assert(bridge.layout),
-		inset = function()
-			return { X = 0, Y = 0 }
-		end,
-		library = Roblox.reflectionSnapshot.library(Lute.fixture.load()),
-		activationWindowSeconds = 0.5,
-		read = assert(bridge.ui).styled,
-	})
-	own(input.close)
-	local complete = false
-	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-scrolling-frame" }, function()
-		for _, source in { probe, require "./fixtures/ui-scroll-gutter" } do
-			assert(Lute.chunk.load(source, { environment = runtime.globals })() == true)
-		end
-		complete = true
-	end)
-	own(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 240 do
-		if complete or #scheduler.failures > 0 then
-			break
-		end
-		runtime.step(1 / 60)
-	end
-	expect(scheduler.failures):toEqual {}
-	expect(engine.diagnostics):toEqual {}
-	expect(complete):toBe(true)
-end)
+it(
+	"ScrollingFrames size their window, canvas, border gutters and scroll offset as Studio does",
+	Client.matches(
+		"Scrolling",
+		"ui-scrolling-frame",
+		240,
+		{ probe, require "./fixtures/ui-scroll-gutter" },
+		{ input = true }
+	)
+)
 
 return nil

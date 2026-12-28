@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local temporary = require "./temporary"
@@ -279,9 +281,7 @@ describe("evidence provenance rejection", function()
 	it("never infers physical device proof from metadata", function(_, caseContext)
 		local fixture = build(caseContext, { device = "physical" })
 		rejects(caseContext, fixture, "unattested_device")
-		local refuse: Evidence.Attestation = function(): boolean
-			return false
-		end
+		local refuse: Evidence.Attestation = constant(false)
 		fixture.policy.attest = { physical = refuse }
 		rejects(caseContext, fixture, "unattested_device")
 		local broken: Evidence.Attestation = function(): boolean
@@ -390,25 +390,17 @@ describe("evidence provenance rejection", function()
 	it("rejects policy that could not establish a verdict", function(_, caseContext)
 		local fixture = build(caseContext)
 		fixture.policy.required = {}
-		expect(function()
-			Evidence.validate(fixture.report, fixture.policy)
-		end):toThrow "required coverage"
+		throws("required coverage", Evidence.validate, fixture.report, fixture.policy)
 		fixture.policy.required = { { caseId = "flow", actors = {}, checkpoints = { "view" }, devices = { "phone" } } }
-		expect(function()
-			Evidence.validate(fixture.report, fixture.policy)
-		end):toThrow "requirement actors"
+		throws("requirement actors", Evidence.validate, fixture.report, fixture.policy)
 		local clock = build(caseContext)
 		clock.policy.now = function()
 			return math.huge
 		end
-		expect(function()
-			Evidence.validate(clock.report, clock.policy)
-		end):toThrow "injected clock"
+		throws("injected clock", Evidence.validate, clock.report, clock.policy)
 		local ages = build(caseContext)
 		ages.policy.maxAgeSeconds = 0
-		expect(function()
-			Evidence.validate(ages.report, ages.policy)
-		end):toThrow "maxAgeSeconds"
+		throws("maxAgeSeconds", Evidence.validate, ages.report, ages.policy)
 	end)
 end)
 
@@ -710,11 +702,7 @@ describe("sealing and validating straight from an outcome", function()
 	it("needs a build from somewhere and never defaults an empty requirement", function(_, caseContext)
 		local report, store = sealed(caseContext, SUBJECT)
 		expect(function()
-			Store.validate(report, {
-				from = { runId = "run-9" },
-				directory = store,
-				required = required(report),
-			})
+			Store.validate(report, { from = { runId = "run-9" }, directory = store, required = required(report) })
 		end):toThrow "expected build"
 		expect(function()
 			Store.seal(report, { from = { runId = "run-9" }, device = "phone", directory = store })

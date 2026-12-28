@@ -1,29 +1,14 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local failure, find = Brief.failure, Brief.find
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
 
 type Instance = Roblox.Instance
-
-local function find(root: Instance, path: string): Instance
-	local current = root
-	for name in string.gmatch(path, "[^%.]+") do
-		current = assert(current:FindFirstChild(name), "missing " .. name .. " in " .. current:GetFullName())
-	end
-	return current
-end
-
-local function failure(body: () -> ()): string
-	local ok, reason = pcall(function(): nil
-		body()
-		return nil
-	end)
-	expect(ok):toBe(false)
-	return tostring(reason)
-end
 
 local function characterOf(place: Roblox.MultiplayerPlace, name: string): Instance
 	return find(place.server.engine.service "Workspace", name)
@@ -99,10 +84,8 @@ describe("settling a multiplayer place", function()
 	end)
 
 	it("keeps an interface that the server adds while it dresses the new character", function(own)
-		local place = boot(
-			own,
-			{
-				["server/a.server.luau"] = [[
+		local place = boot(own, {
+			["server/a.server.luau"] = [[
 				game:GetService("Players").PlayerAdded:Connect(function(player)
 					player:WaitForChild("PlayerGui").ChildAdded:Connect(function(child)
 						if child.Name == "Panel" then
@@ -113,12 +96,7 @@ describe("settling a multiplayer place", function()
 					end)
 				end)
 			]],
-			},
-			nil,
-			{
-				StarterGui = { ["$className"] = "StarterGui", Panel = { ["$className"] = "ScreenGui" } },
-			}
-		)
+		}, nil, { StarterGui = { ["$className"] = "StarterGui", Panel = { ["$className"] = "ScreenGui" } } })
 		local ada = place.client "client-1"
 		for _ = 1, 2 do
 			expect(ada.playerGui:FindFirstChild "Extra" ~= nil):toBe(true)

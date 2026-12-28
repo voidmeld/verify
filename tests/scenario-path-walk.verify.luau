@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Scenario = require "../src/scenario"
@@ -297,13 +299,7 @@ describe("path walking", function()
 	end)
 
 	it("never allows more time than maxSeconds, whatever the budget gives", function()
-		local outcome = walk(world(at(100, 0)), {
-			tolerance = 1,
-			maxSeconds = 60,
-			budget = function()
-				return 1000
-			end,
-		})
+		local outcome = walk(world(at(100, 0)), { tolerance = 1, maxSeconds = 60, budget = constant(1000) })
 		expect({ outcome.ok, outcome.allowedSeconds }):toEqual { true, 60 }
 	end)
 
@@ -377,9 +373,7 @@ describe("path walking", function()
 			end
 			return { status = "ok", steps = { { point = to } } }
 		end
-		self.leg = function(): string
-			return "arrived"
-		end
+		self.leg = constant "arrived"
 		local outcome = walk(self)
 		expect({ outcome.ok, outcome.reason, outcome.replans }):toEqual { false, "stalled", 4 }
 	end)

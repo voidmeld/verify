@@ -26,11 +26,7 @@ local fixtures: { { name: string, source: string?, passes: boolean, output: stri
 		passes = false,
 		output = "bootstrap registration failed",
 	},
-	{
-		name = "empty",
-		passes = false,
-		output = "lists no test module",
-	},
+	{ name = "empty", passes = false, output = "lists no test module" },
 }
 
 for _, fixture in fixtures do

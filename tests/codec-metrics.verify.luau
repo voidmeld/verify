@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Codec = require "../src/codec"
@@ -45,12 +47,7 @@ describe("luminance planes", function()
 	it("converts decoded RGB and RGBA frames and honours a row stride", function()
 		local rgb = Luma.fromFrame { width = 2, height = 1, channels = 3, data = { 255, 255, 255, 0, 255, 0 } }
 		expect({ Luma.at(rgb, 0, 0), Luma.at(rgb, 1, 0) }):toEqual { 255, 182 }
-		local rgba = Luma.fromFrame {
-			width = 1,
-			height = 1,
-			channels = 4,
-			data = buffer.fromstring "\255\0\0\9",
-		}
+		local rgba = Luma.fromFrame { width = 1, height = 1, channels = 4, data = buffer.fromstring "\255\0\0\9" }
 		expect(Luma.at(rgba, 0, 0)):toBe(54)
 		local padded = Luma.plane(2, 2, buffer.fromstring "\1\2\99\3\4", 3)
 		expect(Luma.at(padded, 0, 1)):toBe(3)
@@ -81,18 +78,8 @@ describe("pixel metrics", function()
 		local band = Metrics.valueBand(plane, 5)
 		expect(band.share):toBeNear(0.7, 1e-9)
 		expect(math.abs(band.centre - 100) <= 5):toBe(true)
-		local dark = Metrics.signature(
-			paint(1, 1, function(): number
-				return 0
-			end),
-			4
-		)
-		local bright = Metrics.signature(
-			paint(1, 1, function(): number
-				return 255
-			end),
-			4
-		)
+		local dark = Metrics.signature(paint(1, 1, constant(0)), 4)
+		local bright = Metrics.signature(paint(1, 1, constant(255)), 4)
 		expect(dark):toEqual { 1, 0, 0, 0 }
 		expect(Metrics.signatureDistance(dark, bright)):toBe(192)
 		expect(Metrics.signatureDistance(dark, dark)):toBe(0)
@@ -149,9 +136,7 @@ describe("pixel metrics", function()
 		expect({ whole.detached, whole.gap }):toEqual { 0, 0 }
 		expect(whole.openings[1].x):toBe(13)
 		expect(Metrics.silhouette(mask, { region = { x = 10, y = 5, width = 28, height = 30 } })):toBe(nil)
-		expect(Metrics.silhouette(paint(8, 8, function(): number
-			return 128
-		end))):toBe(nil)
+		expect(Metrics.silhouette(paint(8, 8, constant(128)))):toBe(nil)
 	end)
 
 	it("keeps a body patch that reaches the background out of the enclosed count", function()
@@ -179,14 +164,10 @@ end)
 
 describe("audio alignment", function()
 	it("measures level in decibels and refuses a window without samples", function()
-		local loud = tone(1, function(): number
-			return 1
-		end, 1000)
+		local loud = tone(1, constant(1), 1000)
 		expect(assert(Audio.level(loud, 0, 1))):toBeNear(-3.01, 0.02)
 		expect(Audio.level(loud, 2, 3)):toBe(nil)
-		expect(function()
-			Audio.pcm("abc", 8000)
-		end):toThrow "even"
+		throws("even", Audio.pcm, "abc", 8000)
 	end)
 
 	it("finds the shift between a cue sheet and the recording", function()
@@ -203,15 +184,9 @@ describe("audio alignment", function()
 	end)
 
 	it("separates different sounds and not one sound at two volumes", function()
-		local low = tone(1, function(): number
-			return 0.5
-		end, 100)
-		local quiet = tone(1, function(): number
-			return 0.25
-		end, 100)
-		local high = tone(1, function(): number
-			return 0.5
-		end, 3000)
+		local low = tone(1, constant(0.5), 100)
+		local quiet = tone(1, constant(0.25), 100)
+		local high = tone(1, constant(0.5), 3000)
 		local span = { at = 0.1, seconds = 0.5 }
 		local one, two = assert(Audio.fingerprint(low, span)), assert(Audio.fingerprint(quiet, span))
 		expect(Audio.separation(one, two) < 0.5):toBe(true)

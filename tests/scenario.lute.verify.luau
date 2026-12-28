@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local Scenario = require "../src/lute/studio-scenario"
 local Sources = require "../src/lute/scenario-readback"
 local Player = require "../src/scenario/player"
@@ -25,9 +27,7 @@ Test.describe("scenario components", function()
 				connected -= 1
 			end
 		end
-		local point, began, ended = Contact.observe(subscribe, subscribe, function()
-			return 3
-		end)
+		local point, began, ended = Contact.observe(subscribe, subscribe, constant(3))
 		assert(point == 3 and began == 1 and ended == 1 and connected == 0)
 		assert(not pcall(function()
 			Contact.observe(subscribe, subscribe, function(): number
@@ -39,9 +39,7 @@ Test.describe("scenario components", function()
 	Test.it("excludes held frames and the first resumed sample", function()
 		local channel = Samples.new("render", "setup")
 		local function sample(dt: number, held: boolean)
-			Samples.observe(channel, dt, held, "tour", 2, 1, function()
-				return 4
-			end, 0.03, 1)
+			Samples.observe(channel, dt, held, "tour", 2, 1, constant(4), 0.03, 1)
 		end
 		sample(5, true)
 		channel.skipNext = true
@@ -80,13 +78,17 @@ Test.describe("scenario components", function()
 				now += seconds
 			end,
 		}
-		assert(Exhibit(device, clock, function()
-			return 0, "arrived"
-		end, function()
-			return true
-		end, function()
-			return { x = 1, y = 2 }
-		end))
+		assert(Exhibit(
+			device,
+			clock,
+			function()
+				return 0, "arrived"
+			end,
+			constant(true),
+			function()
+				return { x = 1, y = 2 }
+			end
+		))
 		Player.gamepad(device, "ButtonA", clock, 0.05)
 		assert(table.concat(events, ",") == "Etrue,Efalse,3true,3false,ButtonAtrue,ButtonAfalse")
 		assert(not pcall(Input.press, function(down)
@@ -98,9 +100,7 @@ Test.describe("scenario components", function()
 		local reached, index = Player.walk({ 1, 2 }, function()
 			return 1, "stalled"
 		end)
-		assert(not reached and index == 1 and not Player.act("target", function()
-			return false
-		end, function()
+		assert(not reached and index == 1 and not Player.act("target", constant(false), function()
 			error "acted"
 		end))
 		assert(Aim.signedYawDelta(179, -179) == 2 and Traversal.travelSeconds(3, 3, 3) > 1)

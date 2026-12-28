@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local ReportModel = require "../src/core/report"
@@ -29,19 +31,13 @@ describe("one case execution model", function()
 			name = "memory",
 			capabilities = { "query:count" },
 			environment = { runtime = "memory" },
-			now = function()
-				return 0
-			end,
+			now = constant(0),
 			invoke = function(request)
-				return Verify.bindOperation(count, function()
-					return 7
-				end).run(request.payload, request)
+				return Verify.bindOperation(count, constant(7)).run(request.payload, request)
 			end,
 		}
 		host.invoke = function(request)
-			return Verify.bindOperation(count, function()
-				return 7
-			end).run(request.payload, request)
+			return Verify.bindOperation(count, constant(7)).run(request.payload, request)
 		end
 		local report = Verify.runCase({
 			name = "typed observation",
@@ -64,12 +60,8 @@ describe("one case execution model", function()
 			name = "memory",
 			capabilities = { "query:count" },
 			environment = {},
-			now = function()
-				return 0
-			end,
-			invoke = function()
-				return 1
-			end,
+			now = constant(0),
+			invoke = constant(1),
 		}
 		local case: Verify.NamedCase = {
 			name = "observed",
@@ -79,9 +71,7 @@ describe("one case execution model", function()
 			end,
 		}
 		local first = Verify.runCase(case, host)
-		host.invoke = function()
-			return 2
-		end
+		host.invoke = constant(2)
 		local second = Verify.runCase(case, host)
 		expect(ReportModel.canonical(first) == ReportModel.canonical(second)):toBe(false)
 		local evidence = assert(second.results[1].evidence)
@@ -121,11 +111,7 @@ describe("one case execution model", function()
 			error "error metamethod must not run"
 		end
 		local fault = setmetatable({}, { __index = inspect, __iter = inspect })
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("foreign error", function(context)
 			context:defer(function()
 				cleaned += 1
@@ -166,11 +152,7 @@ describe("one case execution model", function()
 	end)
 	it("unsupported and unselected cases acquire no host", function()
 		local bound = 0
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("unsupported", {
 			requires = { "query:count" },
 			run = function()
@@ -199,11 +181,7 @@ describe("one case execution model", function()
 	end)
 	it("partially acquired host cleanup survives setup failure", function()
 		local released = false
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("setup", function()
 			error "body must not run"
 		end)
@@ -222,11 +200,7 @@ describe("one case execution model", function()
 	end)
 	it("cancelled execution stops mutations and preserves cleanup", function()
 		local cancel, cleaned = false, false
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("cancel", function(context)
 			context:defer(function()
 				cleaned = true
@@ -280,9 +254,7 @@ describe("one case execution model", function()
 			name = "invalid wait",
 			timeoutSeconds = 1,
 			run = function(context: Verify.Context)
-				context:await("client", action, nil, function()
-					return true
-				end, 0.1)
+				context:await("client", action, nil, constant(true), 0.1)
 			end,
 		}, host)
 		expect(report.failed):toBe(1)
@@ -323,12 +295,8 @@ describe("one case execution model", function()
 			name = "bad",
 			capabilities = { "query:count" },
 			environment = {},
-			now = function()
-				return 0
-			end,
-			invoke = function()
-				return "seven"
-			end,
+			now = constant(0),
+			invoke = constant "seven",
 		}
 		local report = Verify.runCase({
 			name = "bad output",

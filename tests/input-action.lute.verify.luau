@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
@@ -23,9 +24,7 @@ end)
 
 it("a scriptable input binding feeds its action and refuses other binding types", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local env = bridge.environment
 	local action = env.createInstance "InputAction"
 	action.Parent = bridge.placeEngine().game
@@ -50,9 +49,7 @@ end)
 
 it("scripted input actions retain state and suppress duplicate transitions", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local env = bridge.environment
 	local action = env.createInstance "InputAction"
 	action.Parent = bridge.placeEngine().game
@@ -87,9 +84,7 @@ it("directional input actions validate their state and emit no button events", f
 	local snapshot = Lute.fixture.load()
 	local library = Roblox.reflectionSnapshot.library(snapshot)
 	local bridge = Lute.fixture.bridge(snapshot)
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local env = bridge.environment
 	local entries: { { kind: string, zero: unknown, value: unknown } } = {
 		{ kind = "Direction1D", zero = 0, value = 0.5 },
@@ -118,21 +113,9 @@ end)
 
 it("input action lifecycle matches the shared Studio sequence", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Actions", userId = 1, viewport = { x = 800, y = 600 } },
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
+	local runtime = Client.runtime(own, bridge, engine, "Actions")
 	local result: unknown = nil
 	local scheduler = bridge.environment.scheduler
 	local thread = scheduler.spawnTagged({ context = "client", source = "input-action-probe" }, function()
@@ -153,9 +136,7 @@ end)
 
 it("reparenting a container resets its pressed actions and ignores destroyed ones", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local env = bridge.environment
 	local root = bridge.placeEngine().game
 	local folder = env.createInstance "Folder"
@@ -186,9 +167,7 @@ end)
 
 it("reparenting a container leaves actions outside it pressed", function(own)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local env = bridge.environment
 	local root = bridge.placeEngine().game
 	local inside = env.createInstance "Folder"

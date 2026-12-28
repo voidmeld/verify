@@ -13,21 +13,11 @@ local Color3ValueFields: {
 	ToHSV: (self: Color3Value) -> (number, number, number),
 	ToHex: (self: Color3Value) -> string,
 }
-local Color3ValueMeta: {
-	__eq: (Color3Value, Color3Value) -> boolean,
-	__tostring: (Color3Value) -> string,
-}
+local Color3ValueMeta: { __eq: (Color3Value, Color3Value) -> boolean, __tostring: (Color3Value) -> string }
 
 export type Color3Value = typeof(setmetatable(Color3ValueFields, Color3ValueMeta))
 
-local BrickColorValueFields: {
-	Number: number,
-	Name: string,
-	Color: Color3Value,
-	r: number,
-	g: number,
-	b: number,
-}
+local BrickColorValueFields: { Number: number, Name: string, Color: Color3Value, r: number, g: number, b: number }
 local BrickColorValueMeta: {
 	__eq: (BrickColorValue, BrickColorValue) -> boolean,
 	__tostring: (BrickColorValue) -> string,
@@ -178,10 +168,7 @@ Color3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknow
 		return fields.B
 	end
 	local method = methods[key]
-	if method ~= nil then
-		return method
-	end
-	return Names.invalid(key, "Color3")
+	return if method ~= nil then method else Names.invalid(key, "Color3")
 end
 Color3Kind.meta.__eq = function(a: Color3Value, b: Color3Value): boolean
 	local ar, ag, ab = rgb(a)

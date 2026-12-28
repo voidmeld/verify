@@ -148,13 +148,7 @@ local function loader(files: AgentEval.Files): AgentEval.Loader
 end
 
 local function exited(code: number): Gate.JobOutcome
-	return {
-		started = true,
-		exitcode = code,
-		timedOut = false,
-		stdout = "",
-		stderr = "",
-	}
+	return { started = true, exitcode = code, timedOut = false, stdout = "", stderr = "" }
 end
 
 local function reportOf(cases: { { name: string, pass: boolean } }): Verify.Report

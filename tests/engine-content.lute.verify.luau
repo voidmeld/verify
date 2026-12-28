@@ -1,8 +1,9 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local array = Brief.array
+local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
 local Environment = require "../src/roblox/environment"
@@ -13,15 +14,6 @@ type Instance = Environment.Instance
 local function call(environment: Environment.Environment, object: unknown, name: string, ...: unknown): ...unknown
 	local instance = Environment.assertInstance(object)
 	return environment.method(instance, name)(instance, ...)
-end
-
-local function array(value: unknown): { unknown }
-	assert(type(value) == "table")
-	local result: { unknown } = {}
-	for _, item in value do
-		table.insert(result, item)
-	end
-	return result
 end
 
 local function children(environment: Environment.Environment, object: unknown): { unknown }

@@ -13,10 +13,7 @@ type Tree = { [string]: { Corpus.DirEntry } }
 local function listDir(tree: Tree): Corpus.ListDir
 	return function(path: string)
 		local entries = tree[path]
-		if entries == nil then
-			return {}
-		end
-		return entries
+		return if entries == nil then {} else entries
 	end
 end
 
@@ -71,10 +68,7 @@ describe("corpus discovery", function()
 
 	it("drops a file its rule excludes, whatever the pattern says", function()
 		local tree: Tree = {
-			["units"] = {
-				{ name = "A.verify.luau", type = "file" },
-				{ name = "B.engine.verify.luau", type = "file" },
-			},
+			["units"] = { { name = "A.verify.luau", type = "file" }, { name = "B.engine.verify.luau", type = "file" } },
 		}
 		local files = Corpus.discover {
 			listDir = listDir(tree),
@@ -389,10 +383,7 @@ describe("corpus discovery order", function()
 			{ name = "a.verify.luau", type = "file" },
 			{ name = "b.verify.luau", type = "file" },
 		},
-		["units/b"] = {
-			{ name = "z.verify.luau", type = "file" },
-			{ name = "c.verify.luau", type = "file" },
-		},
+		["units/b"] = { { name = "z.verify.luau", type = "file" }, { name = "c.verify.luau", type = "file" } },
 	}
 	local rules: { Corpus.Rule } = { { root = "units", pattern = "%.verify%.luau$" } }
 

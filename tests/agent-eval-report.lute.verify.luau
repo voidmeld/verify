@@ -57,13 +57,7 @@ local function result(task: string, arm: string, shape: Shape): AgentEval.RunRes
 			toolErrors = 0,
 			permissionDenials = 0,
 		},
-		session = {
-			finish = "success",
-			usageSource = "result",
-			tools = {},
-			mcpServers = {},
-			malformed = 0,
-		},
+		session = { finish = "success", usageSource = "result", tools = {}, mcpServers = {}, malformed = 0 },
 		checks = {},
 		scores = {},
 		audits = if shape.audit ~= nil

@@ -603,10 +603,7 @@ return {
 	Vector2int16 = Vector2int16,
 	Vector3int16 = Vector3int16,
 	find3 = function(value: unknown): Vector3Value?
-		if not Names.is(value, Vector3Kind) then
-			return nil
-		end
-		return cast3(value)
+		return if not Names.is(value, Vector3Kind) then nil else cast3(value)
 	end,
 	expect2 = expect2,
 	expect3 = expect3,

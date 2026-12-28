@@ -60,10 +60,7 @@ local function constructor<T>(name: string, enums: Enum.Enums, make: (Names.Beha
 			local list = stored.lists[key]
 			return if list == nil then nil else table.clone(list)
 		end
-		if value ~= nil then
-			return value
-		end
-		return Names.missing(kind, key)
+		return if value ~= nil then value else Names.missing(kind, key)
 	end
 	kind.meta.__newindex = function(self: unknown, key: unknown, value: unknown)
 		local stored = state(self)

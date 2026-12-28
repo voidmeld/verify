@@ -230,10 +230,7 @@ describe("agent evaluation Codex adapter", function()
 
 	it("reports a failed turn, a stream error and a stream with no turn", function()
 		local lines = stream()
-		lines[#lines] = {
-			at = 9,
-			text = Fakes.json { type = "turn.failed", error = { message = "usage limit" } },
-		}
+		lines[#lines] = { at = 9, text = Fakes.json { type = "turn.failed", error = { message = "usage limit" } } }
 		local failed = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
 		expect(failed.status):toBe "error"
 		expect(failed.subtype):toBe "turn.failed"

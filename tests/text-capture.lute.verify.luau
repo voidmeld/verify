@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local json = require "@std/json"
@@ -172,9 +174,7 @@ describe("text capture", function()
 	it("refuses a scaled display and an engine that the text model does not reproduce", function()
 		local scaled = Capture.capture(hostOf(build(), 2 / 3), CHARACTERS, TEXTS)
 		expect(scaled.displayScale):toBe(1.5)
-		expect(function()
-			Record.face(scaled, FACE, "9.9.9.9")
-		end):toThrow "was measured on a display at scale 1.5"
+		throws("was measured on a display at scale 1.5", Record.face, scaled, FACE, "9.9.9.9")
 		local plain = hostOf(build())
 		local function padded(wanted: string): Capture.Capture
 			return Capture.capture({
@@ -188,18 +188,14 @@ describe("text capture", function()
 		expect(function()
 			Record.face(padded "V", FACE, "9.9.9.9")
 		end):toThrow '"V" at size 1, limit 0: recorded 1 x 1, native 2 x 1'
-		expect(function()
-			Record.face(padded(TEXTS[2]), FACE, "9.9.9.9")
-		end):toThrow "the text model does not reproduce its own capture"
+		throws("the text model does not reproduce its own capture", Record.face, padded(TEXTS[2]), FACE, "9.9.9.9")
 	end)
 
 	it("refuses input and engines that it cannot measure", function()
 		local host = hostOf(build())
 		local without = table.clone(CHARACTERS)
 		table.remove(without, assert(table.find(without, Capture.SEPARATOR)))
-		expect(function()
-			Capture.capture(host, without, TEXTS)
-		end):toThrow("the capture tokens need the separator " .. Capture.SEPARATOR)
+		throws("the capture tokens need the separator " .. Capture.SEPARATOR, Capture.capture, host, without, TEXTS)
 		expect(function()
 			Capture.tokenizer(CHARACTERS) "A AZ"
 		end):toThrow "a capture text needs a token for every character: A AZ"
@@ -258,9 +254,7 @@ describe("text capture", function()
 		for length = 2, 5 do
 			table.insert(joined, string.rep("f", length))
 		end
-		expect(function()
-			Capture.capture(hostOf(joining(joined)), characters, { "f" })
-		end):toThrow "the face joins 5 characters or more"
+		throws("the face joins 5 characters or more", Capture.capture, hostOf(joining(joined)), characters, { "f" })
 	end)
 
 	it("measures every pair by itself at two sizes", function()
@@ -273,9 +267,7 @@ describe("text capture", function()
 				end,
 				pause = plain.pause,
 			}, CHARACTERS, TEXTS)
-			expect(function()
-				Record.face(capture, FACE, "9.9.9.9")
-			end):toThrow(`"AV" at size {size}, limit 0`)
+			throws(`"AV" at size {size}, limit 0`, Record.face, capture, FACE, "9.9.9.9")
 		end
 	end)
 
@@ -302,9 +294,7 @@ describe("text capture", function()
 		for message, change in changes do
 			local root = assert(json.asObject(json.deserialize(source)))
 			root[change.key] = json.deserialize(change.value)
-			expect(function()
-				Record.decode(root, "one")
-			end):toThrow(message)
+			throws(message, Record.decode, root, "one")
 		end
 	end)
 
@@ -386,9 +376,7 @@ describe("text capture", function()
 			["Fondamento-Regular-Normal"] = "→",
 		}
 		for name, token in unguarded do
-			expect(function()
-				check(name, { A = 50, [token] = 51 })
-			end):toThrow(`{name}: "{token}" was not measured with the fallback font`)
+			throws(`{name}: "{token}" was not measured with the fallback font`, check, name, { A = 50, [token] = 51 })
 		end
 	end)
 

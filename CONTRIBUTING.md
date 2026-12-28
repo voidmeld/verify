@@ -44,6 +44,8 @@ Every maintained Luau file requires `--!strict`, zero explicit `any` and zero ty
 
 - While you edit, run `lute run tools/gate.luau --tier fast`, or one
   specification with `lute run tools/gate.luau --only specs --file tests/name.verify.luau`.
+- In a specification, boot a simulated client with `tests/client-probe.luau` and use the
+  small helpers in `tests/brief.luau`. Do not copy their code into the specification.
 - After you add or remove a specification, run
   `lute run tools/check-test-manifest.luau --write`.
 - Commit the change. Then run `lute run tools/gate.luau` once on the clean

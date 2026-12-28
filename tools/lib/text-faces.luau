@@ -9,12 +9,7 @@ local FAMILY = "👨\u{200D}👩\u{200D}👧"
 local JAPANESE = "〜東京速度制限標識と設定画面😀"
 local SYMBOLS = JAPANESE .. "≡▢▣◉○◎●★☆♡♥♦⚡⛓✓"
 local SHAPES = SYMBOLS .. "→←↑↓⇧⌘■□▲▶▼◀◆◇"
-local BORROWED_BY_WEIGHT: { [string]: string } = {
-	Regular = "ṽ",
-	SemiBold = "ṽ",
-	Bold = "ṽ",
-	Heavy = "ṽ⌫",
-}
+local BORROWED_BY_WEIGHT: { [string]: string } = { Regular = "ṽ", SemiBold = "ṽ", Bold = "ṽ", Heavy = "ṽ⌫" }
 type Family = {
 	family: string,
 	weights: { string },
@@ -118,10 +113,4 @@ local TEXTS = {
 	"→ ▶ ◉ ⛓ ⚡",
 }
 
-return {
-	faces = faces,
-	named = named,
-	CHARACTERS = CHARACTERS,
-	TEXTS = TEXTS,
-	FALLBACK = FALLBACK,
-}
+return { faces = faces, named = named, CHARACTERS = CHARACTERS, TEXTS = TEXTS, FALLBACK = FALLBACK }

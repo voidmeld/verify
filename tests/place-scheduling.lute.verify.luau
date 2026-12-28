@@ -11,11 +11,9 @@ local eventOrder = require "./fixtures/event-order"
 local frameOrder = require "./fixtures/frame-order"
 local taskOrder = require "./fixtures/task-order"
 
-local function runtime(own: (() -> ()) -> (), source: string): (Roblox.PlaceRuntime, Roblox.PlaceRuntimeEngine)
+local function runtime(own: (() -> ...unknown) -> (), source: string): (Roblox.PlaceRuntime, Roblox.PlaceRuntimeEngine)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local base = Lute.fixture.host
 	local host: Lute.FixturePlaceHost = {
@@ -62,9 +60,7 @@ local SUBJECT = "ReplicatedFirst.Subject"
 describe("a host that reads or loads a module while its coroutine is suspended", function()
 	it("holds the other scripts back until the load returns, as Studio does", function(own)
 		local bridge = Lute.fixture.bridge()
-		own(function()
-			bridge.close()
-		end)
+		own(bridge.close)
 		local engine = bridge.placeEngine()
 		local base = Lute.fixture.host
 		local files: { [string]: string } = {

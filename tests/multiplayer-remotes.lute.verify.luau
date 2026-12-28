@@ -7,7 +7,7 @@ local Roblox = require "../src/roblox"
 local Remotes = require "../src/roblox/multiplayer-remotes"
 local boot = require "./multiplayer-fixture"
 
-type Own = (() -> ()) -> ()
+type Own = (() -> ...unknown) -> ()
 
 local REMOTES = [[
 	local storage = game:GetService("ReplicatedStorage")
@@ -523,10 +523,7 @@ describe("network conditions of a multiplayer place", function()
 
 	it("applies the conditions of one client to that client alone", function(own)
 		local place = boot(own, { ["server/a.server.luau"] = REMOTES }, {
-			clients = {
-				{ name = "Ada", userId = 1 },
-				{ name = "Bo", userId = 2, network = { delaySeconds = 0.4 } },
-			},
+			clients = { { name = "Ada", userId = 1 }, { name = "Bo", userId = 2, network = { delaySeconds = 0.4 } } },
 		})
 		local arrivals: { string } = {}
 		for _, client in place.clients() do

@@ -7,98 +7,30 @@ local Comments = require "../src/checks/comments"
 local Manifest = require "../src/checks/manifest"
 local Provenance = require "../src/checks/provenance"
 local Surface = require "../src/checks/surface"
+local import: (string) -> unknown = require
+local function package(prefix: string, module: string, entry: string?): Surface.Package
+	return {
+		prefix = prefix,
+		entry = entry or module .. "/init.luau",
+		load = function()
+			return import("../" .. module)
+		end,
+	}
+end
 local packages = {
-	{
-		prefix = "SimulatedPlayers",
-		entry = "src/simulated-players.luau",
-		load = function(): unknown
-			return require "../src/simulated-players"
-		end,
-	},
-	{
-		prefix = "Scenario",
-		entry = "src/scenario/init.luau",
-		load = function(): unknown
-			return require "../src/scenario"
-		end,
-	},
-	{
-		prefix = "Core",
-		entry = "src/core/init.luau",
-		load = function(): unknown
-			return require "../src/core"
-		end,
-	},
-	{
-		prefix = "Lute",
-		entry = "src/lute/init.luau",
-		load = function(): unknown
-			return require "../src/lute"
-		end,
-	},
-	{
-		prefix = "Codec",
-		entry = "src/codec/init.luau",
-		load = function(): unknown
-			return require "../src/codec"
-		end,
-	},
-	{
-		prefix = "Roblox",
-		entry = "src/roblox/init.luau",
-		load = function(): unknown
-			return require "../src/roblox"
-		end,
-	},
-	{
-		prefix = "Gate",
-		entry = "src/gate/init.luau",
-		load = function(): unknown
-			return require "../src/gate"
-		end,
-	},
-	{
-		prefix = "Evidence",
-		entry = "src/evidence/init.luau",
-		load = function(): unknown
-			return require "../src/evidence"
-		end,
-	},
-	{
-		prefix = "Consumer",
-		entry = "src/consumer/init.luau",
-		load = function(): unknown
-			return require "../src/consumer"
-		end,
-	},
-	{
-		prefix = "AgentEval",
-		entry = "src/agent-eval/init.luau",
-		load = function(): unknown
-			return require "../src/agent-eval"
-		end,
-	},
-	{
-		prefix = "Bdd",
-		entry = "src/bdd.luau",
-		load = function(): unknown
-			return require "../src/bdd"
-		end,
-	},
-	{
-		prefix = "Benchmark",
-		entry = "src/benchmark/init.luau",
-		load = function(): unknown
-			return require "../src/benchmark"
-		end,
-	},
-	{
-		prefix = "Checks",
-		entry = "src/checks/init.luau",
-		load = function(): unknown
-			return require "../src/checks"
-		end,
-	},
+	package("SimulatedPlayers", "src/simulated-players", "src/simulated-players.luau"),
+	package("Scenario", "src/scenario"),
+	package("Core", "src/core"),
+	package("Lute", "src/lute"),
+	package("Codec", "src/codec"),
+	package("Roblox", "src/roblox"),
+	package("Gate", "src/gate"),
+	package("Evidence", "src/evidence"),
+	package("Consumer", "src/consumer"),
+	package("AgentEval", "src/agent-eval"),
+	package("Bdd", "src/bdd", "src/bdd.luau"),
+	package("Benchmark", "src/benchmark"),
+	package("Checks", "src/checks"),
 }
 
 local config: {

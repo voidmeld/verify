@@ -4,11 +4,9 @@ local Test = require "./harness"
 local Lute = require "../src/lute"
 local Environment = require "../src/roblox/environment-types"
 
-local function fixture(own: (() -> ()) -> (), configured: boolean?)
+local function fixture(own: (() -> ...unknown) -> (), configured: boolean?)
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	if configured then
 		engine.environment.fake("Players.GetPlayerByUserId", function(): string

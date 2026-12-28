@@ -79,12 +79,7 @@ describe("single platform execution", function()
 				entry,
 				"return function() return { cases = { { id = 'spin', name = 'spin', run = function() while true do end end } }, now = os.clock, options = { executor = 'spin' } } end"
 			)
-			local result = Platform.run {
-				host = "simulator",
-				entry = entry,
-				output = root,
-				deadlineSeconds = 1,
-			}
+			local result = Platform.run { host = "simulator", entry = entry, output = root, deadlineSeconds = 1 }
 			expect(result.report.timedOut):toEqual(1)
 			expect(Wire.decode(fs.readFileToString(result.reportPath)).timedOut):toEqual(1)
 			expect(fs.exists(result.directory .. "/summary.txt")):toEqual(true)

@@ -4,11 +4,9 @@ local Test = require "./harness"
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 
-local function fixture(own: (() -> ()) -> ())
+local function fixture(own: (() -> ...unknown) -> ())
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local env = engine.environment
 	local player = engine.newInstance("Player", true)

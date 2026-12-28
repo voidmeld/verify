@@ -118,10 +118,7 @@ end
 
 FamilyKind.fields.__index = function(family: Fields, key: unknown): unknown
 	local method = familyMethods[key]
-	if method ~= nil then
-		return method
-	end
-	return Names.invalid(key, familyLabel(family))
+	return if method ~= nil then method else Names.invalid(key, familyLabel(family))
 end
 FamilyKind.meta.__newindex = function(_: unknown, key: unknown, _value: unknown)
 	Names.invalid(key, "Enum")
@@ -133,10 +130,7 @@ local function getEnums(self: Enums): { EnumFamily }
 end
 
 EnumsKind.fields.__index = function(_: Fields, key: unknown): unknown
-	if key == "GetEnums" then
-		return getEnums
-	end
-	return Names.invalid(key, '"Enum"')
+	return if key == "GetEnums" then getEnums else Names.invalid(key, '"Enum"')
 end
 EnumsKind.meta.__tostring = function(): string
 	return "Enums"

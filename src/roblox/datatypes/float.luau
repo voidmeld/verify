@@ -9,10 +9,7 @@ end
 
 local function int32(value: number): number
 	local whole = if value >= 0 then math.floor(value) else math.ceil(value)
-	if whole ~= whole or whole >= 2 ^ 31 or whole < -2 ^ 31 then
-		return -2 ^ 31
-	end
-	return whole
+	return if whole ~= whole or whole >= 2 ^ 31 or whole < -2 ^ 31 then -2 ^ 31 else whole
 end
 
 local function int16(value: number): number
@@ -26,10 +23,7 @@ local function special(value: number, upper: boolean): string?
 		elseif value == math.huge then "inf"
 		elseif value == -math.huge then "-inf"
 		else nil
-	if text ~= nil and upper then
-		return string.upper(text)
-	end
-	return text
+	return if text ~= nil and upper then string.upper(text) else text
 end
 
 local function general(value: number, digits: number, upper: boolean?): string
@@ -51,11 +45,4 @@ local function coerce(value: unknown, position: number): number
 	return converted
 end
 
-return {
-	f32 = f32,
-	int32 = int32,
-	int16 = int16,
-	general = general,
-	shortest = shortest,
-	coerce = coerce,
-}
+return { f32 = f32, int32 = int32, int16 = int16, general = general, shortest = shortest, coerce = coerce }

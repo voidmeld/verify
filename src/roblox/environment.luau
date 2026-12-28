@@ -1099,16 +1099,8 @@ local function create(options: Options?): Environment
 		return if type(name) == "string" then name else state.className
 	end
 	local writeOp = operation(writeMember)
-	local instanceMetatable = {
-		__index = readMember,
-		__newindex = writeOp,
-		__tostring = objectToString,
-	}
-	local objectMetatable = {
-		__index = readMember,
-		__newindex = writeOp,
-		__tostring = objectToString,
-	}
+	local instanceMetatable = { __index = readMember, __newindex = writeOp, __tostring = objectToString }
+	local objectMetatable = { __index = readMember, __newindex = writeOp, __tostring = objectToString }
 	Names.registerMeta(instanceMetatable, "Instance")
 	Names.registerMeta(objectMetatable, "Object")
 

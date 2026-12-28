@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Shape = require "../src/core/shape"
@@ -35,9 +37,7 @@ local function fixture(): (Experience.Host, () -> number)
 		name = "memory",
 		capabilities = { "action:increment", "query:count", "capture", "judgment" },
 		environment = { runtime = "memory" },
-		now = function()
-			return 0
-		end,
+		now = constant(0),
 		invoke = function(request)
 			assert(request.actor == "server", "unknown actor")
 			if request.kind == "action" then
@@ -176,9 +176,7 @@ describe("experience cases", function()
 		local first = fixture()
 		local second = fixture()
 		expect(Verify.observationParity(Verify.runCase(scenario, first), Verify.runCase(scenario, second)).status):toBe "passed"
-		second.invoke = function()
-			return 9
-		end
+		second.invoke = constant(9)
 		expect(Verify.observationParity(Verify.runCase(scenario, first), Verify.runCase(scenario, second)).status):toBe "failed"
 		first.capabilities = {}
 		second.capabilities = {}
@@ -199,11 +197,7 @@ describe("experience cases", function()
 	end)
 
 	it("supports integration registration alongside unit cases", function()
-		local harness = Verify.createHarness {
-			now = function()
-				return 0
-			end,
-		}
+		local harness = Verify.createHarness { now = constant(0) }
 		harness:case("unit", function(context)
 			context:expect(1):toBe(1)
 		end)

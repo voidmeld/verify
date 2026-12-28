@@ -1,59 +1,24 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
-local Core = require "../src/core"
+local Bdd = require "../src/bdd"
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 local probe = require "./fixtures/ui-text-layout"
 
-local function mountProbe(caseContext: Core.Context, source: string): (boolean, { string })
+local function mountProbe(own: Bdd.Own, source: string): (boolean, { string })
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	caseContext:defer(function()
-		bridge.close()
-	end)
-	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Text", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	caseContext:defer(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui"))
-	local complete = false
+	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
+	own(bridge.close)
+	local runtime = Client.runtime(own, bridge, bridge.placeEngine(), "Text")
+	Client.mount(roots, runtime)
 	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-text-layout" }, function()
-		complete = Lute.chunk.load(source, { environment = runtime.globals })() == true
-	end)
-	caseContext:defer(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 240 do
-		if complete or #scheduler.failures > 0 then
-			break
-		end
-		local stepped = table.pack(pcall(runtime.step, 1 / 60))
-		if not stepped[1] then
-			return false, { tostring(stepped[2]) }
-		end
+	local stepped, complete = pcall(Client.run, own, bridge, runtime, "ui-text-layout", 240, { source })
+	if not stepped then
+		return false, { tostring(complete) }
 	end
 	local messages: { string } = {}
 	for _, failure in scheduler.failures do
@@ -62,22 +27,24 @@ local function mountProbe(caseContext: Core.Context, source: string): (boolean, 
 	return complete, messages
 end
 
-it("scaled text grows along automatic axes and respects avatar size constraints", function(_, caseContext)
-	local complete, messages = mountProbe(caseContext, require "./fixtures/ui-scaled-automatic-text")
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+local function lays(source: string): Test.Body
+	return function(own)
+		local complete, messages = mountProbe(own, source)
+		expect(table.concat(messages, "\n")):toBe ""
+		expect(complete):toBe(true)
+	end
+end
 
-it("oversized words wrap across glyph boundaries", function(_, caseContext)
-	local complete, messages = mountProbe(caseContext, require "./fixtures/ui-word-wrap")
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+it(
+	"scaled text grows along automatic axes and respects avatar size constraints",
+	lays(require "./fixtures/ui-scaled-automatic-text")
+)
 
-it("automatic text includes its padding when a child uses a relative position", function(_, caseContext)
-	local complete, messages = mountProbe(
-		caseContext,
-		[=[
+it("oversized words wrap across glyph boundaries", lays(require "./fixtures/ui-word-wrap"))
+
+it(
+	"automatic text includes its padding when a child uses a relative position",
+	lays [=[
 		local screen = Instance.new("ScreenGui")
 		screen.Parent = game.Players.LocalPlayer.PlayerGui
 		for _, automatic in {"X", "Y", "XY"} do
@@ -109,15 +76,11 @@ it("automatic text includes its padding when a child uses a relative position", 
 		screen:Destroy()
 		return true
 	]=]
-	)
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+)
 
-it("automatic text grows past the room that its parent has left", function(_, caseContext)
-	local complete, messages = mountProbe(
-		caseContext,
-		[=[
+it(
+	"automatic text grows past the room that its parent has left",
+	lays [=[
 		local screen = Instance.new("ScreenGui")
 		screen.Parent = game.Players.LocalPlayer.PlayerGui
 		local header = Instance.new("Frame")
@@ -156,18 +119,11 @@ it("automatic text grows past the room that its parent has left", function(_, ca
 		screen:Destroy()
 		return true
 	]=]
-	)
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+)
 
-it("truncation accepts exact and fractional width boundaries", function(_, caseContext)
-	local complete, messages = mountProbe(caseContext, require "./fixtures/ui-truncation-boundary")
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+it("truncation accepts exact and fractional width boundaries", lays(require "./fixtures/ui-truncation-boundary"))
 
-it("refuses scaled and cut-off text whose size is not known", function(_, caseContext)
+it("refuses scaled and cut-off text whose size is not known", function(own)
 	local cases: { [string]: string } = {
 		["TextScaled with RichText and AutomaticSize"] = [=[
 			label.RichText, label.AutomaticSize = true, Enum.AutomaticSize.Y
@@ -207,7 +163,7 @@ it("refuses scaled and cut-off text whose size is not known", function(_, caseCo
 		]=],
 	}
 	for message, change in cases do
-		local complete, messages = mountProbe(caseContext, [=[
+		local complete, messages = mountProbe(own, [=[
 				local screen = Instance.new("ScreenGui")
 				local parent, label = Instance.new("Frame"), Instance.new("TextLabel")
 				parent.Size, parent.Parent = UDim2.fromOffset(300, 300), screen
@@ -224,10 +180,9 @@ it("refuses scaled and cut-off text whose size is not known", function(_, caseCo
 	end
 end)
 
-it("measures only bundled font faces and rejects others", function(_, caseContext)
-	local complete, messages = mountProbe(
-		caseContext,
-		[=[
+it(
+	"measures only bundled font faces and rejects others",
+	lays [=[
 			local p = Instance.new("GetTextBoundsParams")
 			p.Text, p.Size, p.Width = "Hello", 14, 100000
 			p.Font = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
@@ -239,26 +194,14 @@ it("measures only bundled font faces and rejects others", function(_, caseContex
 			assert(not ok and tostring(failure):find("unsupported_text_metrics", 1, true), "unknown face is rejected")
 			return true
 		]=]
-	)
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+)
 
-it("scaled text uses physical bounds beneath UIScale", function(_, caseContext)
-	local complete, messages = mountProbe(caseContext, require "./fixtures/ui-scaled-text")
-	expect(table.concat(messages, "\n")):toBe ""
-	expect(complete):toBe(true)
-end)
+it("scaled text uses physical bounds beneath UIScale", lays(require "./fixtures/ui-scaled-text"))
 
-it("rich text with tags that change metrics is refused", function(_, caseContext)
-	for _, row in
-		{
-			{ '<font size="24">Save</font> changes', "<font size>" },
-			{ "<i>Save</i> changes", "<i>" },
-		}
-	do
+it("rich text with tags that change metrics is refused", function(own)
+	for _, row in { { '<font size="24">Save</font> changes', "<font size>" }, { "<i>Save</i> changes", "<i>" } } do
 		local complete, messages = mountProbe(
-			caseContext,
+			own,
 			string.format(
 				[[
 						local screen = Instance.new("ScreenGui")
@@ -278,51 +221,9 @@ it("rich text with tags that change metrics is refused", function(_, caseContext
 	end
 end)
 
-it("text layout matches the same native conformance assertions", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
-	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Text", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	table.insert(roots, assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui"))
-	local complete = false
-	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-text-layout" }, function()
-		complete = Lute.chunk.load(probe, { environment = runtime.globals })() == true
-	end)
-	own(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 240 do
-		if complete or #scheduler.failures > 0 then
-			break
-		end
-		runtime.step(1 / 60)
-	end
-	expect(engine.diagnostics):toEqual {}
-	expect(complete):toBe(true)
-end)
+it(
+	"text layout matches the same native conformance assertions",
+	Client.matches("Text", "ui-text-layout", 240, { probe })
+)
 
 return nil

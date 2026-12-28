@@ -1,5 +1,8 @@
 --!strict
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 
@@ -83,9 +86,7 @@ for _, case in cases do
 			local placed: Roblox.PlaceRuntime? = nil
 			local bridge = Lute.fixture.bridge(nil, {
 				layout = {
-					roots = function()
-						return roots
-					end,
+					roots = constant(roots),
 					viewport = function()
 						local viewport = assert(placed).device().viewport
 						return { X = viewport[1], Y = viewport[2] }
@@ -95,25 +96,11 @@ for _, case in cases do
 					end,
 				},
 			})
-			own(function()
-				bridge.close()
-			end)
+			own(bridge.close)
 			local engine = bridge.placeEngine()
-			local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-				aliases = {},
-				cache = Roblox.createPlaceCache(Lute.fixture.host),
-				host = Lute.fixture.host,
-				client = { name = "Touch", userId = 1, viewport = { x = 800, y = 600 } },
-				beforeRender = assert(bridge.layout).step,
-			})
+			local runtime = Client.runtime(own, bridge, engine, "Touch")
 			placed = runtime
-			own(function()
-				for index = #runtime.closeHandlers, 1, -1 do
-					runtime.closeHandlers[index]()
-				end
-			end)
-			local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
-			table.insert(roots, playerGui)
+			local playerGui = Client.mount(roots, runtime)
 			local input = Roblox.inputHost.simulated(bridge.environment, {
 				playerGui = playerGui,
 				inputService = engine.service "UserInputService",
@@ -127,21 +114,8 @@ for _, case in cases do
 				read = assert(bridge.ui).styled,
 			})
 			own(input.close)
-			local complete = false
-			local scheduler = bridge.environment.scheduler
-			local thread = scheduler.spawnTagged({ context = "client", source = "input-touch" }, function()
-				complete = Lute.chunk.load(case.source, { environment = runtime.globals })() == true
-			end)
-			own(function()
-				scheduler.cancel(thread)
-			end)
-			for _ = 1, 1200 do
-				if complete or #scheduler.failures > 0 then
-					break
-				end
-				runtime.step(1 / 60)
-			end
-			Test.expect(scheduler.failures):toEqual {}
+			local complete = Client.run(own, bridge, runtime, "input-touch", 1200, { case.source })
+			Test.expect(bridge.environment.scheduler.failures):toEqual {}
 			Test.expect(engine.diagnostics):toEqual {}
 			Test.expect(complete):toBe(true)
 		end,

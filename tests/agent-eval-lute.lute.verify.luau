@@ -162,10 +162,7 @@ describe("agent evaluation Lute binding", function()
 		table.sort(listed, function(left: { name: string }, right: { name: string }): boolean
 			return left.name < right.name
 		end)
-		expect(listed):toEqual {
-			{ name = "a", kind = "directory" },
-			{ name = "top.txt", kind = "file" },
-		}
+		expect(listed):toEqual { { name = "a", kind = "directory" }, { name = "top.txt", kind = "file" } }
 		files.copy(root .. "/tree/top.txt", root .. "/tree/a/copy.txt")
 		expect(files.read(root .. "/tree/a/copy.txt")):toBe "t"
 		files.move(root .. "/tree", root .. "/moved")

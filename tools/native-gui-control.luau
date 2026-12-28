@@ -12,11 +12,7 @@ local ROOT = "VerifyGuiControl"
 
 return function()
 	local place = Files.temporary "Verify-Gui-Control.rbxlx"
-	Lute.place.build {
-		output = place,
-		roots = { "src/core", "src/roblox", "src/scenario" },
-		rootName = ROOT,
-	}
+	Lute.place.build { output = place, roots = { "src/core", "src/roblox", "src/scenario" }, rootName = ROOT }
 	local result = Lute.studio.run {
 		place = place,
 		worker = "tools/studio-worker.luau",

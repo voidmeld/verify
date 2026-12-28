@@ -1,15 +1,15 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 local Environment = require "../src/roblox/environment"
 
-local function fixture(own: (() -> ()) -> ())
+local function fixture(own: (() -> ...unknown) -> ())
 	local bridge = Lute.fixture.bridge()
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
 		aliases = {},
@@ -110,20 +110,14 @@ Test.it("place boot preserves a character loaded during player admission", funct
 	}, {
 		newEngine = function()
 			local bridge = Lute.fixture.bridge()
-			own(function()
-				bridge.close()
-			end)
+			own(bridge.close)
 			return bridge.placeEngine()
 		end,
 		host = host,
 		cache = Roblox.createPlaceCache(host),
 		files = {
-			exists = function(): boolean
-				return false
-			end,
-			fileType = function(): string
-				return "file"
-			end,
+			exists = constant(false),
+			fileType = constant "file",
 			listDirectory = function(): { { name: string, type: string } }
 				return {}
 			end,

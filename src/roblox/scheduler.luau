@@ -294,10 +294,7 @@ local function createGroup(options: { strict: boolean }?): Group
 		end
 		timers = keep
 		table.sort(due, function(left: Timer, right: Timer): boolean
-			if left.at ~= right.at then
-				return left.at < right.at
-			end
-			return orders[left] < orders[right]
+			return if left.at ~= right.at then left.at < right.at else orders[left] < orders[right]
 		end)
 		return due
 	end

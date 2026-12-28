@@ -37,10 +37,7 @@ end
 local function resolve(object: Instance, read: (Instance, string) -> unknown, host: Host?): Area?
 	local function required(property: string, kind: string): unknown
 		local value = read(object, property)
-		if Datatypes.typeName(value) ~= kind then
-			return unsupported(object, property)
-		end
-		return value
+		return if Datatypes.typeName(value) ~= kind then unsupported(object, property) else value
 	end
 	if read(object, "Enabled") == false then
 		return nil

@@ -8,10 +8,7 @@ export type Limit = Values.Limit
 export type Series = { read [string]: { read [number]: number } }
 export type Judged = { lines: { string }, ok: boolean, failures: { string } }
 
-local Metrics = {
-	PREFIX = "metric|",
-	FIELDS = table.freeze { "count", "mean", "p90", "max", "over", "min" },
-}
+local Metrics = { PREFIX = "metric|", FIELDS = table.freeze { "count", "mean", "p90", "max", "over", "min" } }
 
 function Metrics.reduce(values: { read [number]: number }, threshold: number?): Summary
 	assert(threshold == nil or Shape.finite(threshold), "a metric threshold must be a finite number")

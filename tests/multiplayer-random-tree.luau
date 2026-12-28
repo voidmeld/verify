@@ -110,7 +110,7 @@ local function compare(place: Roblox.MultiplayerPlace, label: string, difference
 	return compared
 end
 
-local function run(own: (() -> ()) -> (), seed: number, frames: number): Outcome
+local function run(own: (() -> ...unknown) -> (), seed: number, frames: number): Outcome
 	local next = Generator.generator(Generator.derive(seed, "changes")).next
 	local function pick<T>(items: { T }): T
 		return items[1 + math.floor(next() * #items)]

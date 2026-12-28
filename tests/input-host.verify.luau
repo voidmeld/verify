@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Input = require "../src/roblox/input-host"
 local Environment = require "../src/roblox/environment"
@@ -126,23 +128,15 @@ local function pointerFixture(raiseErrors: boolean?)
 		BackgroundTransparency = 1,
 	})
 	local layout = Layout.attach(env, {
-		roots = function()
-			return { gui }
-		end,
-		viewport = function()
-			return { X = 800, Y = 600 }
-		end,
-		origin = function()
-			return { X = 0, Y = -58 }
-		end,
+		roots = constant { gui },
+		viewport = constant { X = 800, Y = 600 },
+		origin = constant { X = 0, Y = -58 },
 	})
 	local backend = Input.simulated(env, {
 		playerGui = gui,
 		inputService = service,
 		layout = layout,
-		inset = function()
-			return { X = 0, Y = 58 }
-		end,
+		inset = constant { X = 0, Y = 58 },
 		library = library,
 		activationWindowSeconds = 0.5,
 	})
@@ -183,7 +177,7 @@ local function pointerFixture(raiseErrors: boolean?)
 	}
 end
 
-local function owned(own: (() -> ()) -> (), raiseErrors: boolean?)
+local function owned(own: (() -> ...unknown) -> (), raiseErrors: boolean?)
 	local f = pointerFixture(raiseErrors)
 	own(f.cleanup)
 	return f
@@ -214,9 +208,7 @@ describe("semantic input adapter", function()
 				end,
 				close = function() end,
 			},
-			inset = function()
-				return { X = 0, Y = 0 }
-			end,
+			inset = constant { X = 0, Y = 0 },
 			library = f.library,
 			activationWindowSeconds = 0.5,
 		})

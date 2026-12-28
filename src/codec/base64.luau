@@ -52,7 +52,4 @@ local function decode(text: string): string?
 	end
 	return buffer.tostring(output)
 end
-return {
-	encode = encode,
-	decode = decode,
-}
+return { encode = encode, decode = decode }

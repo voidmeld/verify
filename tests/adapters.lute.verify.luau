@@ -81,13 +81,7 @@ describe("verify execution hosts", function()
 		local draft: Verify.PlanDraft = {
 			id = "wire",
 			units = {
-				{
-					id = "a",
-					locator = "a.verify.luau",
-					group = "g",
-					tags = { "neutral" },
-					requires = { "local-luau" },
-				},
+				{ id = "a", locator = "a.verify.luau", group = "g", tags = { "neutral" }, requires = { "local-luau" } },
 				{ id = "b", locator = "b.verify.luau", group = "g" },
 			},
 		}

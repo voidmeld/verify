@@ -271,11 +271,7 @@ describe("agent evaluation transcripts", function()
 
 	it("reads stamped and plain output lines", function()
 		local lines = AgentEval.adapters.parseStamped '1.250000\t{"a":1}\r\nplain line\n2.5\t{}\n'
-		expect(lines):toEqual {
-			{ at = 1.25, text = '{"a":1}' },
-			{ text = "plain line" },
-			{ at = 2.5, text = "{}" },
-		}
+		expect(lines):toEqual { { at = 1.25, text = '{"a":1}' }, { text = "plain line" }, { at = 2.5, text = "{}" } }
 	end)
 end)
 

@@ -1,8 +1,10 @@
 --!strict
---!nolint LocalUnused
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local constant = Brief.constant
+local Client = require "./client-probe"
+local it, expect = Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
@@ -105,45 +107,19 @@ local STUDIO = {
 	"none=",
 }
 
-local function runProbe(own: (() -> ()) -> (), source: string): { string }
+local function runProbe(own: (() -> ...unknown) -> (), source: string): { string }
 	local roots: { Roblox.Instance } = {}
 	local snapshot = Lute.fixture.load()
-	local bridge = Lute.fixture.bridge(snapshot, {
-		handlerErrors = "raise",
-		layout = {
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-		},
-	})
-	own(function()
-		bridge.close()
-	end)
+	local bridge = Lute.fixture.bridge(snapshot, { handlerErrors = "raise", layout = Client.layout(roots) })
+	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-		client = { name = "Keys", userId = 1, viewport = { x = 800, y = 600 } },
-		beforeRender = assert(bridge.layout).step,
-	})
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
-	local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
-	table.insert(roots, playerGui)
+	local runtime = Client.runtime(own, bridge, engine, "Keys")
+	local playerGui = Client.mount(roots, runtime)
 	local input = Roblox.inputHost.simulated(bridge.environment, {
 		playerGui = playerGui,
 		inputService = engine.service "UserInputService",
 		layout = assert(bridge.layout),
-		inset = function()
-			return { X = 0, Y = 0 }
-		end,
+		inset = constant { X = 0, Y = 0 },
 		library = Roblox.reflectionSnapshot.library(snapshot),
 		activationWindowSeconds = 0.5,
 		read = assert(bridge.ui).styled,
@@ -226,27 +202,12 @@ it(
 				roots = function()
 					return {}
 				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
+				viewport = constant { X = 800, Y = 600 },
 			},
 		})
-		own(function()
-			bridge.close()
-		end)
+		own(bridge.close)
 		local engine = bridge.placeEngine()
-		local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-			aliases = {},
-			cache = Roblox.createPlaceCache(Lute.fixture.host),
-			host = Lute.fixture.host,
-			client = { name = "Keys", userId = 1, viewport = { x = 800, y = 600 } },
-			beforeRender = assert(bridge.layout).step,
-		})
-		own(function()
-			for index = #runtime.closeHandlers, 1, -1 do
-				runtime.closeHandlers[index]()
-			end
-		end)
+		local runtime = Client.runtime(own, bridge, engine, "Keys")
 		local playerGui = assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui")
 		local library = Roblox.reflectionSnapshot.library(snapshot)
 		local object = bridge.environment.createEngineInstance "InputObject"
@@ -259,9 +220,7 @@ it(
 			playerGui = playerGui,
 			inputService = engine.service "UserInputService",
 			layout = assert(bridge.layout),
-			inset = function()
-				return { X = 0, Y = 0 }
-			end,
+			inset = constant { X = 0, Y = 0 },
 			library = library,
 			activationWindowSeconds = 0.5,
 		})

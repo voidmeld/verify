@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local failure, find = Brief.failure, Brief.find
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
@@ -10,14 +12,6 @@ local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
 
 type Instance = Roblox.Instance
-
-local function find(root: Instance, path: string): Instance
-	local current = root
-	for name in string.gmatch(path, "[^%.]+") do
-		current = assert(current:FindFirstChild(name), "missing " .. name .. " in " .. current:GetFullName())
-	end
-	return current
-end
 
 local function printed(place: Roblox.MultiplayerPlace, actor: string): { string }
 	local lines: { string } = {}
@@ -36,15 +30,6 @@ local function names(objects: { Instance }): { string }
 	end
 	table.sort(found)
 	return found
-end
-
-local function failure(body: () -> ()): string
-	local ok, reason = pcall(function(): nil
-		body()
-		return nil
-	end)
-	expect(ok):toBe(false)
-	return tostring(reason)
 end
 
 local ROLL = [[

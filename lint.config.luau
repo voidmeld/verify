@@ -3,9 +3,7 @@
 return {
 	lute = {
 		lint = {
-			ignores = {
-				"build/**",
-			},
+			ignores = { "build/**" },
 			globals = {},
 			rulepaths = {
 				"tools/module-boundary.luau",

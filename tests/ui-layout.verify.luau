@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Environment = require "../src/roblox/environment"
@@ -22,14 +24,7 @@ local function fixture(): Environment.Environment
 end
 
 local function controller(env: Environment.Environment, root: Environment.Instance): Layout.Controller
-	return Layout.attach(env, {
-		roots = function()
-			return { root }
-		end,
-		viewport = function()
-			return { X = 800, Y = 600 }
-		end,
-	})
+	return Layout.attach(env, { roots = constant { root }, viewport = constant { X = 800, Y = 600 } })
 end
 
 describe("simulated GUI layout", function()
@@ -45,12 +40,8 @@ describe("simulated GUI layout", function()
 		local billboard = env.createInstance("BillboardGui", { Parent = root, Enabled = true })
 		local decoration = env.createInstance("Frame", { Parent = billboard, Active = false, Selectable = false })
 		local layout = Layout.attach(env, {
-			roots = function()
-				return { screen }
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant { screen },
+			viewport = constant { X = 800, Y = 600 },
 			ignoreDecorativeWorldGui = true,
 		})
 		layout.step()
@@ -94,12 +85,8 @@ describe("simulated GUI layout", function()
 		local gradient = env.createInstance("UIGradient", { Parent = root })
 		local reads = 0
 		local layout = Layout.attach(env, {
-			roots = function()
-				return { root }
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant { root },
+			viewport = constant { X = 800, Y = 600 },
 			read = function(object, property)
 				reads += 1
 				return env.propertyOf(object, property)
@@ -162,12 +149,8 @@ describe("simulated GUI layout", function()
 		local child = env.createInstance("Frame", { Parent = root, Size = Types.UDim2.fromScale(0.5, 0.5) })
 		local fail = true
 		local layout = Layout.attach(env, {
-			roots = function()
-				return { root }
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant { root },
+			viewport = constant { X = 800, Y = 600 },
 			read = function(object, property)
 				if fail and object == child and property == "Size" then
 					error("measurement failed", 0)
@@ -325,15 +308,9 @@ describe("simulated GUI layout", function()
 			AnchorPoint = Types.Vector2.new(0.5, 0.5),
 		})
 		local layout = Layout.attach(env, {
-			roots = function()
-				return { root }
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
-			origin = function()
-				return { X = 0, Y = -58 }
-			end,
+			roots = constant { root },
+			viewport = constant { X = 800, Y = 600 },
+			origin = constant { X = 0, Y = -58 },
 		})
 		layout.step()
 		expect(parent.AbsolutePosition):toEqual(Types.Vector2.new(10, -38))
@@ -501,12 +478,8 @@ describe("simulated GUI layout", function()
 		local env = fixture()
 		local root = env.createInstance("Frame", { Size = Types.UDim2.fromOffset(200, 100) })
 		local layout = Layout.attach(env, {
-			roots = function()
-				return { root }
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant { root },
+			viewport = constant { X = 800, Y = 600 },
 			read = function(object, property)
 				if property == "Rotation" then
 					error("supplied reader failed", 0)
@@ -537,12 +510,8 @@ describe("simulated GUI layout", function()
 			local world = env.createInstance(className)
 			local child = env.createInstance("Frame", { Parent = world, Size = Types.UDim2.fromScale(1, 1) })
 			local layout = Layout.attach(env, {
-				roots = function()
-					return { screen, world }
-				end,
-				viewport = function()
-					return { X = 800, Y = 600 }
-				end,
+				roots = constant { screen, world },
+				viewport = constant { X = 800, Y = 600 },
 			})
 			local ok, message = pcall(function(): unknown
 				layout.step()

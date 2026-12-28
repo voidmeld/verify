@@ -1,6 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
+local Client = require "./client-probe"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -33,7 +36,7 @@ local LABELS: { Labels.Case } = {
 
 type Rehearsal = { session: Facts.Session, calls: { string } }
 
-local function rehearse(own: (() -> ()) -> (), recorded: json.Object?, prelude: string?): Rehearsal
+local function rehearse(own: (() -> ...unknown) -> (), recorded: json.Object?, prelude: string?): Rehearsal
 	if fs.exists(ROOT) then
 		fs.removeDirectory(ROOT, { recursive = true })
 	end
@@ -90,17 +93,11 @@ local function rehearse(own: (() -> ()) -> (), recorded: json.Object?, prelude: 
 			screenArea = function(screen: Roblox.Instance)
 				return assert(booted).screenArea(screen)
 			end,
-			roots = function()
-				return roots
-			end,
-			viewport = function()
-				return { X = 800, Y = 600 }
-			end,
+			roots = constant(roots),
+			viewport = constant { X = 800, Y = 600 },
 		},
 	})
-	own(function()
-		bridge.close()
-	end)
+	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local cache = Roblox.createPlaceCache(Lute.fixture.host)
 	local mounted = Roblox.buildPlaceTree(
@@ -122,12 +119,10 @@ local function rehearse(own: (() -> ()) -> (), recorded: json.Object?, prelude: 
 			runtime.closeHandlers[index]()
 		end
 	end)
-	table.insert(roots, assert(assert(runtime.localPlayer):FindFirstChild "PlayerGui"))
+	Client.mount(roots, runtime)
 	local scheduler = bridge.environment.scheduler
 	local environment = table.clone(runtime.globals)
-	environment.version = function(): string
-		return "9.9.9.9"
-	end
+	environment.version = constant "9.9.9.9"
 	local calls: { string } = {}
 	local function run(code: string): Reply
 		local finished, ok, value: unknown = false, false, nil
@@ -409,17 +404,13 @@ describe("native fact capture", function()
 		)
 		local missing = reading "[]"
 		missing.shapes = json.object { fixed = json.object {} }
-		expect(function()
-			Record.profile("three", missing)
-		end):toThrow "three fixed viewport is missing from the device capture"
+		throws("three fixed viewport is missing from the device capture", Record.profile, "three", missing)
 		expect(function()
 			Record.profile("four", reading("[]", "1120"))
 		end):toThrow "four fixed has a topbar that ends at 1120 in a viewport 1920 wide"
 		local console = reading "[]"
 		console.info = json.object { form = "Console" }
-		expect(function()
-			Record.profile("five", console)
-		end):toThrow "five is a console without a gamepad"
+		throws("five is a console without a gamepad", Record.profile, "five", console)
 	end)
 end)
 

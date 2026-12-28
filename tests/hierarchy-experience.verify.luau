@@ -41,10 +41,7 @@ describe("hierarchy experience example", function()
 		local host, environment = fixture()
 		local invoke = host.invoke
 		host.invoke = function(request: Experience.Request): unknown
-			if request.kind == "action" then
-				return nil
-			end
-			return invoke(request)
+			return if request.kind == "action" then nil else invoke(request)
 		end
 		local result = Verify.runCase(Example.case, host)
 		expect(result.failed):toEqual(1)

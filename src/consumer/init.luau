@@ -52,10 +52,7 @@ local function longBracketLevel(contents: string, index: number): number?
 	while string.sub(contents, cursor, cursor) == "=" do
 		cursor += 1
 	end
-	if string.sub(contents, cursor, cursor) ~= "[" then
-		return nil
-	end
-	return cursor - index - 1
+	return if string.sub(contents, cursor, cursor) ~= "[" then nil else cursor - index - 1
 end
 
 local function longBracketEnd(contents: string, openAt: number, level: number): number
@@ -423,16 +420,10 @@ local function scanTree(root: string, options: TreeOptions): TreeReport
 		if left.path ~= right.path then
 			return left.path < right.path
 		end
-		if left.offset ~= right.offset then
-			return left.offset < right.offset
-		end
-		return left.code < right.code
+		return if left.offset ~= right.offset then left.offset < right.offset else left.code < right.code
 	end)
 
-	return {
-		findings = findings,
-		productionFindings = scanProductionPaths(paths),
-	}
+	return { findings = findings, productionFindings = scanProductionPaths(paths) }
 end
 
 return {

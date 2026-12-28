@@ -53,8 +53,4 @@ local allowedLiterals: Denylist.Allowances = {
 	["tools/native-conformance.luau"] = { "placeId = 123,", "universeId = 456 }" },
 }
 
-return {
-	leakage = productMaterial,
-	allowedLiterals = allowedLiterals,
-	selfPath = "tools/checks-policy.luau",
-}
+return { leakage = productMaterial, allowedLiterals = allowedLiterals, selfPath = "tools/checks-policy.luau" }
