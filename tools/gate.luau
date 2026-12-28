@@ -82,6 +82,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("type-policy", { "lute", "run", "tools/check-no-any.luau" }, "static"),
 	check("format", format, "static"),
 	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "static"),
+	check("bloat", { "lute", "run", "tools/check-bloat.luau" }, "static"),
 	check("lint", lint, "static"),
 	check("types", lsp, "static"),
 	check("place-types", placeTypes, "static"),

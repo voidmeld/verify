@@ -20,6 +20,7 @@ return table.freeze {
 	"tests/benchmark-phases.lute.verify.luau",
 	"tests/benchmark-store.lute.verify.luau",
 	"tests/benchmark.verify.luau",
+	"tests/bloat.lute.verify.luau",
 	"tests/bounded.lute.verify.luau",
 	"tests/call-scanner.verify.luau",
 	"tests/camera-projection.lute.verify.luau",

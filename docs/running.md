@@ -71,6 +71,8 @@ Run `lute run examples/gate.luau [producerIds...]` for a declarative gate, or `l
 - `lute run tools/gate.luau`: full portable gate (requires clean HEAD, checks fresh clone).
 - `lute run tools/gate.luau --native`: adds Studio checks comparing [recorded native facts](#record-native-facts), [device profiles](api/roblox-fakes.md#robloxdeviceprofiles), and a launched scenario with observers.
 
+If the `bloat` check fails, shorten or split the file. Lower a ratchet in the [policy](../tools/bloat.policy) when its file shrinks. Explain each raised number in the pull request.
+
 ## Gate command line
 
 `Lute.gate.cli(draft, args, options?)` parses flags (after script-specific flags like `--native`) and returns exit code `0` (pass/narrowed/deferred), `1` (failure/missing prior outcome), or `2` (invalid flags).
