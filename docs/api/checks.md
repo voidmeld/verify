@@ -94,6 +94,20 @@ Audits instruction files against the policy and returns cold-context bytes (ever
 Source: [src/checks/agentic-cli.luau](../../src/checks/agentic-cli.luau).
 `agenticCli(args, write?) -> number` — prints cold-context summary (`cold-context <used>/<budget> bytes with <folder> descriptions <n>`), findings, and rerun command; returns exit code.
 
+### `Checks.bloat`
+
+Source: [src/checks/bloat.luau](../../src/checks/bloat.luau).
+`check(config: { policy: string }) -> ({ string }, Report?)`; `policy(value) -> Policy`; `audit(policy, paths, read) -> Report`; `matches(path, glob) -> boolean`; `literalShare(text) -> number`
+
+- `check` loads the [bloat policy](../checks.md#bloat-policy) and audits tracked and new files. It skips ignored and binary files. A missing or invalid policy gives one finding and no report. Git and read errors raise.
+- `audit` does the same work on the paths and the reader that you supply. `Report` is `{ findings, trees, files, lines }`.
+- `matches` and `literalShare` help you select policy values.
+
+### `Checks.bloatCli`
+
+Source: [src/checks/bloat-cli.luau](../../src/checks/bloat-cli.luau).
+`bloatCli(args, write?) -> number` — prints each tree total, the findings and the rerun command; returns the exit code. The policy path defaults to `tools/bloat.policy`.
+
 ### `Checks.cleanClone`
 
 Source: [src/checks/clean-clone.luau](../../src/checks/clean-clone.luau).

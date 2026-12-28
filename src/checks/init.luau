@@ -22,6 +22,8 @@ return table.freeze {
 	provenance = require "@self/provenance",
 	agentic = require "@self/agentic",
 	agenticCli = require "@self/agentic-cli",
+	bloat = require "@self/bloat",
+	bloatCli = require "@self/bloat-cli",
 	lintRules = table.freeze {
 		globalTableUsage = require "@self/lint-rules/global_table_usage",
 		typeCheckInsideCall = require "@self/lint-rules/type_check_inside_call",

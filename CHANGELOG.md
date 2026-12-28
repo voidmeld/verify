@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.27.0
+
+- Added `Checks.bloat` and `Checks.bloatCli`, which refuse oversized files, growing legacy files and directory trees, dumped table literals and dated entries in timeless documents, all from one policy file.
+- Added the `bloat` check and its `tools/bloat.policy` to the repository gate.
+
 ## 0.26.1
 
 - Reduced repeated code with no change to a public path, signature, result or behavior. Specifications that boot a simulated client now share one test helper, and the generated device facts hold one compact row per device orientation.
