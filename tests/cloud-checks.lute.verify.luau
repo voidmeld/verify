@@ -128,6 +128,127 @@ it("recovers admitted selectors from green owners and preserves red cases at the
 	expect(pcall(Checks.reports, batch, returned, nil)):toBe(false)
 end)
 
+local function journeyReport(ids: { string }, run: string?, prefix: string?, red: string?): Core.Report
+	local h = Core.createHarness { now = os.clock, prefixIds = false }
+	for _, id in ids do
+		h:case((prefix or "") .. id, function()
+			assert(id ~= red, "failure")
+		end)
+	end
+	return h:run {
+		executor = if run then "cloud" else "lute",
+		environment = { commit = "rev", runner = "2", runId = run or "local" },
+	}
+end
+
+for _, scope in { "selected", "all" } do
+	it(`delivers an admitted journey with {scope} cases to its worker`, function()
+		local ids = { "two", "one" }
+		local selected = if scope == "selected" then ids else nil
+		local function trial(run: string): Lute.CloudObservation
+			local fixture = Checks.trial("probe", spec, journey, selected, 1, 1)
+			local report = journeyReport(ids, run, "1/")
+			report.environment.probe = "1"
+			return Checks.observe({ groups = { fixture }, commit = "rev" }, report).probe
+		end
+		local registry: Lute.CloudRegistry = {}
+		Checks.register(registry, spec, journey, journeyReport(ids), trial "a", trial "b", "rev")
+		local admitted = Checks.select(registry, {}, { { path = journey, spec = spec, cases = selected } })
+		local large: Lute.CloudLimits = { seconds = 10, bytes = 100000, fixtures = 2 }
+		local plan = Checks.plan(admitted, "rev", large)
+		local batch = plan.batches[1]
+		local item = batch.groups[1]
+		local function execute(report: Core.Report): Core.ExecutionReport
+			local draft: Core.PlanDraft = {
+				id = item.id,
+				units = { { id = item.id .. ":" .. spec, locator = spec } },
+				policy = { caseIdStyle = "bare" },
+			}
+			return Core.execute(draft, {
+				name = "cloud",
+				capabilities = {},
+				environment = {},
+				now = os.clock,
+				runBatch = function(worker: Core.PlanBatch): Core.BatchOutcome
+					return { status = "returned", report = Checks.deliver(worker, item, report, "rev") }
+				end,
+			})
+		end
+		for _, red in { "", "one" } do
+			local returned = journeyReport(ids, "c", "1/", red)
+			returned.environment[item.id] = "1"
+			local report = Checks.reports(batch, returned, plan.covered)[item.id]
+			local execution = execute(report).report
+			expect(execution.total):toBe(2)
+			expect(execution.failed):toBe(if red == "" then 0 else 1)
+		end
+	end)
+end
+
+it("delivers a journey recovered from its whole-spec owner", function()
+	local owner, selector = group("owner", 1, 1), group("selector", 1, 1)
+	owner.paths, selector.paths = { spec }, { spec }
+	selector.journey, selector.cases = journey, { "one" }
+	selector.proof.ids = Checks.signature(journeyReport({ "one" }, "a"), false)
+	local id = spec .. "::one"
+	owner.proof.ids = Checks.signature(sample(id, "a", false, spec), false)
+	local plan = Checks.plan({ owner, selector }, "rev", limits)
+	local returned = sample("1/" .. id, "a", false, spec)
+	returned.environment.owner = "1"
+	local report = Checks.reports(plan.batches[1], returned, plan.covered).selector
+	local worker: Core.PlanBatch = {
+		id = "worker",
+		index = 1,
+		units = { { id = "selector:" .. spec, locator = spec, requires = {}, tags = {}, weight = 1 } },
+	}
+	expect(Checks.deliver(worker, selector, report, "rev").passed):toBe(1)
+end)
+
+it("refuses journey deliveries that differ from the admitted worker, cases, signature or commit", function()
+	local item = group("selector", 1, 1)
+	item.paths, item.journey, item.cases = { spec }, journey, { "one", "two" }
+	local report = journeyReport({ "one", "two" }, "a")
+	item.proof.ids = Checks.signature(report, false)
+	local function worker(): Core.PlanBatch
+		return {
+			id = "worker",
+			index = 1,
+			units = { { id = "selector:" .. spec, locator = spec, requires = {}, tags = {}, weight = 1 } },
+		}
+	end
+	local function refuses(message: string, batch: Core.PlanBatch, value: Core.Report, commit: string?)
+		local ok, thrown = pcall(Checks.deliver, batch, item, value, commit or "rev")
+		expect(ok):toBe(false)
+		expect(tostring(thrown)):toContain(message)
+	end
+	expect(Checks.deliver(worker(), item, report, "rev").passed):toBe(2)
+
+	for _, cases in { { "one" }, { "two", "one" }, { "one", "other" }, { "one", "two", "three" } } do
+		item.cases = cases
+		refuses("wrong cloud worker cases", worker(), report)
+	end
+	item.cases = { "one", "two" }
+	refuses("wrong cloud worker report", worker(), journeyReport({ "one" }, "a"))
+	refuses("wrong cloud worker report", worker(), journeyReport({ "one", "other" }, "a"))
+	refuses("wrong cloud worker report", worker(), journeyReport { "one", "two" })
+	refuses("wrong cloud worker report", worker(), report, "old")
+
+	local wrong = worker()
+	wrong.units[1].id = "other:" .. spec
+	refuses("wrong cloud worker batch", wrong, report)
+	wrong = worker()
+	wrong.units[1].locator = journey
+	refuses("wrong cloud worker batch", wrong, report)
+	wrong = worker()
+	wrong.units[1].requires = { "native-input" }
+	refuses("wrong cloud worker batch", wrong, report)
+	wrong = worker()
+	wrong.units[2] = wrong.units[1]
+	refuses("wrong cloud worker batch", wrong, report)
+	item.journey = nil
+	refuses("wrong cloud worker batch", worker(), report)
+end)
+
 it("keeps selected owners together when moving work to save a start window", function()
 	local quota: Lute.CloudLimits =
 		{ seconds = 10, bytes = 600, fixtures = 1, starts = 2, windowSeconds = 2, windows = 1 }
