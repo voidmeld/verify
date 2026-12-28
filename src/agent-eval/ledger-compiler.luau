@@ -175,7 +175,7 @@ local function reportReader(idPattern: string): (report: string) -> { [string]: 
 			else
 				ids = cited(line)
 			end
-			if verdict ~= nil then
+			if type(verdict) == "string" then
 				for _, id in ids do
 					found[id] = worse(found[id], verdict)
 				end

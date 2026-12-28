@@ -293,7 +293,7 @@ local function scan(source: string, resolve: (request: string) -> string?, isHar
 		visitor.visitExprCall = function(node: syntax.CstExprCall): boolean
 			local request = requested(node)
 			local target = if request ~= nil then resolve(request) else nil
-			if target ~= nil then
+			if type(target) == "string" then
 				edges[#edges + 1] = { target = target, harness = depth > 0, eager = depth + deferred == 0 }
 			end
 			return true
