@@ -114,6 +114,16 @@ Source: [src/lute/memory.luau](../../src/lute/memory.luau).
 Source: [src/lute/model.luau](../../src/lute/model.luau).
 `read(text) -> { ModelInstance }`; `descendants(roots) -> { ModelInstance }`; `find(roots, path) -> ModelInstance?` — parses XML Roblox models (`roblox` root required; binary/invalid XML raises; missing path returns `nil`).
 
+### `Lute.multiRunner`
+
+Source: [src/lute/multi-runner.luau](../../src/lute/multi-runner.luau).
+`define(scenarios) -> Registry`; `select(registry, id, host?) -> (MultiScenario?, string?)`; `run(options) -> MultiRunOutcome`; `CONTRACT: string`
+
+Runs one registered multi-client case through [`Lute.platform`](#luteplatform) and always leaves a receipt.
+- `MultiScenario` is `{ id, entry, hosts ("studio"|"simulator"), actors, steps?, caseId? (id), selectCase?, clientEntry?, serverEntry?, players?, deadlineSeconds }`. `select` returns `scenario_unknown` or `host_unsupported` as its reason.
+- `MultiRunOptions` is `{ scenario, host?, root, runId, revision, frameworkDirectory?, basePlace?, verbatim?, roots?, platform? }`. Studio alone receives the client and server entries, `players`, `verbatim` and the place that `basePlace()` builds.
+- `run` reserves `root/runId` and writes `receipt.json` before the launch. The outcome passes only when the report holds exactly the case, it passed, and every actor recorded an observation. Otherwise `stage` and `reason` name the first refusal.
+
 ### `Lute.cloudChecks`
 
 Source: [cloud-checks](../../src/lute/cloud-checks.luau), [planner](../../src/lute/cloud-plan.luau), [builder](../../src/lute/cloud-bundle.luau). See [cloud checks](../execution.md#cloud-checks) and [bundle host](../execution.md#bundle-host). Types use the `Cloud` prefix on `Lute`.
@@ -185,6 +195,17 @@ Source: [src/lute/type-policy.luau](../../src/lute/type-policy.luau).
 `explicitAny(source) -> { number }`; `casts(source) -> { number }`; `nonStrict(source) -> { number }` — source offsets for explicit `any`, casts, or missing/weakened `--!strict` (malformed syntax fails closed).
 
 ## Scenarios
+
+### `Lute.clipStitcher`
+
+Source: [src/lute/clip-stitcher.luau](../../src/lute/clip-stitcher.luau).
+`takes(clips) -> { StitchTake }`; `window(probe, options?) -> (from, to)`; `plan(take, options) -> (StitchPlan, { string })`; `prober(encoder) -> (path) -> (StitchProbe?, string?)`; `arguments(plan, output, encoder) -> { string }`; `stitch(plan, output, encoder) -> ()`
+
+Joins the segments of a take that was longer than one recording. Segments run between checkpoints named `<take>_<NN>_from` and `<take>_<NN>_to`.
+- `window` trims still frames from both ends, or keeps `activeSeconds` after the first motion.
+- `plan` takes `{ probe, active?, minimumSeconds?, maximumSegmentSeconds?, stillStep? }`. Problems name missing or incomplete segments, unreadable clips, mixed sizes and short takes. Join only a plan without problems.
+- Each part records its `seam` in the joined clip and the `pause` that the recorder left out. A stitched clip is not one continuous recording, so say so in the review.
+- `StitchEncoder` is `{ command, framesPerSecond? (30), video?, audio?, seconds? }`. `command` must accept FFmpeg arguments. Verify ships no encoder. `stitch` raises on an existing output, a failure or an empty result.
 
 ### `Lute.scenario`
 

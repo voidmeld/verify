@@ -12,6 +12,7 @@ return table.freeze {
 	cleanClone = require "@self/clean-clone",
 	testManifest = require "@self/manifest",
 	publicSurface = require "@self/surface",
+	harnessBoundary = require "@self/harness-boundary",
 	leakage = Repository.leakage,
 	boundary = Repository.boundary,
 	noAny = Repository.noAny,

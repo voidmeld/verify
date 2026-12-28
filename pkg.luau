@@ -3,7 +3,7 @@
 return {
 	package = {
 		name = "voidmeld/verify",
-		version = "0.25.5",
+		version = "0.26.0",
 		files = {
 			"/src/**",
 			"/tools/**",

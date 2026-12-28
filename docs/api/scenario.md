@@ -163,3 +163,68 @@ Source: [src/scenario/run-record.luau](../../src/scenario/run-record.luau).
 `refusal(run: RunRecord) -> string?`; `passed(run: RunRecord) -> boolean`
 
 Validates a `ScenarioReceipt` or parsed `run.json` (`{ status, ok, checks?, unreported?, unusable?, stage?, detail? }`). `refusal` returns a reason if `stage` is set, `status ~= "done"`, `unusable`/`unreported` is non-empty, or `ok` contradicts `checks`; `nil` means usable evidence (even if checks failed). `passed` requires usable evidence and `ok == true`.
+
+## Session measurements
+
+These modules measure plain values that the caller reads from the engine, so the same code runs in a place and in a specification. Points are `{ X, Y, Z }`, which a `Vector3` satisfies. Feed each series to [`Scenario.metrics`](#scenariometrics).
+
+### `Scenario.hudMeasure`
+
+Source: [src/scenario/hud-measure.luau](../../src/scenario/hud-measure.luau).
+`measure(layout, { touch? (true) }?) -> HudReading`; `overlap(first, second)`; `overlapArea(first, second)`; `margin(inner, outer)`; `gap(first, second)`; `truncated(text, fits)`
+
+`HudLayout` is `{ screen, safe?, keepClear?, elements ({ name, rect, parent?, interactive?, paints?, textSize?, textFits? }) }`. Pass only visible elements, with distinct names.
+- `HudReading` is `{ series, overlaps, closest?, outside, truncated }`. The series are `hud_safe_margin_px`, `hud_keep_clear_px`, `hud_overlap_px`, `hud_text_px`, `touch_target_px` and `touch_gap_px`.
+- Elements do not overlap or crowd their own ancestors. `margin` and `gap` are negative when a rectangle leaves its frame or two rectangles intersect.
+
+### `Scenario.cameraClearance`
+
+Source: [src/scenario/camera-clearance.luau](../../src/scenario/camera-clearance.luau).
+`sight({ eye, subject, blocker }) -> SightReading`; `tracker(options?) -> CameraTracker`; `insideEllipsoid(point, radii)`; `ellipsoidEntry(origin, reach, radii) -> number?`; `boxEntry(origin, reach, half) -> number?`
+
+- `sight` tests 25 points across the subject and returns `{ rays, hidden, share, blockers }`. `blocker(from, to)` names what hides one point.
+- `tracker.push(at, distance, focusJump, free)` returns a correction when a free camera is pulled in abruptly. `summary()` returns `{ corrections, freeSeconds, perMinute }`. Samples out of time order raise.
+- The entry helpers work in the space of the shape and return the fraction of `reach`, 0 from inside, or `nil`.
+
+### `Scenario.frameTrace`
+
+Source: [src/scenario/frame-trace.luau](../../src/scenario/frame-trace.luau).
+`new(options?) -> FrameTrace`
+
+Collects frame seconds by phase with [`Scenario.frameTiming`](#scenarioframetiming) summaries. `FrameTraceOptions` is `{ warmFrames? (60), hitchSeconds? (0.1), snapshotSeconds? (0.05), snapshot?, phase? ("route") }`.
+- `observe(seconds, held?)` leaves out warm and held frames. `phase(name)` attributes the frames that follow.
+- `finish()` returns `{ overall, phases, worst?, warm, held }`. Each reading is `{ summary, hitches, hitchesPerMinute }`. `snapshot()` describes the worst frame when it is slower than `snapshotSeconds`.
+
+### `Scenario.footingContact`
+
+Source: [src/scenario/footing-contact.luau](../../src/scenario/footing-contact.luau).
+`gap(id, soles, groundBelow) -> FootingGap?`; `standing(rounds, { moveStuds? (0.3), minimumSamples? (3) }?) -> { FootingGap }`; `reduce(gaps, toleranceStuds, listed?) -> FootingReduction`
+
+`gap` measures the lowest sole over its ground. `standing` takes the median of the rounds in which an actor stood still and drops actors that walked. `reduce` returns `{ ok, summary, worst }` over absolute gaps and fails when nothing was measured.
+
+### `Scenario.rosterAudit`
+
+Source: [src/scenario/roster-audit.luau](../../src/scenario/roster-audit.luau).
+`audit(expected, observed) -> RosterReading`; `settle({ clock, timeoutSeconds, pollSeconds? }, read) -> RosterReading`
+
+Compares expected actors (`{ id, content? }`) with observed ones (`{ id, content?, embodied, parts?, requiredParts?, standIns? }`). Findings carry `empty-roster`, `missing`, `not-embodied`, `wrong-content`, `parts-missing`, `stand-in`, `duplicate` or `unexpected`. `settle` reads again until the audit passes or the time ends, and returns the last reading.
+
+### `Scenario.screenDriver`
+
+Source: [src/scenario/screen-driver.luau](../../src/scenario/screen-driver.luau).
+`new(options) -> ScreenDriver`
+
+Drives named screens through [`Scenario.control`](#scenariocontrol). `ScreenOptions` is `{ target(name), pointer, clock, timeoutSeconds? (10), confirmSeconds?, pollSeconds?, attempts? }`. Build targets with [`Roblox.guiTarget`](roblox-place.md#robloxguitarget).
+- `shown(name)`, `await(name, seconds?)`, `press(name, confirm)`, `open(control, screen)`, `close(control, screen)`.
+- `settle(read, stillSeconds, seconds?)` waits until a layout text stops changing.
+- `pages(read, limit)` presses `advance` until a page is `done`. It returns `{ ok, reason ("done"|"limit"|"timeout"|"stuck"), turned, control? }`.
+
+### `Scenario.worldStage`
+
+Source: [src/scenario/world-stage.luau](../../src/scenario/world-stage.luau).
+`serve(verbs) -> handler`; `ready(options) -> Ready`; `guard(threads, seconds, body, pollSeconds?) -> Guarded`; `owner() -> StageOwner`
+
+- `serve` builds a server handler `(player, verb, subject, detail)` that raises for an undeclared verb. The caller authorizes players and keeps the handler out of live servers.
+- `ready` waits for ordered conditions inside one `timeoutSeconds` and returns `{ ok, reached, missing?, detail?, seconds }`.
+- `guard` runs `body` on a caller thread and returns `finished`, `failed` or `stalled`. A stalled body is cancelled, and `detail` holds its trace.
+- `owner` releases owned work newest first, once, and returns every failure.

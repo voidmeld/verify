@@ -96,6 +96,11 @@ export type PlaceRuntimeEngine = PlaceRuntime.Engine
 export type PlaceRuntime = PlaceRuntime.Runtime
 export type PlaceBootEngine = PlaceBoot.Engine
 export type PlaceBootView = PlaceBoot.View
+export type GroundOptions = PlaceBoot.GroundOptions
+export type GroundHit = PlaceBoot.GroundHit
+export type GroundArea = PlaceBoot.GroundArea
+export type GroundSurvey = PlaceBoot.GroundSurvey
+export type GroundSampler = PlaceBoot.GroundSampler
 export type PlaceBootHost<B = unknown, C = () -> unknown> = PlaceBoot.Host<B, C>
 
 return {
@@ -107,6 +112,7 @@ return {
 	deviceProfiles = DeviceProfiles,
 	contentFacts = ContentFacts,
 	bootPlace = PlaceBoot.run,
+	groundSampler = PlaceBoot.groundSampler,
 	bootMultiplayerPlace = MultiplayerPlace.boot,
 	buildPlaceTree = PlaceBoot.buildTree,
 	createPlaceCache = PlaceBoot.createCache,

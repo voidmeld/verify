@@ -53,6 +53,16 @@ The [fixtures](../examples/agent-eval/fixtures) hold one baseline and one treatm
 
 `AgentEval.judge.decodeLabels`, `decodeRubric` and `calibrate` support independent human labels and calibration. A valid presentation alone is not position-controlled evidence. Keep both presentations and all failures.
 
+## Acceptance sweeps
+
+Use an acceptance sweep when a ledger of rows needs captures and independent judges, not a comparison of arms.
+
+1. Check the ledger with [`Evidence.rowPins`](api/evidence.md#evidencerowpins). A passing row must cite proof that exists.
+2. Plan the steps that capture each row, and run them with [`AgentEval.sweep`](api/agent-eval.md#agentevalsweep). Use [`Evidence.prejudge`](api/evidence.md#evidenceprejudge) as its `check`.
+3. Send each issued group to a judge who did not build the work. Use [`AgentEval.blindPacket`](api/agent-eval.md#agentevalblindpacket) when the judge must recognize something unaided.
+4. Save each ruling as a record beside its report, and compile them with [`AgentEval.ledger`](api/agent-eval.md#agentevalledger).
+5. Review the diff before you apply it. The compiler checks independence from the declared sessions. It cannot prove who judged.
+
 ## Statistics and interface audit
 
 `AgentEval.stats` provides medians, means, percentiles and seeded bootstrap intervals. Consumers own thresholds and acceptance reports. Samples describe the measured corpus; they establish no population claim by themselves.

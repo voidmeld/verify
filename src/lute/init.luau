@@ -30,6 +30,8 @@ local TypePolicy = require "@self/type-policy"
 local Hash = require "@self/hash"
 local Bounded = require "@self/bounded"
 local Scenario = require "@self/studio-scenario"
+local ClipStitcher = require "@self/clip-stitcher"
+local MultiRunner = require "@self/multi-runner"
 
 export type CloudGroup = CloudChecks.Group
 export type CloudBatch = CloudChecks.Batch
@@ -106,6 +108,14 @@ export type FrameOptions = Frames.Options
 export type FrameRequest = Frames.Request
 export type FrameDecoder = Frames.Decoder
 export type RawFrameOptions = Frames.RawOptions
+export type StitchClip = ClipStitcher.Clip
+export type StitchTake = ClipStitcher.Take
+export type StitchProbe = ClipStitcher.Probe
+export type StitchPlan = ClipStitcher.Plan
+export type StitchEncoder = ClipStitcher.Encoder
+export type MultiScenario = MultiRunner.Scenario
+export type MultiRunOptions = MultiRunner.Options
+export type MultiRunOutcome = MultiRunner.Outcome
 
 return {
 	platform = Platform,
@@ -120,6 +130,8 @@ return {
 	cloudChecks = CloudChecks,
 	fixture = Fixture,
 	frames = Frames,
+	clipStitcher = ClipStitcher,
+	multiRunner = MultiRunner,
 	chunk = Chunk,
 	loader = Loader,
 	model = Model,

@@ -25,6 +25,7 @@ In-place code arms a run, pauses at checkpoints, drives the player, and publishe
 
 - Frame timing: record deltas with `Scenario.frameSamples.new`/`observe` (set `skipNext` after holds), summarize with `Scenario.frameTiming.summarize`, and evaluate via `configure(measuredPhases, durationPhases, minimumDuration, p95LimitMs)` (include render + work samples; slow `setup` fails independently).
 - Contact: wrap taps with `Scenario.contact.observe` to verify real contact events.
+- Interface, camera, footing and cast: read plain values in the place and measure them with [session measurements](api/scenario.md#session-measurements).
 - Other metrics: reduce series with `Scenario.metrics.reduce`, measure decoded frames with `Scenario.pixels.measure`/`difference`, and analyze 3D poses with `Scenario.motion`. Publish raw numbers and judge on the host.
 
 ## Declare the checks
@@ -52,7 +53,7 @@ Before sending saved receipts to visual review, call `Lute.scenario.checkReady(i
 
 ## Judge saved frames
 
-`Lute.frames.read` decodes saved stills/clips via a caller decoder (`Lute.frames.raw` wraps any command writing raw pixels) into frames for [`Scenario.pixels`](#measure).
+[`Codec.pixelMetrics`](api/codec.md#codecpixelmetrics) scores contrast, lighting, silhouettes and flashes of a luminance plane, and [`Codec.audioAlignment`](api/codec.md#codecaudioalignment) places cues in a recording. [`Lute.clipStitcher`](api/lute.md#luteclipstitcher) joins a long take from its segments. `Lute.frames.read` decodes saved stills/clips via a caller decoder (`Lute.frames.raw` wraps any command writing raw pixels) into frames for [`Scenario.pixels`](#measure).
 
 ## Replay recorded input
 

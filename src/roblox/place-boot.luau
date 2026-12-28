@@ -3,6 +3,7 @@
 local PlaceRuntime = require "./place-runtime"
 local Paths = require "../core/path"
 local Shape = require "../core/shape"
+local SpatialQueries = require "./spatial-query-fakes"
 
 type Instance = PlaceRuntime.Instance
 export type Engine = PlaceRuntime.Engine
@@ -49,6 +50,34 @@ export type Config = {
 	observe: Observer?,
 }
 export type Deps<B = unknown> = { newEngine: () -> Engine, cache: Cache<B>, host: Host<B>, files: Files }
+export type GroundOptions = {
+	read top: number?,
+	read depth: number?,
+	read ignore: { Instance }?,
+	read only: { Instance }?,
+	read includeWater: boolean?,
+	read respectCanCollide: boolean?,
+	read collisionGroup: string?,
+}
+export type GroundHit = { y: number, slopeDegrees: number, instance: Instance, material: unknown }
+export type GroundArea = {
+	read minX: number,
+	read maxX: number,
+	read minZ: number,
+	read maxZ: number,
+	read step: number,
+}
+export type GroundSurvey = {
+	samples: number,
+	misses: { { x: number, z: number } },
+	lowest: number?,
+	highest: number?,
+	steepest: number?,
+}
+export type GroundSampler = {
+	read at: (x: number, z: number) -> GroundHit?,
+	read survey: (area: GroundArea) -> GroundSurvey,
+}
 export type Report = {
 	engine: Engine,
 	runtime: Runtime,
@@ -607,6 +636,62 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 	}
 end
 
+local function groundSampler(engine: Engine, options: GroundOptions?): GroundSampler
+	local settings: GroundOptions = options or {}
+	local top, depth = settings.top or 4096, settings.depth or 8192
+	assert(Shape.finite(top), "the ground sampler top must be finite")
+	assert(depth > 0 and depth <= 15000, "the ground sampler depth must lie above 0 and at most 15000 studs")
+	assert(settings.ignore == nil or settings.only == nil, "choose ignore or only for the ground sampler, not both")
+	local types, world = engine.datatypes, engine.service "Workspace"
+	local params = types.RaycastParams.new()
+	params.FilterType = types.Enum.RaycastFilterType[if settings.only ~= nil then "Include" else "Exclude"]
+	local filter: { unknown } = {}
+	for index, instance in settings.only or settings.ignore or {} do
+		filter[index] = instance
+	end
+	params.FilterDescendantsInstances = filter
+	params.IgnoreWater = settings.includeWater ~= true
+	params.RespectCanCollide = settings.respectCanCollide == true
+	params.CollisionGroup = settings.collisionGroup or "Default"
+	local reach = types.Vector3.new(0, -depth, 0)
+	local cast = engine.environment.method(world, "Raycast")
+	local function at(x: number, z: number): GroundHit?
+		local value = cast(world, types.Vector3.new(x, top, z), reach, params)
+		if value == nil then
+			return nil
+		end
+		local hit = SpatialQueries.expectResult(value)
+		return {
+			y = hit.Position.Y,
+			slopeDegrees = math.deg(math.acos(math.clamp(hit.Normal.Y, -1, 1))),
+			instance = hit.Instance,
+			material = hit.Material,
+		}
+	end
+	return {
+		at = at,
+		survey = function(area: GroundArea): GroundSurvey
+			assert(area.step > 0 and area.step < math.huge, "a ground survey step must be positive and finite")
+			assert(area.maxX >= area.minX and area.maxZ >= area.minZ, "a ground survey area must not be reversed")
+			local survey: GroundSurvey = { samples = 0, misses = {}, lowest = nil, highest = nil, steepest = nil }
+			for x = area.minX, area.maxX, area.step do
+				for z = area.minZ, area.maxZ, area.step do
+					survey.samples += 1
+					local hit = at(x, z)
+					if hit == nil then
+						table.insert(survey.misses, { x = x, z = z })
+						continue
+					end
+					survey.lowest = math.min(survey.lowest or hit.y, hit.y)
+					survey.highest = math.max(survey.highest or hit.y, hit.y)
+					survey.steepest = math.max(survey.steepest or 0, hit.slopeDegrees)
+				end
+			end
+			return survey
+		end,
+	}
+end
+
 local function createRuntime<B>(engine: Engine, mounted: Mounted, options: PlaceRuntime.Options<B>): Runtime
 	return PlaceRuntime.create(engine, mounted, options)
 end
@@ -616,6 +701,7 @@ return {
 	FRAME_SECONDS = FRAME_SECONDS,
 	stabilizeCommit = stabilizeCommit,
 	globToPattern = globToPattern,
+	groundSampler = groundSampler,
 	scriptClass = scriptClass,
 	buildTree = buildTree,
 	createCache = PlaceRuntime.createCache,
