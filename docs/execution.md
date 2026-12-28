@@ -183,7 +183,7 @@ local results = run { bundle = modelBytes, entry = "Checks", batches = { { runId
 
 Use [Lute.cloudChecks](api/lute.md#lutecloudchecks) to pack and run server-compatible specs/journeys on `bundleHost` (caller owns discovery, clean-tree checks, model build, places, auth, acceptance).
 - **Parity registration:** Build trial with `checks.trial("probe", spec, journey, cases, seconds, bytes)` + `checks.pack`, run two independent cloud trials on a clean revision, observe via `checks.observe(batch, report).probe`, register with `checks.register(registry, spec, journey, localReport, first, second, commit)`, and save `checks.serialize(registry)`.
-- **Admitted run:** `checks.select` → `checks.plan` → `checks.build` → `checks.dispatch(host, places, bytes, plan.batches, runId, onBatch?)` → `checks.reports(batch, report, plan.covered)`. For worker delivery, validate with `checks.deliver` and write `Lute.encode(report)`. Keep unregistered/missing selectors local and never replace assertion failures with retries.
+- **Admitted run:** `checks.select` → `checks.plan` → `checks.build` → `checks.dispatch(host, places, bytes, plan.batches, runId, onBatch?)` → `checks.reports(batch, report, plan.covered)`. For worker delivery of a whole spec or a journey, validate with `checks.deliver` (the unit ID is `group.id .. ":" .. spec`) and write `Lute.encode(report)`. Journey rows carry no source, so a `tests` producer that delivers one lists the spec in `silent` and its case IDs in `cases`. Keep unregistered/missing selectors local and never replace assertion failures with retries.
 
 ### Published task
 

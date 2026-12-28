@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.25.5
+
+- `Lute.cloudChecks.deliver` now accepts journey groups as well as whole specs. It binds the worker unit, commit and registered case digest, and requires the report to hold exactly the journey's selected cases in order.
+
 ## 0.25.4
 
 - Updated `Lute.openCloud.bundleHost` to retry transient HTTP `408`/`500`/`502`/`504` responses on idempotent `poll`, `logs`, and `download` calls (keeping non-idempotent `submit` strictly retrying `429`/`503`) so transient Open Cloud poll errors no longer drop healthy running batches.

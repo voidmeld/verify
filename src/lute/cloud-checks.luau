@@ -158,7 +158,8 @@ local function deliver(batch: Core.PlanBatch, group: Group, report: Core.Report,
 	assert(
 		#batch.units == 1
 			and #(unit.requires or {}) == 0
-			and not group.journey
+			and #group.paths == 1
+			and (group.journey or not group.cases)
 			and unit.locator == group.paths[1]
 			and unit.id == group.id .. ":" .. unit.locator,
 		"wrong cloud worker batch"
@@ -171,6 +172,12 @@ local function deliver(batch: Core.PlanBatch, group: Group, report: Core.Report,
 			and Planner.signature(checked, false) == group.proof.ids,
 		"wrong cloud worker report"
 	)
+	if group.cases then
+		assert(checked.total == #group.cases, "wrong cloud worker cases")
+		for index, id in group.cases do
+			assert(checked.results[index].id == id, "wrong cloud worker cases")
+		end
+	end
 	return checked
 end
 
