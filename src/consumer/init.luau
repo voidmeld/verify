@@ -185,22 +185,45 @@ local function declaredNames(source: string): { [string]: boolean }
 	return declared
 end
 
-local function addMatches(
-	findings: { Finding },
-	source: string,
-	pattern: string,
-	code: string,
-	why: string,
-	fix: string
-)
-	local from = 1
+local RULES: { [string]: { why: string, fix: string } } = {
+	VRF001 = {
+		why = "portable verification must not choose ambient scheduling",
+		fix = "express yielding or deadlines through the executor contract",
+	},
+	VRF002 = {
+		why = "portable verification must not read an ambient clock",
+		fix = "use executor-supplied time or a deterministic fixture clock",
+	},
+	VRF003 = {
+		why = "portable verification must not reach into a host directly",
+		fix = "inject a host fixture and declare its capability",
+	},
+	VRF004 = {
+		why = "a verification specification must not acquire external mutation authority",
+		fix = "move the authorized operation into a product-owned executor",
+	},
+	VRF005 = {
+		why = "verification specifications are control-plane code without a measured native-codegen case",
+		fix = "remove the annotation; benchmark a compute-bound kernel separately if one emerges",
+	},
+	VRF006 = {
+		why = "verification specifications must not enter a production manifest",
+		fix = "exclude *.verify.luau from the production source graph",
+	},
+	VRF007 = {
+		why = "the Verify framework must not enter a production manifest",
+		fix = "mount Verify only in verification-specific manifests or places",
+	},
+}
+
+local function addMatches(findings: { Finding }, code: string, source: string, pattern: string)
+	local rule, from = RULES[code], 1
 	while true do
 		local first, last = string.find(source, pattern, from)
-		if first == nil then
+		if first == nil or last == nil then
 			break
 		end
-		table.insert(findings, { code = code, offset = first, why = why, fix = fix })
-		assert(last ~= nil)
+		table.insert(findings, { code = code, offset = first, why = rule.why, fix = rule.fix })
 		from = last + 1
 	end
 end
@@ -264,74 +287,25 @@ local function scan(contents: string, path: string, ruleset: Ruleset): { Finding
 	local findings: { Finding } = {}
 	if isPortable(path, ruleset) then
 		for _, pattern in { "task%.wait%s*%(", "task%.delay%s*%(", "task%.spawn%s*%(" } do
-			addMatches(
-				findings,
-				source,
-				pattern,
-				"VRF001",
-				"portable verification must not choose ambient scheduling",
-				"express yielding or deadlines through the executor contract"
-			)
+			addMatches(findings, "VRF001", source, pattern)
 		end
 		if not declared.wait then
-			addMatches(
-				findings,
-				globals,
-				"%f[%w_]wait%s*%(",
-				"VRF001",
-				"portable verification must not choose ambient scheduling",
-				"express yielding or deadlines through the executor contract"
-			)
+			addMatches(findings, "VRF001", globals, "%f[%w_]wait%s*%(")
 		end
-		addMatches(
-			findings,
-			source,
-			"os%.clock%s*%(",
-			"VRF002",
-			"portable verification must not read an ambient clock",
-			"use executor-supplied time or a deterministic fixture clock"
-		)
+		addMatches(findings, "VRF002", source, "os%.clock%s*%(")
 		if not declared.tick then
-			addMatches(
-				findings,
-				globals,
-				"%f[%w_]tick%s*%(",
-				"VRF002",
-				"portable verification must not read an ambient clock",
-				"use executor-supplied time or a deterministic fixture clock"
-			)
+			addMatches(findings, "VRF002", globals, "%f[%w_]tick%s*%(")
 		end
 		for _, name in ruleset.hostGlobals do
 			if not declared[name] then
-				addMatches(
-					findings,
-					globals,
-					"%f[%w_]" .. name .. "%f[^%w_]",
-					"VRF003",
-					"portable verification must not reach into a host directly",
-					"inject a host fixture and declare its capability"
-				)
+				addMatches(findings, "VRF003", globals, "%f[%w_]" .. name .. "%f[^%w_]")
 			end
 		end
 	end
 	for _, name in ruleset.externalMutationMembers do
-		addMatches(
-			findings,
-			source,
-			"[%.:]" .. name .. "%s*%(",
-			"VRF004",
-			"a verification specification must not acquire external mutation authority",
-			"move the authorized operation into a product-owned executor"
-		)
+		addMatches(findings, "VRF004", source, "[%.:]" .. name .. "%s*%(")
 	end
-	addMatches(
-		findings,
-		contents,
-		"%-%-!native",
-		"VRF005",
-		"verification specifications are control-plane code without a measured native-codegen case",
-		"remove the annotation; benchmark a compute-bound kernel separately if one emerges"
-	)
+	addMatches(findings, "VRF005", contents, "%-%-!native")
 	table.sort(findings, function(left: Finding, right: Finding)
 		return if left.offset == right.offset then left.code < right.code else left.offset < right.offset
 	end)
@@ -342,20 +316,12 @@ local function scanProductionPaths(paths: { string }): { ProductionFinding }
 	local findings: { ProductionFinding } = {}
 	for _, path in paths do
 		local normalized = string.gsub(path, "\\", "/")
-		if string.match(normalized, "%.verify%.luau$") ~= nil then
-			table.insert(findings, {
-				code = "VRF006",
-				path = path,
-				why = "verification specifications must not enter a production manifest",
-				fix = "exclude *.verify.luau from the production source graph",
-			})
-		elseif string.find("/" .. string.lower(normalized) .. "/", "/verify/", 1, true) ~= nil then
-			table.insert(findings, {
-				code = "VRF007",
-				path = path,
-				why = "the Verify framework must not enter a production manifest",
-				fix = "mount Verify only in verification-specific manifests or places",
-			})
+		local code = if string.match(normalized, "%.verify%.luau$") ~= nil
+			then "VRF006"
+			elseif string.find("/" .. string.lower(normalized) .. "/", "/verify/", 1, true) ~= nil then "VRF007"
+			else nil
+		if code ~= nil then
+			table.insert(findings, { code = code, path = path, why = RULES[code].why, fix = RULES[code].fix })
 		end
 	end
 	table.sort(findings, function(left: ProductionFinding, right: ProductionFinding)

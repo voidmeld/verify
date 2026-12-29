@@ -16,13 +16,8 @@ local DEFAULT_COMMAND_DEADLINE = 300
 local DEFAULT_LOG_BYTES = 65536
 local ID_PATTERN = "^[%w][%w%-_%.]*$"
 local KINDS: { [string]: boolean } = { tests = true, command = true, build = true, native = true, benchmark = true }
+local must = GateJob.must
 local EXIT_CLASSES: { [string]: boolean } = { passed = true, failed = true, deferred = true, unsupported = true }
-
-local function must(ok: boolean, msg: string, level: number?)
-	if not ok then
-		error(msg, level or 4)
-	end
-end
 
 local function hasAny(...: unknown): boolean
 	for i = 1, select("#", ...) do

@@ -68,14 +68,22 @@ local function selected(config: Selection): { string }
 	return found
 end
 
+local function eachSource(config: Selection, suffixes: { string }?, visit: (path: string, source: string) -> ())
+	local selection = table.clone(config)
+	selection.suffixes = suffixes or config.suffixes
+	local prefix = (config.root or ".") .. "/"
+	for _, path in selected(selection) do
+		visit(path, fs.readFileToString(prefix .. path))
+	end
+end
+
 local function leakage(config: Scan): { string }
 	local findings: { string } = {}
-	local prefix = (config.root or ".") .. "/"
-	for _, path in selected(config) do
-		for _, finding in Denylist.scan(path, fs.readFileToString(prefix .. path), config.rules, config.allowedLiterals) do
+	eachSource(config, nil, function(path, source)
+		for _, finding in Denylist.scan(path, source, config.rules, config.allowedLiterals) do
 			findings[#findings + 1] = finding
 		end
-	end
+	end)
 	return findings
 end
 
@@ -100,26 +108,24 @@ local function boundary(config: Boundary): { string }
 	return findings
 end
 
+local WEAKENED: { { find: (source: string) -> { number }, why: string } } = {
+	{ find = Policy.nonStrict, why = "weakening strict checking is forbidden" },
+	{ find = Policy.casts, why = "type casts are forbidden" },
+	{ find = Policy.explicitAny, why = "explicit any is forbidden" },
+}
+
 local function noAny(config: Selection): { string }
-	local selection = table.clone(config)
-	selection.suffixes = { ".luau", ".lua" }
 	local findings: { string } = {}
-	local prefix = (config.root or ".") .. "/"
-	for _, path in selected(selection) do
-		local source = fs.readFileToString(prefix .. path)
+	eachSource(config, { ".luau", ".lua" }, function(path, source)
 		if string.match(source, "^%-%-!strict%s") == nil then
 			findings[#findings + 1] = path .. ":1: maintained Luau requires --!strict"
 		end
-		for _, line in Policy.nonStrict(source) do
-			findings[#findings + 1] = ("%s:%d: weakening strict checking is forbidden"):format(path, line)
+		for _, rule in WEAKENED do
+			for _, line in rule.find(source) do
+				findings[#findings + 1] = ("%s:%d: %s"):format(path, line, rule.why)
+			end
 		end
-		for _, line in Policy.casts(source) do
-			findings[#findings + 1] = ("%s:%d: type casts are forbidden"):format(path, line)
-		end
-		for _, line in Policy.explicitAny(source) do
-			findings[#findings + 1] = ("%s:%d: explicit any is forbidden"):format(path, line)
-		end
-	end
+	end)
 	return findings
 end
 
@@ -132,19 +138,15 @@ local SPEC_STYLE: { { pattern: string, why: string } } = {
 }
 
 local function specStyle(config: Selection): { string }
-	local selection = table.clone(config)
-	selection.suffixes = { ".verify.luau" }
 	local findings: { string } = {}
-	local prefix = (config.root or ".") .. "/"
-	for _, path in selected(selection) do
-		local source = fs.readFileToString(prefix .. path)
+	eachSource(config, { ".verify.luau" }, function(path, source)
 		for _, rule in SPEC_STYLE do
 			local at = string.find(source, rule.pattern)
 			if at ~= nil then
 				findings[#findings + 1] = ("%s:%d: %s"):format(path, Walk.lineOf(source, at), rule.why)
 			end
 		end
-	end
+	end)
 	return findings
 end
 

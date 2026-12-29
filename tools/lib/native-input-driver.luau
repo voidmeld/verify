@@ -1,18 +1,13 @@
 --!strict
 
-local Core = require "../../src/core"
 local Files = require "../../src/lute/files"
 local Lute = require "../../src/lute"
-local NativeCode = require "./native-code"
+local NativeRunner = require "./native-runner"
 
 local FIXTURES = { "tests/fixtures/input-device-mouse.luau", "tests/fixtures/input-device-touches.luau" }
-local CODE = [==[
-local root = game:GetService("ReplicatedStorage").VerifyInputDriver
-local Core = require(root.src.core)
-local Roblox = require(root.src.roblox)
+local CASES = [==[
 local fixtures = root.tests.fixtures
 local simulator = game:GetService("StudioDeviceSimulatorService")
-local harness = Core.createHarness { now = os.clock }
 local function drive(name, body)
 	harness:case(name, function(check)
 		local driver = assert(Roblox.inputHost.native(), "UserInputService:CreateVirtualInput is unavailable")
@@ -34,10 +29,6 @@ drive("native device touches", function(device)
 	assert(ok, result)
 	return result
 end)
-return game:GetService("HttpService"):JSONEncode(Roblox.reportChannel.envelope(runId, harness:run {
-	executor = "native-input-driver",
-	environment = { engineVersion = version() },
-}))
 ]==]
 
 return function()
@@ -48,17 +39,15 @@ return function()
 		modules = FIXTURES,
 		rootName = "VerifyInputDriver",
 	}
-	local result = Lute.studio.run {
+	local report = NativeRunner {
 		place = place,
-		worker = "tools/studio-worker.luau",
+		root = "VerifyInputDriver",
+		executor = "native-input-driver",
 		context = "Client",
 		device = "hd_1080",
 		deadlineSeconds = 120,
-		code = NativeCode("VerifyInputDriver", CODE),
+		cases = CASES,
 	}
-	assert(result.status == "returned", result.detail)
-	local report = Core.decode(result.report)
-	print(Core.format(report))
 	for _, case in report.results do
 		for _, artifact in case.artifacts do
 			print(case.name .. "\n  " .. string.gsub(artifact.content or "", "\n", "\n  "))

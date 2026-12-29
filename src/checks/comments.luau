@@ -7,6 +7,7 @@ local syntax = require "@std/syntax"
 local Walk = require "./walk"
 local Text = require "./comment-text"
 local Repository = require "./repository"
+local SourceScan = require "./source-scan"
 
 type Removal = { start: number, finish: number }
 export type Config = {
@@ -51,18 +52,8 @@ local function check(config: Config): { string }
 					local start = lineStart + item.location.beginColumn - 1
 					local finish = start + #item.text - 1
 					assert(string.sub(text, start, finish) == item.text, "could not locate comment trivia")
-					local allowed = false
-					if
-						not config.lineDirectives
-						or string.match(string.sub(text, lineStart, start - 1), "^[ \t]*$") ~= nil
-					then
-						for _, pattern in patterns do
-							if string.match(item.text, pattern) ~= nil then
-								allowed = true
-								break
-							end
-						end
-					end
+					local alone = string.match(string.sub(text, lineStart, start - 1), "^[ \t]*$") ~= nil
+					local allowed = (alone or not config.lineDirectives) and SourceScan.matchesAny(item.text, patterns)
 					local fragments = config.licenseFragments
 					if not allowed and fragments ~= nil then
 						local license = true

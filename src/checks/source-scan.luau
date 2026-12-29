@@ -74,4 +74,13 @@ local function reconcile<Hit, Entry>(
 	return { hits = open, stale = stale }
 end
 
-return { normalize = normalize, inRoots = inRoots, collect = collect, reconcile = reconcile }
+local function matchesAny(text: string, patterns: { string }): boolean
+	for _, pattern in patterns do
+		if string.match(text, pattern) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+return { matchesAny = matchesAny, normalize = normalize, inRoots = inRoots, collect = collect, reconcile = reconcile }

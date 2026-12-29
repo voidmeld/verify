@@ -140,12 +140,9 @@ local function validate(report: Types.Report, policy: Policy): Result
 		assert(declared, "validation needs the expected build, directly or from an outcome that carries one")
 	assert(expected.digest ~= "", "the expected build needs a digest")
 	local requireClean = if expected.requireClean ~= nil then expected.requireClean else policy.requireClean ~= false
-	assert(#policy.required > 0, "required coverage must not be empty")
+	local cells = expand(policy.required)
 	local now = policy.now()
 	assert(Shape.finiteNonnegative(now), "the injected clock must return a finite non-negative time")
-	for _, requirement in policy.required do
-		checkedRequirement(requirement)
-	end
 
 	local issues: { Issue } = {}
 	local reported: { [string]: boolean } = {}
@@ -289,155 +286,142 @@ local function validate(report: Types.Report, policy: Policy): Result
 			local key = artifact.name .. "\0" .. device
 			local prior = seen[key]
 			if prior ~= nil then
-				if prior.sha256 == artifact.sha256 then
-					refuse(
-						"duplicate_observation",
-						subject,
-						("artifact %s on %s recorded twice"):format(artifact.name, device)
+				local twice = prior.sha256 == artifact.sha256
+				refuse(
+					if twice then "duplicate_observation" else "conflicting_observation",
+					subject,
+					("artifact %s on %s recorded %s"):format(
+						artifact.name,
+						device,
+						if twice then "twice" else "with different content"
 					)
-				else
-					refuse(
-						"conflicting_observation",
-						subject,
-						("artifact %s on %s recorded with different content"):format(artifact.name, device)
-					)
-				end
+				)
 			end
 			seen[key] = artifact
 		end
 	end
 
 	local verified = 0
-	for _, requirement in policy.required do
-		local result = cases[requirement.caseId]
-		for _, actor in requirement.actors do
-			for _, name in requirement.checkpoints do
-				for _, device in requirement.devices do
-					local subject = ("%s / %s / %s / %s"):format(requirement.caseId, actor, name, device)
-					if result == nil then
-						refuse("missing_case", subject, "the report has no such case")
-						continue
-					end
-					if conflicted[result.id] then
-						refuse("conflicting_case", subject, "the report records this case more than once")
-						continue
-					end
-					if result.status ~= "passed" then
-						refuse("case_not_passed", subject, "the case status is " .. result.status)
-						continue
-					end
-					local evidence = result.evidence
-					local checkpoint: Checkpoint? = nil
-					if evidence ~= nil then
-						for _, candidate in evidence.checkpoints do
-							if candidate.actor == actor and candidate.name == name then
-								checkpoint = candidate
-							end
-						end
-					end
-					if evidence == nil or checkpoint == nil then
-						refuse("missing_observation", subject, "no checkpoint was recorded for this actor and name")
-						continue
-					end
-					local observed = assert(checkpoint)
-					scan(observed, subject)
-					local matching: { Artifact } = {}
-					local otherDevices: { string } = {}
-					for _, artifact in observed.artifacts do
-						local provenance = artifact.provenance
-						if requirement.mediaType ~= nil and artifact.mediaType ~= requirement.mediaType then
-							continue
-						end
-						if provenance == nil or provenance.device == device then
-							table.insert(matching, artifact)
-						elseif not contains(otherDevices, provenance.device) then
-							table.insert(otherDevices, provenance.device)
-						end
-					end
-					if #matching == 0 then
+	for _, cell in cells do
+		local result, actor, name, device = cases[cell.caseId], cell.actor, cell.checkpoint, cell.device
+		local subject = ("%s / %s / %s / %s"):format(cell.caseId, actor, name, device)
+		if result == nil then
+			refuse("missing_case", subject, "the report has no such case")
+			continue
+		end
+		if conflicted[result.id] then
+			refuse("conflicting_case", subject, "the report records this case more than once")
+			continue
+		end
+		if result.status ~= "passed" then
+			refuse("case_not_passed", subject, "the case status is " .. result.status)
+			continue
+		end
+		local evidence = result.evidence
+		local checkpoint: Checkpoint? = nil
+		if evidence ~= nil then
+			for _, candidate in evidence.checkpoints do
+				if candidate.actor == actor and candidate.name == name then
+					checkpoint = candidate
+				end
+			end
+		end
+		if evidence == nil or checkpoint == nil then
+			refuse("missing_observation", subject, "no checkpoint was recorded for this actor and name")
+			continue
+		end
+		local observed = assert(checkpoint)
+		scan(observed, subject)
+		local matching: { Artifact } = {}
+		local otherDevices: { string } = {}
+		for _, artifact in observed.artifacts do
+			local provenance = artifact.provenance
+			if cell.mediaType ~= nil and artifact.mediaType ~= cell.mediaType then
+				continue
+			end
+			if provenance == nil or provenance.device == device then
+				table.insert(matching, artifact)
+			elseif not contains(otherDevices, provenance.device) then
+				table.insert(otherDevices, provenance.device)
+			end
+		end
+		if #matching == 0 then
+			refuse(
+				if #otherDevices > 0 then "wrong_device" else "missing_observation",
+				subject,
+				if #otherDevices > 0
+					then "observed only on " .. table.concat(otherDevices, ", ")
+					else "the checkpoint holds no matching artifact"
+			)
+			continue
+		end
+		local kinds: { Provenance.ReviewKind } = cell.reviews or {}
+		local allSound = true
+		for _, artifact in matching do
+			if not sound(artifact, result, actor, name, subject .. " / " .. artifact.name) then
+				allSound = false
+			end
+		end
+		if allSound then
+			verified += 1
+		end
+		for _, kind in kinds do
+			local found = 0
+			local covered: { [string]: boolean } = {}
+			local reviewSubject = subject .. " / " .. kind .. " review"
+			for _, review in evidence.reviews do
+				if review.actor ~= actor or review.checkpoint ~= name or review.kind ~= kind then
+					continue
+				end
+				found += 1
+				if review.judgment.status ~= "passed" then
+					refuse(
+						"review_not_passed",
+						reviewSubject,
+						"reviewer " .. review.judgment.reviewer .. " recorded " .. review.judgment.status
+					)
+				end
+				if review.judged == nil or #review.judged == 0 then
+					refuse("review_unbound", reviewSubject, "the review names no judged artifact")
+					continue
+				end
+				for _, digest in review.judged do
+					covered[digest] = true
+				end
+			end
+			if found == 0 then
+				refuse("missing_review", reviewSubject, "no review of this kind is recorded for the checkpoint")
+				continue
+			end
+			local reviewable = 0
+			for _, artifact in matching do
+				if matchesKind(artifact, kind) then
+					reviewable += 1
+					if artifact.sha256 == nil or not covered[artifact.sha256] then
 						refuse(
-							if #otherDevices > 0 then "wrong_device" else "missing_observation",
-							subject,
-							if #otherDevices > 0
-								then "observed only on " .. table.concat(otherDevices, ", ")
-								else "the checkpoint holds no matching artifact"
+							"review_wrong_artifact",
+							reviewSubject,
+							"artifact " .. artifact.name .. " was not among the judged content"
 						)
-						continue
 					end
-					local kinds: { Provenance.ReviewKind } = requirement.reviews or {}
-					local allSound = true
-					for _, artifact in matching do
-						if not sound(artifact, result, actor, name, subject .. " / " .. artifact.name) then
-							allSound = false
-						end
+				end
+			end
+			if reviewable == 0 then
+				refuse("missing_observation", reviewSubject, "no artifact of this kind exists to review")
+			end
+			for digest in covered do
+				local present = false
+				for _, artifact in observed.artifacts do
+					if artifact.sha256 == digest then
+						present = true
 					end
-					if allSound then
-						verified += 1
-					end
-					for _, kind in kinds do
-						local found = 0
-						local covered: { [string]: boolean } = {}
-						local reviewSubject = subject .. " / " .. kind .. " review"
-						for _, review in evidence.reviews do
-							if review.actor ~= actor or review.checkpoint ~= name or review.kind ~= kind then
-								continue
-							end
-							found += 1
-							if review.judgment.status ~= "passed" then
-								refuse(
-									"review_not_passed",
-									reviewSubject,
-									"reviewer " .. review.judgment.reviewer .. " recorded " .. review.judgment.status
-								)
-							end
-							if review.judged == nil or #review.judged == 0 then
-								refuse("review_unbound", reviewSubject, "the review names no judged artifact")
-								continue
-							end
-							for _, digest in review.judged do
-								covered[digest] = true
-							end
-						end
-						if found == 0 then
-							refuse(
-								"missing_review",
-								reviewSubject,
-								"no review of this kind is recorded for the checkpoint"
-							)
-							continue
-						end
-						local reviewable = 0
-						for _, artifact in matching do
-							if matchesKind(artifact, kind) then
-								reviewable += 1
-								if artifact.sha256 == nil or not covered[artifact.sha256] then
-									refuse(
-										"review_wrong_artifact",
-										reviewSubject,
-										"artifact " .. artifact.name .. " was not among the judged content"
-									)
-								end
-							end
-						end
-						if reviewable == 0 then
-							refuse("missing_observation", reviewSubject, "no artifact of this kind exists to review")
-						end
-						for digest in covered do
-							local present = false
-							for _, artifact in observed.artifacts do
-								if artifact.sha256 == digest then
-									present = true
-								end
-							end
-							if not present then
-								refuse(
-									"review_wrong_artifact",
-									reviewSubject,
-									"judged content " .. digest .. " is not at this checkpoint"
-								)
-							end
-						end
-					end
+				end
+				if not present then
+					refuse(
+						"review_wrong_artifact",
+						reviewSubject,
+						"judged content " .. digest .. " is not at this checkpoint"
+					)
 				end
 			end
 		end

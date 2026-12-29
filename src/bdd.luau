@@ -297,10 +297,14 @@ local function summary(report: Report, lines: { string })
 	table.insert(lines, ("Time:   %.2fms"):format(report.durationMicros / 1000))
 end
 
-local function formatResults(report: Report, title: string?): string
+local function format(report: Report, title: string?, failuresOnly: boolean): string
 	local lines = { title or "Verify" }
 	for _, result in report.results do
-		local glyph = if result.status == "skipped" then "⊘" elseif result.status == "passed" then "✓" else "✗"
+		if failuresOnly and result.status == "passed" then
+			continue
+		end
+		local skipped = result.status == "skipped" and not failuresOnly
+		local glyph = if skipped then "⊘" elseif result.status == "passed" then "✓" else "✗"
 		table.insert(lines, ("%s %s (%.2fms)"):format(glyph, label(result), result.durationMicros / 1000))
 		detailLines(result, lines)
 	end
@@ -308,16 +312,12 @@ local function formatResults(report: Report, title: string?): string
 	return table.concat(lines, "\n")
 end
 
+local function formatResults(report: Report, title: string?): string
+	return format(report, title, false)
+end
+
 local function formatFailures(report: Report, title: string?): string
-	local lines = { title or "Verify" }
-	for _, result in report.results do
-		if result.status ~= "passed" then
-			table.insert(lines, ("✗ %s (%.2fms)"):format(label(result), result.durationMicros / 1000))
-			detailLines(result, lines)
-		end
-	end
-	summary(report, lines)
-	return table.concat(lines, "\n")
+	return format(report, title, true)
 end
 
 return {

@@ -82,9 +82,6 @@ local function parse(
 		lines,
 		decode,
 		function(t: Transcript.Transcript, event: unknown, at: number?)
-			if onEvent ~= nil then
-				onEvent(event)
-			end
 			local kind = textOf(field(event, "type"))
 			if kind == "thread.started" then
 				t.session, t.startupSeconds = textOf(field(event, "thread_id")) or t.session, t.startupSeconds or at
@@ -153,7 +150,8 @@ local function parse(
 			elseif kind == "error" then
 				streamError = textOf(field(event, "message")) or streamError
 			end
-		end
+		end,
+		onEvent
 	)
 	if failedTurn then
 		transcript.status, transcript.subtype = "error", "turn.failed"

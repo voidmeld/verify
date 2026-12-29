@@ -8,12 +8,12 @@ local Core = require "../../src/core"
 local Entry = require "../../src/roblox/case-entry"
 local Multi = require "../../src/roblox/multiplayer"
 
-local show = Probe.show
+local show, mk = Probe.show, Probe.make
 
 local factory: Entry.Factory = function(host)
 	assert(host == "simulator" or host == "studio", "this entry runs inside a simulated place or Studio")
 	local simulated, g = host == "simulator", getfenv(0)
-	local game, task, new = g.game, g.task, g.Instance.new
+	local game, task = g.game, g.task
 	local storage, ws, players =
 		game:GetService "ReplicatedStorage", game:GetService "Workspace", game:GetService "Players"
 	local ss, rf = game:GetService "ServerStorage", game:GetService "ReplicatedFirst"
@@ -21,11 +21,6 @@ local factory: Entry.Factory = function(host)
 	local received: { string }, origins: { [string]: number } = {}, {}
 	local departures, deaths, orders = 0, 0, Order.steps()
 	local crate, parcel, body = g.nothing, g.nothing, g.nothing
-	local function mk(c: string, n: string, p: unknown)
-		local item = new(c)
-		item.Name, item.Parent = n, p
-		return item
-	end
 	local function named(v: unknown)
 		return assert(players:FindFirstChild(v), "missing player " .. tostring(v))
 	end

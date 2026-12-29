@@ -27,15 +27,6 @@ local function normalize(text: string): string
 	return SourceScan.normalize(text, 160)
 end
 
-local function matchesAny(path: string, patterns: { string }): boolean
-	for _, pattern in patterns do
-		if string.match(path, pattern) ~= nil then
-			return true
-		end
-	end
-	return false
-end
-
 local function lookupOrLiteral(text: string): boolean
 	local from = 1
 	while true do
@@ -87,14 +78,14 @@ end
 
 local function lintFile(path: string, contents: string, config: Config): { Hit }
 	local hits: { Hit } = {}
-	if matchesAny(path, config.skipPaths) then
+	if SourceScan.matchesAny(path, config.skipPaths) then
 		return hits
 	end
 	local fields: { [string]: boolean } = {}
 	for _, field in config.displayFields do
 		fields[field] = true
 	end
-	local teardown, inBlock, lineNumber, previous = matchesAny(path, config.teardownPaths), false, 0, ""
+	local teardown, inBlock, lineNumber, previous = SourceScan.matchesAny(path, config.teardownPaths), false, 0, ""
 	for raw in (contents .. "\n"):gmatch "([^\n]*)\n" do
 		lineNumber += 1
 		local text = string.match(raw, "^%s*(.-)%s*$") or ""

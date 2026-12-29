@@ -13,7 +13,7 @@ type Object = {
 	PlayerAdded: { Connect: (unknown, (Player) -> ()) -> () },
 }
 type Player = Probe.Spawner & { FindFirstChildOfClass: (Player, string) -> Object? }
-type Globals = { game: { GetService: (unknown, string) -> Object }, Instance: { new: (string) -> Object } }
+type Globals = { game: { GetService: (unknown, string) -> Object } }
 
 local REMOTES: { [string]: string } = {
 	Event = "RemoteEvent",
@@ -31,12 +31,8 @@ return function(own: { read Name: string }?)
 		return
 	end
 	local globals: Globals = getfenv(0)
-	local game, new = globals.game, globals.Instance.new
-	local function mk(class: string, name: string, parent: unknown): Object
-		local item = new(class)
-		item.Name, item.Parent = name, parent
-		return item
-	end
+	local game = globals.game
+	local mk: (class: string, name: string, parent: unknown) -> Object = Probe.make
 	local folder = mk("Folder", "Lobby", nil)
 	folder:SetAttribute("Score", 0)
 	for name, class in REMOTES do

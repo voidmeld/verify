@@ -33,6 +33,11 @@ local packages = {
 	package("Checks", "src/checks"),
 }
 
+local coreRules: { Policy.Rule } = {}
+for _, token in { "@std/", "@lute/", "game", "script", "Instance", "task.", "process", "filesystem" } do
+	table.insert(coreRules, { pattern = token, plain = true, why = "forbidden core token" })
+end
+
 local config: {
 	boundary: Repository.Boundary,
 	leakage: Repository.Scan,
@@ -46,16 +51,7 @@ local config: {
 		boundary = {
 			root = "src/core",
 			allowEmpty = true,
-			rules = {
-				{ pattern = "@std/", plain = true, why = "forbidden core token" },
-				{ pattern = "@lute/", plain = true, why = "forbidden core token" },
-				{ pattern = "game", plain = true, why = "forbidden core token" },
-				{ pattern = "script", plain = true, why = "forbidden core token" },
-				{ pattern = "Instance", plain = true, why = "forbidden core token" },
-				{ pattern = "task.", plain = true, why = "forbidden core token" },
-				{ pattern = "process", plain = true, why = "forbidden core token" },
-				{ pattern = "filesystem", plain = true, why = "forbidden core token" },
-			},
+			rules = coreRules,
 		},
 		leakage = {
 			suffixes = { ".luau", ".lua", ".md", ".json", ".toml", ".txt", ".yml", ".yaml" },

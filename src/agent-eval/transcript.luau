@@ -123,7 +123,8 @@ end
 local function stream(
 	lines: { Services.Line },
 	decode: (text: string) -> unknown,
-	onEvent: (t: Transcript, event: unknown, at: number?) -> ()
+	onEvent: (t: Transcript, event: unknown, at: number?) -> (),
+	observe: ((event: unknown) -> ())?
 ): (Transcript, boolean)
 	local t: Transcript = {
 		status = "incomplete",
@@ -157,6 +158,9 @@ local function stream(
 		t.events += 1
 		local at = line.at
 		timed = timed and at ~= nil
+		if observe ~= nil then
+			observe(event)
+		end
 		onEvent(t, event, at)
 		t.lastAt = at or t.lastAt
 	end

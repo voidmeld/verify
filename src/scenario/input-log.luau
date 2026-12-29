@@ -268,13 +268,13 @@ local function replay(events: { Event }, device: Player.Device, clock: Clock, op
 	local startedAt = clock.now()
 	local cursorX = 0
 	local cursorY = 0
-	local function track(id: string, down: boolean, release: (() -> ())?)
-		if down and release ~= nil then
+	local function track(id: string, down: boolean, release: () -> ())
+		if down then
 			if held[id] == nil then
 				order[#order + 1] = id
 			end
 			held[id] = release
-		elseif not down and held[id] ~= nil then
+		elseif held[id] ~= nil then
 			held[id] = nil
 			table.remove(order, assert(table.find(order, id)))
 		end
@@ -289,52 +289,28 @@ local function replay(events: { Event }, device: Player.Device, clock: Clock, op
 			if k == "key" then
 				local c = assert(e.code)
 				device.key(c, down)
-				track(
-					"key:" .. c,
-					down,
-					if down
-						then function()
-							device.key(c, false)
-						end
-						else nil
-				)
+				track("key:" .. c, down, function()
+					device.key(c, false)
+				end)
 			elseif k == "gamepad" then
 				local b = assert(e.button)
 				device.gamepad(b, down)
-				track(
-					"gamepad:" .. b,
-					down,
-					if down
-						then function()
-							device.gamepad(b, false)
-						end
-						else nil
-				)
+				track("gamepad:" .. b, down, function()
+					device.gamepad(b, false)
+				end)
 			elseif k == "touch" then
 				local x, y = assert(e.x), assert(e.y)
 				device.touch(x, y, down)
-				track(
-					"touch",
-					down,
-					if down
-						then function()
-							device.touch(x, y, false)
-						end
-						else nil
-				)
+				track("touch", down, function()
+					device.touch(x, y, false)
+				end)
 			elseif k == "mouse" then
 				local x, y, m, b = assert(e.x), assert(e.y), assert(device.mouse), assert(BUTTONS[assert(e.button)])
 				cursorX, cursorY = x, y
 				m(b, x, y, down)
-				track(
-					"mouse:" .. b,
-					down,
-					if down
-						then function()
-							m(b, cursorX, cursorY, false)
-						end
-						else nil
-				)
+				track("mouse:" .. b, down, function()
+					m(b, cursorX, cursorY, false)
+				end)
 			elseif k == "move" then
 				cursorX, cursorY = assert(e.x), assert(e.y)
 				assert(device.move)(cursorX, cursorY)
@@ -344,40 +320,22 @@ local function replay(events: { Event }, device: Player.Device, clock: Clock, op
 				local name, x, y, st = assert(e.stick), assert(e.x), assert(e.y), assert(device.stick)
 				st(name, x, y)
 				local active = x ~= 0 or y ~= 0
-				track(
-					"stick:" .. name,
-					active,
-					if active
-						then function()
-							st(name, 0, 0)
-						end
-						else nil
-				)
+				track("stick:" .. name, active, function()
+					st(name, 0, 0)
+				end)
 			elseif k == "trigger" then
 				local name, v, tr = assert(e.trigger), assert(e.value), assert(device.trigger)
 				tr(name, v)
-				track(
-					"trigger:" .. name,
-					v > 0,
-					if v > 0
-						then function()
-							tr(name, 0)
-						end
-						else nil
-				)
+				track("trigger:" .. name, v > 0, function()
+					tr(name, 0)
+				end)
 			elseif k == "finger" then
 				local id, x, y, fn = assert(e.id), assert(e.x), assert(e.y), assert(device.finger)
 				fn(id, x, y, assert(e.phase))
 				local active = e.phase ~= "end"
-				track(
-					"finger:" .. tostring(id),
-					active,
-					if active
-						then function()
-							fn(id, x, y, "end")
-						end
-						else nil
-				)
+				track("finger:" .. tostring(id), active, function()
+					fn(id, x, y, "end")
+				end)
 			else
 				local name = assert(e.name)
 				result.marks[#result.marks + 1] = name
