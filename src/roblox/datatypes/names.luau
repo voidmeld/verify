@@ -11,12 +11,11 @@ export type Behavior = {
 }
 
 local proxyMetatable = getmetatable
-local function weak<K, V>(values: { [K]: V })
-	setmetatable(values, { __mode = "kvs" })
+local function weak<K, V>(): { [K]: V }
+	return setmetatable({}, { __mode = "kvs" })
 end
 
-local registered: { [unknown]: string } = {}
-weak(registered)
+local registered = weak<<unknown, string>>()
 local registeredMeta: { [unknown]: string } = {}
 local kindByMeta: { [unknown]: Behavior } = {}
 local fieldStore: { [unknown]: Fields } = setmetatable({}, { __mode = "ks" })
@@ -47,13 +46,13 @@ local function readOnly(member: unknown, owner: string): never
 	error(("%s member of %s is read-only and cannot be assigned to"):format(tostring(member), owner), 3)
 end
 
-local function kindOf(value: unknown): string
+local function kind(value: unknown): string
 	local found = behaviorOf(value)
 	return if found ~= nil then found.name else registeredOf(value) or typeof(value)
 end
 
 local function arithmetic(operation: string, left: unknown, right: unknown): never
-	local a, b = kindOf(left), kindOf(right)
+	local a, b = kind(left), kind(right)
 	if a == b then
 		error(("attempt to perform arithmetic (%s) on %s"):format(operation, a), 3)
 	end
@@ -68,7 +67,7 @@ end
 
 local function compareDefault(operator: string): (unknown, unknown) -> never
 	return function(left: unknown, right: unknown): never
-		error(("attempt to compare %s %s %s"):format(kindOf(left), operator, kindOf(right)), 2)
+		error(("attempt to compare %s %s %s"):format(kind(left), operator, kind(right)), 2)
 	end
 end
 
@@ -138,13 +137,13 @@ local function behavior(name: string, options: BehaviorOptions?): Behavior
 		__lt = compareDefault "<",
 		__le = compareDefault "<=",
 		__concat = function(left: unknown, right: unknown): never
-			error(("attempt to concatenate %s with %s"):format(kindOf(left), kindOf(right)), 2)
+			error(("attempt to concatenate %s with %s"):format(kind(left), kind(right)), 2)
 		end,
 		__len = function(value: unknown): never
-			error(("attempt to get length of a %s value"):format(kindOf(value)), 2)
+			error(("attempt to get length of a %s value"):format(kind(value)), 2)
 		end,
 		__call = function(value: unknown): never
-			error(("attempt to call a %s value"):format(kindOf(value)), 2)
+			error(("attempt to call a %s value"):format(kind(value)), 2)
 		end,
 	}
 	local made: Behavior = {
@@ -217,10 +216,6 @@ end
 local function of(value: unknown): string?
 	local found = behaviorOf(value)
 	return if found ~= nil then found.name else nil
-end
-
-local function kind(value: unknown): string
-	return kindOf(value)
 end
 
 local function is(value: unknown, expected: Behavior): boolean

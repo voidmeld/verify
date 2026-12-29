@@ -15,8 +15,7 @@ export type RandomValue = {
 local kind = Names.behavior "Random"
 local stateKey = {}
 local serial = 0
-local states: { [unknown]: Generator.Generator } = {}
-Names.weak(states)
+local states = Names.weak<<unknown, Generator.Generator>>()
 
 local function state(self: RandomValue): Generator.Generator
 	assert(Names.is(self, kind), "Random expected")

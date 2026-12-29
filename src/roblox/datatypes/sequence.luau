@@ -47,14 +47,10 @@ export type ColorSequenceValue = typeof(setmetatable(ColorSequenceValueFields, C
 
 type Keypoint = NumberSequenceKeypointValue | ColorSequenceKeypointValue
 
-local ranges: { [unknown]: NumberRangeValue } = {}
-local numberSequences: { [unknown]: NumberSequenceValue } = {}
-Names.weak(ranges)
-Names.weak(numberSequences)
-local keypointValues: { [unknown]: Keypoint } = {}
-local storedKeypoints: { [unknown]: { Keypoint } } = {}
-Names.weak(keypointValues)
-Names.weak(storedKeypoints)
+local ranges = Names.weak<<unknown, NumberRangeValue>>()
+local numberSequences = Names.weak<<unknown, NumberSequenceValue>>()
+local keypointValues = Names.weak<<unknown, Keypoint>>()
+local storedKeypoints = Names.weak<<unknown, { Keypoint }>>()
 
 local KEYPOINTS = {}
 
@@ -149,18 +145,14 @@ local function validate(owner: string, keypoints: { Keypoint })
 	end
 end
 
-local function keypointsOf(value: unknown): { Keypoint }
-	return storedKeypoints[value]
-end
-
-local function sequenceKind(kind: Names.Behavior, owner: string)
+local function sequenceKind(kind: Names.Behavior)
 	kind.fields.__index = function(fields: { [unknown]: unknown }, key: unknown): unknown
 		return if key == "Keypoints" then table.clone(storedKeypoints[fields]) else Names.missing(kind, key)
 	end
 	local meta = kind.meta
 	meta.__eq = function(a: unknown, b: unknown): boolean
-		local left = keypointsOf(a)
-		local right = keypointsOf(b)
+		local left = storedKeypoints[a]
+		local right = storedKeypoints[b]
 		if #left ~= #right then
 			return false
 		end
@@ -173,15 +165,15 @@ local function sequenceKind(kind: Names.Behavior, owner: string)
 	end
 	meta.__tostring = function(value: unknown): string
 		local parts: { string } = {}
-		for _, keypoint in keypointsOf(value) do
+		for _, keypoint in storedKeypoints[value] do
 			table.insert(parts, tostring(keypoint))
 		end
 		return table.concat(parts)
 	end
 end
 
-sequenceKind(NumberSequenceKind, "NumberSequence")
-sequenceKind(ColorSequenceKind, "ColorSequence")
+sequenceKind(NumberSequenceKind)
+sequenceKind(ColorSequenceKind)
 
 local function keypointList(value: unknown, kind: Names.Behavior, owner: string): { Keypoint }
 	assert(type(value) == "table")
@@ -202,13 +194,10 @@ local NumberSequence = {
 		local keypoints: { Keypoint } = {}
 		if type(first) == "table" and not Names.is(first, NumberKeypointKind) then
 			keypoints = keypointList(first, NumberKeypointKind, "NumberSequence")
-		elseif second ~= nil then
-			keypoints[1] = numberKeypoint(0, Float.coerce(first, 1), 0)
-			keypoints[2] = numberKeypoint(1, Float.coerce(second, 2), 0)
 		else
-			local value = Float.coerce(first, 1)
-			keypoints[1] = numberKeypoint(0, value, 0)
-			keypoints[2] = numberKeypoint(1, value, 0)
+			local start = Float.coerce(first, 1)
+			keypoints[1] = numberKeypoint(0, start, 0)
+			keypoints[2] = numberKeypoint(1, if second ~= nil then Float.coerce(second, 2) else start, 0)
 		end
 		validate("NumberSequence", keypoints)
 		local fields: Names.Fields = { [KEYPOINTS] = table.freeze(keypoints) }
@@ -225,12 +214,9 @@ local ColorSequence = {
 		local keypoints: { Keypoint } = {}
 		if type(first) == "table" and not Color.isColor3(first) then
 			keypoints = keypointList(first, ColorKeypointKind, "ColorSequence")
-		elseif second ~= nil then
-			keypoints[1] = colorKeypoint(0, first)
-			keypoints[2] = colorKeypoint(1, second)
 		else
 			keypoints[1] = colorKeypoint(0, first)
-			keypoints[2] = colorKeypoint(1, first)
+			keypoints[2] = colorKeypoint(1, if second ~= nil then second else first)
 		end
 		validate("ColorSequence", keypoints)
 		local fields: Names.Fields = { [KEYPOINTS] = table.freeze(keypoints) }

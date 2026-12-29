@@ -185,9 +185,6 @@ local Color3 = {
 		return make(Float.coerce(r, 1), Float.coerce(g, 2), Float.coerce(b, 3))
 	end,
 	fromRGB = function(r: unknown?, g: unknown?, b: unknown?): Color3Value
-		if type(r) == "number" and type(g) == "number" and type(b) == "number" then
-			return make(r / 255, g / 255, b / 255)
-		end
 		return make(Float.coerce(r, 1) / 255, Float.coerce(g, 2) / 255, Float.coerce(b, 3) / 255)
 	end,
 	fromHSV = fromHSV,

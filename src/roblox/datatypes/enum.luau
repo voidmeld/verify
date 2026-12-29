@@ -35,14 +35,10 @@ local LazyFamilyKind = Names.behavior "Enum"
 local EnumsKind = Names.behavior "Enums"
 local LazyEnumsKind = Names.behavior "Enums"
 
-local familyNames: { [unknown]: string } = {}
-local familyItems: { [unknown]: { EnumItem } } = {}
-local enumFamilies: { [unknown]: { EnumFamily } } = {}
-local itemValues: { [unknown]: EnumItem } = {}
-Names.weak(familyNames)
-Names.weak(familyItems)
-Names.weak(enumFamilies)
-Names.weak(itemValues)
+local familyNames = Names.weak<<unknown, string>>()
+local familyItems = Names.weak<<unknown, { EnumItem }>>()
+local enumFamilies = Names.weak<<unknown, { EnumFamily }>>()
+local itemValues = Names.weak<<unknown, EnumItem>>()
 
 local function familyName(family: unknown): string
 	return familyNames[family]

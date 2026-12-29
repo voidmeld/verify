@@ -111,36 +111,15 @@ local function isAttributeType(name: string): boolean
 end
 
 local function protect(library: Library): Library
-	local constructors: { unknown } = {
-		library.Vector2,
-		library.Vector3,
-		library.Vector2int16,
-		library.Vector3int16,
-		library.CFrame,
-		library.Ray,
-		library.Region3,
-		library.RaycastParams,
-		library.Random,
-		library.DateTime,
-		library.OverlapParams,
-		library.Color3,
-		library.BrickColor,
-		library.UDim,
-		library.UDim2,
-		library.Rect,
-		library.NumberRange,
-		library.NumberSequence,
-		library.NumberSequenceKeypoint,
-		library.ColorSequence,
-		library.ColorSequenceKeypoint,
-		library.Font,
-		library.TweenInfo,
-		library.Content,
-		library.FloatCurveKey,
-		library.Path2DControlPoint,
-	}
-	for _, constructor in constructors do
-		if type(constructor) == "table" and getmetatable(constructor) == nil and not table.isfrozen(constructor) then
+	local members: unknown = library
+	assert(type(members) == "table")
+	for name, constructor in members do
+		if
+			name ~= "Enum"
+			and type(constructor) == "table"
+			and getmetatable(constructor) == nil
+			and not table.isfrozen(constructor)
+		then
 			table.freeze(constructor)
 		end
 	end

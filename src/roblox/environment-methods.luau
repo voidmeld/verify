@@ -1,5 +1,10 @@
 --!strict
 
+local Model = require "./environment-model"
+local Nodes = require "./environment-nodes"
+local createChanges = require "./environment-changes"
+local createHooks = require "./environment-hooks"
+local createTree = require "./environment-tree"
 local Types = require "./environment-types"
 local Scheduler = require "./scheduler"
 local Datatypes = require "./datatypes"
@@ -7,62 +12,31 @@ type Instance = Types.Instance
 type State = Types.State
 type Signal = Types.Signal
 type Connection = Types.Connection
-local readProp = Types.readProp
-local writeProp = Types.writeProp
+local instanceOf, memberError = Nodes.instanceOf, Nodes.memberError
+local readProp, writeProp = Types.readProp, Types.writeProp
 local ATTRIBUTE_NAME_LIMIT = 100
 
-export type Dependencies = {
+export type Parts = {
 	settings: Types.Options,
-	limits: Types.Limits,
 	scheduler: Scheduler.Scheduler,
-	instanceOf: (unknown) -> Instance?,
-	cloneHooks: { { callback: Types.CloneHook, connected: boolean } },
+	model: Model.Model,
+	nodes: Nodes.Nodes,
+	hooks: createHooks.Hooks,
+	changes: createChanges.Changes,
+	tree: createTree.Tree,
 	root: () -> Instance,
-	stateOf: (unknown) -> State,
-	childNamed: (State, unknown) -> Instance?,
-	isObject: (unknown) -> boolean,
-	signalFor: (State, string) -> Signal,
-	fireSignal: (State, string, ...unknown) -> (),
-	injecting: (Types.Operation) -> boolean,
-	inject: (Types.Operation, State?, string?, Instance, string?, unknown) -> (),
-	memberError: (State, string) -> never,
-	changed: (Instance, State, string) -> (),
-	destroy: (Instance, State) -> (),
-	move: (Instance, State, Instance?) -> (),
-	isA: (string, string) -> boolean,
-	computedFor: (string, string) -> ((Instance) -> unknown)?,
-	writableComputed: (string, string) -> boolean,
-	defaultOf: (string, Types.Resolved, string) -> unknown,
-	newObject: (string, { [unknown]: unknown }?, boolean, boolean?) -> Instance,
+	newObject: (string) -> Instance,
 	setTag: (Instance, string, boolean) -> (),
-	touch: () -> (),
-	attributeChanged: (Instance, string) -> (),
 }
-local function create(dependencies: Dependencies)
-	local settings = dependencies.settings
-	local limits = dependencies.limits
-	local scheduler = dependencies.scheduler
-	local instanceOf = dependencies.instanceOf
-	local cloneHooks = dependencies.cloneHooks
-	local stateOf = dependencies.stateOf
-	local childNamed = dependencies.childNamed
-	local isObject = dependencies.isObject
-	local signalFor = dependencies.signalFor
-	local fireSignal = dependencies.fireSignal
-	local injecting = dependencies.injecting
-	local inject = dependencies.inject
-	local memberError = dependencies.memberError
-	local changed = dependencies.changed
-	local destroy = dependencies.destroy
-	local move = dependencies.move
-	local isA = dependencies.isA
-	local computedFor = dependencies.computedFor
-	local writableComputed = dependencies.writableComputed
-	local defaultOf = dependencies.defaultOf
-	local newObject = dependencies.newObject
-	local setTag = dependencies.setTag
-	local touch = dependencies.touch
-	local attributeChanged = dependencies.attributeChanged
+local function create(parts: Parts)
+	local settings, scheduler, setTag = parts.settings, parts.scheduler, parts.setTag
+	local limits: Types.Limits = settings.limits or {}
+	local model, nodes, hooks = parts.model, parts.nodes, parts.hooks
+	local isA, computedFor, defaultOf = model.isA, model.computedFor, model.defaultOf
+	local stateOf, childNamed = nodes.stateOf, nodes.childNamed
+	local signalFor, fireSignal = nodes.signalFor, nodes.fireSignal
+	local armed, inject = hooks.armed, hooks.inject
+	local changes, destroy, move = parts.changes, parts.tree.destroy, parts.tree.move
 	local function validAttribute(name: unknown, value: unknown)
 		local nameLimit = limits.attributeNameLength or ATTRIBUTE_NAME_LIMIT
 		if type(name) ~= "string" or name == "" or string.match(name, "^[%w_]+$") == nil then
@@ -76,7 +50,7 @@ local function create(dependencies: Dependencies)
 		end
 		local kind = type(value)
 		if kind ~= "string" and kind ~= "number" and kind ~= "boolean" and value ~= nil then
-			local described = if kind == "table" and isObject(value)
+			local described = if kind == "table" and Nodes.isObject(value)
 				then "Instance"
 				else Datatypes.typeName(value) or typeof(value)
 			if not Datatypes.isAttributeType(described) then
@@ -278,7 +252,7 @@ local function create(dependencies: Dependencies)
 				local originals: { Instance } = {}
 				local function copyTree(original: Instance): Instance
 					local source = stateOf(original)
-					local copy = newObject(source.className, nil, false)
+					local copy = parts.newObject(source.className)
 					copies[original] = copy
 					table.insert(originals, original)
 					if source.children ~= nil then
@@ -301,7 +275,7 @@ local function create(dependencies: Dependencies)
 								local value = if raw == Types.NIL_OVERRIDE then nil else raw
 								if
 									computedFor(source.className, property) == nil
-									or writableComputed(source.className, property)
+									or model.writableComputed(source.className, property)
 								then
 									local reference = instanceOf(value)
 									writeProp(target, property, if reference then copies[reference] or value else value)
@@ -328,14 +302,7 @@ local function create(dependencies: Dependencies)
 						return copies[value] or value
 					end
 					for _, original in originals do
-						local copy = copies[original]
-						local current = if #cloneHooks > 1 then table.clone(cloneHooks) else cloneHooks
-						for index = 1, #current do
-							local entry = current[index]
-							if entry.connected then
-								entry.callback(original, copy, remap)
-							end
-						end
+						hooks.cloned(original, copies[original], remap)
 					end
 					return rootCopy
 				end)
@@ -358,24 +325,17 @@ local function create(dependencies: Dependencies)
 			end
 		elseif key == "GetTags" then
 			return function(): { string }
-				local tags: { string } = {}
-				if state.tags ~= nil then
-					for tag in state.tags do
-						table.insert(tags, tag)
-					end
-					table.sort(tags)
-				end
-				return tags
+				return Nodes.tagsOf(state)
 			end
 		elseif key == "GetFullName" then
 			return function(): string
-				local parts: { string } = {}
+				local names: { string } = {}
 				local walk: Instance? = object
-				while walk ~= nil and walk ~= dependencies.root() and stateOf(walk).className ~= "DataModel" do
-					table.insert(parts, 1, tostring(readProp(stateOf(walk), "Name")))
+				while walk ~= nil and walk ~= parts.root() and stateOf(walk).className ~= "DataModel" do
+					table.insert(names, 1, tostring(readProp(stateOf(walk), "Name")))
 					walk = stateOf(walk).parent
 				end
-				return table.concat(parts, ".")
+				return table.concat(names, ".")
 			end
 		elseif key == "IsA" then
 			return function(_self: Instance, className: string): boolean
@@ -395,7 +355,7 @@ local function create(dependencies: Dependencies)
 			end
 		elseif key == "SetAttribute" then
 			return function(_self: Instance, name: string, value: unknown)
-				if injecting "setAttribute" then
+				if armed.setAttribute then
 					inject("setAttribute", state, nil, object, name, value)
 				end
 				validAttribute(name, value)
@@ -403,11 +363,14 @@ local function create(dependencies: Dependencies)
 				if current == value then
 					return
 				end
-				touch()
+				changes.touch()
 				local attrs: { [string]: unknown } = state.attributes or {}
 				state.attributes = attrs
 				attrs[name] = value
-				attributeChanged(object, name)
+				changes.stampDown(object)
+				if #hooks.mutations > 0 then
+					hooks.mutated(object, "attribute", name)
+				end
 				fireSignal(state, "AttributeChanged", name)
 				fireSignal(state, "attr:" .. name)
 			end
@@ -446,14 +409,14 @@ local function create(dependencies: Dependencies)
 					memberError(state, property)
 				end
 				local value = defaultOf(state.className, state.class, property)
-				if injecting "setProperty" then
+				if armed.setProperty then
 					inject("setProperty", state, nil, object, property, value)
 				end
 				if readProp(state, property) == value then
 					return
 				end
 				writeProp(state, property, value)
-				changed(object, state, property)
+				changes.changed(object, state, property)
 			end
 		elseif key == "GetAttributeChangedSignal" then
 			return function(_self: Instance, name: string): Signal
