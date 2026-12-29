@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.32.0
+
+- Added `Checks.bloat.auditCached` and `Checks.bloat.fingerprint` for cached per-file bloat audits, plus explicit HTML anchor resolution (`<a id/name>`, `id=`) in `Checks.markdownDestination`.
+- Eliminated all 25 source `.luau` ratchets (0 `.luau` ratchets repo-wide) and consolidated shared test fixtures across `tests/` (-2,898 net lines post-#73, -6,069 since `0.31.0`) with zero public API loss.
+
 ## 0.31.0
 
 - Added `Lute.cloudChecks.partitionReports` to validate multi-group cloud batch reports per group without discarding valid groups when one group drifts or misses metadata, keeping `Lute.cloudChecks.reports` strict.
