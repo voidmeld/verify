@@ -81,4 +81,9 @@ export type Options<B = unknown> = {
 	beforeRender: (() -> ())?,
 }
 
-return {}
+local function checkViewport(label: string, viewport: { x: number, y: number })
+	assert(viewport.x > 0 and viewport.x < math.huge, label .. " width must be positive and finite")
+	assert(viewport.y > 0 and viewport.y < math.huge, label .. " height must be positive and finite")
+end
+
+return { checkViewport = checkViewport }

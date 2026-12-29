@@ -5,10 +5,11 @@ local Vm = require "./value"
 local Types = require "./place-types"
 local Environment = require "./environment"
 local DataStores = require "./data-stores"
+local Device = require "./place-device"
 local DeviceCatalog = require "./device-catalog"
+local Tags = require "./place-tags"
 local Datatypes = require "./datatypes"
 local EnumTypes = require "./datatypes/enum"
-local VectorTypes = require "./datatypes/vector"
 local HttpJson = require "./http-json"
 
 type Instance = Environment.Instance
@@ -16,17 +17,13 @@ local WEAK_K = { __mode = "ks" }
 local ASSET_PROPS = { "Image", "Texture", "TextureID", "MeshId", "SoundId", "AnimationId" }
 local INPUT_EVENTS = { "InputBegan", "InputChanged", "InputEnded" }
 local function noop() end
-local function alwaysTrue(): boolean
-	return true
-end
-local function alwaysFalse(): boolean
-	return false
+local function always<T>(value: T): () -> T
+	return function(): T
+		return value
+	end
 end
 local function emptyList(): { Instance }
 	return {}
-end
-local function emptyStr(): string
-	return ""
 end
 local function castFalse(e1: EnumTypes.EnumFamily, e2: EnumTypes.EnumFamily?)
 	return function(_s: Instance, a: unknown, b: unknown): boolean
@@ -99,93 +96,8 @@ local function install<B>(
 		return hStates[o] or Enum.HumanoidStateType.Running
 	end
 
-	local win = if opts.client
-		then DeviceCatalog.desktop(opts.client.viewport.x, opts.client.viewport.y, opts.client.displaySize)
-		else nil
-	local cur: DeviceCatalog.Device?, prior: { { o: Instance, k: string, v: unknown } }? = nil, nil
-	local scaleMode: unknown = Enum.DeviceSimulatorScalingMode.ScaleToPhysicalSize
-	local function dev(api: string): DeviceCatalog.Device
-		if cur == nil then
-			error("unsupported_method: " .. api .. " needs a client device", 0)
-		end
-		return cur
-	end
-	local function rectOf(v: DeviceCatalog.Area): unknown
-		return eng.datatypes.Rect.new(v[1], v[2], v[3], v[4])
-	end
-	local function applyDev(e: DeviceCatalog.Device, save: { { o: Instance, k: string, v: unknown } }?)
-		local gui, inp, cam =
-			eng.service "GuiService",
-			eng.service "UserInputService",
-			eng.service("Workspace"):FindFirstChildOfClass "Camera"
-		local function set(o: Instance, k: string, v: unknown)
-			if save then
-				local old = env.propertyOf(o, k)
-				save[#save + 1] = { o = o, k = k, v = if old ~= nil then old else v }
-			else
-				env.poke(o, k, v)
-			end
-		end
-		set(gui, "ViewportDisplaySize", Enum.DisplaySize[e.displaySize])
-		set(inp, "PreferredInput", Enum.PreferredInput[e.preferredInput])
-		set(inp, "TouchEnabled", e.touch)
-		set(inp, "KeyboardEnabled", e.keyboard)
-		set(inp, "MouseEnabled", e.mouse)
-		set(inp, "GamepadEnabled", e.gamepad)
-		set(gui, "TopbarInset", rectOf(e.topbar))
-		if cam then
-			set(cam, "ViewportSize", eng.datatypes.Vector2.new(e.viewport[1], e.viewport[2]))
-		end
-	end
-	local function simulate(e: DeviceCatalog.Device)
-		if win == nil and prior == nil then
-			local cam = eng.service("Workspace"):FindFirstChildOfClass "Camera"
-			local sz = if cam then env.propertyOf(cam, "ViewportSize") else nil
-			local w, h = e.viewport[1], e.viewport[2]
-			if sz ~= nil then
-				local v = VectorTypes.expect2(sz, 1)
-				w, h = v.X, v.Y
-			end
-			prior = {}
-			applyDev(DeviceCatalog.desktop(w, h), prior)
-		end
-		cur = e
-		applyDev(e)
-	end
-	local function stop()
-		cur = win
-		if win then
-			applyDev(win)
-		elseif prior then
-			for _, f in prior do
-				env.poke(f.o, f.k, f.v)
-			end
-			prior = nil
-		end
-	end
-	stop()
-	local function safeArea(a: DeviceCatalog.Device, m: unknown): DeviceCatalog.Area
-		local ins = Enum.ScreenInsets
-		return if m == ins.None
-			then a.none
-			elseif m == ins.DeviceSafeInsets then a.device
-			elseif m == ins.TopbarSafeInsets then {
-				a.topbar[1],
-				a.topbar[2] - a.guiInset[2],
-				a.topbar[3],
-				a.topbar[4] - a.guiInset[2],
-			}
-			else a.coreUI
-	end
-	local function enumFrom(fam: EnumTypes.EnumFamily, label: string, val: unknown): (string, EnumTypes.EnumItem)
-		local name = string.match(tostring(val), "([^%.]+)$")
-		local item = if name then fam:FromName(name) else nil
-		if name == nil or item == nil then
-			error("Unable to cast string to " .. label, 0)
-		end
-		return name, item
-	end
-
+	local device = Device.create(eng, opts.client)
+	local dev = device.current
 	local lastInput: unknown, gamepads = Enum.UserInputType.None, Enum.UserInputType
 	local function deferFire(o: Instance, ev: string, withPlr: boolean, ...: unknown)
 		local sig, args = env.event(o, ev), table.pack(...)
@@ -211,62 +123,8 @@ local function install<B>(
 			return cb(...)
 		end
 	end
-	local announces = opts.methodDoubles == nil or table.find(opts.methodDoubles, "CollectionService") ~= nil
-	local announced: { [Instance]: boolean } = {}
-	setmetatable(announced, WEAK_K)
-	local function fireTag(o: Instance, tag: string, on: boolean)
-		local sig = (if on then rt.tagAdded else rt.tagRemoved)[tag]
-		if sig then
-			sig:Fire(o)
-		end
-	end
-	if announces then
-		announced[eng.game] = true
-		for _, o in eng.game:GetDescendants() do
-			announced[o] = true
-		end
-		local function notify(o: Instance, on: boolean)
-			announced[o] = if on then true else nil
-			for _, tag in env.tagsOf(o) do
-				fireTag(o, tag, on)
-			end
-		end
-		local c1 = eng.game.DescendantAdded:Connect(function(o)
-			notify(o, true)
-		end)
-		local c2 = env.connectFirst(eng.game.DescendantRemoving, function(v: unknown)
-			notify(env.assertInstance(v), false)
-		end)
-		local c3 = env.tagChanged:Connect(function(o, tag, on)
-			if announced[o] then
-				fireTag(o, tag, on)
-			end
-		end)
-		addClose(function()
-			c1:Disconnect()
-			c2:Disconnect()
-			c3:Disconnect()
-			for _, m in { rt.tagAdded, rt.tagRemoved } do
-				for _, s in m do
-					s:DisconnectAll()
-				end
-				table.clear(m)
-			end
-			table.clear(announced)
-		end)
-	end
-	local function tagSignal(map: { [string]: Environment.Signal })
-		return function(_s: Instance, tag: string): unknown
-			local s = map[tag] or env.newSignal()
-			map[tag] = s
-			return s
-		end
-	end
-	local function tagOp(on: boolean)
-		return function(_s: Instance, o: Instance, tag: string)
-			env.setTag(o, tag, on)
-		end
-	end
+	local tags =
+		Tags.create(eng, rt, opts.methodDoubles == nil or table.find(opts.methodDoubles, "CollectionService") ~= nil)
 	local function isCtx(want: string)
 		return function(): boolean
 			return ctx() == want
@@ -321,8 +179,8 @@ local function install<B>(
 			BindToClose = function(_s: Instance, cb: () -> ())
 				addClose(cb)
 			end,
-			IsLoaded = alwaysTrue,
-			GetFullName = emptyStr,
+			IsLoaded = always(true),
+			GetFullName = always "",
 		},
 		ReplicatedFirst = { RemoveDefaultLoadingScreen = noop },
 		Humanoid = {
@@ -361,10 +219,10 @@ local function install<B>(
 			BindToSimulation = SimulationFakes.create(eng),
 			IsServer = isCtx "server",
 			IsClient = isCtx "client",
-			IsStudio = alwaysFalse,
-			IsRunning = alwaysTrue,
-			IsRunMode = alwaysTrue,
-			IsEdit = alwaysFalse,
+			IsStudio = always(false),
+			IsRunning = always(true),
+			IsRunMode = always(true),
+			IsEdit = always(false),
 			BindToRenderStep = function(_s: Instance, name: string, prio: number, cb: (number) -> ())
 				rt.renderSteps[name], rt.renderBindings[name] = cb, { priority = prio, context = sched.context() }
 			end,
@@ -401,52 +259,6 @@ local function install<B>(
 					and dev("UserInputService.GetGamepadConnected").gamepad
 			end,
 		},
-		GuiService = {
-			IsTenFootInterface = function(): boolean
-				return dev("GuiService.IsTenFootInterface").tenFoot
-			end,
-			GetGuiInset = function(): (unknown, unknown)
-				local i = dev("GuiService.GetGuiInset").guiInset
-				return eng.datatypes.Vector2.new(i[1], i[2]), eng.datatypes.Vector2.new(i[3], i[4])
-			end,
-			GetInsetArea = function(_s: Instance, ins: Datatypes.EnumMember): unknown
-				return rectOf(safeArea(dev "GuiService.GetInsetArea", ins))
-			end,
-		},
-		StudioDeviceSimulatorService = {
-			SetDeviceAsync = function(_s: Instance, id: string)
-				if id == "default" then
-					stop()
-				else
-					simulate(DeviceCatalog.device(id))
-				end
-			end,
-			SetOrientationAsync = function(_s: Instance, o: unknown)
-				local name = enumFrom(Enum.ScreenOrientation, "ScreenOrientation", o)
-				simulate(DeviceCatalog.oriented(dev "StudioDeviceSimulatorService.SetOrientationAsync", name))
-			end,
-			GetDeviceAsync = function(): string
-				return if cur == nil or cur == win then "default" else cur.id
-			end,
-			GetOrientationAsync = function(): unknown
-				return Enum.ScreenOrientation:FromName(
-					dev("StudioDeviceSimulatorService.GetOrientationAsync").orientation or "LandscapeLeft"
-				)
-			end,
-			SetResolutionAsync = function(_s: Instance, w: number, h: number)
-				simulate(DeviceCatalog.resized(dev "StudioDeviceSimulatorService.SetResolutionAsync", w, h))
-			end,
-			SetScalingModeAsync = function(_s: Instance, m: unknown)
-				dev "StudioDeviceSimulatorService.SetScalingModeAsync"
-				local _, item = enumFrom(Enum.DeviceSimulatorScalingMode, "DeviceSimulatorScalingMode", m)
-				scaleMode = item
-			end,
-			GetScalingModeAsync = function(): unknown
-				dev "StudioDeviceSimulatorService.GetScalingModeAsync"
-				return scaleMode
-			end,
-			StopSimulationAsync = stop,
-		},
 		Player = {
 			LoadCharacterAsync = function(p: Instance)
 				CharacterFakes.load(eng, p)
@@ -480,27 +292,6 @@ local function install<B>(
 			JSONDecode = function(_s: Instance, text: string): unknown
 				return host.decodeJson(text)
 			end,
-		},
-		CollectionService = {
-			AddTag = tagOp(true),
-			RemoveTag = tagOp(false),
-			HasTag = function(_s: Instance, o: Instance, tag: string): boolean
-				return env.hasTag(o, tag)
-			end,
-			GetTagged = function(_s: Instance, tag: string): { Instance }
-				local out: { Instance } = {}
-				if (announced[eng.game] or not announces) and env.hasTag(eng.game, tag) then
-					out[1] = eng.game
-				end
-				for _, o in eng.game:GetDescendants() do
-					if (announced[o] or not announces) and env.hasTag(o, tag) then
-						out[#out + 1] = o
-					end
-				end
-				return out
-			end,
-			GetInstanceAddedSignal = tagSignal(rt.tagAdded),
-			GetInstanceRemovedSignal = tagSignal(rt.tagRemoved),
 		},
 		Debris = {
 			AddItem = function(_s: Instance, o: Instance, life: number?)
@@ -574,7 +365,7 @@ local function install<B>(
 		PhysicsService = {
 			RegisterCollisionGroup = noop,
 			CollisionGroupSetCollidable = noop,
-			IsCollisionGroupRegistered = alwaysTrue,
+			IsCollisionGroupRegistered = always(true),
 		},
 		StarterGui = {
 			SetCoreGuiEnabled = function(_s: Instance, k: unknown, on: unknown)
@@ -615,6 +406,9 @@ local function install<B>(
 				return m
 			end,
 		},
+		GuiService = device.methods.GuiService,
+		StudioDeviceSimulatorService = device.methods.StudioDeviceSimulatorService,
+		CollectionService = tags,
 		DataStoreService = DataStores.create(
 			eng,
 			if seat
@@ -670,7 +464,7 @@ local function install<B>(
 	return function(): DeviceCatalog.Device
 		return dev "the simulated device"
 	end, function(screen: Instance): { x: number, y: number, width: number, height: number }
-		local v = safeArea(dev "ScreenGui layout", env.propertyOf(screen, "ScreenInsets"))
+		local v = device.safeArea(dev "ScreenGui layout", env.propertyOf(screen, "ScreenInsets"))
 		return { x = v[1], y = v[2], width = v[3] - v[1], height = v[4] - v[2] }
 	end
 end
