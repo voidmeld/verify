@@ -140,9 +140,10 @@ local function validate(report: Types.Report, policy: Policy): Result
 		assert(declared, "validation needs the expected build, directly or from an outcome that carries one")
 	assert(expected.digest ~= "", "the expected build needs a digest")
 	local requireClean = if expected.requireClean ~= nil then expected.requireClean else policy.requireClean ~= false
-	local cells = expand(policy.required)
+	assert(#policy.required > 0, "required coverage must not be empty")
 	local now = policy.now()
 	assert(Shape.finiteNonnegative(now), "the injected clock must return a finite non-negative time")
+	local cells = expand(policy.required)
 
 	local issues: { Issue } = {}
 	local reported: { [string]: boolean } = {}

@@ -140,7 +140,7 @@ local function measure(spec: Spec, clock: Clock, started: number, setupError: st
 			invalid = inv,
 			comparison = Assess.comparisonOf(spec, spec.baseline, sum, samples, st),
 			failure = failure,
-			elapsedSeconds = math.max(0, clock() - started),
+			elapsedSeconds = if setupError ~= nil then 0 else math.max(0, clock() - started),
 		}
 	end
 
