@@ -123,6 +123,7 @@ return table.freeze {
 	"tests/requires.lute.verify.luau",
 	"tests/runtime.lute.verify.luau",
 	"tests/saved-run.lute.verify.luau",
+	"tests/scenario-batch.lute.verify.luau",
 	"tests/scenario-checkpoints.lute.verify.luau",
 	"tests/scenario-checks.verify.luau",
 	"tests/scenario-control.verify.luau",

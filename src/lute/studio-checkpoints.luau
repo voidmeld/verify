@@ -1,5 +1,6 @@
 --!strict
 
+local Play = require "./studio-play"
 local Shape = require "../core/shape"
 local Readback = require "./scenario-readback"
 local Attach = require "./studio-attach"
@@ -137,7 +138,7 @@ local function planClips(requests: { read [number]: Clip }?): ({ ClipRecord }?, 
 	return records, nil
 end
 
-local function drive(session: Session, options: Options): Outcome
+local function collect(session: Session, options: Options, shared: boolean): Outcome
 	local context, now, wait = options.context or "Client", options.now or os.clock, options.wait or Common.wait
 	local deadline, pollSeconds = now() + (options.deadlineSeconds or 600), options.pollSeconds or 0.5
 	local outcome: Outcome = {
@@ -151,9 +152,9 @@ local function drive(session: Session, options: Options): Outcome
 		warnings = {},
 	}
 	local reader: Observers.Reader = { execute = session.execute, now = now, pageBytes = options.pageBytes or 60000 }
-	local observing: Observers.Set?, latest: State?, configured: Viewport.Viewport?, scalingMode: string?, active: Active? =
-		nil, nil, nil, nil, nil
-	local played, lost, playing, resetNeeded = false, false, false, false
+	local observing: Observers.Set?, latest: State?, active: Active? = nil, nil, nil
+	local played, lost = false, false
+	local lifecycle = if shared then nil else Play.new(session, options)
 	local seen: { [string]: boolean }, namedSet: { [string]: boolean }, named: { string } = {}, {}, {}
 	local starts: { [string]: ClipRecord }, clipDir = {}, options.directory .. "/clips"
 
@@ -253,40 +254,7 @@ local function drive(session: Session, options: Options): Outcome
 			end,
 		})
 		observing = observers
-		local view = options.viewport
-		if view ~= nil then
-			local code = Viewport.source(view)
-			configured = view
-			if view.scalingMode ~= nil then
-				local cur = session.execute("Edit", Viewport.scaling(view))
-				scalingMode = if cur.ok then Viewport.scalingMode(cur.text) else nil
-				if scalingMode == nil then
-					outcome.detail = if cur.ok
-						then "viewport scaling mode is unknown: " .. tostring(cur.text)
-						else describe("viewport scaling mode", cur)
-					return
-				end
-			end
-			local reply = session.execute("Edit", code)
-			if not reply.ok or reply.text ~= Viewport.marker(view) then
-				outcome.detail = if reply.ok
-					then "viewport readback mismatch: " .. tostring(reply.text)
-					else describe("viewport", reply)
-				return
-			end
-		end
-		resetNeeded = true
-		if options.arm ~= nil then
-			local armed = session.execute("Edit", options.arm)
-			if not armed.ok then
-				outcome.detail = describe("arm", armed)
-				return
-			end
-		end
-		playing = true
-		local started = session.play(true)
-		if not started.ok then
-			outcome.detail, playing = describe("start play", started), started.delivery == "possibly_sent"
+		if lifecycle and not lifecycle.start(outcome) then
 			return
 		end
 		played = true
@@ -455,40 +423,14 @@ local function drive(session: Session, options: Options): Outcome
 		end
 		obsSet.settle(if not played then "Play did not start" elseif lost then "the session was lost" else nil)
 	end
-	local function cleanup(label: string, work: () -> Attach.Response, expected: string?): boolean
-		local ok, response = pcall(work)
-		if ok and response.ok and (expected == nil or response.text == expected) then
-			return true
+	if lifecycle then
+		local read, console = pcall(session.console)
+		if read and console.ok then
+			outcome.console = console.text
+		elseif not read then
+			table.insert(outcome.warnings, "console raised: " .. tostring(console))
 		end
-		local detail = if ok then describe(label, response) else label .. " raised: " .. tostring(response)
-		if outcome.status == "done" then
-			outcome.status, outcome.detail = "faulted", detail
-		else
-			table.insert(outcome.warnings, detail)
-		end
-		return false
-	end
-	local read, console = pcall(session.console)
-	if read and console.ok then
-		outcome.console = console.text
-	elseif not read then
-		table.insert(outcome.warnings, "console raised: " .. tostring(console))
-	end
-	outcome.stopped = not playing or cleanup("stop play", function()
-		return session.play(false)
-	end, nil)
-	local reset, view = options.reset, configured
-	outcome.reset = reset == nil
-		or not resetNeeded
-		or (outcome.stopped and cleanup("reset", function()
-			return session.execute("Edit", reset)
-		end, nil))
-	if view then
-		local restored = outcome.stopped
-			and cleanup("viewport reset", function()
-				return session.execute("Edit", Viewport.reset(view, scalingMode))
-			end, "viewport-reset")
-		outcome.reset = outcome.reset and restored
+		lifecycle.stop(outcome)
 	end
 	for _, name in options.expected or {} do
 		if not seen[name] then
@@ -498,4 +440,12 @@ local function drive(session: Session, options: Options): Outcome
 	return outcome
 end
 
-return { drive = drive, sanitize = sanitize }
+return {
+	drive = function(session: Session, options: Options): Outcome
+		return collect(session, options, false)
+	end,
+	inPlay = function(session: Session, options: Options): Outcome
+		return collect(session, options, true)
+	end,
+	sanitize = sanitize,
+}

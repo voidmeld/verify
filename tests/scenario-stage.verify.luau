@@ -220,4 +220,54 @@ describe("world stage", function()
 	end)
 end)
 
+it("resets owned actors, hooks and metrics between runs and refuses stale cleanup", function()
+	local actors, hooks, metrics = 0, 0, 0
+	local harness = Stage.harness(function(id, _, scope)
+		assert(actors == 0 and hooks == 0 and metrics == 0)
+		actors, hooks, metrics = 1, 1, 42
+		scope.own(function()
+			actors = 0
+		end)
+		scope.own(function()
+			hooks = 0
+		end)
+		scope.own(function()
+			metrics = 0
+		end)
+		if id == "broken" then
+			error "start failed"
+		end
+	end)
+	expect(function()
+		harness.start("broken", "visit")
+	end):toThrow "start failed"
+	expect(harness.reset "broken"):toBe "reset|broken"
+	for _, id in { "first", "second" } do
+		expect(harness.start(id, "visit")):toBe("started|" .. id)
+		expect(function()
+			harness.reset "stale"
+		end):toThrow "mismatch"
+		expect(function()
+			harness.start("other", "visit")
+		end):toThrow "still active"
+		expect(harness.reset(id)):toBe("reset|" .. id)
+	end
+	expect({ actors, hooks, metrics }):toEqual { 0, 0, 0 }
+end)
+
+it("retires a harness when any owned release fails", function()
+	local harness = Stage.harness(function(_, _, scope)
+		scope.own(function()
+			error "actor survived"
+		end)
+	end)
+	harness.start("first", "visit")
+	expect(function()
+		harness.reset "first"
+	end):toThrow "actor survived"
+	expect(function()
+		harness.start("next", "visit")
+	end):toThrow "still active"
+end)
+
 return nil
