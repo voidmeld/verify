@@ -8,18 +8,9 @@ local Paths = require "../core/path"
 local Schema = require "./schema"
 local Services = require "./services"
 
-export type CliOptions = {
-	execute: (command: Services.Command) -> Services.Execution,
-	files: Services.Files,
-	directory: string,
-	decode: (text: string) -> unknown,
-	model: string?,
-	effort: string?,
-	command: { string }?,
-	deadlineSeconds: number?,
-}
-export type CodexCliOptions = CliOptions & { encode: (value: unknown) -> string }
-export type AgyCliOptions = CliOptions & { encode: (value: unknown) -> string }
+type CliOptions = Judge.CliOptions
+type CodexCliOptions = Judge.CodexCliOptions
+type AgyCliOptions = Judge.AgyCliOptions
 
 local DEFAULT_CODEX_MODEL, DEFAULT_CODEX_EFFORT = "gpt-6.3-astra", "medium"
 local DEFAULT_AGY_MODEL, DEFAULT_AGY_EFFORT = "gemini-4-neon-medium", "medium"

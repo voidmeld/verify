@@ -76,6 +76,18 @@ export type AnthropicOptions = {
 	deadlineSeconds: number?,
 	maxImageBytes: number?,
 }
+export type CliOptions = {
+	execute: (command: Services.Command) -> Services.Execution,
+	files: Services.Files,
+	directory: string,
+	decode: (text: string) -> unknown,
+	model: string?,
+	effort: string?,
+	command: { string }?,
+	deadlineSeconds: number?,
+}
+export type CodexCliOptions = CliOptions & { encode: (value: unknown) -> string }
+export type AgyCliOptions = CliOptions & { encode: (value: unknown) -> string }
 export type Label = { comparison: string, winner: string }
 export type Calibration = {
 	compared: number,
