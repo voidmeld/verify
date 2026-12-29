@@ -18,8 +18,16 @@ local WEAK_K = { __mode = "ks" }
 local function resets(object: Instance): boolean
 	return not (object:IsA "LayerCollector" and object.ResetOnSpawn == false)
 end
-local function always(): boolean
-	return true
+local function copy(source: Instance?, target: Instance, wanted: ((Instance) -> boolean)?)
+	if source == nil then
+		return
+	end
+	for _, child in source:GetChildren() do
+		local made = if wanted == nil or wanted(child) then child:Clone() else nil
+		if made then
+			made.Parent = target
+		end
+	end
 end
 local function clearInterface(playerGui: Instance, keeps: ((Instance) -> boolean)?)
 	local children = playerGui:GetChildren()
@@ -61,17 +69,6 @@ local function create(options: Options): Characters
 	local function autoLoads(): boolean
 		return players.CharacterAutoLoads ~= false
 	end
-	local function copy(source: Instance?, target: Instance, wanted: (Instance) -> boolean)
-		if source == nil then
-			return
-		end
-		for _, child in source:GetChildren() do
-			local made = if wanted(child) then child:Clone() else nil
-			if made then
-				made.Parent = target
-			end
-		end
-	end
 	local function spawn(player: Instance): Instance
 		local mark: number? = nil
 		local character = CharacterFakes.load(engine, player, {
@@ -79,8 +76,8 @@ local function create(options: Options): Characters
 				local backpack = env.childWhichIsA(player, "Backpack")
 				if backpack then
 					backpack:ClearAllChildren()
-					copy(engine.service "StarterPack", backpack, always)
-					copy(env.childWhichIsA(player, "StarterGear"), backpack, always)
+					copy(engine.service "StarterPack", backpack)
+					copy(env.childWhichIsA(player, "StarterGear"), backpack)
 				end
 				copy(starterPlayer:FindFirstChildOfClass "StarterCharacterScripts", character, function(child)
 					return character:FindFirstChild(tostring(child.Name)) == nil
@@ -100,7 +97,7 @@ local function create(options: Options): Characters
 					clearInterface(playerGui)
 				end
 				mark = options.mark()
-				copy(starter, playerGui, if first then always else resets)
+				copy(starter, playerGui, if first then nil else resets)
 			end,
 		})
 		if mark then
@@ -141,4 +138,4 @@ local function create(options: Options): Characters
 	}
 end
 
-return { create = create, clearInterface = clearInterface, watchHealth = watchHealth }
+return { create = create, copy = copy, clearInterface = clearInterface, watchHealth = watchHealth }

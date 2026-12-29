@@ -13,8 +13,6 @@ export type Courier = {
 	lane: (label: string, kind: Kind, network: Network) -> Lane,
 	deliver: (lanes: { Lane }) -> (),
 	advance: () -> (),
-	frame: () -> number,
-	sent: () -> number,
 }
 
 local RANKS: { [string]: number } = { state = 0, reliable = 1, unreliable = 1 }
@@ -39,12 +37,6 @@ local function create(clock: () -> number): Courier
 	local frame, sent, holdings: { [Lane]: Held } = 0, 0, {}
 	setmetatable(holdings, WEAK_K)
 	return {
-		frame = function(): number
-			return frame
-		end,
-		sent = function(): number
-			return sent
-		end,
 		advance = function()
 			frame += 1
 		end,
