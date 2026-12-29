@@ -21,14 +21,10 @@ export type Item = { object: Instance, rectangle: Rectangle, index: number }
 export type Result = { items: { Item }, width: number, height: number }
 type Flex = { basis: number, value: number, grow: number, shrink: number, minimum: number, maximum: number }
 
-local function byOrder(order: string, read: (Instance, string) -> unknown): (Item, Item) -> boolean
-	local function numeric(item: Item): number
-		local value = read(item.object, "LayoutOrder")
-		return if type(value) == "number" then value else 0
-	end
+local function byOrder(order: string, orderOf: (Instance) -> number): (Item, Item) -> boolean
 	return function(left: Item, right: Item): boolean
 		if order == "LayoutOrder" then
-			local a, b = numeric(left), numeric(right)
+			local a, b = orderOf(left.object), orderOf(right.object)
 			return if a == b then left.index < right.index else a < b
 		end
 		local a, b = tostring(left.object.Name), tostring(right.object.Name)
@@ -167,7 +163,12 @@ local function measure(
 			table.insert(items, { object = child, rectangle = rect, index = index })
 		end
 	end
-	table.sort(items, byOrder(enum(list, "SortOrder", "Name"), read))
+	table.sort(
+		items,
+		byOrder(enum(list, "SortOrder", "Name"), function(object)
+			return num(object, "LayoutOrder")
+		end)
+	)
 	local mainFlex = enum(list, if horizontal then "HorizontalFlex" else "VerticalFlex", "None")
 	local mainAlignment = enum(
 		list,

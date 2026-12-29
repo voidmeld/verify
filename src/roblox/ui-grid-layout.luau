@@ -115,7 +115,12 @@ local function measure(grid: Instance, content: Rectangle, read: (Instance, stri
 			})
 		end
 	end
-	table.sort(items, List.byOrder(enum("SortOrder", "Name"), read))
+	table.sort(
+		items,
+		List.byOrder(enum("SortOrder", "Name"), function(object)
+			return Values.number(read(object, "LayoutOrder"))
+		end)
+	)
 	local occupied: { [number]: boolean } = {}
 	local columns, rows, cursor = 0, 0, 0
 	for _, item in items do
