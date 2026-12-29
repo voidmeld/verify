@@ -205,12 +205,9 @@ local function reap(before: { [number]: boolean }, options: Options?, injected: 
 		return rem
 	end
 	local rem = signalWait(signalWait(targets, "TERM", settings.termSeconds or 3), "KILL", settings.killSeconds or 3)
-	local stuck: { [number]: boolean }, gone: { number } = {}, {}
-	for _, pid in rem do
-		stuck[pid] = true
-	end
+	local gone: { number } = {}
 	for _, pid in targets do
-		if not stuck[pid] then
+		if table.find(rem, pid) == nil then
 			table.insert(gone, pid)
 		end
 	end

@@ -332,6 +332,12 @@ local function create(runtime: Runtime): Gate
 		return outcome, nil
 	end
 
+	local function weightsAt(path: string?): Cli.Weights
+		return if path and runtime.fs.exists(path)
+			then readWeights(runtime.fs.read(path))
+			else { producers = {}, files = {} }
+	end
+
 	local function cli(draft: Gate.Draft, args: { string }, cliOptions: CliOptions?): number
 		local settings: CliOptions = cliOptions or {}
 		local base: Options = if settings.options then table.clone(settings.options) else {}
@@ -345,11 +351,7 @@ local function create(runtime: Runtime): Gate
 		local only, specFiles = table.clone(command.only), command.files
 		local slot = command.shard
 		if slot ~= nil then
-			local path = command.weights
-			local weights: Cli.Weights = if path and runtime.fs.exists(path)
-				then readWeights(runtime.fs.read(path))
-				else { producers = {}, files = {} }
-			local share = Cli.shard(draft, slot, weights, command.tiers)
+			local share = Cli.shard(draft, slot, weightsAt(command.weights), command.tiers)
 			say(
 				("gate: shard %d/%d runs %d producer(s) and %d spec file(s), about %d weighted seconds"):format(
 					slot.index,
@@ -414,9 +416,6 @@ local function create(runtime: Runtime): Gate
 		local outcome = run(gate, base)
 		local recordPath = command.recordWeights
 		if recordPath ~= nil then
-			local known: Cli.Weights = if runtime.fs.exists(recordPath)
-				then readWeights(runtime.fs.read(recordPath))
-				else { producers = {}, files = {} }
 			local producerTimes: { Cli.ProducerTime } = {}
 			for i, record in outcome.producers do
 				producerTimes[i] = {
@@ -430,7 +429,10 @@ local function create(runtime: Runtime): Gate
 			for i, r in results do
 				resultTimes[i] = { source = r.source, durationMicros = r.durationMicros }
 			end
-			runtime.fs.write(recordPath, Wire.encode(Cli.measured(known, producerTimes, resultTimes)) .. "\n")
+			runtime.fs.write(
+				recordPath,
+				Wire.encode(Cli.measured(weightsAt(recordPath), producerTimes, resultTimes)) .. "\n"
+			)
 		end
 		for _, record in outcome.producers do
 			if record.status ~= "passed" and record.status ~= "not_selected" and record.status ~= "deferred" then

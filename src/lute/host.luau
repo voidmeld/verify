@@ -26,6 +26,10 @@ export type Options = {
 	arguments: { string }?,
 }
 
+local function fault(detail: string): BatchOutcome
+	return { status = "faulted", detail = detail }
+end
+
 local function capabilities(runtime: Runtime?): { string }
 	local declared = { "local-luau", "worker" }
 	for _, cap in Bounded.capabilities(if runtime ~= nil then runtime.bounded else nil) do
@@ -64,7 +68,7 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 			services.bounded
 		)
 		if not started then
-			return { status = "faulted", detail = "the worker could not be started: " .. tostring(outcome) }
+			return fault("the worker could not be started: " .. tostring(outcome))
 		end
 		if outcome.timedOut then
 			return { status = "timed_out", detail = "worker process exceeded its enforced deadline" }
@@ -72,33 +76,20 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 		local diag = outcome.stdout .. (if outcome.stderr ~= "" then "\n" .. outcome.stderr else "")
 		local suffix = if diag ~= "" then ": " .. diag else ""
 		if not services.fs.exists(resultPath) then
-			return {
-				status = "faulted",
-				detail = ("the worker exited %d and wrote no report%s"):format(outcome.exitcode, suffix),
-			}
+			return fault(("the worker exited %d and wrote no report%s"):format(outcome.exitcode, suffix))
 		end
 		if ExitStatus.killed(outcome.exitcode) then
-			return {
-				status = "faulted",
-				detail = ("the worker was killed (exit %d), so its report does not count%s"):format(
-					outcome.exitcode,
-					suffix
-				),
-			}
+			local detail = "the worker was killed (exit %d), so its report does not count%s"
+			return fault(detail:format(outcome.exitcode, suffix))
 		end
 		local read, encoded = pcall(services.fs.read, resultPath)
 		if not read then
-			return { status = "faulted", detail = "the worker's report could not be read: " .. tostring(encoded) }
+			return fault("the worker's report could not be read: " .. tostring(encoded))
 		end
 		local parsed, payload = pcall(Wire.parse, encoded)
 		if not parsed then
-			return {
-				status = "faulted",
-				detail = ("the worker wrote an unreadable report: %s%s"):format(
-					tostring(payload),
-					if diag ~= "" then "; " .. diag else ""
-				),
-			}
+			local tail = if diag ~= "" then "; " .. diag else ""
+			return fault(("the worker wrote an unreadable report: %s%s"):format(tostring(payload), tail))
 		end
 		return { status = "returned", report = payload }
 	end
@@ -114,9 +105,7 @@ local function create(options: Options, runtime: Runtime?): Verify.Host
 	}
 	local function invoke(batch: PlanBatch): BatchOutcome
 		local ok, value = pcall(host.runBatch, batch)
-		return if ok
-			then value
-			else { status = "faulted", detail = "the host raised while running a batch: " .. tostring(value) }
+		return if ok then value else fault("the host raised while running a batch: " .. tostring(value))
 	end
 	host.runQueue = function(parallel: number, take: () -> PlanBatch?, deliver: (number, BatchOutcome) -> ())
 		local finished, errors: { string } = 0, {}

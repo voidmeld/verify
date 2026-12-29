@@ -340,41 +340,37 @@ local function build(options: Options)
 	}
 	local bridges: { Client: string?, Server: string? } = options.bridges or {}
 	local runnerSrc = if options.request ~= nil then Detached.runnerSource(rootName) else nil
-	local clientItem = if options.clientSource
-		then scriptItem("LocalScript", "VerifyClient", options.clientSource)
-		else nil
-	local serverItem = if options.serverSource then scriptItem("Script", "VerifyServer", options.serverSource) else nil
-	local clientCollector = if options.logCollectors
-		then scriptItem("LocalScript", "VerifyEngineLogCollector", Logs.source)
-		else nil
-	local serverCollector = if options.logCollectors
-		then scriptItem("Script", "VerifyEngineLogCollector", Logs.source)
-		else nil
-	local clientRunner = if runnerSrc then scriptItem("LocalScript", "VerifyRunner", runnerSrc) else nil
-	local serverRunner = if runnerSrc then scriptItem("Script", "VerifyRunner", runnerSrc) else nil
-	local clientBridge = if bridges.Client
-		then scriptItem("LocalScript", Bridge.PREFIX, Bridge.scriptSource(moduleExpression(bridges.Client, rootName)))
-		else nil
-	local serverBridge = if bridges.Server
-		then scriptItem("Script", Bridge.PREFIX, Bridge.scriptSource(moduleExpression(bridges.Server, rootName)))
-		else nil
-	if options.basePlace ~= nil then
-		local additions: { Addition } = { { path = { "ReplicatedStorage" }, item = tree, unique = rootName } }
-		local function add(path: { string }, item: string?, unique: string)
-			if item then
-				additions[#additions + 1] = { path = path, item = item, unique = unique }
-			end
+	local additions: { Addition } = { { path = { "ReplicatedStorage" }, item = tree, unique = rootName } }
+	local function add(name: string, client: string?, server: string?)
+		if client then
+			table.insert(
+				additions,
+				{ path = CLIENT_PATH, item = scriptItem("LocalScript", name, client), unique = name }
+			)
 		end
-		add(CLIENT_PATH, clientItem, "VerifyClient")
-		add(SERVER_PATH, serverItem, "VerifyServer")
-		add(CLIENT_PATH, clientCollector, "VerifyEngineLogCollector")
-		add(SERVER_PATH, serverCollector, "VerifyEngineLogCollector")
-		add(CLIENT_PATH, clientRunner, "VerifyRunner")
-		add(SERVER_PATH, serverRunner, "VerifyRunner")
-		add(CLIENT_PATH, clientBridge, Bridge.PREFIX)
-		add(SERVER_PATH, serverBridge, Bridge.PREFIX)
+		if server then
+			table.insert(additions, { path = SERVER_PATH, item = scriptItem("Script", name, server), unique = name })
+		end
+	end
+	local function bridge(path: string?): string?
+		return if path then Bridge.scriptSource(moduleExpression(path, rootName)) else nil
+	end
+	local collector = if options.logCollectors then Logs.source else nil
+	add("VerifyClient", options.clientSource, nil)
+	add("VerifyServer", nil, options.serverSource)
+	add("VerifyEngineLogCollector", collector, collector)
+	add("VerifyRunner", runnerSrc, runnerSrc)
+	add(Bridge.PREFIX, bridge(bridges.Client), bridge(bridges.Server))
+	if options.basePlace ~= nil then
 		fs.writeStringToFile(options.output, merge(fs.readFileToString(options.basePlace), additions))
 		return
+	end
+	local function under(path: { string }): string
+		local items = ""
+		for _, addition in additions do
+			items ..= if addition.path == path then addition.item else ""
+		end
+		return items
 	end
 	fs.writeStringToFile(
 		options.output,
@@ -384,16 +380,10 @@ local function build(options: Options)
 			.. '<Item class="Lighting"><Properties><token name="Technology">4</token></Properties></Item>'
 			.. '<Item class="TextChatService"><Properties><token name="ChatVersion">1</token></Properties></Item>'
 			.. '<Item class="StarterPlayer"><Item class="StarterPlayerScripts">'
-			.. (clientItem or "")
-			.. (clientCollector or "")
-			.. (clientRunner or "")
-			.. (clientBridge or "")
+			.. under(CLIENT_PATH)
 			.. "</Item></Item>"
 			.. '<Item class="ServerScriptService">'
-			.. (serverItem or "")
-			.. (serverCollector or "")
-			.. (serverRunner or "")
-			.. (serverBridge or "")
+			.. under(SERVER_PATH)
 			.. "</Item>"
 			.. '<Item class="Workspace"><Item class="Part"><Properties><string name="Name">Floor</string><bool name="Anchored">true</bool><Vector3 name="size"><X>200</X><Y>1</Y><Z>200</Z></Vector3></Properties></Item><Item class="SpawnLocation"><Properties><bool name="Anchored">true</bool><CoordinateFrame name="CFrame"><X>0</X><Y>3</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame></Properties></Item></Item></roblox>'
 	)
