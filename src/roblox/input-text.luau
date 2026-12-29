@@ -14,7 +14,8 @@ local function attach(
 	insetOf: () -> Position,
 	unsupported: (string) -> never
 )
-	local function focusedBox(): Instance?
+	local editor = {}
+	function editor.focused(): Instance?
 		if type(service.GetFocusedTextBox) ~= "function" then
 			return nil
 		end
@@ -25,7 +26,7 @@ local function attach(
 		local instance = Environment.assertInstance(found)
 		return if env.isAlive(instance) then instance else nil
 	end
-	local function textTarget(objects: { Instance }): Instance?
+	function editor.target(objects: { Instance }): Instance?
 		for _, object in objects do
 			if object:IsA "TextBox" then
 				return object
@@ -35,9 +36,9 @@ local function attach(
 		end
 		return nil
 	end
-	local function textCursor(box: Instance, at: Position): number
+	function editor.cursor(box: Instance, at: Position): number
 		local value = tostring(box.Text)
-		if value == "" or focusedBox() ~= box and read(box, "ClearTextOnFocus") == true then
+		if value == "" or editor.focused() ~= box and read(box, "ClearTextOnFocus") == true then
 			return 1
 		end
 		if read(box, "TextWrapped") == true or read(box, "TextScaled") == true or value:find "\n" then
@@ -74,13 +75,13 @@ local function attach(
 		local x = at.X - insetOf().X
 		if x >= start + bounds.X then
 			return #value + 1
-		elseif x <= start and focusedBox() == box then
+		elseif x <= start and editor.focused() == box then
 			return 1
 		end
 		return unsupported "TextBox click placement inside existing text"
 	end
-	local function focus(clicked: Instance?, object: Instance, allowReadOnly: boolean?)
-		local box = focusedBox()
+	function editor.focus(clicked: Instance?, object: Instance, allowReadOnly: boolean?)
+		local box = editor.focused()
 		if box and box ~= clicked then
 			env.method(box, "ReleaseFocus")(box, false, object)
 		end
@@ -93,7 +94,7 @@ local function attach(
 			env.method(clicked, "CaptureFocus")(clicked)
 		end
 	end
-	local function editRange(box: Instance, value: string): (number, number)
+	function editor.range(box: Instance, value: string): (number, number)
 		local cursor, sel = box.CursorPosition, box.SelectionStart
 		local at = if type(cursor) == "number" and cursor >= 1 and cursor <= #value + 1 then cursor else #value + 1
 		if type(sel) == "number" and sel >= 1 then
@@ -102,8 +103,8 @@ local function attach(
 		end
 		return at, at
 	end
-	local function deliverText(value: string)
-		local box = focusedBox()
+	function editor.deliver(value: string)
+		local box = editor.focused()
 		if box == nil then
 			unsupported "text input without a focused TextBox"
 		end
@@ -112,19 +113,12 @@ local function attach(
 			return
 		end
 		local current = tostring(target.Text)
-		local start, finish = editRange(target, current)
+		local start, finish = editor.range(target, current)
 		target.Text = current:sub(1, start - 1) .. value .. current:sub(finish)
 		env.poke(target, "CursorPosition", start + #value)
 		env.poke(target, "SelectionStart", -1)
 	end
-	return {
-		focused = focusedBox,
-		target = textTarget,
-		cursor = textCursor,
-		focus = focus,
-		range = editRange,
-		deliver = deliverText,
-	}
+	return editor
 end
 
 return { attach = attach }

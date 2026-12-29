@@ -1,6 +1,7 @@
 --!strict
 local Environment = require "./environment"
 local Datatypes = require "./datatypes"
+local Inputs = require "./input-values"
 
 type Instance = Environment.Instance
 type Point = { X: number, Y: number }
@@ -26,7 +27,7 @@ export type Options = {
 	activationWindowSeconds: number,
 	activations: Activations?,
 }
-export type Activations = { [Instance]: { released: number, count: number } }
+export type Activations = Inputs.Activations<Instance>
 export type Controller = {
 	move: (Point) -> (),
 	press: (Point, boolean) -> (),
@@ -34,15 +35,8 @@ export type Controller = {
 	close: () -> (),
 }
 
+local toSet = Inputs.toSet
 local WEAK_K = { __mode = "ks" }
-
-local function toSet(list: { Instance }): { [Instance]: boolean }
-	local set: { [Instance]: boolean } = {}
-	for _, item in list do
-		set[item] = true
-	end
-	return set
-end
 
 local function create(env: Environment.Environment, options: Options): Controller
 	local library, service, states = options.library, options.service, options.library.Enum.UserInputState
@@ -185,12 +179,12 @@ local function create(env: Environment.Environment, options: Options): Controlle
 					for _, target in pressed do
 						if target:IsA "GuiButton" and receivedSet[target] and env.isAlive(target) then
 							if options.read(target, "Active") == true then
-								local prior, released = activations[target], env.now()
-								local count = if prior
-										and released - prior.released < options.activationWindowSeconds
-									then prior.count + 1
-									else 0
-								activations[target] = { released = released, count = count }
+								local count = Inputs.countActivation(
+									activations,
+									target,
+									env.now(),
+									options.activationWindowSeconds
+								)
 								env.fire(target, "Activated", object, count)
 							end
 							env.fire(target, "MouseButton1Click")

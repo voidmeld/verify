@@ -5,6 +5,8 @@ local Values = require "./ui-values"
 type Instance = Environment.Instance
 local Index = require "./input-index"
 
+export type Direction = { x: number, y: number, name: string }
+
 local function attach(env: Environment.Environment, gui: Instance, read: (Instance, string) -> unknown)
 	local function navigable(object: Instance, memo: { [Instance]: boolean }?): boolean
 		if object == gui then
@@ -74,43 +76,42 @@ local function attach(env: Environment.Environment, gui: Instance, read: (Instan
 		end
 		return best
 	end
-	return {
-		navigate = function(from: Instance, dir: { x: number, y: number, name: string }): Instance?
-			local named = read(from, "NextSelection" .. dir.name)
-			if Environment.isInstance(named) then
-				local target = Environment.assertInstance(named)
-				if selectable(target) then
-					return target
+	local function navigate(from: Instance, dir: Direction): Instance?
+		local named = read(from, "NextSelection" .. dir.name)
+		if Environment.isInstance(named) then
+			local target = Environment.assertInstance(named)
+			if selectable(target) then
+				return target
+			end
+		end
+		local group = groupOf(from)
+		while group do
+			local found = nearest(from, group, dir)
+			if found then
+				return found
+			end
+			if tostring(read(group, "SelectionBehavior" .. dir.name)) == "Enum.SelectionBehavior.Stop" then
+				return nil
+			end
+			group = groupOf(group)
+		end
+		return nearest(from, gui, dir)
+	end
+	local function selectIn(self: Instance, scope: Instance)
+		local chosen: Instance?, order = nil, math.huge
+		for _, object in Index.under(env, scope, "GuiObject") do
+			if selectable(object) and onScreen(object) then
+				local o = Values.number(read(object, "SelectionOrder"))
+				if o < order then
+					chosen, order = object, o
 				end
 			end
-			local group = groupOf(from)
-			while group do
-				local found = nearest(from, group, dir)
-				if found then
-					return found
-				end
-				if tostring(read(group, "SelectionBehavior" .. dir.name)) == "Enum.SelectionBehavior.Stop" then
-					return nil
-				end
-				group = groupOf(group)
-			end
-			return nearest(from, gui, dir)
-		end,
-		selectIn = function(self: Instance, scope: Instance)
-			local chosen: Instance?, order = nil, math.huge
-			for _, object in Index.under(env, scope, "GuiObject") do
-				if selectable(object) and onScreen(object) then
-					local o = Values.number(read(object, "SelectionOrder"))
-					if o < order then
-						chosen, order = object, o
-					end
-				end
-			end
-			if chosen then
-				env.publish(self, "SelectedObject", chosen)
-			end
-		end,
-	}
+		end
+		if chosen then
+			env.publish(self, "SelectedObject", chosen)
+		end
+	end
+	return { navigate = navigate, selectIn = selectIn }
 end
 
 return { attach = attach }

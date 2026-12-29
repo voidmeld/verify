@@ -107,6 +107,7 @@ local function attach(
 		return delivered
 	end
 	return {
+		modifiersHeld = modifiersHeld,
 		pressButton = function(button: Instance, down: boolean)
 			for _, b in Index.under(env, root(), "InputBinding") do
 				if env.propertyOf(b, "UIButton") ~= button then
@@ -171,4 +172,4 @@ local function attach(
 	}
 end
 
-return { attach = attach, codeName = codeName, modifiers = MODIFIERS }
+return { attach = attach, codeName = codeName }
