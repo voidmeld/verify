@@ -1,16 +1,7 @@
 --!strict
 
-local Test = require "./harness"
-local Client = require "./client-probe"
-local it = Test.it
-
+local virtual = require "./lib/virtual-input"
 local probe = [==[
-local RS = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local v = UIS:CreateVirtualInput()
-local pg = game.Players.LocalPlayer:WaitForChild("PlayerGui")
-local g = Instance.new("ScreenGui"); g.Parent = pg
-local inset = game:GetService("GuiService"):GetGuiInset()
 local log = {}
 local box = Instance.new("TextBox"); box.Size = UDim2.fromOffset(200, 40); box.Position = UDim2.fromOffset(100, 200); box.Text = "Racer"; box.ClearTextOnFocus = true; box.TextSize = 16; box.Parent = g
 local other = Instance.new("Frame"); other.Size = UDim2.fromOffset(100, 40); other.Position = UDim2.fromOffset(400, 200); other.Active = true; other.Parent = g
@@ -34,9 +25,11 @@ assert(got == want, `got "{got}"`)
 return true
 ]==]
 
-it(
+virtual(
 	"a click focuses an empty TextBox and a click elsewhere releases it as Studio 0.744 does",
-	Client.matches("TextBoxFocus", "input-textbox-focus", 240, { probe }, { input = true })
+	"TextBoxFocus",
+	"input-textbox-focus",
+	probe
 )
 
 return nil

@@ -1,16 +1,7 @@
 --!strict
 
-local Test = require "./harness"
-local Client = require "./client-probe"
-local it = Test.it
-
+local virtual = require "./lib/virtual-input"
 local probe = [==[
-local RS = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local v = UIS:CreateVirtualInput()
-local pg = game.Players.LocalPlayer:WaitForChild("PlayerGui")
-local g = Instance.new("ScreenGui"); g.Parent = pg
-local inset = game:GetService("GuiService"):GetGuiInset()
 local items = {}
 local function make(name, class, props, parent)
 	local o = Instance.new(class); o.Name = name; for k, val in props do o[k] = val end; o.Parent = parent or g; items[name] = o; return o
@@ -91,9 +82,11 @@ assert(#failures == 0, table.concat(failures, "\n"))
 return true
 ]==]
 
-it(
+virtual(
 	"GuiState follows hover, press and interactability as Studio 0.744 reports it",
-	Client.matches("GuiStates", "input-gui-state", 240, { probe }, { input = true })
+	"GuiStates",
+	"input-gui-state",
+	probe
 )
 
 return nil

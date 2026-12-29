@@ -8,7 +8,7 @@ local PlaceRuntime = require "../src/roblox/place-runtime"
 local Roblox = require "../src/roblox"
 local UiFakes = require "../src/roblox/ui-fakes"
 
-export type Options = { ui: UiFakes.Options?, input: boolean? }
+export type Options = { ui: UiFakes.Options?, input: boolean?, manualFrames: boolean? }
 
 local function layout(roots: { Roblox.Instance }, width: number?, height: number?): Roblox.UiLayoutOptions
 	return { roots = Brief.constant(roots), viewport = Brief.constant { X = width or 800, Y = height or 600 } }
@@ -96,7 +96,9 @@ local function matches(client: string, name: string, frames: number, sources: { 
 	local settings: Options = options or {}
 	return function(own)
 		local roots: { Roblox.Instance } = {}
-		local bridge = Lute.fixture.bridge(nil, { ui = settings.ui, layout = layout(roots) })
+		local geometry = layout(roots)
+		geometry.manualFrames = settings.manualFrames
+		local bridge = Lute.fixture.bridge(nil, { ui = settings.ui, layout = geometry })
 		own(bridge.close)
 		local engine = bridge.placeEngine()
 		local created = runtime(own, bridge, engine, client)

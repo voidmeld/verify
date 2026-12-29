@@ -11,6 +11,7 @@ export type Instance = Environment.Instance
 export type Vector = { X: number, Y: number }
 export type Rectangle = List.Rectangle
 export type Options = {
+	manualFrames: boolean?,
 	roots: () -> { Instance },
 	viewport: () -> Vector,
 	origin: (() -> Vector)?,

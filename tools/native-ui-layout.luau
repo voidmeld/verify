@@ -2,10 +2,10 @@
 
 require "./lib/native-part" "native-ui-layout"
 
-local Lute = require "../src/lute"
-local Files = require "../src/lute/files"
+local Lute, Files = require "../src/lute", require "../src/lute/files"
 local NativeRunner = require "./lib/native-runner"
 local fixtures = {
+	{ name = "native automatic height mutations", source = require "../tests/fixtures/ui-height-mutations" },
 	{ name = "native projected layers", source = require "../tests/fixtures/ui-projected-layers" },
 	{ name = "native tween interpolation", source = require "../tests/fixtures/tween-interpolation" },
 	{ name = "native selection assignment", source = require "../tests/fixtures/ui-selection-assignment" },

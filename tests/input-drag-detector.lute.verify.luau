@@ -1,16 +1,7 @@
 --!strict
 
-local Test = require "./harness"
-local Client = require "./client-probe"
-local it = Test.it
-
+local virtual = require "./lib/virtual-input"
 local probe = [==[
-local RS = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local v = UIS:CreateVirtualInput()
-local pg = game.Players.LocalPlayer:WaitForChild("PlayerGui")
-local g = Instance.new("ScreenGui"); g.Parent = pg
-local inset = game:GetService("GuiService"):GetGuiInset()
 local failures = {}
 local function expect(name, got, want) if got ~= want then table.insert(failures, `{name}: got "{got}" want "{want}"`) end end
 for _, class in { "Frame", "TextButton" } do
@@ -86,9 +77,11 @@ assert(#failures == 0, table.concat(failures, "\n"))
 return true
 ]==]
 
-it(
+virtual(
 	"UIDragDetector reports drags and holds back button input as Studio 0.744 does",
-	Client.matches("DragDetector", "input-drag-detector", 240, { probe }, { input = true })
+	"DragDetector",
+	"input-drag-detector",
+	probe
 )
 
 return nil

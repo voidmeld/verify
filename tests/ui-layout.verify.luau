@@ -138,21 +138,14 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("wrapped, aligned and overflowing spacing matches native positions", function()
-		for _, row in
-			{
-				{ "Left", false, 101, V(-0.5, 0), V(101, 20) },
-				{ "Center", false, 20, V(40, 0), V(20, 20) },
-				{ "Left", true, 20, V(40, 0), V(20, 20) },
-			}
-		do
+		local function check(alignment: string, wraps: boolean, w: number, at: typeof(V0), content: typeof(V0))
 			local env, root = rootBox(100, 100)
 			local list = mk(env, "UIListLayout", root, {
 				FillDirection = "Horizontal",
 				HorizontalFlex = "SpaceEvenly",
-				HorizontalAlignment = row[1],
-				Wraps = row[2],
+				HorizontalAlignment = alignment,
+				Wraps = wraps,
 			})
-			local w = row[3]
 			assert(type(w) == "number")
 			local child = box(env, root, w, 20)
 			ctrl(env, root).step()
@@ -162,10 +155,13 @@ describe("simulated GUI layout", function()
 				env.propertyOf(list, "AbsoluteContentSize"),
 			}):toEqual {
 				V(100, 100),
-				row[4],
-				row[5],
+				at,
+				content,
 			}
 		end
+		check("Left", false, 101, V(-0.5, 0), V(101, 20))
+		check("Center", false, 20, V(40, 0), V(20, 20))
+		check("Left", true, 20, V(40, 0), V(20, 20))
 	end)
 
 	it("rounds fractional hit coordinates to the nearest pixel as Studio 0.744 does", function()

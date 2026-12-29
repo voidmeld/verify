@@ -279,7 +279,7 @@ local function create(settings: Options): Bridge
 		local readTime, readX, readY, readRoots, readProjection: number? = 0, 0, 0, 0, nil
 		local geometry = assert(layoutOptions)
 		readLayout = function(object: Instance, property: string): unknown
-			if not refreshing then
+			if not geometry.manualFrames and not refreshing then
 				local revision, now, viewport, roots = env.revision(), env.now(), geometry.viewport(), geometry.roots()
 				local count = #roots
 				local projectionRevision = if geometry.projection then geometry.projection.revision() else nil

@@ -441,7 +441,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 				measuring = false
 				error(problem, 0)
 			end
-		until not pending or passes == PASSES_PER_STEP
+		until options.manualFrames or not pending or passes == PASSES_PER_STEP
 		measuring = false
 		local after, publishedAfter = environment.revision()
 		if target == nil and not busy and after == before and publishedAfter == publishedBefore then
