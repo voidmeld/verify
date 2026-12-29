@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.32.1
+
+- Annotated `positions` in `src/evidence/design-audits.luau` so consumers pinned to `luau-lsp 1.70.1` analyze `src/` with zero type errors. Public APIs and runtime behavior are unchanged.
+
 ## 0.32.0
 
 - Added `Checks.bloat.auditCached` and `Checks.bloat.fingerprint` for cached per-file bloat audits, plus explicit HTML anchor resolution (`<a id/name>`, `id=`) in `Checks.markdownDestination`.
