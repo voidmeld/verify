@@ -3,6 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.28.0
+
+- Added `Lute.scenario.batch`, which runs multiple same-view Roblox Studio scenarios inside a single Play session with run-scoped harness cleanup, camera restoration, automatic recovery on drive or reset failures, and independent compliant receipts per scenario. All existing single-scenario APIs and receipt formats remain unchanged.
+
 ## 0.27.1
 
 - Fixed three type errors that luau-lsp 1.70.1 reported in the library source under the new solver, so a consumer pinned to that version now analyzes `src` with no errors. No public path, signature or result changes.

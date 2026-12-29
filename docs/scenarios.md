@@ -45,6 +45,39 @@ Declare required checks as data with `Scenario.checks.define { limits = { ... },
 
 `record` writes `run.json` immediately on directory reservation (`ok = false`, `stage = "started"`). Pre-completion errors (`lock`, `attach`, `prepare`, `drive`, `receipt`) overwrite `run.json` with `detail`, `stage`, and unreported checks before raising (with receipt path in the message). Wait for `checkLock` or pick a new `runId` before retrying.
 
+## Share Play across scenarios
+
+Use `Lute.scenario.batch` when a place can return to a known baseline in Play. Group by place, build and viewport. Existing `record` and `sweep` calls still boot each run independently.
+
+```luau
+local items: { Lute.ScenarioBatchItem } = {}
+for _, request in requests do
+    local id = request.runId
+    local harness = "require(game.ReplicatedStorage.ScenarioHarness)"
+    table.insert(items, {
+        runId = id, scenarioId = request.scenarioId,
+        start = ("return %s.start(%q, %q)"):format(harness, id, request.scenarioId),
+        reset = ("return %s.reset(%q)"):format(harness, id),
+        prepare = function(dir)
+            return checkpointsFor(request, dir)
+        end,
+        checks = request.checks, judge = request.judge,
+        requiredImages = request.requiredImages, requireClips = request.requireClips,
+    })
+end
+local result = Lute.scenario.batch {
+    attach = attach, place = place, root = root, viewport = view,
+    install = install, scenarios = items,
+}
+```
+
+- `install(session)` runs in Edit on each fresh attachment and returns the build used by every run in that Play session. Optional batch `arm` and `reset` are Edit commands. Set `attach.runSeconds` for the whole group, including cleanup. Each checkpoint deadline starts afresh.
+- `prepare(dir)` returns ordinary checkpoint settings with run-bound poll, release and result commands. Omit Edit commands and viewport. Verify sets the capture directory to `dir/frames`. Use fresh emitters, readback folders, metrics and observers for each run.
+- Item `start` and `reset` are Luau sources executed in the checkpoint context (default Client). The example ModuleScript returns `Scenario.worldStage.harness(begin)`. In `begin(runId, scenarioId, owner)`, schedule the scenario and return before the first hold. Register each release with `owner.own(function() ... end)`, including cancellation of pending tasks, input release, disconnection of hooks, removal of actors and readbacks, and restoration of server and player state. Wait for server cleanup and verify the baseline before returning from releases. Raise on failure. Custom harnesses must return `started|<runId>` and `reset|<runId>` only on success.
+- Verify collects Client and Server LogService messages from before start through reset and restores the client camera, subject, type, field of view, transform and focus. It cannot infer which game objects or module caches to clear. Keep scenarios with irreversible mutations on separate boots.
+- A drive fault, warning or failed reset ends that Play session. The next item gets a new attachment to the same Studio by default. Supply `reconnect(previousStudioId)` returning fresh Edit attachment options for a replacement process or custom transport. Verify checks the place again. Unavailable hosts yield failed entries.
+- Each directory starts with a pending receipt. After Stop, Edit reset and close, Verify judges and seals each run separately. Shared cleanup failure blocks the whole group's evidence. A failing judgment affects only its own run. Use the same readiness checks as for `record`.
+
 ## Sweep viewports and other axes
 
 `Lute.scenario.sweep` runs `record` once per `(viewport, axis values)` combination (each its own attachment, directory, and sealed receipt), merging into `{ ok, entries, failed, skipped }`. Pass `stopAfterFailure = true` to halt on first failure.

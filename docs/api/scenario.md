@@ -222,9 +222,10 @@ Drives named screens through [`Scenario.control`](#scenariocontrol). `ScreenOpti
 ### `Scenario.worldStage`
 
 Source: [src/scenario/world-stage.luau](../../src/scenario/world-stage.luau).
-`serve(verbs) -> handler`; `ready(options) -> Ready`; `guard(threads, seconds, body, pollSeconds?) -> Guarded`; `owner() -> StageOwner`
+`serve(verbs) -> handler`; `ready(options) -> Ready`; `guard(threads, seconds, body, pollSeconds?) -> Guarded`; `owner() -> StageOwner`; `harness(begin) -> { start, reset }`
 
 - `serve` builds a server handler `(player, verb, subject, detail)` that raises for an undeclared verb. The caller authorizes players and keeps the handler out of live servers.
 - `ready` waits for ordered conditions inside one `timeoutSeconds` and returns `{ ok, reached, missing?, detail?, seconds }`.
 - `guard` runs `body` on a caller thread and returns `finished`, `failed` or `stalled`. A stalled body is cancelled, and `detail` holds its trace.
 - `owner` releases owned work newest first, once, and returns every failure.
+- `harness(begin)` calls `begin(runId, scenarioId, owner)` with a fresh owner on each `start(runId, scenarioId)`. Only `reset(runId)` for the active run can close it. A failed release prevents reuse. Both methods return the [shared Play](../scenarios.md#share-play-across-scenarios) acknowledgement on success.

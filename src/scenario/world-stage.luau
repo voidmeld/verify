@@ -120,4 +120,29 @@ local function owner(): Owner
 	}
 end
 
-return table.freeze { serve = serve, ready = ready, guard = guard, owner = owner }
+local function harness(begin: (runId: string, scenarioId: string, scope: Owner) -> ())
+	local active: string?, scope: Owner?, busy = nil, nil, false
+	local function start(runId: string, scenarioId: string): string
+		assert(not busy and active == nil, "scenario still active")
+		assert(runId ~= "" and scenarioId ~= "", "missing scenario identity")
+		local fresh = owner()
+		active, scope, busy = runId, fresh, true
+		local ok, problem = pcall(begin, runId, scenarioId, fresh)
+		busy = false
+		if not ok then
+			error(problem, 0)
+		end
+		return "started|" .. runId
+	end
+	local function reset(runId: string): string
+		assert(not busy and active == runId, "scenario reset mismatch")
+		busy = true
+		local problems = assert(scope).close()
+		assert(#problems == 0, table.concat(problems, "\n"))
+		active, scope, busy = nil, nil, false
+		return "reset|" .. runId
+	end
+	return table.freeze { start = start, reset = reset }
+end
+
+return table.freeze { serve = serve, ready = ready, guard = guard, owner = owner, harness = harness }

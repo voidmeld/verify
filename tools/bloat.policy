@@ -18,7 +18,6 @@ return {
 		["src/gate/gate.luau"] = 735,
 		["src/lute/open-cloud.luau"] = 928,
 		["src/lute/studio-attach.luau"] = 634,
-		["src/lute/studio-checkpoints.luau"] = 501,
 		["src/lute/studio-receipt.luau"] = 521,
 		["src/roblox/datatypes/cframe.luau"] = 521,
 		["src/roblox/datatypes/vector.luau"] = 616,

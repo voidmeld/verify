@@ -1,12 +1,11 @@
 --!strict
 
-local fs = require "@std/fs"
+local Session = require "./scenario-session"
+local Batch = require "./scenario-batch"
 local Core = require "../core"
 local Provenance = require "../core/provenance"
-local Shape = require "../core/shape"
 local Checks = require "../scenario/checks"
 local RunRecord = require "../scenario/run-record"
-local Files = require "./files"
 local SavedRun = require "./saved-run"
 local ScenarioReady = require "./scenario-ready"
 local Readback = require "./scenario-readback"
@@ -16,13 +15,13 @@ local Common = require "./studio-common"
 local Receipt = require "./studio-receipt"
 local Viewport = require "./studio-viewport"
 
-export type Place = { read placeId: string, read localFile: string }
+export type Place = Session.Place
 export type Viewport = Viewport.Viewport
 export type Clip = Checkpoints.Clip
 export type Observer = Checkpoints.Observer
 export type Observation = Checkpoints.Observation
 export type Judgment = Receipt.Judgment
-export type Lock = { read path: string, read owner: string }
+export type Lock = Session.Lock
 export type Receipt = Receipt.Receipt
 export type SavedRun = SavedRun.Saved
 export type SavedCheckpoint = SavedRun.Checkpoint
@@ -76,53 +75,7 @@ export type SweepEntry = {
 }
 export type Sweep = { ok: boolean, entries: { SweepEntry }, failed: { string }, skipped: { string } }
 
-local function matches(place: Place, id: string?, name: string?): boolean
-	return (place.placeId ~= "0" and id == place.placeId) or (id == "0" and name == place.localFile)
-end
-
-local function run<T>(
-	options: Attach.Options,
-	place: Place,
-	prepare: (Attach.Session) -> (Checkpoints.Options, T)
-): (Checkpoints.Outcome, Attach.Cleanup, T, string)
-	assert(options.studioId ~= nil and options.studioId ~= "", "scenario requires a Studio id")
-	local session, refusal = Attach.attach(options)
-	if session == nil and refusal ~= nil and refusal.kind == "possibly_sent" then
-		session, refusal = Attach.attach(options)
-	end
-	local opened = assert(session, if refusal then refusal.kind .. ": " .. refusal.detail else "attach failed")
-	local ok, outcome, metadata = pcall(function(): (Checkpoints.Outcome, T)
-		local id, name =
-			opened.execute("Edit", "return tostring(game.PlaceId)"), opened.execute("Edit", "return game.Name")
-		if not (id.ok and (id.text ~= "0" or name.ok) and matches(place, id.text, name.text)) then
-			local fmt = "scenario place mismatch: wanted place %s or local file %s, found place %s named %s"
-			error(fmt:format(place.placeId, place.localFile, id.text or "unreadable", name.text or "unreadable"), 0)
-		end
-		local settings, data = prepare(opened)
-		return Checkpoints.drive(opened, settings), data
-	end)
-	local cleanup = opened.close()
-	if not ok then
-		error(tostring(outcome) .. (if cleanup.acknowledged then "" else " (cleanup unacknowledged)"), 0)
-	end
-	return outcome, cleanup, metadata, opened.studio.id
-end
-
-local function checkLock(lock: Lock?)
-	if lock then
-		assert(
-			lock.owner:match "%S" and fs.readFileToString(lock.path):match "^%s*(.-)%s*$" == lock.owner,
-			"scenario lock is not held by the requested owner: " .. lock.path
-		)
-	end
-end
-
-local function checkDeclared(declared: unknown, label: string)
-	assert(
-		type(declared) == "table" and type(Shape.record(declared, label).names) == "table",
-		label .. " needs the result of Scenario.checks.define"
-	)
-end
+local run, matches, checkLock, checkDeclared = Session.run, Session.matches, Session.checkLock, Session.checkDeclared
 
 local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
 	assert(options.root ~= "" and options.runId:match "^[%w_%-][%w_.%-]*$", "scenario needs a root and a plain run id")
@@ -132,15 +85,7 @@ local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
 		checkDeclared(options.checks, "scenario checks")
 	end
 	local id = options.runId
-	Files.ensureDirectory(options.root)
 	local dir = options.root .. "/" .. id
-	local made, reason: unknown = pcall(function()
-		fs.createDirectory(dir)
-	end)
-	if not made then
-		error(("cannot reserve %s; use a run id without a directory: %s"):format(dir, tostring(reason)), 0)
-	end
-	local started = os.clock()
 	local identity: Receipt.Identity = {
 		directory = dir,
 		runId = id,
@@ -149,7 +94,7 @@ local function attempt(options: RecordOptions): (Receipt.Receipt, string?)
 		case = options.case,
 		checks = options.checks,
 	}
-	Receipt.begin(identity)
+	local started = Session.reserve(options.root, identity)
 	local stage: Receipt.Stage, driven: Checkpoints.Outcome?, closed: Attach.Cleanup? = "lock", nil, nil
 	local ok, written = pcall(function(): Receipt.Receipt
 		checkLock(options.lock)
@@ -312,6 +257,7 @@ local function sweep(options: SweepOptions): Sweep
 end
 
 return {
+	batch = Batch.run,
 	sweep = sweep,
 	run = run,
 	matches = matches,
