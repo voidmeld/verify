@@ -48,22 +48,23 @@ local function names(fields: { [string]: unknown }, key: string, path: string): 
 	return if fields[key] == nil then {} else Shape.copyStrings(fields[key], key .. " in " .. path)
 end
 
-local function rows(raw: unknown, plural: string, each: string, path: string): { { [string]: unknown } }
-	local list: { { [string]: unknown } } = {}
+local function rows(raw: unknown, plural: string, path: string): { unknown }
 	if raw == nil then
-		return list
+		return {}
 	elseif type(raw) ~= "table" then
 		error(plural .. " in " .. path .. " must be an array", 0)
 	end
+	local list: { unknown } = {}
 	for _, item in raw do
-		table.insert(list, Shape.record(item, each .. " in " .. path))
+		table.insert(list, item)
 	end
 	return list
 end
 
 local function readCheckpoints(raw: unknown, path: string): { Checkpoint }
 	local list: { Checkpoint } = {}
-	for _, row in rows(raw, "checkpoints", "a checkpoint", path) do
+	for _, item in rows(raw, "checkpoints", path) do
+		local row = Shape.record(item, "a checkpoint in " .. path)
 		local name = text(row.name)
 		if name == nil or name == "" then
 			error("a checkpoint in " .. path .. " has no name", 0)
@@ -90,7 +91,8 @@ end
 
 local function readRecordings(raw: unknown, path: string): { Recording }
 	local list: { Recording } = {}
-	for _, row in rows(raw, "recordings", "a recording", path) do
+	for _, item in rows(raw, "recordings", path) do
+		local row = Shape.record(item, "a recording in " .. path)
 		local name, from, to, status = text(row.name), text(row.from), text(row.to), text(row.status)
 		if name == nil or from == nil or to == nil or status == nil then
 			error("a recording in " .. path .. " is missing identity or status", 0)
