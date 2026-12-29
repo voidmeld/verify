@@ -1,12 +1,14 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
 
 local Datatypes = require "../src/roblox/datatypes"
 local Files = require "../src/lute/files"
+local Loader = require "../src/lute/loader"
 local Lute = require "../src/lute"
 local Shape = require "../src/core/shape"
 
@@ -17,10 +19,35 @@ local function write(path: string, source: string)
 	fs.writeStringToFile(path, "--!strict\n" .. source)
 end
 
-local function failure(run: () -> ()): string
-	local ok, problem: unknown = pcall(run)
-	assert(not ok, "the call must fail")
-	return tostring(problem)
+local function memory(sources: { [string]: string }, reads: { string }?): Loader.Files
+	return {
+		exists = function(path: string): boolean
+			return sources[path] ~= nil
+		end,
+		readFile = function(path: string): string
+			if reads ~= nil then
+				table.insert(reads, path)
+			end
+			return assert(sources[path])
+		end,
+	}
+end
+
+local function resumesDeferred(entry: string)
+	local deferred: (() -> unknown)? = nil
+	local loader = Lute.loader.new {
+		globals = {
+			capture = function(callback: () -> unknown)
+				deferred = callback
+			end,
+		},
+	}
+	loader.require(entry)
+	local thread = coroutine.create(assert(deferred))
+	local ok, value = coroutine.resume(thread)
+	expect(ok):toBe(true)
+	expect(coroutine.status(thread)):toBe "dead"
+	expect(value):toBe "later"
 end
 
 describe("loader", function()
@@ -33,24 +60,14 @@ describe("loader", function()
 		local reads: { string } = {}
 		local loader = Lute.loader.new {
 			aliases = { shared = "memory/shared", ["self/child"] = "memory/shared" },
-			files = {
-				exists = function(path: string): boolean
-					return sources[path] ~= nil
-				end,
-				readFile = function(path: string): string
-					table.insert(reads, path)
-					return assert(sources[path])
-				end,
-			},
+			files = memory(sources, reads),
 		}
 		local app = loader.require "memory/app"
 		local appFields = Shape.record(app, "app")
 		expect(appFields.child == appFields.shared):toBe(true)
 		expect(loader.require "memory/app/init.luau" == app):toBe(true)
 		expect(#reads):toBe(3)
-		expect(failure(function()
-			loader.require "memory/absent"
-		end)):toContain "no module at memory/absent"
+		throws("no module at memory/absent", loader.require, "memory/absent")
 	end)
 
 	it("propagates file host errors and permits a later retry", function()
@@ -66,9 +83,7 @@ describe("loader", function()
 				end,
 			},
 		}
-		expect(failure(function()
-			loader.require "memory/value"
-		end)):toContain "source unavailable"
+		throws("source unavailable", loader.require, "memory/value")
 		ready = true
 		expect(loader.require "memory/value"):toBe(42)
 	end)
@@ -92,14 +107,7 @@ sibling = require("@packages/ui-extra"),
 				["packages/ui"] = "memory/ui",
 				["packages/ui/components"] = "memory/components",
 			},
-			files = {
-				exists = function(path: string): boolean
-					return sources[path] ~= nil
-				end,
-				readFile = function(path: string): string
-					return assert(sources[path])
-				end,
-			},
+			files = memory(sources),
 		}
 		local result = loader.require "memory/app"
 		local resultFields = Shape.record(result, "result")
@@ -123,14 +131,7 @@ return first == require("@shared") and first == require("./ui")]],
 					loads += 1
 				end,
 			},
-			files = {
-				exists = function(path: string): boolean
-					return sources[path] ~= nil
-				end,
-				readFile = function(path: string): string
-					return assert(sources[path])
-				end,
-			},
+			files = memory(sources),
 		}
 		expect(loader.require "memory/app"):toBe(true)
 		expect(loads):toBe(1)
@@ -167,20 +168,7 @@ return { child = Child, shared = Shared, sibling = Sibling }
 		local root = ROOT .. "/deferred"
 		write(root .. "/app.luau", 'capture(function()\n\treturn require("./later")\nend)\nreturn true\n')
 		write(root .. "/later.luau", 'return "later"\n')
-		local deferred: (() -> unknown)? = nil
-		local loader = Lute.loader.new {
-			globals = {
-				capture = function(callback: () -> unknown)
-					deferred = callback
-				end,
-			},
-		}
-		loader.require(root .. "/app")
-		local thread = coroutine.create(assert(deferred))
-		local ok, value = coroutine.resume(thread)
-		expect(ok):toBe(true)
-		expect(coroutine.status(thread)):toBe "dead"
-		expect(value):toBe "later"
+		resumesDeferred(root .. "/app")
 	end)
 
 	it("reads a nested dependency's directory before its deferred require", function()
@@ -188,20 +176,7 @@ return { child = Child, shared = Shared, sibling = Sibling }
 		write(root .. "/app/main.luau", 'return require("../lib/entry")\n')
 		write(root .. "/lib/entry.luau", 'capture(function()\n\treturn require("./later")\nend)\nreturn true\n')
 		write(root .. "/lib/later.luau", 'return "later"\n')
-		local deferred: (() -> unknown)? = nil
-		local loader = Lute.loader.new {
-			globals = {
-				capture = function(callback: () -> unknown)
-					deferred = callback
-				end,
-			},
-		}
-		loader.require(root .. "/app/main")
-		local thread = coroutine.create(assert(deferred))
-		local ok, value = coroutine.resume(thread)
-		expect(ok):toBe(true)
-		expect(coroutine.status(thread)):toBe "dead"
-		expect(value):toBe "later"
+		resumesDeferred(root .. "/app/main")
 	end)
 
 	it("gives each module the engine typeof, warn and its own environment", function()
@@ -250,15 +225,9 @@ return { vectorKind = kind(vector), numberKind = kind(1), environment = environm
 		write(root .. "/b.luau", 'return require("./a")\n')
 		write(root .. "/alias.luau", 'return require("@nowhere/x")\n')
 		local loader = Lute.loader.new()
-		expect(failure(function()
-			loader.require(root .. "/a")
-		end)):toContain "requires itself through a cycle"
-		expect(failure(function()
-			loader.require(root .. "/absent")
-		end)):toContain "no module at"
-		expect(failure(function()
-			loader.require(root .. "/alias")
-		end)):toContain "unknown alias"
+		throws("requires itself through a cycle", loader.require, root .. "/a")
+		throws("no module at", loader.require, root .. "/absent")
+		throws("unknown alias", loader.require, root .. "/alias")
 	end)
 
 	it("requires a module through an instance-path reference", function()

@@ -3,7 +3,7 @@
 local Test = require "./harness"
 local PF = require "./lib/place-fixture"
 local Brief = require "./brief"
-local constant = Brief.constant
+local constant, throws = Brief.constant, Brief.throws
 local Client = require "./client-probe"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Datatypes = require "../src/roblox/datatypes"
@@ -13,11 +13,8 @@ local process = require "@std/process"
 local temporary = require "./temporary"
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
+local ok, read, write = PF.ok, PF.read, PF.write
 local FIXTURE = "tests/fixtures/reflection-snapshot.json"
-
-local function accepts(body: () -> unknown): boolean
-	return (pcall(body))
-end
 
 describe("reflection snapshot loaded under Lute", function()
 	it("bundled singleton services restore captured capacity and lighting values", function()
@@ -31,10 +28,7 @@ describe("reflection snapshot loaded under Lute", function()
 		lighting.Ambient = Datatypes.Color3.new(0, 0, 0)
 		lighting.Ambient = original
 		expect(lighting.Ambient):toBe(Datatypes.Color3.new(0.5, 0.5, 0.5))
-		expect(accepts(function(): unknown
-			players.MaxPlayers = 50
-			return nil
-		end)):toBe(false)
+		expect(ok(write, players, "MaxPlayers", 50)):toBe(false)
 	end)
 
 	it("bundled TextChannel preserves write-only delivery callbacks", function()
@@ -43,13 +37,8 @@ describe("reflection snapshot loaded under Lute", function()
 		local deliver = constant(false)
 		channel.ShouldDeliverCallback = deliver
 		expect(environment.propertyOf(channel, "ShouldDeliverCallback") == deliver):toBe(true)
-		expect(accepts(function(): unknown
-			return channel.ShouldDeliverCallback
-		end)):toBe(false)
-		expect(accepts(function(): unknown
-			channel.ShouldDeliverCallback = true
-			return nil
-		end)):toBe(true)
+		expect(ok(read, channel, "ShouldDeliverCallback")):toBe(false)
+		expect(ok(write, channel, "ShouldDeliverCallback", true)):toBe(true)
 		channel.ShouldDeliverCallback = nil
 		expect(environment.propertyOf(channel, "ShouldDeliverCallback")):toBe(nil)
 	end)
@@ -70,10 +59,8 @@ describe("reflection snapshot loaded under Lute", function()
 		}, "0.742.0.7421053")
 		local bridge = Lute.fixture.bridge(snapshot)
 		local env = bridge.environment
-		local created = 0
-		local hook = env.onCreate(function()
-			created += 1
-		end)
+		local bump, created = PF.counter()
+		local hook = env.onCreate(bump)
 		local object =
 			env.createEngineInstance("InputObject", { Name = "OwnedInput", Position = Datatypes.Vector3.new(3, 4, 0) })
 		expect(Roblox.isInstance(object)):toBe(true)
@@ -82,16 +69,10 @@ describe("reflection snapshot loaded under Lute", function()
 		expect(object.Name):toBe "OwnedInput"
 		expect(object.Position):toBe(Datatypes.Vector3.new(3, 4, 0))
 		expect(env.liveObjects()):toBe(1)
-		expect(created):toBe(1)
-		expect(pcall(function()
-			bridge.engine.new "InputObject"
-		end)):toBe(false)
-		expect(pcall(function()
-			env.createEngineInstance "UnknownInput"
-		end)):toBe(false)
-		expect(pcall(function()
-			object.Position = "invalid"
-		end)):toBe(false)
+		expect(created()):toBe(1)
+		expect(ok(bridge.engine.new, "InputObject")):toBe(false)
+		expect(ok(env.createEngineInstance, "UnknownInput", nil)):toBe(false)
+		expect(ok(write, object, "Position", "invalid")):toBe(false)
 		expect(object.Position):toBe(Datatypes.Vector3.new(3, 4, 0))
 		object:Destroy()
 		hook:Disconnect()
@@ -121,25 +102,13 @@ describe("reflection snapshot loaded under Lute", function()
 		expect(env.method(part, "Configured")(part)):toBe(42)
 		for _, name in { "NativeOnly", "InheritedOnly" } do
 			expect(type(part[name])):toBe "function"
-			local ok, problem = pcall(function()
-				return env.method(part, name)(part)
-			end)
-			expect(ok):toBe(false)
-			expect(tostring(problem)):toContain "unsupported_method"
+			throws("unsupported_method", env.method(part, name), part)
 		end
 		local close = env.fakeOn(part, "NativeOnly", constant "configured")
 		expect(env.method(part, "NativeOnly")(part)):toBe "configured"
 		close()
-		expect(accepts(function()
-			local result = env.method(part, "NativeOnly")(part)
-			return result
-		end)):toBe(false)
-		local folder = env.createInstance "Folder"
-		local ok, problem = pcall(function()
-			return folder.NativeOnly
-		end)
-		expect(ok):toBe(false)
-		expect(tostring(problem)):toContain "not a valid member"
+		expect(ok(env.method(part, "NativeOnly"), part)):toBe(false)
+		throws("not a valid member", read, env.createInstance "Folder", "NativeOnly")
 	end)
 
 	it("preserves captured class names when resetting Name", function()
@@ -170,17 +139,15 @@ describe("reflection snapshot loaded under Lute", function()
 			Position = Datatypes.UDim2.fromOffset(7, 9),
 		})
 		table.insert(roots, root)
-		local changes = 0
-		child:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-			changes += 1
-		end)
+		local bump, changes = PF.counter()
+		child:GetPropertyChangedSignal("AbsoluteSize"):Connect(bump)
 		assert(bridge.layout).step()
 		expect(child.AbsoluteSize):toEqual(Datatypes.Vector2.new(60, 20))
 		expect(child.AbsolutePosition):toEqual(Datatypes.Vector2.new(7, 9))
 		root.Size = Datatypes.UDim2.fromOffset(200, 80)
 		assert(bridge.layout).step()
 		expect(child.AbsoluteSize):toEqual(Datatypes.Vector2.new(100, 20))
-		expect(changes):toBe(2)
+		expect(changes()):toBe(2)
 		expect(env.now()):toBe(0)
 	end)
 
@@ -194,14 +161,8 @@ describe("reflection snapshot loaded under Lute", function()
 		env.createInstance("TextLabel", { Parent = root, AutomaticSize = types.Enum.AutomaticSize.XY })
 		table.insert(roots, root)
 		local before = env.propertyOf(root, "AbsoluteSize")
-		local ok, message = pcall(function()
-			assert(bridge.layout).step()
-		end)
-		expect(ok):toBe(false)
-		expect(tostring(message)):toContain "AutomaticSize text measurement"
-		expect(function(): unknown
-			return root.AbsoluteSize
-		end):toThrow "AutomaticSize text measurement"
+		throws("AutomaticSize text measurement", assert(bridge.layout).step)
+		throws("AutomaticSize text measurement", read, root, "AbsoluteSize")
 		expect(env.propertyOf(root, "AbsoluteSize")):toEqual(before)
 	end)
 
@@ -211,34 +172,13 @@ describe("reflection snapshot loaded under Lute", function()
 		local label = bridge.environment.createInstance "TextLabel"
 		local vector = Datatypes.Vector3.new(1, 2, 3)
 		local verdicts = {
-			accepts(function(): unknown
-				part.Size = vector
-				return nil
-			end),
-			accepts(function(): unknown
-				part.Size = "invalid"
-				return nil
-			end),
-			accepts(function(): unknown
-				part.Material = Datatypes.Enum.Material.Plastic
-				return nil
-			end),
-			accepts(function(): unknown
-				part.Material = Datatypes.Enum.KeyCode.A
-				return nil
-			end),
-			accepts(function(): unknown
-				part.Anchored = 42
-				return nil
-			end),
-			accepts(function(): unknown
-				part.Unknown = true
-				return nil
-			end),
-			accepts(function(): unknown
-				label.AbsoluteSize = vector
-				return nil
-			end),
+			ok(write, part, "Size", vector),
+			ok(write, part, "Size", "invalid"),
+			ok(write, part, "Material", Datatypes.Enum.Material.Plastic),
+			ok(write, part, "Material", Datatypes.Enum.KeyCode.A),
+			ok(write, part, "Anchored", 42),
+			ok(write, part, "Unknown", true),
+			ok(write, label, "AbsoluteSize", vector),
 		}
 		expect(verdicts):toEqual { true, false, true, false, false, false, false }
 	end)
@@ -266,14 +206,9 @@ describe("reflection snapshot loaded under Lute", function()
 		})
 		local leaf = bridge.environment.createInstance "Leaf"
 		local fired: { string } = {}
-		local pinged = bridge.environment.event(leaf, "Pinged")
-		local popped = bridge.environment.event(leaf, "Popped")
-		pinged:Connect(function()
-			table.insert(fired, "Pinged")
-		end)
-		popped:Connect(function()
-			table.insert(fired, "Popped")
-		end)
+		for _, name in { "Pinged", "Popped" } do
+			bridge.environment.event(leaf, name):Connect(PF.push(fired, name))
+		end
 		bridge.environment.fire(leaf, "Pinged")
 		bridge.environment.fire(leaf, "Popped")
 		expect(fired):toEqual { "Pinged", "Popped" }
@@ -315,29 +250,20 @@ describe("reflection snapshot loaded under Lute", function()
 		local instance = sound.environment.createInstance "Sound"
 		instance.SoundId = "rbxassetid://1"
 		expect(instance.SoundId):toBe "rbxassetid://1"
-		expect(accepts(function(): unknown
-			instance.SoundId = 5
-			return nil
-		end)):toBe(false)
+		expect(ok(write, instance, "SoundId", 5)):toBe(false)
 	end)
 
 	it("treats a class the test redefines as a declared double and leaves the others validated", function()
 		local bridge = Lute.fixture.bridge(FIXTURE)
 		local env = bridge.environment
 		local before = env.createInstance "Part"
-		expect(accepts(function(): unknown
-			before.Anchored = 42
-			return nil
-		end)):toBe(false)
+		expect(ok(write, before, "Anchored", 42)):toBe(false)
 		env.defineClass("Folder", { super = "Instance", properties = { LocalPlayer = false } }, { replace = true })
 		local folder = env.createInstance "Folder"
 		folder.LocalPlayer = { fake = true }
 		expect(typeof(folder.LocalPlayer)):toBe "table"
 		local part = env.createInstance "Part"
-		expect(accepts(function(): unknown
-			part.Anchored = 42
-			return nil
-		end)):toBe(false)
+		expect(ok(write, part, "Anchored", 42)):toBe(false)
 	end)
 
 	it("accepts unset custom physical properties without loosening other property types", function()
@@ -346,14 +272,8 @@ describe("reflection snapshot loaded under Lute", function()
 		expect(part.CustomPhysicalProperties):toBe(nil)
 		part.CustomPhysicalProperties = nil
 		expect(part.CustomPhysicalProperties):toBe(nil)
-		expect(accepts(function(): unknown
-			part.CustomPhysicalProperties = {}
-			return nil
-		end)):toBe(false)
-		expect(accepts(function(): unknown
-			part.Size = nil
-			return nil
-		end)):toBe(false)
+		expect(ok(write, part, "CustomPhysicalProperties", {})):toBe(false)
+		expect(ok(write, part, "Size", nil)):toBe(false)
 	end)
 
 	it("accepts nil or a CFrame for an optional CFrame property", function()
@@ -363,33 +283,19 @@ describe("reflection snapshot loaded under Lute", function()
 		})
 		local object = bridge.environment.createInstance "Pivot"
 		local verdicts = {
-			accepts(function(): unknown
-				object.Offset = Datatypes.CFrame.new(1, 2, 3)
-				return nil
-			end),
-			accepts(function(): unknown
-				object.Offset = nil
-				return nil
-			end),
-			accepts(function(): unknown
-				object.Offset = Datatypes.Vector3.new()
-				return nil
-			end),
+			ok(write, object, "Offset", Datatypes.CFrame.new(1, 2, 3)),
+			ok(write, object, "Offset", nil),
+			ok(write, object, "Offset", Datatypes.Vector3.new()),
 		}
 		expect(verdicts):toEqual { true, true, false }
 	end)
 
 	it("refuses a snapshot of another schema or with a malformed class", function()
-		expect(accepts(function(): unknown
-			return Roblox.reflectionSnapshot.database { schemaVersion = 1, classes = {} }
-		end)):toBe(false)
-		expect(accepts(function(): unknown
-			return (
-				Lute.chunk.load("return database { schemaVersion = 2, classes = { Bad = 5 } }", {
-					environment = { database = Roblox.reflectionSnapshot.database },
-				})()
-			)
-		end)):toBe(false)
+		local open = Roblox.reflectionSnapshot.database
+		local outdated: Roblox.ReflectionSnapshot = { schemaVersion = 1, classes = {} }
+		expect(ok(open, outdated)):toBe(false)
+		local malformed = "return database { schemaVersion = 2, classes = { Bad = 5 } }"
+		expect(ok(Lute.chunk.load(malformed, { environment = { database = open } }))):toBe(false)
 	end)
 end)
 

@@ -7,7 +7,6 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Environment = require "../src/roblox/environment"
 local F = require "./lib/place-fixture"
 local Kit = require "./lib/bridge-fixture"
-type Extra = Kit.Extra
 local bridge, plain = Kit.bridge, Kit.plain
 local noop, invoke, signal, readMember, writeMember = F.noop, F.invoke, F.sig, F.read, F.write
 local expectThrow, raisedExact = Brief.raised, F.raisedExact

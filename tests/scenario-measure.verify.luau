@@ -1,8 +1,10 @@
 --!strict
 
 local Test = require "./harness"
+local constant = require("./brief").constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
+local FramePixels = require "../src/scenario/pixels"
 local Scenario = require "../src/scenario"
 
 local Pixels, Motion = Scenario.pixels, Scenario.motion
@@ -48,9 +50,7 @@ describe("frame pixel measurements", function()
 		expect(board.contrast.ratio):toBeNear(21, 1e-9)
 		expect({ board.chroma.mean, board.saturation.max }):toEqual { 0, 0 }
 
-		local flat = Pixels.measure(frame(3, 2, function()
-			return { 200, 100, 50 }
-		end))
+		local flat = Pixels.measure(frame(3, 2, constant { 200, 100, 50 }))
 		expect(flat.contrast.rms):toBeNear(0, 1e-9)
 		expect(flat.contrast.ratio):toBeNear(1, 1e-9)
 		expect(flat.chroma.mean):toBeNear(150 / 255, 1e-9)
@@ -58,9 +58,7 @@ describe("frame pixel measurements", function()
 		expect(flat.color.r):toBeNear(200 / 255, 1e-9)
 		expect(flat.color.b):toBeNear(50 / 255, 1e-9)
 
-		local black = Pixels.measure(frame(2, 2, function()
-			return { 0, 0, 0 }
-		end))
+		local black = Pixels.measure(frame(2, 2, constant { 0, 0, 0 }))
 		expect({ black.contrast.michelson, black.contrast.ratio }):toEqual { 0, 1 }
 	end)
 
@@ -84,9 +82,7 @@ describe("frame pixel measurements", function()
 	end)
 
 	it("measures how far two frames differ and counts changes above the caller tolerance", function()
-		local before = frame(2, 2, function()
-			return { 0, 0, 0 }
-		end)
+		local before = frame(2, 2, constant { 0, 0, 0 })
 		local after = frame(2, 2, function(x: number, y: number): { number }
 			return if x == 0 and y == 0 then { 255, 255, 255 } else { 10, 10, 10 }
 		end)
@@ -100,30 +96,18 @@ describe("frame pixel measurements", function()
 
 	it("refuses malformed frames, regions and mismatched comparisons", function()
 		local good = frame(2, 2, checker)
-		local function refused(work: () -> ())
-			expect((pcall(work))):toBe(false)
+
+		local function unmeasured(subject: Scenario.PixelFrame, options: FramePixels.Options?)
+			expect((pcall(Pixels.measure, subject, options))):toBe(false)
 		end
-		refused(function()
-			Pixels.measure { width = 2, height = 2, channels = 3, data = { 1, 2, 3 } }
-		end)
-		refused(function()
-			Pixels.measure { width = 1, height = 1, channels = 2, data = { 1, 2 } }
-		end)
-		refused(function()
-			Pixels.measure { width = 1, height = 1, channels = 3, data = { 1, 2, 300 } }
-		end)
-		refused(function()
-			Pixels.measure(good, { region = { x = 1, y = 0, width = 2, height = 2 } })
-		end)
-		refused(function()
-			Pixels.measure(good, { stride = 0 })
-		end)
-		refused(function()
-			Pixels.difference(good, frame(4, 1, checker))
-		end)
-		refused(function()
-			Pixels.difference(good, good, { tolerance = -1 })
-		end)
+		unmeasured { width = 2, height = 2, channels = 3, data = { 1, 2, 3 } }
+		unmeasured { width = 1, height = 1, channels = 2, data = { 1, 2 } }
+		unmeasured { width = 1, height = 1, channels = 3, data = { 1, 2, 300 } }
+		unmeasured(good, { region = { x = 1, y = 0, width = 2, height = 2 } })
+		unmeasured(good, { stride = 0 })
+		expect((pcall(Pixels.difference, good, frame(4, 1, checker), nil))):toBe(false)
+		local negative: FramePixels.DifferenceOptions = { tolerance = -1 }
+		expect((pcall(Pixels.difference, good, good, negative))):toBe(false)
 	end)
 end)
 

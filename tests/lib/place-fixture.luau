@@ -1,6 +1,5 @@
 --!strict
 
-local json = require "@std/json"
 local luau = require "@std/luau"
 local Test = require "../harness"
 local Brief = require "../brief"
@@ -46,14 +45,16 @@ type V3 = D.Vector3Value
 type CF = D.CFrameValue
 type Props = { [string]: unknown }
 type LoadFn = (luau.Bytecode, string, Props) -> () -> VM.Value
-type HostOpts = { readFile: ((string) -> string)?, load: LoadFn? }
+type HostOpts = { readFile: ((string) -> string)?, compile: ((string) -> luau.Bytecode)?, load: LoadFn? }
 
-local F = { const = Brief.constant, arr = Brief.array, asString = Brief.asString, field = E.vm.read }
+local F = {
+	const = Brief.constant,
+	num = Brief.asNumber,
+	asString = Brief.asString,
+	throws = Brief.throws,
+	field = E.vm.read,
+}
 function F.noop(...: unknown) end
-function F.num(v: unknown): number
-	assert(type(v) == "number")
-	return v
-end
 function F.invoke(fn: unknown, ...: unknown): ...unknown
 	return E.vm.invoke(E.vm.value(fn), ...)
 end
@@ -118,17 +119,9 @@ end
 function F.ok<A...>(fn: (A...) -> ...unknown, ...: A...): boolean
 	return (pcall(fn, ...))
 end
-function F.throws<A...>(needle: string, fn: (A...) -> ...unknown, ...: A...)
-	local ran, msg = pcall(fn, ...)
-	assert(not ran, "expected the call to raise")
-	Test.expect(tostring(msg)):toContain(needle)
-end
 function F.raisedExact(expected: string, ok: boolean, message: unknown)
 	assert(not ok, "expected the call to raise")
 	Test.expect(tostring(message)):toBe(expected)
-end
-function F.refused(body: () -> (), needle: string)
-	Test.expect(Brief.failure(body)):toContain(needle)
 end
 function F.near(a: number, b: number, eps: number?)
 	Test.expect(math.abs(a - b) < (eps or 1e-4)):toBe(true)
@@ -160,7 +153,7 @@ function F.host(sources: { [string]: string }, opts: HostOpts?): Lute.FixturePla
 		readFile = s.readFile or function(p: string): string
 			return assert(sources[p], p)
 		end,
-		compile = b.compile,
+		compile = s.compile or b.compile,
 		load = s.load or b.load,
 		encodeJson = b.encodeJson,
 		decodeJson = b.decodeJson,
@@ -232,22 +225,12 @@ end
 function F.sourceFixture(sources: { [string]: string }, methodDoubles: { string }?, options: SourceFixtureOpts?)
 	local s: SourceFixtureOpts = options or {}
 	local binding, compilations = s.engine or F.bareEngine(), 0
-	local h: PlaceRuntime.Host<luau.Bytecode> = {
-		readFile = function(p: string): string
-			return assert(sources[p], p)
-		end,
+	local h = F.host(sources, {
 		compile = function(src: string): luau.Bytecode
 			compilations += 1
 			return luau.compile(src)
 		end,
-		load = function(code: luau.Bytecode, name: string, globals: Props): () -> VM.Value
-			return luau.load(code, name, globals)
-		end,
-		encodeJson = function(v: unknown): string
-			return Lute.encode(v)
-		end,
-		decodeJson = json.deserialize,
-	}
+	})
 	local mounted: PlaceRuntime.Mounted = { root = binding.game, scripts = {}, sources = {} }
 	local rt = Roblox.createPlaceRuntime(binding, mounted, {
 		aliases = { fixture = "fixture" },

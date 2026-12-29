@@ -2,7 +2,7 @@
 
 local Test = require "./harness"
 local Brief = require "./brief"
-local failure = Brief.failure
+local failure, throws = Brief.failure, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
@@ -170,16 +170,12 @@ describe("analog controller input", function()
 		local stick = action(ada, "Thumbstick1", "Direction2D", { Scale = 2, Vector2Scale = types.Vector2.new(1, 3) })
 		ada.device.stick("Thumbstick1", 0, 1)
 		expect(stick):toEqual { types.Vector2.new(0, 6) }
-		expect(failure(function()
-			ada.device.stick("Thumbstick1", 0, 0.5)
-		end)):toContain "InputBinding.Deadzone"
+		throws("InputBinding.Deadzone", ada.device.stick, "Thumbstick1", 0, 0.5)
 		local trigger = action(ada, "ButtonL2", "Direction1D", { Scale = 4 })
 		ada.device.trigger("ButtonL2", 1)
 		ada.device.trigger("ButtonL2", 0)
 		expect(trigger):toEqual { 4, 0 }
-		expect(failure(function()
-			ada.device.trigger("ButtonL2", 0.5)
-		end)):toContain "InputBinding.Deadzone"
+		throws("InputBinding.Deadzone", ada.device.trigger, "ButtonL2", 0.5)
 	end)
 
 	it("reports held controller buttons and refuses a device without a controller", function(own)
@@ -200,23 +196,13 @@ describe("analog controller input", function()
 		ada.device.gamepad("ButtonA", false)
 		expect(down "ButtonA"):toBe(false)
 		local bo = place.join { name = "Bo", userId = 2, device = "desktop" }
-		expect(failure(function()
-			bo.device.stick("Thumbstick1", 1, 0)
-		end)):toContain "without a connected controller"
+		throws("without a connected controller", bo.device.stick, "Thumbstick1", 1, 0)
 		bo.input.connectGamepad()
 		bo.device.stick("Thumbstick1", 1, 0)
-		expect(failure(function()
-			ada.device.stick("Thumbstick3", 1, 0)
-		end)):toContain "a stick must be Thumbstick1 or Thumbstick2"
-		expect(failure(function()
-			ada.device.stick("Thumbstick1", 1.5, 0)
-		end)):toContain "between -1 and 1"
-		expect(failure(function()
-			ada.device.trigger("ButtonR2", 2)
-		end)):toContain "between 0 and 1"
-		expect(failure(function()
-			ada.device.gamepad("Thumbstick1", true)
-		end)):toContain "unknown controller button Thumbstick1"
+		throws("a stick must be Thumbstick1 or Thumbstick2", ada.device.stick, "Thumbstick3", 1, 0)
+		throws("between -1 and 1", ada.device.stick, "Thumbstick1", 1.5, 0)
+		throws("between 0 and 1", ada.device.trigger, "ButtonR2", 2)
+		throws("unknown controller button Thumbstick1", ada.device.gamepad, "Thumbstick1", true)
 	end)
 end)
 
@@ -226,39 +212,21 @@ describe("pointer and touch limits", function()
 		local environment, types = ada.engine.environment, ada.engine.datatypes
 		local screen = environment.createInstance("ScreenGui", { Parent = ada.playerGui })
 		environment.createInstance("Frame", { Size = types.UDim2.fromOffset(100, 100), Parent = screen })
-		expect(failure(function()
-			ada.device.mouse("middle", 50, 50, true)
-		end)):toContain "middle mouse button pressed on a GuiObject"
+		throws("middle mouse button pressed on a GuiObject", ada.device.mouse, "middle", 50, 50, true)
 		ada.device.mouse("middle", 300, 300, true)
-		expect(failure(function()
-			ada.device.mouse("left", 300, 300, true)
-		end)):toContain "simultaneous mouse buttons"
-		expect(failure(function()
-			ada.device.finger(1, 5, 5, "begin")
-		end)):toContain "a touch outside touch mode"
-		expect(failure(function()
-			ada.device.touch(5, 5, true)
-		end)):toContain "a touch outside touch mode"
+		throws("simultaneous mouse buttons", ada.device.mouse, "left", 300, 300, true)
+		throws("a touch outside touch mode", ada.device.finger, 1, 5, 5, "begin")
+		throws("a touch outside touch mode", ada.device.touch, 5, 5, true)
 		local bo = place.join { name = "Bo", userId = 2, device = "phone_landscape" }
-		expect(failure(function()
-			bo.device.move(5, 5)
-		end)):toContain "a mouse move in touch mode"
-		expect(failure(function()
-			bo.device.wheel(5, 5, 1)
-		end)):toContain "a mouse wheel in touch mode"
+		throws("a mouse move in touch mode", bo.device.move, 5, 5)
+		throws("a mouse wheel in touch mode", bo.device.wheel, 5, 5, 1)
 		bo.device.finger(1, 300, 200, "begin")
-		expect(failure(function()
-			bo.device.finger(1, 300, 200, "begin")
-		end)):toContain "touch 1 is already down"
-		expect(failure(function()
-			bo.device.finger(2, 300, 200, "end")
-		end)):toContain "touch 2 is not down"
+		throws("touch 1 is already down", bo.device.finger, 1, 300, 200, "begin")
+		throws("touch 2 is not down", bo.device.finger, 2, 300, 200, "end")
 		local connection = bo.engine.environment
 			.event(bo.engine.service "UserInputService", "TouchPinch")
 			:Connect(function() end)
-		expect(failure(function()
-			bo.device.finger(2, 350, 200, "begin")
-		end)):toContain "a TouchPinch listener"
+		throws("a TouchPinch listener", bo.device.finger, 2, 350, 200, "begin")
 		connection:Disconnect()
 		bo.device.finger(2, 350, 200, "begin")
 	end)
@@ -277,12 +245,8 @@ describe("pointer and touch limits", function()
 		ada.device.finger(2, 440, 200, "end")
 		expect(position):toEqual { types.Vector2.new(300, 200), types.Vector2.new(-1, -1), types.Vector2.new(300, 200) }
 		ada.device.finger(2, 400, 200, "begin")
-		expect(failure(function()
-			ada.device.finger(3, 500, 200, "begin")
-		end)):toContain "more than two fingers"
-		expect(failure(function()
-			ada.device.finger(1, 300, 200, "end")
-		end)):toContain "lifting the first touch while a second touch is down"
+		throws("more than two fingers", ada.device.finger, 3, 500, 200, "begin")
+		throws("lifting the first touch while a second touch is down", ada.device.finger, 1, 300, 200, "end")
 	end)
 
 	it("offers every driver call as an operation and only the calls that a backend has", function(own)

@@ -64,6 +64,18 @@ local function spec(run: (Verify.Context) -> ()): Verify.NamedCase
 	}
 end
 
+local function run(host: Experience.Host, body: (Verify.Context) -> ()): Verify.Report
+	return Verify.runCase(spec(body), host)
+end
+
+local function increments(context: Verify.Context)
+	context:perform("server", increment, nil)
+end
+
+local function parity(scenario: Verify.NamedCase, first: Experience.Host, second: Experience.Host): string
+	return Verify.observationParity(Verify.runCase(scenario, first), Verify.runCase(scenario, second)).status
+end
+
 describe("experience cases", function()
 	it("uses ordinary harness verdicts and actor steps", function()
 		local host, count = fixture()
@@ -71,15 +83,12 @@ describe("experience cases", function()
 		host.close = function()
 			closed = true
 		end
-		local result = Verify.runCase(
-			spec(function(context)
-				context:perform("server", increment, nil)
-				context:expect(context:perform("server", countQuery, nil)):toBe(1)
-				context:checkpoint("server", "ready")
-				context:judge("server", "ready", "counter visible")
-			end),
-			host
-		)
+		local result = run(host, function(context)
+			context:perform("server", increment, nil)
+			context:expect(context:perform("server", countQuery, nil)):toBe(1)
+			context:checkpoint("server", "ready")
+			context:judge("server", "ready", "counter visible")
+		end)
 		expect(result.passed):toBe(1)
 		expect(Verify.decode(result).passed):toBe(1)
 		expect(count()):toBe(1)
@@ -95,12 +104,7 @@ describe("experience cases", function()
 	it("missing declared capabilities are unsupported without execution", function()
 		local host, count = fixture()
 		host.capabilities = {}
-		local result = Verify.runCase(
-			spec(function(context)
-				context:perform("server", increment, nil)
-			end),
-			host
-		)
+		local result = Verify.runCase(spec(increments), host)
 		expect(result.unsupported):toBe(1)
 		expect(count()):toBe(0)
 	end)
@@ -109,25 +113,19 @@ describe("experience cases", function()
 		host.judge = function(_request: Experience.JudgmentRequest): Experience.Judgment
 			return { status = "unreviewed", reviewer = "fixture", detail = "no review performed" }
 		end
-		local result = Verify.runCase(
-			spec(function(context)
-				context:checkpoint("server", "ready")
-				context:judge("server", "ready", "readable")
-			end),
-			host
-		)
+		local result = run(host, function(context)
+			context:checkpoint("server", "ready")
+			context:judge("server", "ready", "readable")
+		end)
 		expect(result.unsupported):toBe(1)
 		expect((assert(result.results[1].evidence)).reviews[1].judgment.status):toBe "unreviewed"
 	end)
 	it("judgment requires evidence from the same actor and checkpoint", function()
 		local host = fixture()
-		local result = Verify.runCase(
-			spec(function(context)
-				context:checkpoint("server", "ready")
-				context:judge("client", "ready", "readable")
-			end),
-			host
-		)
+		local result = run(host, function(context)
+			context:checkpoint("server", "ready")
+			context:judge("client", "ready", "readable")
+		end)
 		expect(result.failed):toBe(1)
 		expect(#(assert(result.results[1].evidence)).reviews):toBe(0)
 	end)
@@ -145,12 +143,7 @@ describe("experience cases", function()
 		host.close = function()
 			closed = true
 		end
-		local result = Verify.runCase(
-			spec(function(context)
-				context:perform("server", increment, nil)
-			end),
-			host
-		)
+		local result = Verify.runCase(spec(increments), host)
 		expect(result.timedOut):toBe(1)
 		expect(closed):toBe(true)
 	end)
@@ -172,23 +165,22 @@ describe("experience cases", function()
 		end)
 		local first = fixture()
 		local second = fixture()
-		expect(Verify.observationParity(Verify.runCase(scenario, first), Verify.runCase(scenario, second)).status):toBe "passed"
+		expect(parity(scenario, first, second)):toBe "passed"
 		second.invoke = constant(9)
-		expect(Verify.observationParity(Verify.runCase(scenario, first), Verify.runCase(scenario, second)).status):toBe "failed"
+		expect(parity(scenario, first, second)):toBe "failed"
 		first.capabilities = {}
 		second.capabilities = {}
-		expect(Verify.observationParity(Verify.runCase(scenario, first), Verify.runCase(scenario, second)).status):toBe "unsupported"
+		expect(parity(scenario, first, second)):toBe "unsupported"
 	end)
 	it("measured performance participates in the same case verdict", function()
 		local host = fixture()
-		local scenario = spec(function(context)
+		local result = run(host, function(context)
 			context:measure("server", "latency", {
 				samples = { 10, 20, 30 },
 				unit = "ms",
 				context = { environment = "fixture", signal = "response", timing = "observed" },
 			}, { unit = "ms", minimumSamples = 3, p95 = 25 })
 		end)
-		local result = Verify.runCase(scenario, host)
 		expect(result.failed):toBe(1)
 		expect((assert(result.results[1].evidence)).measurements[1].evaluation.violations[1].observed):toBe(30)
 	end)
@@ -208,8 +200,7 @@ describe("experience cases", function()
 			executor = host.name,
 			capabilities = host.capabilities,
 			bind = function()
-				local fresh = fixture()
-				return fresh
+				return (fixture())
 			end,
 		}
 

@@ -7,6 +7,7 @@ local describe, it, expect, throws = Test.describe, Test.it, Test.expect, Brief.
 local E = require "../src/agent-eval"
 local Codex = require "../src/agent-eval/codex"
 local F = require "./agent-eval-fakes"
+local has = require("./lib/record").has
 local P = require("../src/lute").parse
 
 local parse, ln = E.transcript.parseCodexStream, F.line
@@ -20,50 +21,36 @@ local function req(): Codex.Request
 	}
 end
 
+local function command(rest: { string }): { string }
+	local argv = { "codex", "exec", "--json", "--skip-git-repo-check", "-C", "/w", "-m", "model-a" }
+	return table.move(rest, 1, #rest, #argv + 1, argv)
+end
+
+local function item(at: number, phase: "started" | "completed", fields: string): E.Line
+	return ln(at, ('{"type":"item.%s","item":{%s}}'):format(phase, fields))
+end
+
 local function stream(): { E.Line }
+	local usage = '{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,'
+		.. '"output_tokens":50,"reasoning_output_tokens":20}'
+	local shell = '"id":"item_1","type":"command_execution","command":"ls",'
+	local search = '"id":"item_3","type":"mcp_tool_call","server":"docs","tool":"search",'
 	return {
 		ln(0.4, '{"type":"thread.started","thread_id":"thread-1"}'),
 		ln(0.5, '{"type":"turn.started"}'),
-		ln(2, '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Looking."}}'),
-		ln(
-			2.1,
-			'{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls","status":"in_progress"}}'
-		),
-		ln(
-			3.1,
-			'{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls","exit_code":2,"status":"failed"}}'
-		),
-		ln(
-			5,
-			'{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[],"status":"completed"}}'
-		),
-		ln(
-			6,
-			'{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"docs","tool":"search","status":"in_progress"}}'
-		),
-		ln(
-			6.5,
-			'{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"docs","tool":"search","status":"completed"}}'
-		),
-		ln(8, '{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Done."}}'),
-		ln(
-			8.2,
-			'{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":20}}'
-		),
+		item(2, "completed", '"id":"item_0","type":"agent_message","text":"Looking."'),
+		item(2.1, "started", shell .. '"status":"in_progress"'),
+		item(3.1, "completed", shell .. '"exit_code":2,"status":"failed"'),
+		item(5, "completed", '"id":"item_2","type":"file_change","changes":[],"status":"completed"'),
+		item(6, "started", search .. '"status":"in_progress"'),
+		item(6.5, "completed", search .. '"status":"completed"'),
+		item(8, "completed", '"id":"item_4","type":"agent_message","text":"Done."'),
+		ln(8.2, '{"type":"turn.completed","usage":' .. usage .. "}"),
 	}
 end
-
 describe("agent evaluation Codex adapter", function()
 	it("builds the Codex command with the instructions as a TOML string", function()
-		local expected = {
-			"codex",
-			"exec",
-			"--json",
-			"--skip-git-repo-check",
-			"-C",
-			"/w",
-			"-m",
-			"model-a",
+		local expected = command {
 			"--ephemeral",
 			"-c",
 			'model_reasoning_effort="medium"',
@@ -81,15 +68,7 @@ describe("agent evaluation Codex adapter", function()
 		local given = req()
 		given.instructions, given.options =
 			nil, { sandbox = "workspace-write", persistSession = true, config = { "a.b=1" } }
-		local expected = {
-			"codex",
-			"exec",
-			"--json",
-			"--skip-git-repo-check",
-			"-C",
-			"/w",
-			"-m",
-			"model-a",
+		local expected = command {
 			"--sandbox",
 			"workspace-write",
 			"-c",
@@ -116,22 +95,10 @@ describe("agent evaluation Codex adapter", function()
 
 	it("reads one end-to-end CLI turn while counting its tools separately", function()
 		local t = parse(stream(), P)
-		expect({ t.status, t.session, t.startupSeconds, t.toolCalls, t.toolErrors, t.messages }):toEqual {
-			"success",
-			"thread-1",
-			0.4,
-			3,
-			1,
-			2,
-		}
-		expect({ t.turns, t.reportedTurns == nil, t.usageSource, t.result, #t.turnLatencies, t.turnIntervals }):toEqual {
-			1,
-			true,
-			"result",
-			"Done.",
-			1,
-			{},
-		}
+		has(t, { status = "success", session = "thread-1", startupSeconds = 0.4, toolCalls = 3, toolErrors = 1 })
+		has(t, { messages = 2, turns = 1, usageSource = "result", result = "Done.", turnIntervals = {} })
+		expect(t.reportedTurns):toBe(nil)
+		expect(#t.turnLatencies):toBe(1)
 		expect(t.toolNames):toEqual { command = 1, file_change = 1, mcp__docs__search = 1 }
 		expect(t.usage):toEqual { input = 300, cacheCreation = 100, cacheRead = 600, output = 50 }
 		expect(t.toolSeconds):toBeCloseTo(1.5)
@@ -142,13 +109,8 @@ describe("agent evaluation Codex adapter", function()
 		local lines = stream()
 		lines[#lines + 1], lines[#lines + 2] = ln(10, '{"type":"turn.started"}'), ln(15, '{"type":"turn.completed"}')
 		local t = parse(lines, P)
-		expect({ t.turns, #t.turnLatencies, t.turnLatencies[2], t.turnIntervals, t.toolCalls }):toEqual {
-			2,
-			2,
-			5,
-			{ 9.5 },
-			3,
-		}
+		has(t, { turns = 2, turnIntervals = { 9.5 }, toolCalls = 3 })
+		expect({ #t.turnLatencies, t.turnLatencies[2] }):toEqual { 2, 5 }
 		expect(t.turnLatencies[1]):toBeCloseTo(7.7)
 		expect(t.toolSeconds):toBeCloseTo(1.5)
 	end)
@@ -158,14 +120,9 @@ describe("agent evaluation Codex adapter", function()
 		table.remove(lines)
 		later[#later + 1] = ln(10, '{"type":"turn.started"}')
 		local a, b = parse(lines, P), parse(later, P)
-		expect({ a.status, a.turns, a.turnLatencies, b.status, b.turns, #b.turnLatencies }):toEqual {
-			"incomplete",
-			0,
-			{},
-			"incomplete",
-			1,
-			1,
-		}
+		has(a, { status = "incomplete", turns = 0, turnLatencies = {} })
+		has(b, { status = "incomplete", turns = 1 })
+		expect(#b.turnLatencies):toBe(1)
 		expect(b.turnLatencies[1]):toBeCloseTo(7.7)
 	end)
 
@@ -184,36 +141,22 @@ describe("agent evaluation Codex adapter", function()
 		local lines = stream()
 		lines[#lines] = ln(9, '{"type":"turn.failed","error":{"message":"usage limit"}}')
 		local f = parse(lines, P)
-		expect({ f.status, f.subtype, f.result, f.usageSource, f.turnLatencies }):toEqual {
-			"error",
-			"turn.failed",
-			"usage limit",
-			"none",
-			{},
-		}
+		has(f, { status = "error", subtype = "turn.failed", result = "usage limit", usageSource = "none" })
+		expect(f.turnLatencies):toEqual {}
 		local b = parse({ ln(0.1, '{"type":"error","message":"stream disconnected"}'), ln(0.2, "not json") }, P)
 		local e = parse({ ln(nil, "{}") }, P)
-		expect({ b.status, b.result, b.malformed, e.status, e.turnLatencies }):toEqual {
-			"error",
-			"stream disconnected",
-			1,
-			"incomplete",
-			{},
-		}
+		has(b, { status = "error", result = "stream disconnected", malformed = 1 })
+		has(e, { status = "incomplete", turnLatencies = {} })
 	end)
 
 	it("accepts completion after transport recovery but rejects later failures", function()
+		local closed = "stream disconnected before completion: websocket closed by server before response.completed"
+		local fallback = "Falling back from WebSockets to HTTPS transport. " .. closed
 		local lines: { E.Line } = {
 			ln(0, '{"type":"turn.started"}'),
-			ln(
-				3,
-				'{"type":"error","message":"Reconnecting... 2/5 (stream disconnected before completion: websocket closed by server before response.completed)"}'
-			),
-			ln(
-				14,
-				'{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed"}}'
-			),
-			ln(20, '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"answer"}}'),
+			ln(3, ('{"type":"error","message":"Reconnecting... 2/5 (%s)"}'):format(closed)),
+			item(14, "completed", ('"id":"item_0","type":"error","message":"%s"'):format(fallback)),
+			item(20, "completed", '"id":"item_1","type":"agent_message","text":"answer"'),
 			ln(21, '{"type":"turn.completed"}'),
 		}
 		local ok = parse(lines, P)

@@ -10,7 +10,7 @@ return {
 		["docs/api/core.md"] = 286,
 		["docs/api/roblox-fakes.md"] = 291,
 	},
-	trees = { ["."] = 137647, docs = 3050, examples = 3531, src = 67741, tests = 58520, tools = 3697 },
+	trees = { ["."] = 134796, docs = 3050, examples = 3531, src = 67741, tests = 55667, tools = 3697 },
 	literals = { match = { "**/*.luau" }, minLines = 250, share = 0.45 },
 	dates = {
 		match = { "docs/", ".agents/", ".claude/", ".github/", "README.md", "AGENTS.md", "CONTRIBUTING.md" },

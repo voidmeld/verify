@@ -6,6 +6,7 @@ local describe, it, expect, throws = Test.describe, Test.it, Test.expect, Brief.
 
 local E = require "../src/agent-eval"
 local L = require "../src/lute"
+local has = require("./lib/record").has
 
 local Ledger = E.ledger
 local readReport = Ledger.reportReader "AB%-%d%d"
@@ -88,13 +89,9 @@ describe("ledger compiler", function()
 	it("clears a row after two independent passes and promotes it", function()
 		local one = compile { { run = "r1", day = 1, rows = PASS } }
 		local two = compile { { run = "r2", day = 2, rows = PASS }, { run = "r1", day = 1, rows = PASS } }
-		expect({ one.standings[1].state, one.cleared, two.problems, two.standings[1].state }):toEqual {
-			"partial",
-			0,
-			{},
-			"cleared",
-		}
-		expect({ two.standings[1].runs, two.promoted, two.complete }):toEqual { { "r1", "r2" }, { "AB-01" }, true }
+		expect({ one.standings[1].state, one.cleared }):toEqual { "partial", 0 }
+		has(two, { problems = {}, promoted = { "AB-01" }, complete = true })
+		has(two.standings[1], { state = "cleared", runs = { "r1", "r2" } })
 		expect(compile({ { run = "r1", day = 1, rows = PASS } }, { passes = 1 }).complete):toBe(true)
 	end)
 
@@ -105,11 +102,8 @@ describe("ledger compiler", function()
 			{ run = "r3", day = 3, rows = REBUILD }
 		local broken = compile({ r1, r2, r3 }, { rows = { { id = "AB-01", views = { "wide" }, claimed = true } } })
 		local mended = compile { r1, { run = "r2", day = 2, rows = REBUILD }, { run = "r3", day = 3, rows = PASS } }
-		expect({ broken.standings[1].state, broken.reopened, mended.standings[1].state }):toEqual {
-			"rebuild",
-			{ "AB-01" },
-			"partial",
-		}
+		expect({ broken.standings[1].state, mended.standings[1].state }):toEqual { "rebuild", "partial" }
+		expect(broken.reopened):toEqual { "AB-01" }
 	end)
 
 	it("does not count reused judges, reports or captures as independent", function()

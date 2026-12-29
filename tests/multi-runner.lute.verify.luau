@@ -28,10 +28,7 @@ end
 local seen = Core.operation {
 	kind = "query",
 	name = "seen",
-	input = function(value: unknown): nil
-		assert(value == nil, "expected no payload")
-		return nil
-	end,
+	input = Brief.nothing,
 	output = function(value: unknown): boolean
 		return value == true
 	end,
@@ -60,6 +57,27 @@ local function report(observed: { string }, fail: boolean?): Core.Report
 	})
 end
 
+local function attempt(
+	root: string,
+	base: () -> string,
+	host: "simulator"?
+): (Lute.MultiRunOutcome, Lute.PlatformOptions)
+	local given: Lute.PlatformOptions? = nil
+	local outcome = Runner.run {
+		scenario = meeting(),
+		host = host,
+		root = root,
+		runId = "run-1",
+		revision = "abc",
+		basePlace = base,
+		platform = function(options)
+			given = options
+			return { report = report { "server", "client-1" }, directory = root, reportPath = "" }
+		end,
+	}
+	return outcome, assert(given)
+end
+
 local function field(path: string, name: string): unknown
 	local decoded = Lute.parse(fs.readFileToString(path))
 	assert(type(decoded) == "table")
@@ -77,28 +95,15 @@ describe("multi-client runner", function()
 		expect(assert(Runner.select(registry, "meeting", "simulator")).id):toBe "meeting"
 		expect({ Runner.select(registry, "meeting", "player") }):toEqual { nil, "host_unsupported" }
 		expect({ Runner.select(registry, "parade") }):toEqual { nil, "scenario_unknown" }
-		expect(function()
-			Runner.define { meeting(), meeting() }
-		end):toThrow "registered twice"
+		Brief.throws("registered twice", Runner.define, { meeting(), meeting() })
 	end)
 
 	it("passes the clients to Studio and writes a receipt for a complete run", function(_, context)
 		local root = temporary(context, "verify-multi-specs")
-		local given: Lute.PlatformOptions? = nil
-		local outcome = Runner.run {
-			scenario = meeting(),
-			root = root,
-			runId = "run-1",
-			revision = "abc",
-			basePlace = constant "base.rbxlx",
-			platform = function(options)
-				given = options
-				return { report = report { "server", "client-1" }, directory = root, reportPath = "" }
-			end,
-		}
+		local outcome, options = attempt(root, constant "base.rbxlx")
 		expect({ outcome.ok, outcome.stage, outcome.reason }):toEqual { true, "finished", nil }
 		expect(outcome.actors):toEqual { server = 1, ["client-1"] = 1 }
-		local options = assert(given)
+
 		expect({ options.players, options.basePlace, options.clientEntry }):toEqual {
 			2,
 			"base.rbxlx",
@@ -110,22 +115,9 @@ describe("multi-client runner", function()
 
 	it("keeps Studio options away from the simulator", function(_, context)
 		local root = temporary(context, "verify-multi-specs")
-		local given: Lute.PlatformOptions? = nil
-		Runner.run {
-			scenario = meeting(),
-			host = "simulator",
-			root = root,
-			runId = "run-1",
-			revision = "abc",
-			basePlace = function(): string
-				error "the simulator needs no base place"
-			end,
-			platform = function(options)
-				given = options
-				return { report = report { "server", "client-1" }, directory = root, reportPath = "" }
-			end,
-		}
-		local options = assert(given)
+		local _, options = attempt(root, function(): string
+			error "the simulator needs no base place"
+		end, "simulator")
 		expect({ options.host, options.players, options.clientEntry }):toEqual { "simulator", nil, nil }
 	end)
 

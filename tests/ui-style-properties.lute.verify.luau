@@ -10,17 +10,22 @@ local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 local probe = require "./fixtures/ui-style-properties"
 
-it("settled style notifications follow published native GUI state", function(own)
+local function styledChild(own: UF.Own, class: string, state: string, property: string, value: number)
 	local bridge = Lute.fixture.bridge()
 	own(bridge.close)
-	local env, ui = bridge.environment, assert(bridge.ui)
-	local library = bridge.placeEngine().datatypes
+	local env = bridge.environment
 	local parent = env.createInstance "Frame"
-	local button = env.createInstance("TextButton", { Parent = parent })
+	local child = env.createInstance(class, { Parent = parent })
 	local sheet = env.createInstance "StyleSheet"
 	env.createInstance("StyleLink", { Parent = parent, StyleSheet = sheet })
-	local rule = env.createInstance("StyleRule", { Parent = sheet, Selector = "TextButton:Hover" })
-	env.method(rule, "SetProperty")(rule, "Rotation", 22)
+	local rule = env.createInstance("StyleRule", { Parent = sheet, Selector = `{class}:{state}` })
+	env.method(rule, "SetProperty")(rule, property, value)
+	return bridge, env, assert(bridge.ui), child, parent
+end
+
+it("settled style notifications follow published native GUI state", function(own)
+	local bridge, env, ui, button = styledChild(own, "TextButton", "Hover", "Rotation", 22)
+	local library = bridge.placeEngine().datatypes
 	local observed = ui.styled(button, "Rotation")
 	local background: unknown = nil
 	local changes = 0
@@ -44,15 +49,7 @@ it("settled style notifications follow published native GUI state", function(own
 end)
 
 it("settled style watches follow inherited Interactable state", function(own)
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local env, ui = bridge.environment, assert(bridge.ui)
-	local parent = env.createInstance "Frame"
-	local frame = env.createInstance("Frame", { Parent = parent })
-	local sheet = env.createInstance "StyleSheet"
-	env.createInstance("StyleLink", { Parent = parent, StyleSheet = sheet })
-	local rule = env.createInstance("StyleRule", { Parent = sheet, Selector = "Frame:NonInteractable" })
-	env.method(rule, "SetProperty")(rule, "BackgroundTransparency", 0.75)
+	local _, env, ui, frame, parent = styledChild(own, "Frame", "NonInteractable", "BackgroundTransparency", 0.75)
 	local fires = 0
 	local signal = env.method(frame, "GetStyledPropertyChangedSignal")(frame, "BackgroundTransparency")
 	env.connect(signal, function()
@@ -98,19 +95,13 @@ end)
 
 it(
 	"style property resolution matches the same native conformance assertions",
-	Client.matches(
-		"Grid",
-		"ui-style-properties",
-		240,
-		{ probe },
-		{ ui = { measureBounds = false, measureText = false } }
-	)
+	Client.matches("Grid", "ui-style-properties", 240, { probe }, { ui = UF.UNMEASURED })
 )
 
 it("updates a populated unstyled screen after layout within its interaction budget", function(own)
 	local roots: { Roblox.Instance } = {}
 	local bridge = Lute.fixture.bridge(nil, {
-		ui = { measureBounds = false, measureText = false },
+		ui = UF.UNMEASURED,
 		layout = Client.layout(roots),
 	})
 	own(bridge.close)

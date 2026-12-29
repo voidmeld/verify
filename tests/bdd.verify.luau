@@ -6,6 +6,21 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Bdd = require "../src/bdd"
 local Verify = require "../src/core"
 
+local function authoring(): (Bdd.Bdd, Verify.Harness)
+	local harness = Verify.createHarness { now = os.clock }
+	return Bdd.create(harness), harness
+end
+
+local function newSurface(capabilities: { string }, selection: Verify.Selection?): Bdd.Surface
+	return Bdd.surface {
+		executor = "test",
+		environment = { runtime = "test" },
+		capabilities = capabilities,
+		ambientSource = "entry",
+		selection = selection,
+	}
+end
+
 describe("BDD authoring", function()
 	it("preserves familiar authoring while delegating lifecycle to Verify", function()
 		local tick = 0
@@ -38,8 +53,7 @@ describe("BDD authoring", function()
 	end)
 
 	it("hands a spy through alongside the authoring verbs", function()
-		local harness = Verify.createHarness { now = os.clock }
-		local bdd = Bdd.create(harness)
+		local bdd, harness = authoring()
 		bdd.it("case", function()
 			local collaborator = bdd.spy(function(name: string): string
 				return "greeted " .. name
@@ -54,8 +68,7 @@ describe("BDD authoring", function()
 	end)
 
 	it("routes runtime and declared skips through Verify", function()
-		local harness = Verify.createHarness { now = os.clock }
-		local bdd = Bdd.create(harness)
+		local bdd, harness = authoring()
 		bdd.itSkip("declared", "not selected")
 		bdd.it("runtime", function()
 			bdd.skip "executor declined"
@@ -65,8 +78,7 @@ describe("BDD authoring", function()
 	end)
 
 	it("carries case id, tags, requirements and limitations through the authoring surface", function()
-		local harness = Verify.createHarness { now = os.clock }
-		local bdd = Bdd.create(harness)
+		local bdd, harness = authoring()
 		bdd.it("reward is granted once", {
 			id = "reward.once",
 			tags = { "e2e" },
@@ -85,12 +97,7 @@ describe("BDD authoring", function()
 	end)
 
 	it("one surface registers, loads sources, adopts load failures and formats the report", function()
-		local surface = Bdd.surface {
-			executor = "test",
-			environment = { runtime = "test" },
-			capabilities = { "local-luau" },
-			ambientSource = "entry",
-		}
+		local surface = newSurface { "local-luau" }
 		local good = surface.load("good.verify.luau", function()
 			surface.describe("good", function()
 				surface.it("passes", function()
@@ -115,8 +122,7 @@ describe("BDD authoring", function()
 	end)
 
 	it("prints multiline assertion and teardown failures beside their case names", function()
-		local harness = Verify.createHarness { now = os.clock }
-		local bdd = Bdd.create(harness)
+		local bdd, harness = authoring()
 		bdd.describe("layout", function()
 			bdd.afterEach(function()
 				error("cleanup marker", 0)
@@ -150,13 +156,7 @@ describe("surface selection", function()
 	end
 
 	local function surfaceWith(selection: Verify.Selection?): Bdd.Surface
-		local surface = Bdd.surface {
-			executor = "test",
-			environment = { runtime = "test" },
-			capabilities = {},
-			ambientSource = "entry",
-			selection = selection,
-		}
+		local surface = newSurface({}, selection)
 		populate(surface)
 		return surface
 	end
@@ -187,13 +187,7 @@ describe("surface selection", function()
 	end)
 
 	it("changes the selection through the setter and clears it", function()
-		local surface = Bdd.surface {
-			executor = "test",
-			environment = { runtime = "test" },
-			capabilities = {},
-			ambientSource = "entry",
-		}
-		populate(surface)
+		local surface = surfaceWith(nil)
 		surface.setSelection { nameContains = "render" }
 		expect(ranIds(surface.run())):toEqual { "renders a view" }
 		surface.setSelection(nil)

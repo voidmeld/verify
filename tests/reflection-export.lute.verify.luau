@@ -1,22 +1,24 @@
 --!strict
 
 local Test = require "./harness"
+local PF = require "./lib/place-fixture"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local ok, read, write = PF.ok, PF.read, PF.write
 local ColorTypes = require "../src/roblox/datatypes/color"
 local Names = require "../src/roblox/datatypes/names"
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 local STUDIO = "tests/fixtures/studio-reflection.json"
 
-local function accepts(body: () -> unknown): boolean
-	return (pcall(body))
+local function exported()
+	local snapshot = Lute.fixture.load(STUDIO)
+	return snapshot, Roblox.reflectionSnapshot.library(snapshot), Lute.fixture.bridge(snapshot)
 end
 
 describe("reflection snapshot exported from Studio", function()
 	it("creates GUI instances with the defaults that Instance.new gave in Studio", function()
-		local snapshot = Lute.fixture.load(STUDIO)
-		local types = Roblox.reflectionSnapshot.library(snapshot)
-		local env = Lute.fixture.bridge(snapshot).environment
+		local _, types, bridge = exported()
+		local env = bridge.environment
 		local label = env.createInstance "TextLabel"
 		expect(label.Text):toBe "Label"
 		expect(label.TextXAlignment):toBe(types.Enum.TextXAlignment.Center)
@@ -37,9 +39,8 @@ describe("reflection snapshot exported from Studio", function()
 	end)
 
 	it("validates writes with the bound datatypes and enums", function()
-		local snapshot = Lute.fixture.load(STUDIO)
-		local types = Roblox.reflectionSnapshot.library(snapshot)
-		local env = Lute.fixture.bridge(snapshot).environment
+		local _, types, bridge = exported()
+		local env = bridge.environment
 		local label = env.createInstance "TextLabel"
 		label.Size = types.UDim2.fromOffset(10, 20) + types.UDim2.fromScale(0.5, 0)
 		expect(tostring(label.Size)):toBe "{0.5, 10}, {0, 20}"
@@ -48,49 +49,27 @@ describe("reflection snapshot exported from Studio", function()
 		label.FontFace = types.Font.fromName("GothamSSm", types.Enum.FontWeight.Bold)
 		expect(Names.read(label.FontFace, "Bold")):toBe(true)
 		local verdicts = {
-			accepts(function(): unknown
-				label.TextXAlignment = types.Enum.FontWeight.Bold
-				return nil
-			end),
-			accepts(function(): unknown
-				label.Text = 5
-				return nil
-			end),
-			accepts(function(): unknown
-				label.AbsoluteSize = types.Vector2.zero
-				return nil
-			end),
-			accepts(function(): unknown
-				label.Size = types.Vector2.zero
-				return nil
-			end),
-			accepts(function(): unknown
-				label.Rotation = 45
-				return nil
-			end),
+			ok(write, label, "TextXAlignment", types.Enum.FontWeight.Bold),
+			ok(write, label, "Text", 5),
+			ok(write, label, "AbsoluteSize", types.Vector2.zero),
+			ok(write, label, "Size", types.Vector2.zero),
+			ok(write, label, "Rotation", 45),
 		}
 		expect(verdicts):toEqual { false, false, false, false, true }
 	end)
 
 	it("keeps engine class tags and refuses enums the snapshot lacks", function()
-		local snapshot = Lute.fixture.load(STUDIO)
-		local types = Roblox.reflectionSnapshot.library(snapshot)
-		local bridge = Lute.fixture.bridge(snapshot)
+		local snapshot, types, bridge = exported()
 		expect(snapshot.classes.GuiService.tags):toEqual { "NotCreatable", "Service" }
 		expect(snapshot.classes.GuiObject.tags):toEqual { "NotCreatable" }
-		expect(accepts(function(): unknown
-			return bridge.environment.createInstance "GuiObject"
-		end)):toBe(false)
-		expect(accepts(function(): unknown
-			return types.Enum.KeyCode
-		end)):toBe(false)
+		expect(ok(bridge.environment.createInstance, "GuiObject", nil)):toBe(false)
+		expect(ok(read, types.Enum, "KeyCode")):toBe(false)
 		expect(type(snapshot.engineVersion)):toBe "string"
 	end)
 
 	it("gives the engine seam constructors that produce the bound datatypes", function()
-		local snapshot = Lute.fixture.load(STUDIO)
-		local types = Roblox.reflectionSnapshot.library(snapshot)
-		local engine = Lute.fixture.bridge(snapshot).engine
+		local _, types, bridge = exported()
+		local engine = bridge.engine
 		local datatypes = engine.datatypes
 		local vector = (assert(datatypes.Vector2))(1, 2)
 		expect(engine.typeName(vector)):toBe "Vector2"

@@ -187,6 +187,18 @@ local function stream(o: StreamOptions): { E.Line }
 		ev.session_id = o.session
 		out[#out + 1] = line(t, ev)
 	end
+	local function usage(turns: number, output: number): { [string]: number }
+		return {
+			input_tokens = 10 * turns,
+			cache_creation_input_tokens = 100 * turns,
+			cache_read_input_tokens = 1000 * turns,
+			output_tokens = output,
+		}
+	end
+	local function assistant(t: number, id: string, block: { [string]: unknown })
+		local message = { id = id, role = "assistant", content = { block }, usage = usage(1, o.output) }
+		emit(t, { type = "assistant", message = message })
+	end
 	local mcps = { { name = "docs", status = "connected" } }
 	emit(0.5, {
 		type = "system",
@@ -198,26 +210,9 @@ local function stream(o: StreamOptions): { E.Line }
 	})
 	for i = 1, o.turns do
 		local id, tool = ("%s-message-%d"):format(o.session, i), ("%s-tool-%d"):format(o.session, i)
-		local u = {
-			input_tokens = 10,
-			cache_creation_input_tokens = 100,
-			cache_read_input_tokens = 1000,
-			output_tokens = o.output,
-		}
 		at += 2
-		emit(at, {
-			type = "assistant",
-			message = { id = id, role = "assistant", content = { { type = "text", text = "working" } }, usage = u },
-		})
-		emit(at + 0.1, {
-			type = "assistant",
-			message = {
-				id = id,
-				role = "assistant",
-				content = { { type = "tool_use", id = tool, name = "Write", input = {} } },
-				usage = u,
-			},
-		})
+		assistant(at, id, { type = "text", text = "working" })
+		assistant(at + 0.1, id, { type = "tool_use", id = tool, name = "Write", input = {} })
 		at += 1
 		emit(at, {
 			type = "user",
@@ -226,12 +221,6 @@ local function stream(o: StreamOptions): { E.Line }
 	end
 	if o.result ~= false then
 		at += 0.5
-		local u = {
-			input_tokens = 10 * o.turns,
-			cache_creation_input_tokens = 100 * o.turns,
-			cache_read_input_tokens = 1000 * o.turns,
-			output_tokens = o.output * o.turns,
-		}
 		emit(at, {
 			type = "result",
 			subtype = o.subtype or "success",
@@ -241,7 +230,7 @@ local function stream(o: StreamOptions): { E.Line }
 			duration_api_ms = o.turns * 1500,
 			total_cost_usd = o.cost or 0.01 * o.turns,
 			result = "done",
-			usage = u,
+			usage = usage(o.turns, o.output * o.turns),
 			permission_denials = {},
 		})
 	end

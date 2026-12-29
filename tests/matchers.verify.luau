@@ -6,7 +6,17 @@ local Bdd = require "../src/bdd"
 local Verify = require "../src/core"
 local Performance = require "../src/core/performance"
 local Kit = require "./lib/core-fixture"
+local PF = require "./lib/place-fixture"
 local noop, newHarness, run, failMessage = Kit.noop, Kit.newHarness, Kit.run, Kit.failMessage
+
+local function failing(actual: unknown, matcher: string, ...: unknown): string
+	local expectation = Verify.expect(actual)
+	local check, arguments = PF.read(expectation, matcher), table.pack(...)
+	assert(type(check) == "function")
+	return failMessage(function()
+		PF.invoke(check, expectation, table.unpack(arguments, 1, arguments.n))
+	end)
+end
 
 describe("verify matchers and spy", function()
 	it("supports core matchers, deep equality with metatables/cycles, negation and containment", function()
@@ -69,56 +79,34 @@ describe("verify matchers and spy", function()
 		Verify.expect("processed 42 rows"):toContain(42)
 		Verify.expect(raises):toThrow "armor-safe"
 		Verify.expect(raises):toThrowMatching "armor%-safe"
-		assert(not pcall(function()
-			Verify.expect(raises):toThrow "armor%-safe"
-		end))
-		assert(not pcall(function()
-			Verify.expect(raises):toThrowMatching "^armor"
-		end))
-		assert(not pcall(function()
-			Verify.expect(noop):toThrowMatching "anything"
-		end))
+		failing(raises, "toThrow", "armor%-safe")
+		failing(raises, "toThrowMatching", "^armor")
+		failing(noop, "toThrowMatching", "anything")
 
 		local member, twin = { id = "warder" }, { id = "warder" }
 		local col = { member }
 		Verify.expect(col):toContain(twin)
 		Verify.expect(col):toContainExactly(member)
-		assert(not pcall(function()
-			Verify.expect(col):toContainExactly(twin)
-		end))
+		failing(col, "toContainExactly", twin)
 		local scalars: { unknown } = { 1, "two", true }
 		Verify.expect(scalars):toContain "two"
 		Verify.expect(scalars):toContainExactly "two"
-		assert(not pcall(function()
-			Verify.expect(scalars):toContainExactly "three"
-		end))
+		failing(scalars, "toContainExactly", "three")
 		Verify.expect("processed 42 rows"):toContainExactly(42)
 		Verify.expect("processed 42 rows").never:toContainExactly "43"
-		assert(not pcall(function()
-			Verify.expect(7):toContainExactly(7)
-		end))
+		failing(7, "toContainExactly", 7)
 	end)
 
 	it("formats diagnostic failure messages accurately without host prefixes", function()
-		expect(failMessage(function()
-			Verify.expect({ 1 }):toContain(2)
-		end)):toContain "deeply equal member"
-		expect(failMessage(function()
-			Verify.expect({ 1 }):toContainExactly(2)
-		end)):toContain "identical member"
-		expect(failMessage(function()
-			Verify.expect("text"):toContain "absent"
-		end)):toContain "substring"
+		expect(failing({ 1 }, "toContain", 2)):toContain "deeply equal member"
+		expect(failing({ 1 }, "toContainExactly", 2)):toContain "identical member"
+		expect(failing("text", "toContain", "absent")):toContain "substring"
 
-		local f32 = failMessage(function()
-			Verify.expect(0.550000011920929):toBeFloat32(0.56)
-		end)
+		local f32 = failing(0.550000011920929, "toBeFloat32", 0.56)
 		expect(f32):toContain "at float32 precision"
 		expect(f32):toContain "0.55000001192092896"
 		expect(f32):toContain "0.56000000238418579"
-		expect(failMessage(function()
-			Verify.expect("0.55"):toBeFloat32(0.55)
-		end)):toContain "at float32 precision"
+		expect(failing("0.55", "toBeFloat32", 0.55)):toContain "at float32 precision"
 		assert(
 			Verify.float32(0.55) == 0.550000011920929
 				and Verify.float32(0.55) ~= 0.55
@@ -126,40 +114,25 @@ describe("verify matchers and spy", function()
 				and Verify.float32(Verify.float32(0.55)) == Verify.float32(0.55)
 		)
 
-		local near = failMessage(function()
-			Verify.expect(1.5):toBeNear(1, 0.25)
-		end)
+		local near = failing(1.5, "toBeNear", 1, 0.25)
 		expect(near):toContain "to be near"
 		expect(near):toContain "off"
 		expect(near):toContain "0.5"
-		expect(failMessage(function()
-			Verify.expect(nil):toBeNear(1, 0.25)
-		end)):toContain "no distance exists"
+		expect(failing(nil, "toBeNear", 1, 0.25)):toContain "no distance exists"
 
-		expect(failMessage(function()
-			Verify.expect(function()
-				error "armor-safe rule rejected"
-			end):toThrow "shield"
-		end)):toContain "armor-safe rule rejected"
-		expect(failMessage(function()
-			Verify.expect(noop):toThrow()
-		end)):toContain "(no error)"
-		expect(failMessage(function()
-			Verify.expect(function()
-				error "armor-safe rule rejected"
-			end):toThrowMatching "^shield"
-		end)):toContain "armor-safe rule rejected"
+		local function raises()
+			error "armor-safe rule rejected"
+		end
+		expect(failing(raises, "toThrow", "shield")):toContain "armor-safe rule rejected"
+		expect(failing(noop, "toThrow")):toContain "(no error)"
+		expect(failing(raises, "toThrowMatching", "^shield")):toContain "armor-safe rule rejected"
 
 		Verify.expect(true):toBeTrueWith "the warder holds the gate"
-		local tw = failMessage(function()
-			Verify.expect(false):toBeTrueWith "the warder holds the gate"
-		end)
+		local tw = failing(false, "toBeTrueWith", "the warder holds the gate")
 		expect(tw):toContain "the warder holds the gate"
 		expect(tw):toContain "false"
 
-		expect(failMessage(function()
-			Verify.expect(1):toBe(2)
-		end)):toEqual "expected to be 2\n     actual: 1"
+		expect(failing(1, "toBe", 2)):toEqual "expected to be 2\n     actual: 1"
 		expect(failMessage(function()
 			Bdd.create(Verify.createHarness { now = os.clock }).expect(1):toBe(2)
 		end)):toEqual "expected to be 2\n     actual: 1"

@@ -1,60 +1,25 @@
 --!strict
 
 local Test = require "./harness"
-local nothing = require("./brief").nothing
+
+local Answering = require "./lib/answering-host"
+local manualClock = require "./lib/manual-clock"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Verify = require "../src/core"
 local Experience = require "../src/core/operations"
 
-local ask = Verify.operation {
-	kind = "query",
-	name = "answer",
-	input = nothing,
-	output = function(value: unknown): number
-		assert(type(value) == "number", "expected a number")
-		return value
-	end,
-}
+local ask = Answering.ask
 
 type Fixture = { host: Experience.Host, clock: () -> number, seen: { number } }
 
 local function fixture(silent: { [string]: boolean }): Fixture
-	local time = 0
-	local seen: { number } = {}
-	local host: Experience.Host = {
-		name = "memory",
-		capabilities = { "query:answer" },
-		environment = { runtime = "memory" },
-		now = function()
-			return time
-		end,
-		sleep = function(seconds: number)
-			time += seconds
-		end,
-		invoke = function(request)
-			table.insert(seen, request.deadline)
-			if silent[request.actor] then
-				while time < request.deadline do
-					time += 0.5
-				end
-				error("no answer from " .. request.actor, 0)
-			end
-			time += 0.1
-			return 7
-		end,
-	}
-	return {
-		host = host,
-		clock = function()
-			return time
-		end,
-		seen = seen,
-	}
+	local clock, seen: { number } = manualClock(), {}
+	return { host = Answering.host(clock, silent, seen), clock = clock.now, seen = seen }
 end
 
-local function spec(run: (Verify.Context) -> (), cleaned: { boolean }?): Verify.NamedCase
-	return {
+local function run(state: Fixture, body: (Verify.Context) -> (), cleaned: { boolean }?): Verify.Report
+	return Verify.runCase({
 		id = "deadline",
 		name = "per-call deadline",
 		requires = { "query:answer" },
@@ -66,22 +31,19 @@ local function spec(run: (Verify.Context) -> (), cleaned: { boolean }?): Verify.
 					table.insert(released, true)
 				end)
 			end
-			run(context)
+			body(context)
 		end,
-	}
+	}, state.host)
 end
 
 describe("per-call operation deadlines", function()
 	it("fails a stuck call as a timeout naming the actor and operation and still cleans up", function()
 		local state = fixture { ghost = true }
 		local cleaned: { boolean } = {}
-		local report = Verify.runCase(
-			spec(function(context)
-				context:perform("ghost", ask, nil, 2)
-				context:expect(false):toBe(true)
-			end, cleaned),
-			state.host
-		)
+		local report = run(state, function(context)
+			context:perform("ghost", ask, nil, 2)
+			context:expect(false):toBe(true)
+		end, cleaned)
 		expect(report.timedOut):toBe(1)
 		local result = report.results[1]
 		expect(result.status):toBe "timed_out"
@@ -96,13 +58,10 @@ describe("per-call operation deadlines", function()
 
 	it("bounds a call by the case time and leaves a prompt call untouched", function()
 		local state = fixture {}
-		local report = Verify.runCase(
-			spec(function(context)
-				expect(context:perform("server", ask, nil, 1000)):toBe(7)
-				expect(context:perform("server", ask, nil)):toBe(7)
-			end),
-			state.host
-		)
+		local report = run(state, function(context)
+			expect(context:perform("server", ask, nil, 1000)):toBe(7)
+			expect(context:perform("server", ask, nil)):toBe(7)
+		end)
 		expect(report.passed):toBe(1)
 		expect(state.seen[1]):toBe(60)
 		expect(state.seen[2]):toBe(60)
@@ -110,14 +69,11 @@ describe("per-call operation deadlines", function()
 
 	it("bounds a whole await and names the actor and query", function()
 		local state = fixture {}
-		local report = Verify.runCase(
-			spec(function(context)
-				context:await("server", ask, nil, function(value: number): boolean
-					return value > 100
-				end, 0.5, 3)
-			end),
-			state.host
-		)
+		local report = run(state, function(context)
+			context:await("server", ask, nil, function(value: number): boolean
+				return value > 100
+			end, 0.5, 3)
+		end)
 		expect(report.timedOut):toBe(1)
 		local steps = report.results[1].steps
 		local named = false
@@ -132,21 +88,15 @@ describe("per-call operation deadlines", function()
 
 	it("refuses a deadline that is not positive and finite", function()
 		local state = fixture {}
-		local report = Verify.runCase(
-			spec(function(context)
-				context:perform("server", ask, nil, 0)
-			end),
-			state.host
-		)
+		local report = run(state, function(context)
+			context:perform("server", ask, nil, 0)
+		end)
 		expect(report.failed):toBe(1)
-		local again = Verify.runCase(
-			spec(function(context)
-				context:await("server", ask, nil, function()
-					return true
-				end, 0.1, math.huge)
-			end),
-			state.host
-		)
+		local again = run(state, function(context)
+			context:await("server", ask, nil, function()
+				return true
+			end, 0.1, math.huge)
+		end)
 		expect(again.failed):toBe(1)
 	end)
 end)

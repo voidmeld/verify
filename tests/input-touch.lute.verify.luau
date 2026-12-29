@@ -1,10 +1,7 @@
 --!strict
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
 local Client = require "./client-probe"
-local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
+local W = require "./lib/input-world"
 
 local cases: { { name: string, source: string, limitations: { string }? } } = {
 	{
@@ -82,41 +79,10 @@ for _, case in cases do
 	Test.it(case.name, {
 		limitations = case.limitations,
 		run = function(own)
-			local roots: { Roblox.Instance } = {}
-			local placed: Roblox.PlaceRuntime? = nil
-			local bridge = Lute.fixture.bridge(nil, {
-				layout = {
-					roots = constant(roots),
-					viewport = function()
-						local viewport = assert(placed).device().viewport
-						return { X = viewport[1], Y = viewport[2] }
-					end,
-					screenArea = function(screen)
-						return assert(placed).screenArea(screen)
-					end,
-				},
-			})
-			own(bridge.close)
-			local engine = bridge.placeEngine()
-			local runtime = Client.runtime(own, bridge, engine, "Touch")
-			placed = runtime
-			local playerGui = Client.mount(roots, runtime)
-			local input = Roblox.inputHost.simulated(bridge.environment, {
-				playerGui = playerGui,
-				inputService = engine.service "UserInputService",
-				layout = assert(bridge.layout),
-				inset = function()
-					local inset = runtime.device().guiInset
-					return { X = inset[1], Y = inset[2] }
-				end,
-				library = engine.datatypes,
-				activationWindowSeconds = 0.5,
-				read = assert(bridge.ui).styled,
-			})
-			own(input.close)
-			local complete = Client.run(own, bridge, runtime, "input-touch", 1200, { case.source })
-			Test.expect(bridge.environment.scheduler.failures):toEqual {}
-			Test.expect(engine.diagnostics):toEqual {}
+			local w = W.world(own, { name = "Touch", dynamic = true })
+			local complete = Client.run(own, w.bridge, w.runtime, "input-touch", 1200, { case.source })
+			Test.expect(w.env.scheduler.failures):toEqual {}
+			Test.expect(w.engine.diagnostics):toEqual {}
 			Test.expect(complete):toBe(true)
 		end,
 	})

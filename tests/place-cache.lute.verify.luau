@@ -4,20 +4,12 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
+local constant = require("./brief").constant
+local PF = require "./lib/place-fixture"
 
 describe("place source cache", function()
 	it("loads Lute bytecode in isolated environments and refuses malformed JSON", function()
-		local original = Lute.fixture.host
-		local host = {
-			readFile = function(): string
-				return "return subject"
-			end,
-			compile = original.compile,
-			load = original.load,
-			decodeJson = original.decodeJson,
-			encodeJson = original.encodeJson,
-		}
+		local host = PF.host({}, { readFile = constant "return subject" })
 		local cache = Roblox.createPlaceCache(host)
 		expect(cache.load("module.luau", { subject = "first" })()):toBe "first"
 		expect(cache.load("module.luau", { subject = "second" })()):toBe "second"

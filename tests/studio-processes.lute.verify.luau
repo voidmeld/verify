@@ -10,6 +10,7 @@ local Files = require "../src/lute/files"
 local Processes = require "../src/lute/studio-processes"
 local Powershell = require "../src/lute/powershell"
 
+local throws = require("./brief").throws
 local fake = require("./lib/studio-fake").procFake
 local STUDIO = "/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio"
 
@@ -35,16 +36,8 @@ function Start-Process {
 	end)
 	it("Windows launch failure does not return a wrapper PID", function()
 		if system.win32 then
-			local ok, failure = pcall(
-				Processes.start,
-				"C:/verify-missing-studio.exe",
-				"C:/Verify-test.rbxlx",
-				"Verify-test",
-				os.clock() + 5,
-				"unused"
-			)
-			expect(ok):toBe(false)
-			expect(tostring(failure)):toContain "Start-Process"
+			local executable, place = "C:/verify-missing-studio.exe", "C:/Verify-test.rbxlx"
+			throws("Start-Process", Processes.start, executable, place, "Verify-test", os.clock() + 5, "unused")
 		end
 	end)
 	it("ends the launched Studio and its multiplayer children and never an earlier Studio", function()
@@ -55,10 +48,10 @@ function Start-Process {
 			{ pid = 22, ppid = 21, command = STUDIO .. " -rbxTransportToken abc" },
 			{ pid = 30, ppid = 1, command = "/usr/bin/other" },
 		}
-		local env = fake({ procs[1] }, {}, {})
+		local env = fake { procs[1] }
 		local before = Processes.snapshot(env.deps)
 		expect(before[10]):toBe(true)
-		local later = fake(procs, { [21] = true }, {})
+		local later = fake(procs, { [21] = true })
 		local cleanup = Processes.reap(before, { root = 20, markers = { "Verify-1" } }, later.deps)
 		expect(#cleanup.survivors):toBe(0)
 		expect(later.alive[10]):toBe(true)
@@ -97,7 +90,7 @@ function Start-Process {
 			{ pid = 32, ppid = 31, command = STUDIO .. " -rbxTransportToken other" },
 			{ pid = 40, ppid = 1, command = STUDIO .. " -rbxTransportToken orphan" },
 		}
-		local env = fake(procs, {}, {})
+		local env = fake(procs)
 		local cleanup = Processes.reap({}, { root = 20, markers = { "Verify-A.rbxlx" } }, env.deps)
 		expect(cleanup.terminated):toEqual { 20, 21 }
 		expect(env.alive[30] and env.alive[31] and env.alive[32] and env.alive[40]):toBe(true)
@@ -140,18 +133,9 @@ function Start-Process {
 		end
 		Processes.defaults().signal(pid, "KILL")
 		expect(seen):toBe(true)
-		local missing, refusal = pcall(Processes.spawn, { "verify-no-such-program" }, "x", os.clock() + 5, nil)
-		expect(missing):toBe(false)
-		expect(tostring(refusal)):toContain "was not observed"
-		local quick, early = pcall(
-			Processes.spawn,
-			{ lute, "run", "tests/programs/exit-with.luau", "0" },
-			"verify-never-listed",
-			os.clock() + 300,
-			nil
-		)
-		expect(quick):toBe(false)
-		expect(tostring(early)):toContain "it exited first"
+		throws("was not observed", Processes.spawn, { "verify-no-such-program" }, "x", os.clock() + 5, nil)
+		local quick = { lute, "run", "tests/programs/exit-with.luau", "0" }
+		throws("it exited first", Processes.spawn, quick, "verify-never-listed", os.clock() + 300, nil)
 	end)
 end)
 
@@ -205,20 +189,16 @@ describe("Studio process inventory", function()
 	end)
 
 	it("keeps quoted arguments whole and reads Windows backslashes as slashes", function()
+		local executable, place = "/Applications/My Apps/RobloxStudio.app/Contents/MacOS/RobloxStudio", "/g/a b.rbxl"
+		local command = ('"%s" -localPlaceFile "%s"'):format(executable, place)
 		if system.win32 then
-			local command = '"C:\\Roblox\\RobloxStudioBeta.exe" -localPlaceFile "C:\\Game files\\a.rbxlx"'
-			local result = Processes.inventory(listed({ { pid = 5, ppid = 1, command = command } }, nil))
-			assert(result.status == "ok")
-			expect(result.studios[1].executable):toBe "C:/Roblox/RobloxStudioBeta.exe"
-			expect(result.studios[1].flags.localPlaceFile):toBe "C:/Game files/a.rbxlx"
-		else
-			local command =
-				'"/Applications/My Apps/RobloxStudio.app/Contents/MacOS/RobloxStudio" -localPlaceFile "/g/a b.rbxl"'
-			local result = Processes.inventory(listed({ { pid = 5, ppid = 1, command = command } }, nil))
-			assert(result.status == "ok")
-			expect(result.studios[1].executable):toBe "/Applications/My Apps/RobloxStudio.app/Contents/MacOS/RobloxStudio"
-			expect(result.studios[1].flags.localPlaceFile):toBe "/g/a b.rbxl"
+			executable, place = "C:/Roblox/RobloxStudioBeta.exe", "C:/Game files/a.rbxlx"
+			command = '"C:\\Roblox\\RobloxStudioBeta.exe" -localPlaceFile "C:\\Game files\\a.rbxlx"'
 		end
+		local result = Processes.inventory(listed({ { pid = 5, ppid = 1, command = command } }, nil))
+		assert(result.status == "ok")
+		expect(result.studios[1].executable):toBe(executable)
+		expect(result.studios[1].flags.localPlaceFile):toBe(place)
 	end)
 
 	it("reports a failed listing as an error and lists this machine's processes by default", function()

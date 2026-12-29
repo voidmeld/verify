@@ -35,6 +35,11 @@ local LABELS: { Labels.Case } = {
 	{ family = "BuilderSans", size = 14, text = "Wrapped text", width = 60, height = 50, service = true },
 }
 
+local function folder(children: { [string]: unknown }): { [string]: unknown }
+	children["$className"] = "Folder"
+	return children
+end
+
 type Rehearsal = { session: Facts.Session, calls: { string } }
 
 local function rehearse(own: (() -> ...unknown) -> (), recorded: json.Object?, prelude: string?): Rehearsal
@@ -50,31 +55,21 @@ local function rehearse(own: (() -> ...unknown) -> (), recorded: json.Object?, p
 				["$className"] = "DataModel",
 				ReplicatedStorage = {
 					["$className"] = "ReplicatedStorage",
-					[Facts.ROOT] = {
-						["$className"] = "Folder",
-						src = {
-							["$className"] = "Folder",
+					[Facts.ROOT] = folder {
+						src = folder {
 							core = { ["$path"] = "../../../src/core" },
-							roblox = {
-								["$className"] = "Folder",
+							roblox = folder {
 								["text-metrics"] = { ["$path"] = "../../../src/roblox/text-metrics.luau" },
 								["text-metrics-shaper"] = { ["$path"] = "../../../src/roblox/text-metrics-shaper.luau" },
 							},
 						},
-						[".lute"] = {
-							["$className"] = "Folder",
-							tmp = {
-								["$className"] = "Folder",
-								["native-facts"] = {
-									["$className"] = "Folder",
-									[MONO.name] = { ["$path"] = "recorded.luau" },
-								},
+						[".lute"] = folder {
+							tmp = folder {
+								["native-facts"] = folder { [MONO.name] = { ["$path"] = "recorded.luau" } },
 							},
 						},
-						tools = {
-							["$className"] = "Folder",
-							lib = {
-								["$className"] = "Folder",
+						tools = folder {
+							lib = folder {
 								["text-capture"] = { ["$path"] = "../../../tools/lib/text-capture.luau" },
 								["text-conformance"] = { ["$path"] = "../../../tools/lib/text-conformance.luau" },
 							},
@@ -362,18 +357,15 @@ describe("native fact capture", function()
 
 	it("stops at once when Studio does not start Play", function()
 		local calls = 0
+		local function unreached(): Reply
+			calls += 1
+			return { ok = true }
+		end
+		local stopped: Reply = { ok = false, detail = "Play did not start" }
 		local refused: Facts.Session = {
-			play = function(): Reply
-				return { ok = false, detail = "Play did not start" }
-			end,
-			ready = function(): Reply
-				calls += 1
-				return { ok = true }
-			end,
-			execute = function(): Reply
-				calls += 1
-				return { ok = true }
-			end,
+			play = constant(stopped),
+			ready = unreached,
+			execute = unreached,
 			report = function(): Facts.Reported
 				calls += 1
 				return {}

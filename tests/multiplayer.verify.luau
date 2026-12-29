@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
@@ -8,9 +9,16 @@ local Shape = require "../src/core/shape"
 local Native = require "../src/roblox/experience-host"
 local Multi = require "../src/roblox/multiplayer"
 
-local function identity(value: unknown): string
-	assert(type(value) == "string")
-	return value
+local identity, constant = Brief.asString, Brief.constant
+local function registry(owner: string): Native.Registry
+	return {
+		actions = {},
+		queries = {
+			identity = Native.endpoint(identity, function(value: string)
+				return owner .. ":" .. value
+			end),
+		},
+	}
 end
 local operation = Core.operation { kind = "query", name = "identity", input = identity, output = identity }
 type Mode =
@@ -45,6 +53,14 @@ local function exercise(mode: Mode, body: (Core.Context) -> (), count: number?):
 		if serverListener then
 			serverListener(player, value)
 		end
+	end
+	local function respond(player: Multi.Player, runId: string, id: string, actor: string, value: string)
+		emit(player, {
+			runId = runId,
+			kind = "response",
+			id = id,
+			response = { id = id, actor = actor, kind = "query", name = "identity", ok = true, value = value },
+		})
 	end
 	local function connect(disconnect: () -> ()): Multi.Connection
 		connections += 1
@@ -89,19 +105,7 @@ local function exercise(mode: Mode, body: (Core.Context) -> (), count: number?):
 				local actor = request.actor
 				assert(type(actor) == "string")
 				if mode == "wrong-identity" then
-					emit(player, {
-						runId = "run",
-						kind = "response",
-						id = requestId,
-						response = {
-							id = requestId,
-							actor = "client-99",
-							kind = "query",
-							name = "identity",
-							ok = true,
-							value = "forged",
-						},
-					})
+					respond(player, "run", requestId, "client-99", "forged")
 					return
 				end
 				if mode == "disconnect" then
@@ -113,35 +117,12 @@ local function exercise(mode: Mode, body: (Core.Context) -> (), count: number?):
 				end
 				if mode == "spoof" then
 					if previousId then
-						emit(player, {
-							runId = "run",
-							kind = "response",
-							id = previousId,
-							response = {
-								id = previousId,
-								actor = actor,
-								kind = "query",
-								name = "identity",
-								ok = true,
-								value = "late",
-							},
-						})
+						respond(player, "run", previousId, actor, "late")
 					end
 					previousId = requestId
-					local response: Native.Response = {
-						id = requestId,
-						actor = actor,
-						kind = "query",
-						name = "identity",
-						ok = true,
-						value = "forged",
-					}
-					emit(outsider, { runId = "run", kind = "response", id = requestId, response = response })
-					emit(
-						players[if player.UserId == 1 then 2 else 1],
-						{ runId = "run", kind = "response", id = requestId, response = response }
-					)
-					emit(player, { runId = "other", kind = "response", id = requestId, response = response })
+					respond(outsider, "run", requestId, actor, "forged")
+					respond(players[if player.UserId == 1 then 2 else 1], "run", requestId, actor, "forged")
+					respond(player, "other", requestId, actor, "forged")
 				end
 			elseif kind == "close" and (mode == "cleanup-timeout" or mode == "premature-ack") then
 				return
@@ -167,14 +148,7 @@ local function exercise(mode: Mode, body: (Core.Context) -> (), count: number?):
 				authorize = function(player)
 					return player.UserId <= 8
 				end,
-				registry = {
-					actions = {},
-					queries = {
-						identity = Native.endpoint(identity, function(value: string)
-							return "server:" .. value
-						end),
-					},
-				},
+				registry = registry "server",
 				engine = { studio = true, context = "server", placeId = 0, gameId = 0, version = "mock", now = now },
 				sleep = function(seconds)
 					time += seconds
@@ -209,14 +183,7 @@ local function exercise(mode: Mode, body: (Core.Context) -> (), count: number?):
 							spawn = function(callback)
 								callback()
 							end,
-							registry = {
-								actions = {},
-								queries = {
-									identity = Native.endpoint(identity, function(value: string)
-										return player.Name .. ":" .. value
-									end),
-								},
-							},
+							registry = registry(player.Name),
 							capabilities = { "query:identity" },
 							capture = function(name)
 								return { { name = name, reference = "mock:" .. player.Name, mediaType = "image/png" } }
@@ -258,10 +225,7 @@ describe("multiplayer transport", function()
 				error "must not run"
 			end, count)
 			expect(report.passed):toBe(0)
-			expect(
-				string.find(report.results[1].failures[1].message, "invalid session identity or client count", 1, true)
-					~= nil
-			):toBe(true)
+			expect(report.results[1].failures[1].message):toContain "invalid session identity or client count"
 		end
 	end)
 
@@ -276,8 +240,7 @@ describe("multiplayer transport", function()
 		expect(report.passed):toBe(1)
 		expect(connections):toBe(0)
 		expect(cleaned):toBe(2)
-		local evidence = report.results[1].evidence
-		assert(evidence)
+		local evidence = assert(report.results[1].evidence)
 		expect(evidence.checkpoints[1].artifacts[1].reference):toBe "mock:one"
 		expect(evidence.checkpoints[2].artifacts[1].reference):toBe "mock:two"
 	end)
@@ -334,9 +297,7 @@ describe("delivery diagnostics", function()
 		expect(Multi.undeliverable(present, "remote_missing", "no session remote")):toBe(true)
 		expect(received):toEqual { "remote_missing|no session remote" }
 		local absent: Multi.DeliveryStorage = {
-			FindFirstChild = function(): Multi.DeliveryChannel?
-				return nil
-			end,
+			FindFirstChild = constant(nil),
 		}
 		expect(Multi.undeliverable(absent, "remote_missing", "no session remote")):toBe(false)
 	end)
@@ -362,9 +323,7 @@ describe("delivery diagnostics", function()
 		Multi.client {
 			remote = remote,
 			runId = "expected",
-			now = function()
-				return 0
-			end,
+			now = constant(0),
 			spawn = function(callback)
 				callback()
 			end,
@@ -374,8 +333,7 @@ describe("delivery diagnostics", function()
 				table.insert(reports, reason .. "|" .. detail)
 			end,
 		}
-		local callback = listener.callback
-		assert(callback, "client never listened")
+		local callback = assert(listener.callback, "client never listened")
 		callback { runId = "other", kind = "welcome", actor = "client-1" }
 		callback { runId = "another", kind = "welcome", actor = "client-1" }
 		expect(reports):toEqual { "run_id_mismatch|expected run expected but received other" }

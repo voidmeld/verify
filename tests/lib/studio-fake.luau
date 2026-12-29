@@ -15,6 +15,7 @@ export type DetachedExtra = {
 	pollSeconds: number?,
 	runner: boolean?,
 }
+export type Limits = { callSeconds: number?, runSeconds: number? }
 type Proc = { pid: number, ppid: number, command: string }
 type Flags = { [string]: boolean }
 export type Fake = {
@@ -215,7 +216,7 @@ function M.clockOf(self: Fake): () -> number
 		return self.clock.now
 	end
 end
-function M.attached(self: Fake, patch: ((Lute.StudioAttachOptions) -> ())?): Lute.StudioSession
+function M.attached(self: Fake, patch: (Limits | (Lute.StudioAttachOptions) -> ())?): Lute.StudioSession
 	local opts: Lute.StudioAttachOptions = {
 		authorize = M.allow,
 		studioId = "studio-a",
@@ -225,8 +226,11 @@ function M.attached(self: Fake, patch: ((Lute.StudioAttachOptions) -> ())?): Lut
 		cleanupSeconds = 1,
 		now = M.clockOf(self),
 	}
-	if patch ~= nil then
+	if type(patch) == "function" then
 		patch(opts)
+	elseif patch ~= nil then
+		opts.callSeconds = patch.callSeconds or opts.callSeconds
+		opts.runSeconds = patch.runSeconds or opts.runSeconds
 	end
 	local session, refusal = Lute.studio.attach(opts)
 	assert(session ~= nil, refusal and refusal.detail or "attach failed")

@@ -80,16 +80,9 @@ it("terrain primitives support rotated and horizontal rays and nearest parts", f
 	params.FilterDescendantsInstances = { terrain, roof }
 	expect(assert(ray(V.new(0, 10, 0), V.new(0, -20, 0))).Instance):toBe(roof)
 	params.FilterDescendantsInstances = { terrain }
-	expect(
-		pcall(
-			env.method(engine.service "Workspace", "Spherecast"),
-			engine.service "Workspace",
-			V.new(0, 10, 0),
-			1,
-			V.new(0, -20, 0),
-			params
-		)
-	):toBe(false)
+	local world = engine.service "Workspace"
+	local spherecast = env.method(world, "Spherecast")
+	expect(pcall(spherecast, world, V.new(0, 10, 0), 1, V.new(0, -20, 0), params)):toBe(false)
 	expect(pcall(env.method(terrain, "FillBall"), terrain, V.zero, -1, M.Rock)):toBe(false)
 end)
 

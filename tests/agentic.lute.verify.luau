@@ -92,48 +92,37 @@ describe("agent instruction policy", function()
 			be(r.ok, ok)
 			F.hasAll(r.stdout, needles)
 		end
+		local function charged(total: number, budget: number, folder: string, bytes: number): { string }
+			return { `cold-context {total}/{budget} bytes with {folder}/skills descriptions {bytes}\n` }
+		end
 		F.writeTree(dir, { ["root.md"] = root, ["check.txt"] = "" })
 		add("one/skills", "review", review)
 		add("one/skills", "land", land)
 		local first, folder = { "one/skills/review/SKILL.md", "one/skills/land/SKILL.md" }, #review + #land
 		local single = #root + folder
-		check(true, single, first, { `cold-context {single}/{single} bytes with one/skills descriptions {folder}\n` })
+		check(true, single, first, charged(single, single, "one", folder))
 		check(false, single - 1, first, {
 			`root.md:1: cold-budget {single}/{single - 1} bytes from root.md {#root}, one/skills descriptions {folder} charged\n`,
 		})
 		add("two/skills", "review", review)
 		add("two/skills", "land", land)
-		check(
-			true,
-			single,
-			{ first[1], first[2], "two/skills/review/SKILL.md", "two/skills/land/SKILL.md" },
-			{ `cold-context {single}/{single} bytes with one/skills descriptions {folder}\n` }
-		)
+		local copies = { first[1], first[2], "two/skills/review/SKILL.md", "two/skills/land/SKILL.md" }
+		check(true, single, copies, charged(single, single, "one", folder))
 		fs.removeDirectory(dir .. "/two", { recursive = true })
 		add("two/skills", "review", pointer)
-		local mixed = { first[1], first[2], "two/skills/review/SKILL.md" }
-		check(
-			true,
-			single + #pointer - 1,
-			mixed,
-			{ `cold-context {single}/{single + #pointer - 1} bytes with one/skills descriptions {folder}\n` }
-		)
+		local mixed, roomy = { first[1], first[2], "two/skills/review/SKILL.md" }, single + #pointer - 1
+		check(true, roomy, mixed, charged(single, roomy, "one", folder))
 		check(false, single - 1, mixed, {
 			`root.md:1: cold-budget {single}/{single - 1} bytes from root.md {#root}, one/skills descriptions {folder} charged, two/skills descriptions {#pointer} not charged\n`,
 		})
 		add("two/skills", "land", long)
-		local every = { first[1], first[2], mixed[3], "two/skills/land/SKILL.md" }
-		check(
-			true,
-			4096,
-			every,
-			{ `cold-context {#root + #pointer + #long}/4096 bytes with two/skills descriptions {#pointer + #long}\n` }
-		)
+		local both = #pointer + #long
+		check(true, 4096, copies, charged(#root + both, 4096, "two", both))
 		F.writeTree(
 			dir,
 			{ ["two/skills/review/SKILL.md"] = skillMd("review", "Review."), ["two/skills/extra/SKILL.md"] = "" }
 		)
-		check(false, 4096, every, {
+		check(false, 4096, copies, {
 			"two/skills/review/SKILL.md:3: skill-trigger no when",
 			"two/skills/review/SKILL.md:5: skill-procedure",
 			"two/skills/extra/SKILL.md:1: unlisted-skill",

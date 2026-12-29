@@ -3,9 +3,9 @@
 local task = require "@std/task"
 
 local Test = require "./harness"
-local constant = require("./brief").constant
+local Brief = require "./brief"
 local PF = require "./lib/place-fixture"
-local texts = PF.diagTexts
+local constant, throws, texts = Brief.constant, Brief.throws, PF.diagTexts
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -39,6 +39,20 @@ end
 
 local SUBJECT = "ReplicatedFirst.Subject"
 
+local function frames(made: Roblox.PlaceRuntime, count: number)
+	for _ = 1, count do
+		made.step(1 / 60)
+	end
+end
+
+local function entries(kind: string, lines: { string }): { string }
+	local expected: { string } = {}
+	for _, line in lines do
+		table.insert(expected, ("%s %s: %s"):format(kind, SUBJECT, line))
+	end
+	return expected
+end
+
 describe("a host that reads or loads a module while its coroutine is suspended", function()
 	it("holds the other scripts back until the load returns, as Studio does", function(own)
 		local bridge = Lute.fixture.bridge()
@@ -54,19 +68,16 @@ describe("a host that reads or loads a module while its coroutine is suspended",
 			["broken.luau"] = "print(",
 			["c.luau"] = "print(pcall(require, script.Parent.Broken))",
 		}
-		local host: Lute.FixturePlaceHost = {
+		local host = PF.host(files, {
 			readFile = function(path: string): string
 				task.wait(0.05)
 				return assert(files[path], path)
 			end,
-			compile = base.compile,
 			load = function(bytecode, name, environment)
 				task.wait(0.05)
 				return base.load(bytecode, name, environment)
 			end,
-			encodeJson = base.encodeJson,
-			decodeJson = base.decodeJson,
-		}
+		})
 		local sources: { [Roblox.Instance]: string } = {}
 		local scripts: { [string]: Roblox.Instance } = {}
 		local paths: { [string]: string } =
@@ -85,8 +96,7 @@ describe("a host that reads or loads a module while its coroutine is suspended",
 		for _, name in { "A", "C", "B" } do
 			made.runScript(scripts[name], "server")
 		end
-		made.step(1 / 60)
-		made.step(1 / 60)
+		frames(made, 2)
 		local syntax = "broken.luau:1: Expected identifier when parsing expression, got <eof>"
 		expect(texts(engine)):toEqual {
 			"print ServerScriptService.A: start",
@@ -115,14 +125,8 @@ describe("scripts of a single-client place", function()
 				error("waited", 0)
 			]]
 		)
-		for _ = 1, 6 do
-			made.step(1 / 60)
-		end
-		expect(texts(engine)):toEqual {
-			("error %s: handler"):format(SUBJECT),
-			("error %s: delayed"):format(SUBJECT),
-			("error %s: waited"):format(SUBJECT),
-		}
+		frames(made, 6)
+		expect(texts(engine)):toEqual(entries("error", { "handler", "delayed", "waited" }))
 	end)
 
 	it("returns from a log handler that raises or prints, and records it once", function(own)
@@ -148,8 +152,7 @@ describe("scripts of a single-client place", function()
 						script:SetAttribute("Lines", #game:GetService("LogService"):GetLogHistory())
 					]]):format(assert(service), assert(event), body)
 				)
-				made.step(1 / 60)
-				made.step(1 / 60)
+				frames(made, 2)
 				local script = assert(engine.service("ReplicatedFirst"):FindFirstChild "Subject")
 				local logged = service == "LogService"
 				expect(#engine.diagnostics):toBe(if logged then recorded else 2)
@@ -170,12 +173,7 @@ describe("scripts of a single-client place", function()
 		for loop, text in loops do
 			local made, engine = runtime(own, "task.wait()\n" .. loop)
 			for _ = 1, 2 do
-				local ok, failure = pcall(function(): nil
-					made.step(1 / 60)
-					return nil
-				end)
-				expect(ok):toBe(false)
-				expect(tostring(failure)):toContain(text)
+				throws(text, made.step, 1 / 60)
 			end
 			expect(#engine.diagnostics <= 10_001):toBe(true)
 		end
@@ -183,16 +181,13 @@ describe("scripts of a single-client place", function()
 
 	it("counts the lines of each frame on their own", function(own)
 		local made, engine = runtime(own, "while true do for _ = 1, 6000 do print('line') end task.wait() end")
-		made.step(1 / 60)
-		made.step(1 / 60)
+		frames(made, 2)
 		expect(#engine.diagnostics):toBe(18_000)
 	end)
 
 	it("runs the signals of a frame in the measured engine order", function(own)
 		local made, engine = runtime(own, "script:SetAttribute('Order', (function()\n" .. frameOrder .. "\nend)())")
-		for _ = 1, 80 do
-			made.step(1 / 60)
-		end
+		frames(made, 80)
 		expect(texts(engine)):toEqual {}
 		expect(assert(engine.service("ReplicatedFirst"):FindFirstChild "Subject"):GetAttribute "Order"):toBe "BindToRenderStep > RenderStepped > PreRender > PreAnimation > Stepped > PreSimulation > PostSimulation > Heartbeat"
 	end)
@@ -205,10 +200,8 @@ describe("scripts of a single-client place", function()
 
 	it("resumes deferred, delayed and waiting tasks at the measured points of a frame", function(own)
 		local made, engine = runtime(own, "print((function()\n" .. taskOrder .. "\nend)())")
-		for _ = 1, 60 do
-			made.step(1 / 60)
-		end
-		expect(texts(engine)):toEqual { ("print %s: Immediate tasks ran in the measured order"):format(SUBJECT) }
+		frames(made, 60)
+		expect(texts(engine)):toEqual(entries("print", { "Immediate tasks ran in the measured order" }))
 	end)
 
 	it("returns the time that passed from task.wait", function(own)
@@ -229,14 +222,8 @@ describe("scripts of a single-client place", function()
 				print(short)
 			]]
 		)
-		for _ = 1, 640 do
-			made.step(1 / 60)
-		end
-		expect(texts(engine)):toEqual {
-			"print " .. SUBJECT .. ": true true",
-			"print " .. SUBJECT .. ": 3 30",
-			"print " .. SUBJECT .. ": 0",
-		}
+		frames(made, 640)
+		expect(texts(engine)):toEqual(entries("print", { "true true", "3 30", "0" }))
 	end)
 
 	it("cancels a scheduled task", function(own)
@@ -249,7 +236,7 @@ describe("scripts of a single-client place", function()
 			]]
 		)
 		made.step(0.1)
-		expect(texts(engine)):toEqual { ("print %s: kept"):format(SUBJECT) }
+		expect(texts(engine)):toEqual(entries("print", { "kept" }))
 	end)
 
 	it("keeps the script context of a coroutine that waits", function(own)
@@ -263,7 +250,7 @@ describe("scripts of a single-client place", function()
 			]]
 		)
 		made.step(0.1)
-		expect(texts(engine)):toEqual { ("print %s: true"):format(SUBJECT) }
+		expect(texts(engine)):toEqual(entries("print", { "true" }))
 	end)
 
 	it("runs render steps by priority and then by name", function(own)
@@ -278,14 +265,8 @@ describe("scripts of a single-client place", function()
 				run:BindToRenderStep("end", 400, function() first = false end)
 			]]
 		)
-		made.step(1 / 60)
-		made.step(1 / 60)
-		expect(texts(engine)):toEqual {
-			("print %s: z true"):format(SUBJECT),
-			("print %s: a true"):format(SUBJECT),
-			("print %s: b true"):format(SUBJECT),
-			("print %s: c true"):format(SUBJECT),
-		}
+		frames(made, 2)
+		expect(texts(engine)):toEqual(entries("print", { "z true", "a true", "b true", "c true" }))
 	end)
 end)
 

@@ -124,18 +124,13 @@ describe("scenario routes", function()
 	end)
 
 	it("refuses ambiguous routes and unknown or reversed bounds", function()
-		expect((pcall(function()
-			Route.define {}
-		end))):toBe(false)
-		expect((pcall(function()
-			Route.define { { name = "", point = 1 } }
-		end))):toBe(false)
-		expect((pcall(function()
-			Route.define { { name = "a", point = 1 }, { name = "a", point = 2 } }
-		end))):toBe(false)
-		expect((pcall(function()
-			Route.define { { name = "a", point = 1, checkpoint = "x" }, { name = "b", point = 2, checkpoint = "x" } }
-		end))):toBe(false)
+		local function refused(waypoints: { Scenario.Waypoint<number> })
+			expect((pcall(Route.define, waypoints))):toBe(false)
+		end
+		refused {}
+		refused { { name = "", point = 1 } }
+		refused { { name = "a", point = 1 }, { name = "a", point = 2 } }
+		refused { { name = "a", point = 1, checkpoint = "x" }, { name = "b", point = 2, checkpoint = "x" } }
 		expect((pcall(Route.slice, line(), "nowhere", nil))):toBe(false)
 		expect((pcall(Route.slice, line(), "tower", "gate"))):toBe(false)
 		expect(table.isfrozen(line().waypoints)):toBe(true)

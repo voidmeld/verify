@@ -3,21 +3,13 @@
 local Test = require "./harness"
 local Brief = require "./brief"
 local constant = Brief.constant
+local manualClock = require "./lib/manual-clock"
 local it, expect = Test.it, Test.expect
 
 local Core = require "../src/core"
-local Wait = require "../src/core/wait"
 
 it("bounded waits retain terminal outcomes and clamp the final sleep", function()
-	local now = 0
-	local ops: Wait.Ops = {
-		now = function(): number
-			return now
-		end,
-		sleep = function(seconds: number)
-			now += seconds
-		end,
-	}
+	local ops = manualClock()
 	local spec = {
 		name = "fixture",
 		deadlineSeconds = 0.25,
@@ -28,7 +20,7 @@ it("bounded waits retain terminal outcomes and clamp the final sleep", function(
 	}
 	local timed = Core.waitUntil(spec, ops)
 	expect(timed.reason):toBe "timeout"
-	expect(now):toBe(0.25)
+	expect(ops.now()):toBe(0.25)
 	expect(timed.observed):toBe "pending"
 	spec.probe = function(): (boolean, unknown, string?)
 		return true, false, nil
@@ -47,11 +39,8 @@ it("bounded waits retain terminal outcomes and clamp the final sleep", function(
 		error "failed probe"
 	end
 	expect(Core.waitUntil(spec, ops).reason):toBe "probe_threw"
-	expect(Core.waitUntil(spec, {
-		now = ops.now,
-		sleep = ops.sleep,
-		cancelled = constant(true),
-	}).reason):toBe "cancelled"
+	local cancelled = { now = ops.now, sleep = ops.sleep, cancelled = constant(true) }
+	expect(Core.waitUntil(spec, cancelled).reason):toBe "cancelled"
 end)
 
 return nil

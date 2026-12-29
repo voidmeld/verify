@@ -98,16 +98,8 @@ describe("acceptance sweep", function()
 		local h, cp = world(), Sweep.fresh(ID)
 		local r = Sweep.run(PLAN, cp, h.deps)
 		expect({ r.complete, r.problems, r.counts.clean, #h.issued }):toEqual { true, {}, 4, 2 }
-		expect(h.log):toEqual {
-			"enter east",
-			"E1#1@1",
-			"E1#2@1",
-			"E2#1@1",
-			"leave east",
-			"enter west",
-			"W1#1@1",
-			"leave west",
-		}
+		local order = "enter east, E1#1@1, E1#2@1, E2#1@1, leave east, enter west, W1#1@1, leave west"
+		expect(h.log):toEqual(order:split ", ")
 		expect(h.issued[1].rows):toEqual { "R1", "R2" }
 		expect(h.issued[1].directories):toEqual { "run/E1-1", "run/E1-2", "run/E2-1" }
 		local st = Sweep.standings(PLAN, cp)

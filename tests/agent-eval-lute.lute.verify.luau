@@ -55,12 +55,8 @@ describe("agent evaluation Lute binding", function()
 		)
 		local a, b = assert(ex.lines[1].at), assert(ex.lines[2].at)
 		expect({ ex.started, ex.timedOut, ex.exitcode, #ex.lines }):toEqual { true, false, 3, 2 }
-		expect({ ex.lines[1].text, ex.lines[2].text, b - a >= 0.3, ex.seconds >= b }):toEqual {
-			'{"echo":"hello"}',
-			'{"type":"result"}',
-			true,
-			true,
-		}
+		expect({ ex.lines[1].text, ex.lines[2].text }):toEqual { '{"echo":"hello"}', '{"type":"result"}' }
+		expect({ b - a >= 0.3, ex.seconds >= b }):toEqual { true, true }
 	end)
 
 	it("fails a run whose recorder was killed although the command succeeded", function()
@@ -77,13 +73,8 @@ describe("agent evaluation Lute binding", function()
 		local root, svc = prepare()
 		local plain = svc.execute(cmd(root, { LUTE, "run", root .. "/agent.luau" }, false, 300))
 		local late = svc.execute(cmd(root, { LUTE, "run", root .. "/sleeper.luau" }, true, 1))
-		expect({ plain.exitcode, plain.lines[1].at == nil, plain.lines[1].text, late.timedOut, #late.lines }):toEqual {
-			3,
-			true,
-			'{"echo":""}',
-			true,
-			0,
-		}
+		expect({ plain.exitcode, plain.lines[1].at, #late.lines }):toEqual { 3, nil, 0 }
+		expect({ plain.lines[1].text, late.timedOut }):toEqual { '{"echo":""}', true }
 	end)
 
 	it("passes arguments with spaces, quotes and backslashes unchanged", function()
@@ -116,12 +107,8 @@ describe("agent evaluation Lute binding", function()
 		files.remove(root .. "/moved")
 		expect(listed):toEqual { { name = "a", kind = "directory" }, { name = "top.txt", kind = "file" } }
 		expect({ copied, movedOk, gone, files.exists(root .. "/moved") }):toEqual { "t", true, false, false }
-		expect({ B.absolute "/x/./y/../z", B.absolute "C:\\a\\b", B.STAMP:sub(-10), #B.sha256 "abc" }):toEqual {
-			"/x/z",
-			"C:/a/b",
-			"stamp.luau",
-			64,
-		}
+		expect({ B.absolute "/x/./y/../z", B.absolute "C:\\a\\b" }):toEqual { "/x/z", "C:/a/b" }
+		expect({ B.STAMP:sub(-10), #B.sha256 "abc" }):toEqual { "stamp.luau", 64 }
 		expect(B.sha256 "abc"):toBe "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	end)
 end)

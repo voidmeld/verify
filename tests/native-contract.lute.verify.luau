@@ -5,12 +5,15 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
 local Roblox = require "../src/roblox"
+local throws = require("./lib/place-fixture").throws
 local Wire = require "../src/lute/wire"
 local NativeCode = require "../tools/lib/native-code"
 local Engine = require "./studio-engine"
 local fs = require "@std/fs"
 local luau = require "@std/luau"
 local process = require "@std/process"
+
+local Channel = Roblox.reportChannel
 
 describe("native execution contract", function()
 	it("narrows only unsandboxed verification modules before Assistant requires them", function()
@@ -54,23 +57,15 @@ return {
 		end)
 		local report = harness:run { executor = "fixture", capabilities = {}, environment = {} }
 		local lines: { string } = {}
-		Roblox.reportChannel.publish("run-a", report, function(value)
-			return Wire.encode(value)
-		end, function(line)
+		Channel.publish("run-a", report, Wire.encode, function(line)
 			table.insert(lines, line)
 		end)
 		local bytes = table.concat(lines, "\n")
-		expect(Roblox.reportChannel.collect(bytes, "run-a", Wire.parse).passed):toBe(1)
-		expect(function()
-			Roblox.reportChannel.collect(bytes, "run-b", Wire.parse)
-		end):toThrow()
-		expect(function()
-			Roblox.reportChannel.receive({ runId = "run-a", report = {} }, "run-a")
-		end):toThrow()
-		local one = Wire.encode(Roblox.reportChannel.envelope("run-a", report))
-		expect(function()
-			Roblox.reportChannel.collect("VERIFY_REPORT|" .. one .. "\nVERIFY_REPORT|" .. one, "run-a", Wire.parse)
-		end):toThrow()
+		expect(Channel.collect(bytes, "run-a", Wire.parse).passed):toBe(1)
+		throws("", Channel.collect, bytes, "run-b", Wire.parse)
+		throws("", Channel.receive, { runId = "run-a", report = {} }, "run-a")
+		local one = Wire.encode(Channel.envelope("run-a", report))
+		throws("", Channel.collect, "VERIFY_REPORT|" .. one .. "\nVERIFY_REPORT|" .. one, "run-a", Wire.parse)
 	end)
 	it("runtime unsupported preserves cleanup and an observed defect still fails", function()
 		local cleaned = 0

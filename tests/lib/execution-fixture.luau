@@ -38,10 +38,30 @@ for _, entry in PLAN.units do
 	table.insert(QUEUE_PLAN.units, { id = entry.id, locator = entry.locator })
 end
 
+local UNITS: { [string]: Host.UnitRun } = {}
+
+for _, entry in PLAN.units do
+	UNITS[entry.id] = passing((entry.id:gsub("/", " ")))
+end
+
+local function failingUnit(id: string): { [string]: Host.UnitRun }
+	local units = table.clone(UNITS)
+	units[id] = failing((id:gsub("/", " ")))
+	return units
+end
+
 local function withPolicy(base: Verify.PlanDraft, policy: CoreTypes.PlanPolicyDraft): Verify.PlanDraft
 	local copy = table.clone(base)
 	copy.policy = policy
 	return copy
+end
+
+local function run(
+	plan: Verify.PlanDraft,
+	host: Host.Options,
+	options: Verify.ExecutionOptions?
+): Verify.ExecutionReport
+	return Verify.execute(plan, Host.create(host), options)
 end
 
 local function statusOf(report: Verify.Report, id: string): string?
@@ -72,10 +92,13 @@ local function factDetail(execution: Verify.ExecutionReport, code: string): stri
 end
 
 return {
-
+	PLAN = PLAN,
+	QUEUE_PLAN = QUEUE_PLAN,
+	UNITS = UNITS,
 	passing = passing,
-	failing = failing,
+	failingUnit = failingUnit,
 	withPolicy = withPolicy,
+	run = run,
 	statusOf = statusOf,
 	hasFact = hasFact,
 	factDetail = factDetail,

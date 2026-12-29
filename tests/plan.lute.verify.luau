@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Capability = require "../src/core/capability"
@@ -13,8 +14,9 @@ local Verify = require "../src/core"
 local function validate(draft: Verify.PlanDraft): Verify.Plan
 	return Plan.validate(draft)
 end
-local function partition(draft: Verify.PlanDraft, count: number): { Verify.PlanBatch }
-	return Plan.partition(draft, count)
+
+local function refused(draft: Verify.PlanDraft)
+	expect((pcall(validate, draft))):toEqual(false)
 end
 local function unit(id: string, group: string?, tags: { string }?, requires: { string }?): Verify.PlanUnitDraft
 	return { id = id, locator = id .. ".verify.luau", group = group, tags = tags, requires = requires }
@@ -71,33 +73,18 @@ describe("execution plan", function()
 	end)
 
 	it("refuses a duplicate unit id and a duplicate locator", function()
-		local duplicateId = pcall(function()
-			return validate { id = "p", units = { unit "a", { id = "a", locator = "b.verify.luau" } } }
-		end)
-		expect(duplicateId):toEqual(false)
-		local duplicateLocator = pcall(function()
-			return validate { id = "p", units = { unit "a", { id = "b", locator = "a.verify.luau" } } }
-		end)
-		expect(duplicateLocator):toEqual(false)
+		refused { id = "p", units = { unit "a", { id = "a", locator = "b.verify.luau" } } }
+		refused { id = "p", units = { unit "a", { id = "b", locator = "a.verify.luau" } } }
 	end)
 
 	it("refuses a retry policy that names a correctness outcome", function()
-		local ok, thrown: unknown = pcall(function()
-			return validate {
-				id = "p",
-				policy = { retry = { maxAttempts = 3, on = { "failed" } } },
-				units = { unit "a" },
-			}
-		end)
-		expect(ok):toEqual(false)
-		expect((tostring(thrown))):toContain "not an infrastructure outcome"
+		local draft: Verify.PlanDraft =
+			{ id = "p", policy = { retry = { maxAttempts = 3, on = { "failed" } } }, units = { unit "a" } }
+		throws("not an infrastructure outcome", validate, draft)
 	end)
 
 	it("refuses more than one attempt with nothing eligible", function()
-		local ok = pcall(function()
-			return validate { id = "p", policy = { retry = { maxAttempts = 2, on = {} } }, units = { unit "a" } }
-		end)
-		expect(ok):toEqual(false)
+		refused { id = "p", policy = { retry = { maxAttempts = 2, on = {} } }, units = { unit "a" } }
 	end)
 
 	it("selects by id, tag, group and capability without reordering", function()
@@ -141,7 +128,8 @@ describe("execution plan", function()
 	end)
 
 	it("returns exactly the batch count asked for, empty batches included", function()
-		local batches = partition({ id = "p", units = { unit "only" } }, 4)
+		local single: Verify.PlanDraft = { id = "p", units = { unit "only" } }
+		local batches = Plan.partition(single, 4)
 		expect(#batches):toEqual(4)
 		expect(#batches[1].units):toEqual(1)
 		expect(#batches[4].units):toEqual(0)
@@ -166,26 +154,25 @@ describe("execution plan", function()
 end)
 
 describe("cost-aware batching", function()
-	local WEIGHTED: Verify.PlanDraft = {
-		id = "weighted",
-		units = {
-			{ id = "a", locator = "a.luau", weight = 10 },
-			{ id = "b", locator = "b.luau" },
-			{ id = "c", locator = "c.luau" },
-			{ id = "d", locator = "d.luau" },
-			{ id = "e", locator = "e.luau", weight = 10 },
-			{ id = "f", locator = "f.luau" },
-			{ id = "g", locator = "g.luau" },
-			{ id = "h", locator = "h.luau" },
-		},
-	}
-
-	local function weightOf(batch: Verify.PlanBatch): number
-		local total = 0
-		for _, unit in batch.units do
-			total += unit.weight
+	local function weighing(weights: { [string]: number }): Verify.PlanDraft
+		local units: { Verify.PlanUnitDraft } = {}
+		for _, id in { "a", "b", "c", "d", "e", "f", "g", "h" } do
+			table.insert(units, { id = id, locator = id .. ".luau", weight = weights[id] })
 		end
-		return total
+		return { id = "weighted", units = units }
+	end
+	local WEIGHTED = weighing { a = 10, e = 10 }
+
+	local function weightsOf(batches: { Verify.PlanBatch }): { number }
+		local totals: { number } = {}
+		for index, batch in batches do
+			totals[index] = 0
+			for _, entry in batch.units do
+				totals[index] += entry.weight
+			end
+		end
+		table.sort(totals)
+		return totals
 	end
 
 	it("defaults every unit to weight one", function()
@@ -207,16 +194,9 @@ describe("cost-aware batching", function()
 	end)
 
 	it("balances declared weight instead of unit count", function()
-		local counted = Plan.partition(WEIGHTED, 4, "count")
 		local weighted = Plan.partition(WEIGHTED, 4, "weighted")
-		local countedWeights: { number } = {}
-		local weightedWeights: { number } = {}
-		for index = 1, 4 do
-			table.insert(countedWeights, weightOf(counted[index]))
-			table.insert(weightedWeights, weightOf(weighted[index]))
-		end
-		table.sort(countedWeights)
-		table.sort(weightedWeights)
+		local countedWeights = weightsOf(Plan.partition(WEIGHTED, 4, "count"))
+		local weightedWeights = weightsOf(weighted)
 		expect(countedWeights[4]):toEqual(20)
 		expect(weightedWeights[4] <= 10):toEqual(true)
 		expect(countedWeights[4] > weightedWeights[4]):toEqual(true)
@@ -279,19 +259,7 @@ describe("cost-aware batching", function()
 	end)
 
 	it("changes the plan digest when a weight changes", function()
-		local heavier: Verify.PlanDraft = {
-			id = "weighted",
-			units = {
-				{ id = "a", locator = "a.luau", weight = 11 },
-				{ id = "b", locator = "b.luau" },
-				{ id = "c", locator = "c.luau" },
-				{ id = "d", locator = "d.luau" },
-				{ id = "e", locator = "e.luau", weight = 10 },
-				{ id = "f", locator = "f.luau" },
-				{ id = "g", locator = "g.luau" },
-				{ id = "h", locator = "h.luau" },
-			},
-		}
+		local heavier = weighing { a = 11, e = 10 }
 		expect((Plan.digest(WEIGHTED) ~= Plan.digest(heavier))):toEqual(true)
 	end)
 

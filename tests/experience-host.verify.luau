@@ -19,6 +19,18 @@ local function engine(now: (() -> number)?): RobloxHost.Engine
 	}
 end
 
+local function identity(value: unknown): unknown
+	return value
+end
+
+local function acting(name: string, act: (...unknown) -> unknown, requires: { string }?): RobloxHost.Registry
+	return { actions = { [name] = RobloxHost.endpoint(identity, act, requires) }, queries = {} }
+end
+
+local function server(registry: RobloxHost.Registry, now: (() -> number)?): RobloxHost.Options
+	return { engine = engine(now), actor = "server", actors = { server = "server" }, registry = registry }
+end
+
 local function wire(actor: string, name: string, payload: unknown): RobloxHost.WireRequest
 	return { kind = "action", actor = actor, name = name, payload = payload, remainingSeconds = 1 }
 end
@@ -49,13 +61,9 @@ describe("Roblox experience reference host", function()
 				end),
 			},
 		}
-		local host = RobloxHost.create {
-			engine = engine(),
-			actor = "server",
-			actors = { server = "server" },
-			registry = registry,
-			capabilities = { "native-state" },
-		}
+		local options = server(registry)
+		options.capabilities = { "native-state" }
+		local host = RobloxHost.create(options)
 		host.invoke(invocation("server", "visible", false))
 		expect(host.invoke { kind = "query", actor = "server", name = "visible", payload = nil, deadline = 1 }):toBe(
 			false
@@ -73,21 +81,9 @@ describe("Roblox experience reference host", function()
 	end)
 
 	it("refuses undeclared actors, unavailable operations and capabilities", function()
-		local host = RobloxHost.create {
-			engine = engine(),
-			actor = "server",
-			actors = { server = "server", client = "client" },
-			registry = {
-				actions = {
-					reserved = RobloxHost.endpoint(function(value: unknown): unknown
-						return value
-					end, function(value: unknown): unknown
-						return value
-					end, { "unavailable" }),
-				},
-				queries = {},
-			},
-		}
+		local options = server(acting("reserved", constant(nil), { "unavailable" }))
+		options.actors.client = "client"
+		local host = RobloxHost.create(options)
 		throws("unknown actor", host.invoke, invocation("stranger", "missing", nil))
 		throws("unavailable action", host.invoke, invocation("server", "missing", nil))
 		throws("unavailable capability", host.invoke, invocation("server", "reserved", nil))
@@ -133,25 +129,14 @@ describe("Roblox experience reference host", function()
 	it("rejects stale work and late responses", function()
 		local clock = 1
 		local called = 0
-		local host = RobloxHost.create {
-			engine = engine(function(): number
-				return clock
-			end),
-			actor = "server",
-			actors = { server = "server" },
-			registry = {
-				actions = {
-					advance = RobloxHost.endpoint(function(value: unknown): unknown
-						return value
-					end, function(): unknown
-						called += 1
-						clock = 1
-						return nil
-					end),
-				},
-				queries = {},
-			},
-		}
+		local registry = acting("advance", function(): unknown
+			called += 1
+			clock = 1
+			return nil
+		end)
+		local host = RobloxHost.create(server(registry, function(): number
+			return clock
+		end))
 		throws("deadline expired", host.invoke, invocation("server", "advance", nil))
 		expect(called):toBe(0)
 		clock = 0
@@ -163,17 +148,10 @@ describe("Roblox experience reference host", function()
 		local trusted = {}
 		local calls = 0
 		local responder = RobloxHost.remoteResponder(
-			{
-				actions = {
-					act = RobloxHost.endpoint(function(value: unknown): unknown
-						return value
-					end, function(): unknown
-						calls += 1
-						return "done"
-					end),
-				},
-				queries = {},
-			},
+			acting("act", function(): unknown
+				calls += 1
+				return "done"
+			end),
 			{},
 			constant(0),
 			"server",
@@ -191,14 +169,7 @@ describe("Roblox experience reference host", function()
 	end)
 
 	it("uses a receiver-local budget and bounds nested requests", function()
-		local registry: RobloxHost.Registry = {
-			actions = {
-				act = RobloxHost.endpoint(function(value: unknown): unknown
-					return value
-				end, constant "done"),
-			},
-			queries = {},
-		}
+		local registry = acting("act", constant "done")
 		local reply = RobloxHost.respond(
 			registry,
 			{},
@@ -208,23 +179,16 @@ describe("Roblox experience reference host", function()
 		)
 		expect(reply.value):toBe "done"
 		local host: Experience.Host? = nil
-		registry.actions.nested = RobloxHost.endpoint(function(value: unknown): unknown
-			return value
-		end, function(): unknown
+		registry.actions.nested = RobloxHost.endpoint(identity, function(): unknown
 			return (assert(host)).invoke(invocation("server", "act", nil))
 		end)
-		host = RobloxHost.create {
-			engine = engine(),
-			actor = "server",
-			actors = { server = "server" },
-			registry = registry,
-			maxInFlight = 1,
-		}
-		expect(function()
-			(assert(host)).invoke(invocation("server", "nested", nil))
-		end):toThrow "in-flight"
-		expect((assert(host)).invoke(invocation("server", "act", nil))):toBe "done"
-		expect(table.find((assert(host)).capabilities, "action:act") ~= nil):toBe(true)
+		local options = server(registry)
+		options.maxInFlight = 1
+		local created = RobloxHost.create(options)
+		host = created
+		throws("in-flight", created.invoke, invocation("server", "nested", nil))
+		expect(created.invoke(invocation("server", "act", nil))):toBe "done"
+		expect(table.find(created.capabilities, "action:act") ~= nil):toBe(true)
 	end)
 
 	it("routes RemoteFunction calls by actual server/client direction", function()
@@ -241,9 +205,8 @@ describe("Roblox experience reference host", function()
 		local actors: { [string]: RobloxHost.Context } = { server = "server", client = "client" }
 		local client = RobloxHost.remoteTransport("client", remote, actors)
 		expect(client.exchange { id = "client:1", request = wire("server", "act", nil) }):toBe "client:1"
-		expect(function()
-			client.exchange { id = "client:2", request = wire("client", "act", nil) }
-		end):toThrow "only routes to the server"
+		local misrouted: RobloxHost.Envelope = { id = "client:2", request = wire("client", "act", nil) }
+		throws("only routes to the server", client.exchange, misrouted)
 		local player = {}
 		local server = RobloxHost.remoteTransport("server", remote, actors, function(): unknown
 			return player

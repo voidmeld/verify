@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -10,6 +12,7 @@ local Lute = require "../src/lute"
 local Scenario = require "../src/scenario"
 local temporary = require "./temporary"
 
+local LUTE = tostring(process.execPath())
 local PNG = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\0\4\0\0\0\2\8\6\0\0\0"
 
 local function saved(context: Core.Context): (string, string)
@@ -23,22 +26,13 @@ local function writing(values: string, size: number, channels: number): Lute.Fra
 	return Lute.frames.raw {
 		channels = channels,
 		argv = function(_: Lute.FrameRequest, output: string): { string }
-			return {
-				tostring(process.execPath()),
-				"run",
-				"tests/programs/raw-frames.luau",
-				output,
-				tostring(size),
-				values,
-			}
+			return { LUTE, "run", "tests/programs/raw-frames.luau", output, tostring(size), values }
 		end,
 	}
 end
 
-local function refusal(work: () -> ()): string
-	local ok, reason: unknown = pcall(work)
-	expect(ok):toBe(false)
-	return tostring(reason)
+local function solid(width: number, height: number): Scenario.PixelFrame
+	return { width = width, height = height, channels = 3, data = buffer.create(width * height * 3) }
 end
 
 describe("decoded frames", function()
@@ -63,10 +57,8 @@ describe("decoded frames", function()
 		local seen: { Lute.FrameRequest } = {}
 		local function decoder(request: Lute.FrameRequest): { Scenario.PixelFrame }
 			table.insert(seen, request)
-			local size = request.width * request.height * 3
-			local frame: Scenario.PixelFrame =
-				{ width = request.width, height = request.height, channels = 3, data = buffer.create(size) }
-			return table.create(math.max(1, (request.fps or 0) * (request.seconds or 0)), frame)
+			local count = math.max(1, (request.fps or 0) * (request.seconds or 0))
+			return table.create(count, solid(request.width, request.height))
 		end
 		Lute.frames.read(still, decoder)
 		Lute.frames.read(still, decoder, { crop = { x = 1, y = 0, width = 2, height = 2 } })
@@ -87,50 +79,43 @@ describe("decoded frames", function()
 		local function never(): { Scenario.PixelFrame }
 			error("the decoder ran", 0)
 		end
-		local function refused(path: string, options: Lute.FrameOptions?): string
-			return refusal(function()
-				Lute.frames.read(path, never, options)
-			end)
+		local function refused(reason: string, path: string, options: Lute.FrameOptions?)
+			throws(reason, Lute.frames.read, path, never, options)
 		end
-		expect(refused(clip)):toContain "is not an image; give fps to read a clip"
-		expect(refused(clip, { fps = 5 })):toContain "give width and height, or a crop"
-		expect(refused(still, { width = 4 })):toContain "both a width and a height"
-		expect(refused(still, { from = 1 })):toContain "frames of a clip need fps"
-		expect(refused(still, { crop = { x = 3, y = 0, width = 2, height = 2 } })):toContain "leaves the 4x2 image"
-		expect(refused(still, { crop = { x = 0, y = 1, width = 2, height = 2 } })):toContain "leaves the 4x2 image"
-		expect(refused(still .. ".missing")):toContain "missing"
+		refused("is not an image; give fps to read a clip", clip)
+		refused("give width and height, or a crop", clip, { fps = 5 })
+		refused("both a width and a height", still, { width = 4 })
+		refused("frames of a clip need fps", still, { from = 1 })
+		refused("leaves the 4x2 image", still, { crop = { x = 3, y = 0, width = 2, height = 2 } })
+		refused("leaves the 4x2 image", still, { crop = { x = 0, y = 1, width = 2, height = 2 } })
+		refused("missing", still .. ".missing")
 	end)
 
 	it("refuses frames that do not match the request", function(_, context)
 		local still = saved(context)
-		local function giving(frames: { Scenario.PixelFrame }): string
-			return refusal(function()
-				Lute.frames.read(still, function(): { Scenario.PixelFrame }
-					return frames
-				end)
-			end)
+		local function giving(reason: string, frames: { Scenario.PixelFrame })
+			throws(reason, Lute.frames.read, still, constant(frames), nil)
 		end
-		local good: Scenario.PixelFrame = { width = 4, height = 2, channels = 3, data = buffer.create(24) }
-		expect(giving {}):toContain "returned no frame"
-		expect(giving { good, good }):toContain "returned 2 frames for the still"
-		expect(giving { { width = 2, height = 2, channels = 3, data = buffer.create(12) } }):toContain "is 2x2, expected 4x2"
-		expect(giving { { width = 4, height = 2, channels = 3, data = buffer.create(12) } }):toContain "holds 12 values, expected 24"
+		local good = solid(4, 2)
+		giving("returned no frame", {})
+		giving("returned 2 frames for the still", { good, good })
+		giving("is 2x2, expected 4x2", { solid(2, 2) })
+		giving("holds 12 values, expected 24", { { width = 4, height = 2, channels = 3, data = buffer.create(12) } })
 	end)
 
 	it("refuses a clip with another number of frames than its rate and length give", function(_, context)
 		local _, clip = saved(context)
 		local function reading(count: number, seconds: number?): () -> ()
-			local frame: Scenario.PixelFrame = { width = 2, height = 2, channels = 3, data = buffer.create(12) }
 			return function()
-				local frames = Lute.frames.read(clip, function(): { Scenario.PixelFrame }
-					return table.create(count, frame)
-				end, { fps = 10, seconds = seconds, width = 2, height = 2 })
+				local decoder = constant(table.create(count, solid(2, 2)))
+				local frames = Lute.frames.read(clip, decoder, { fps = 10, seconds = seconds, width = 2, height = 2 })
 				expect(#frames):toBe(count)
 			end
 		end
 		for _, count in { 1, 98, 102, 400 } do
-			expect(refusal(reading(count, 10))):toContain(
-				("returned %d frames for 10 seconds of %s at 10 fps, expected 100"):format(count, clip)
+			throws(
+				("returned %d frames for 10 seconds of %s at 10 fps, expected 100"):format(count, clip),
+				reading(count, 10)
 			)
 		end
 		for _, count in { 99, 100, 101 } do
@@ -142,37 +127,20 @@ describe("decoded frames", function()
 	it("limits the time of a decoder command and removes what it wrote", function(_, context)
 		local still = saved(context)
 		local outputs: { string } = {}
-		local function running(argv: (output: string) -> { string }): Lute.FrameDecoder
-			return Lute.frames.raw {
+		local function refused(reason: string, seconds: number?, program: string, ...: string)
+			local rest = { ... }
+			local decoder = Lute.frames.raw {
 				channels = 4,
-				seconds = 1,
+				seconds = seconds,
 				argv = function(_: Lute.FrameRequest, output: string): { string }
 					table.insert(outputs, output)
-					return argv(output)
+					return { LUTE, "run", "tests/programs/" .. program, output, table.unpack(rest) }
 				end,
 			}
+			throws(reason, Lute.frames.read, still, decoder, nil)
 		end
-		local lute = tostring(process.execPath())
-		expect(refusal(function()
-			Lute.frames.read(
-				still,
-				running(function(): { string }
-					return { lute, "run", "tests/programs/late-marker.luau", outputs[1], "20" }
-				end)
-			)
-		end)):toContain "did not finish in 1 seconds"
-		expect(refusal(function()
-			Lute.frames.read(
-				still,
-				Lute.frames.raw {
-					channels = 4,
-					argv = function(_: Lute.FrameRequest, output: string): { string }
-						table.insert(outputs, output)
-						return { lute, "run", "tests/programs/raw-frames.luau", output, "32", "-" }
-					end,
-				}
-			)
-		end)):toContain "wrote 0 bytes"
+		refused("did not finish in 1 seconds", 1, "late-marker.luau", "20")
+		refused("wrote 0 bytes", nil, "raw-frames.luau", "32", "-")
 		expect(#outputs):toBe(2)
 		for _, output in outputs do
 			expect(fs.exists(assert((output:match "^(.*)/[^/]+$")))):toBe(false)
@@ -181,21 +149,9 @@ describe("decoded frames", function()
 
 	it("reports a decoder command that fails or writes part of a frame", function(_, context)
 		local still = saved(context)
-		expect(refusal(function()
-			Lute.frames.read(still, writing("9", 31, 4))
-		end)):toContain "wrote 31 bytes"
-		local lute = tostring(process.execPath())
-		expect(refusal(function()
-			Lute.frames.read(
-				still,
-				Lute.frames.raw {
-					channels = 3,
-					argv = function(): { string }
-						return { lute, "run", "tests/programs/exit-with.luau", "3" }
-					end,
-				}
-			)
-		end)):toContain "failed"
+		throws("wrote 31 bytes", Lute.frames.read, still, writing("9", 31, 4), nil)
+		local failing = constant { LUTE, "run", "tests/programs/exit-with.luau", "3" }
+		throws("failed", Lute.frames.read, still, Lute.frames.raw { channels = 3, argv = failing }, nil)
 	end)
 
 	it("infers dimensions automatically for JPEG stills", function(_, context)

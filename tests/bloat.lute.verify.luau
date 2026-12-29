@@ -3,11 +3,12 @@
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
-local fs = require "@std/fs"
 local process = require "@std/process"
 local Checks = require "../src/checks"
 local Bloat = require "../src/checks/bloat"
 local Destination = require "../src/checks/markdown-destination"
+local F = require "./lib/checks-fixture"
+local throws = require("./brief").throws
 
 type Files = { [string]: string }
 
@@ -23,14 +24,12 @@ local function sized(counts: { [string]: number }): Files
 end
 
 local function inDirectory(name: string, body: (root: string, write: (path: string, text: string) -> ()) -> ())
-	Checks.temporaryDirectory.run(cwd .. "/.lute/tmp", name, function(root)
+	F.temp(name, function(root)
 		body(root, function(path, text)
-			fs.writeStringToFile(root .. "/" .. path, text)
+			F.write(root, path, text)
 		end)
-		return true
-	end)
+	end, F.scratch)
 end
-
 local function inspect(value: unknown, files: Files, cache: Bloat.Cache?): (Bloat.Report, Bloat.Cache, { string })
 	local policy, paths: { string }, reads: { string } = Bloat.policy(value), {}, {}
 	for path in files do
@@ -171,9 +170,7 @@ describe("bloat check", function()
 
 	it("refuses a policy that is empty, misspelled or out of range", function()
 		local function refuses(value: unknown, expected: string)
-			local ok, problem = pcall(Bloat.policy, value)
-			expect(ok):toBe(false)
-			expect(tostring(problem)):toContain(expected)
+			throws(expected, Bloat.policy, value)
 		end
 		refuses(nil, "policy must be a table")
 		refuses({}, "policy checks nothing")
@@ -190,15 +187,14 @@ describe("bloat check", function()
 	it("runs a policy file over tracked and new files and explains each refusal", function()
 		inDirectory("bloat", function(root, write)
 			local function run(...: string): process.ProcessResult
-				return process.run({ tostring(process.execPath()), "run", `{cwd}/{TOOL}`, ... }, { cwd = root })
+				return F.runLute(root, `{cwd}/{TOOL}`, ...)
 			end
-			assert(process.run({ "git", "init", "-q", root }).ok)
-			fs.createDirectory(root .. "/tools")
+			F.gitInit(root)
 			write(".gitignore", "ignored.luau\n")
 			write("tools/bloat.policy", 'return { files = { { match = "*", lines = 4 } }, trees = { ["."] = 9 } }\n')
 			write("ignored.luau", string.rep("x()\n", 50))
 			write("main.luau", string.rep("x()\n", 4))
-			assert(process.run({ "git", "add", "main.luau" }, { cwd = root }).ok)
+			F.git(root, "add", "main.luau")
 			local pass = run()
 			expect(pass.stdout):toBe "tree . 6/9\ncheck-bloat: ok (3 files, 6 lines)\n"
 			expect(pass.ok):toBe(true)

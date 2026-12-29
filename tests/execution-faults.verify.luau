@@ -1,49 +1,27 @@
 --!strict
 
 local Test = require "./harness"
+local constant = require("./brief").constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Host = require "./fake-host"
+local CoreTypes = require "../src/core/types"
 local Verify = require "../src/core"
 local Execution = require "../src/core/execution"
 local Plan = require "../src/core/plan"
 local Kit = require "./lib/execution-fixture"
-local passing, failing, withPolicy, statusOf, hasFact, factDetail =
-	Kit.passing, Kit.failing, Kit.withPolicy, Kit.statusOf, Kit.hasFact, Kit.factDetail
+local PLAN, UNITS, passing, failingUnit = Kit.PLAN, Kit.UNITS, Kit.passing, Kit.failingUnit
+local run, withPolicy, statusOf, hasFact, factDetail =
+	Kit.run, Kit.withPolicy, Kit.statusOf, Kit.hasFact, Kit.factDetail
 local FAULTED: Verify.BatchStatus = "faulted"
 local TIMED_OUT: Verify.BatchStatus = "timed_out"
 local RETURNED: Verify.BatchStatus = "returned"
 
-local function frozen(): number
-	return 0
-end
-
-local UNITS: { [string]: Host.UnitRun } = {
-	["alpha/one"] = passing "alpha one",
-	["alpha/two"] = passing "alpha two",
-	["beta/one"] = passing "beta one",
-	["gamma/one"] = passing "gamma one",
-}
-local PLAN: Verify.PlanDraft = {
-	id = "example",
-	units = {
-		{ id = "alpha/one", locator = "alpha/one.verify.luau", group = "alpha" },
-		{ id = "alpha/two", locator = "alpha/two.verify.luau", group = "alpha" },
-		{ id = "beta/one", locator = "beta/one.verify.luau", group = "beta" },
-		{ id = "gamma/one", locator = "gamma/one.verify.luau", group = "gamma" },
-	},
-}
-local QUEUE_PLAN: Verify.PlanDraft = { id = "queued-example", units = {} }
-for _, entry in PLAN.units do
-	table.insert(QUEUE_PLAN.units, { id = entry.id, locator = entry.locator })
-end
-
 describe("retry policy and transport faults", function()
 	it("retries declared infrastructure faults, enforces ceilings and detects attempt disagreement", function()
-		local failUnits = table.clone(UNITS)
-		failUnits["alpha/one"] = failing "alpha one"
-		local verdictFail = Verify.execute(
+		local failUnits = failingUnit "alpha/one"
+		local verdictFail = run(
 			withPolicy(PLAN, { retry = { maxAttempts = 3, on = { "faulted", "timed_out" } } }),
-			Host.create { units = failUnits },
+			{ units = failUnits },
 			{ batchCount = 4 }
 		)
 		assert(verdictFail.report.failed == 1 and not hasFact(verdictFail, "retry-performed"))
@@ -75,11 +53,8 @@ describe("retry policy and transport faults", function()
 			units = UNITS,
 			faults = { { batch = "batch-1", status = FAULTED, detail = "worker vanished" } },
 		}
-		local r2 = Verify.execute(
-			withPolicy(PLAN, { retry = { maxAttempts = 2, on = { "faulted" } } }),
-			h2,
-			{ batchCount = 2 }
-		)
+		local retryOnce = withPolicy(PLAN, { retry = { maxAttempts = 2, on = { "faulted" } } })
+		local r2 = Verify.execute(retryOnce, h2, { batchCount = 2 })
 		assert(
 			h2.attemptsOf "batch-1" == 2
 				and hasFact(r2, "batch-not-returned")
@@ -116,11 +91,7 @@ describe("retry policy and transport faults", function()
 				},
 			},
 		}
-		local r4 = Verify.execute(
-			withPolicy(PLAN, { retry = { maxAttempts = 2, on = { "faulted" } } }),
-			h4,
-			{ batchCount = 4 }
-		)
+		local r4 = Verify.execute(retryOnce, h4, { batchCount = 4 })
 		assert(
 			hasFact(r4, "attempt-disagreement")
 				and statusOf(r4.report, "execution:attempt-disagreement:batch-1") == "failed"
@@ -147,28 +118,24 @@ describe("retry policy and transport faults", function()
 		assert(meta.attempts[1].status == "faulted" and meta.report.failed == 4 and not invoked)
 		expect(meta.attempts[1].detail):toContain "plain batch outcome"
 
-		local dropped = Verify.execute(
+		local dropped = run(
 			PLAN,
-			Host.create { units = UNITS, maxParallelBatches = 4, dropped = { "batch-2" } },
+			{ units = UNITS, maxParallelBatches = 4, dropped = { "batch-2" } },
 			{ batchCount = 4, parallel = 4 }
 		)
 		assert(hasFact(dropped, "missing-batch-outcome") and dropped.report.failed == 1 and dropped.report.passed == 3)
 
-		local dup = Verify.execute(
+		local dup = run(
 			PLAN,
-			Host.create { units = UNITS, maxParallelBatches = 4, duplicated = { "batch-3" } },
+			{ units = UNITS, maxParallelBatches = 4, duplicated = { "batch-3" } },
 			{ batchCount = 4, parallel = 4 }
 		)
 		assert(hasFact(dup, "duplicate-batch-outcome") and dup.report.passed == 4 and dup.report.total == 4)
 
-		local badPayload = Verify.execute(
-			PLAN,
-			Host.create {
-				units = UNITS,
-				faults = { { batch = "batch-1", status = RETURNED, report = { schemaVersion = 99 } } },
-			},
-			{ batchCount = 2 }
-		)
+		local badPayload = run(PLAN, {
+			units = UNITS,
+			faults = { { batch = "batch-1", status = RETURNED, report = { schemaVersion = 99 } } },
+		}, { batchCount = 2 })
 		assert(badPayload.attempts[1].status == "faulted" and badPayload.report.failed == 2)
 		expect(tostring(badPayload.attempts[1].detail)):toContain "undecodable batch report"
 
@@ -198,8 +165,7 @@ describe("deadlines, cancellation, fail-fast, owned resources and selection acco
 		)
 		expect(statusOf(canc.report, "unit:gamma/one:not-dispatched")):toEqual "cancelled"
 
-		local failUnits = table.clone(UNITS)
-		failUnits["alpha/one"] = failing "alpha one"
+		local failUnits = failingUnit "alpha/one"
 		local ffHost = Host.create { units = failUnits }
 		local ff = Verify.execute(withPolicy(PLAN, { failFast = true }), ffHost, { batchCount = 4, parallel = 1 })
 		assert(
@@ -211,21 +177,21 @@ describe("deadlines, cancellation, fail-fast, owned resources and selection acco
 		)
 		expect(statusOf(ff.report, "unit:beta/one:not-dispatched")):toEqual "skipped"
 
-		local parFf = Verify.execute(
+		local parFf = run(
 			withPolicy(PLAN, { failFast = true }),
-			Host.create { units = UNITS, maxParallelBatches = 4 },
+			{ units = UNITS, maxParallelBatches = 4 },
 			{ batchCount = 4, parallel = 4 }
 		)
 		assert(hasFact(parFf, "fail-fast-granularity") and parFf.report.passed == 4)
 
 		local emptyPlan: Verify.PlanDraft = { id = "empty", units = {} }
-		local empty = Verify.execute(emptyPlan, Host.create { units = {} })
+		local empty = run(emptyPlan, { units = {} })
 		assert(hasFact(empty, "no-cases") and statusOf(empty.report, "execution:no-cases:empty") == "failed")
 	end)
 
 	it("releases owned resources LIFO on pass and fail, accounts selections and validates missingCaseIds", function()
 		local released: { string }, failedReleased = {}, false
-		local h = Verify.createHarness { now = frozen }
+		local h = Verify.createHarness { now = constant(0) }
 		h:case("owns three shapes", function(ctx)
 			ctx:own(function()
 				table.insert(released, "function")
@@ -262,26 +228,16 @@ describe("deadlines, cancellation, fail-fast, owned resources and selection acco
 		local plan = Plan.validate(catalogueDraft)
 		local units: { [string]: Host.UnitRun } =
 			{ ["unit/a"] = passing "a", ["unit/b"] = passing "b", ["e2e/c"] = passing "c" }
-		local acc = Execution.account(
-			plan,
-			Verify.execute(
-				plan,
-				Host.create { units = units, capabilities = { "in-memory" } },
-				{ selection = { tags = { "unit" } } }
-			)
-		)
+		local function account(capabilities: { string }, selection: CoreTypes.PlanSelection)
+			local host = Host.create { units = units, capabilities = capabilities }
+			return Execution.account(plan, Verify.execute(plan, host, { selection = selection }))
+		end
+		local acc = account({ "in-memory" }, { tags = { "unit" } })
 		expect(acc.ran):toEqual { "unit/a", "unit/b" }
 		expect(acc.unsupported):toEqual { ["e2e/c"] = { "player" } }
 		expect(acc.notRun):toEqual {}
 		expect(acc.complete):toEqual(false)
-		local nar = Execution.account(
-			plan,
-			Verify.execute(
-				plan,
-				Host.create { units = units, capabilities = { "in-memory", "player" } },
-				{ selection = { ids = { "unit/a" } } }
-			)
-		)
+		local nar = account({ "in-memory", "player" }, { ids = { "unit/a" } })
 		expect(nar.ran):toEqual { "unit/a" }
 		expect(nar.notRun):toEqual { "unit/b", "e2e/c" }
 

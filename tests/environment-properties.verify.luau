@@ -9,14 +9,9 @@ local Environment = require "../src/roblox/environment"
 local Bridge = require "../src/roblox/fixture-bridge"
 local F = require "./lib/place-fixture"
 local Kit = require "./lib/bridge-fixture"
-type Extra = Kit.Extra
 local bridge, plain = Kit.bridge, Kit.plain
 local invoke, record, signal, readMember, writeMember = F.invoke, F.record, F.sig, F.read, F.write
-local expectThrow = Brief.raised
-
-local function getters(entries: { [string]: Environment.Computed }): { [string]: Environment.Computed }
-	return entries
-end
+local expectThrow, counter = Brief.raised, F.counter
 
 describe("rejected selection, veto and GetStyled", function()
 	local function ui(selection: string?, requirePlayerGui: boolean?): Bridge.Bridge
@@ -42,19 +37,17 @@ describe("rejected selection, veto and GetStyled", function()
 		local hidden = env.createInstance("Frame", { Visible = false })
 		local shown = env.createInstance("Frame", { Parent = hidden })
 		local locked, open = env.createInstance("Frame", { Selectable = false }), env.createInstance "Frame"
-		local svc, fired = env.createEngineInstance "GuiService", 0
-		svc:GetPropertyChangedSignal("SelectedObject"):Connect(function()
-			fired += 1
-		end)
+		local svc, bump, fired = env.createEngineInstance "GuiService", counter()
+		svc:GetPropertyChangedSignal("SelectedObject"):Connect(bump)
 		svc.SelectedObject = shown
 		svc.SelectedObject = locked
-		assert(svc.SelectedObject == nil and fired == 0)
+		assert(svc.SelectedObject == nil and fired() == 0)
 		local rejected = assert(ign.ui).rejectedSelections()
 		assert(#rejected == 2 and rejected[1].target == shown)
 		expect(rejected[1].reason):toContain "hidden"
 		expect(rejected[2].reason):toContain "selectable"
 		svc.SelectedObject = open
-		assert(svc.SelectedObject == open and fired == 1 and #assert(ign.ui).rejectedSelections() == 2)
+		assert(svc.SelectedObject == open and fired() == 1 and #assert(ign.ui).rejectedSelections() == 2)
 		expectThrow("GuiObject", pcall(writeMember, svc, "SelectedObject", env.createInstance "Folder"))
 		expectThrow("requires", pcall(writeMember, svc, "SelectedObject", 5))
 
@@ -73,25 +66,21 @@ describe("rejected selection, veto and GetStyled", function()
 				return if prop == "Count" and value == 99 then false else nil
 			end,
 		}
-		local vw, vFired = vEnv.createInstance "Widget", 0
-		vw:GetPropertyChangedSignal("Count"):Connect(function()
-			vFired += 1
-		end)
+		local vw, vBump, vFired = vEnv.createInstance "Widget", counter()
+		vw:GetPropertyChangedSignal("Count"):Connect(vBump)
 		vw.Count = 99
-		assert(vw.Count == 0 and vFired == 0)
+		assert(vw.Count == 0 and vFired() == 0)
 		vEnv.poke(vw, "Count", 99)
 		assert(vw.Count == 0)
 		vw.Count = 3
-		assert(vw.Count == 3 and vFired == 1)
+		assert(vw.Count == 3 and vFired() == 1)
 
 		local label = bridge().environment.createInstance "TextLabel"
-		local styled, sFired = label.GetStyled, 0
-		signal(invoke(label.GetStyledPropertyChangedSignal, label, "Text")):Connect(function()
-			sFired += 1
-		end)
+		local styled, sBump, sFired = label.GetStyled, counter()
+		signal(invoke(label.GetStyledPropertyChangedSignal, label, "Text")):Connect(sBump)
 		expect(invoke(styled, label, "Text")):toBe "Label"
 		label.Text = "changed"
-		assert(invoke(styled, label, "Text") == "changed" and sFired == 0)
+		assert(invoke(styled, label, "Text") == "changed" and sFired() == 0)
 		expectThrow("is not a valid member", pcall(invoke, styled, label, "Nope"))
 	end)
 end)
@@ -165,18 +154,16 @@ describe("datatype shells and defaults", function()
 		assert(table.find(asked, "TextLabel.Text") == nil and table.find(asked, "TextLabel.TextBounds") ~= nil)
 		expect(bridge().environment.createInstance("TextLabel").Mass):toBe(nil)
 
-		local fired = 0
-		label:GetPropertyChangedSignal("Mass"):Connect(function()
-			fired += 1
-		end)
+		local bump, fired = counter()
+		label:GetPropertyChangedSignal("Mass"):Connect(bump)
 		label.Mass = 9
 		label.Text = "x"
 		local reset = label.ResetPropertyToDefault
 		reset(label, "Mass")
 		reset(label, "Text")
-		assert(label.Mass == 5 and label.Text == "Label" and fired == 2)
+		assert(label.Mass == 5 and label.Text == "Label" and fired() == 2)
 		reset(label, "Mass")
-		expect(fired):toBe(2)
+		expect(fired()):toBe(2)
 		label.TextBounds = Datatypes.Vector2.new(1, 1)
 		reset(label, "TextBounds")
 		expect(label.TextBounds):toBe(nil)
@@ -194,7 +181,7 @@ describe("computed properties, undeclared access and observation", function()
 		local seen: { Environment.Instance }, hooked: { Environment.Instance } = {}, {}
 		local built = bridge {
 			ui = {},
-			computed = getters {
+			computed = {
 				["TextLabel.TextBounds"] = function(object: Environment.Instance): unknown
 					table.insert(seen, object)
 					return Datatypes.Vector2.new(#asString(object.Text) * 8, 16)
@@ -226,7 +213,7 @@ describe("computed properties, undeclared access and observation", function()
 
 		local answer: unknown = true
 		local env = plain {
-			computed = getters {
+			computed = {
 				["Instance.Depth"] = function(object: Environment.Instance): unknown
 					local depth, walk = 0, object.Parent
 					while walk ~= nil do
@@ -254,19 +241,17 @@ describe("computed properties, undeclared access and observation", function()
 		expectThrow("computed", pcall(env.poke, widget, "Count", 2))
 		expectThrow("is not a valid member", pcall(readMember, widget, "OnlyFolder"))
 
-		local fired = 0
-		widget:GetPropertyChangedSignal("Fits"):Connect(function()
-			fired += 1
-		end)
+		local bump, fired = counter()
+		widget:GetPropertyChangedSignal("Fits"):Connect(bump)
 		widget.Fits = false
-		assert(fired == 1 and widget.Fits == true and env.propertyOf(widget, "Fits") == false)
+		assert(fired() == 1 and widget.Fits == true and env.propertyOf(widget, "Fits") == false)
 		widget.Fits = true
 		widget.Fits = false
 		widget.Fits = true
 		widget.Fits = true
-		expect(fired):toBe(4)
+		expect(fired()):toBe(4)
 		env.poke(widget, "Fits", 7)
-		assert(fired == 5 and env.propertyOf(widget, "Fits") == 7)
+		assert(fired() == 5 and env.propertyOf(widget, "Fits") == 7)
 		answer = nil
 		expect(widget.Fits):toBe(7)
 		local wCopy = assert(widget:Clone())
@@ -292,14 +277,12 @@ describe("computed properties, undeclared access and observation", function()
 		expectThrow("is not a valid member", pcall(writeMember, parent, "Missing", 1))
 
 		local env = plain { undeclaredWrites = true }
-		local widget, fired = env.createInstance "Widget", 0
-		widget:GetPropertyChangedSignal("Extra"):Connect(function()
-			fired += 1
-		end)
+		local widget, bump, fired = env.createInstance "Widget", counter()
+		widget:GetPropertyChangedSignal("Extra"):Connect(bump)
 		widget.Extra = 1
-		assert(widget.Extra == 1 and fired == 1)
+		assert(widget.Extra == 1 and fired() == 1)
 		env.poke(widget, "Extra", 2)
-		assert(widget.Extra == 2 and fired == 2 and assert(widget:Clone()).Extra == 2)
+		assert(widget.Extra == 2 and fired() == 2 and assert(widget:Clone()).Extra == 2)
 		expectThrow("is not a valid member", pcall(readMember, widget, "NeverWritten"))
 		expectThrow("is not a valid member", pcall(writeMember, widget, "Pinged", 1))
 		expectThrow("is not a valid member", pcall(writeMember, widget, "ClassName", "Other"))

@@ -51,50 +51,17 @@ it("default, Latin, Japanese, symbol and LegacyArial text measurements use captu
 		params.Text = entry[1]
 		expect(call(service, "GetTextBoundsAsync", params)):toEqual(library.Vector2.new(entry[2], 21))
 	end
-	expect(
-		call(
-			service,
-			"GetTextSize",
-			string.rep("Wrapped text ", 6),
-			14,
-			library.Enum.Font.Legacy,
-			library.Vector2.new(100, 50)
-		)
-	):toEqual(library.Vector2.new(78, 42))
+	local wrapped, area = string.rep("Wrapped text ", 6), library.Vector2.new(100, 50)
+	local legacy = call(service, "GetTextSize", wrapped, 14, library.Enum.Font.Legacy, area)
+	expect(legacy):toEqual(library.Vector2.new(78, 42))
 end)
 
 it("captured control symbols measure across every fixture face and size", function(own)
 	local _, library, params, service = textService(own)
-	local glyphs = {
-		"·",
-		"×",
-		"—",
-		"→",
-		"≡",
-		"■",
-		"□",
-		"▢",
-		"▣",
-		"▲",
-		"▶",
-		"▸",
-		"▾",
-		"◆",
-		"◇",
-		"◉",
-		"○",
-		"◎",
-		"●",
-		"◩",
-		"☰",
-		"⚡",
-		"⛓",
-		"⬡",
-		"〜",
-		"⇧",
-		"⌘",
-		"⌫",
-	}
+	local glyphs: { string } = {}
+	for _, code in utf8.codes "·×—→≡■□▢▣▲▶▸▾◆◇◉○◎●◩☰⚡⛓⬡〜⇧⌘⌫" do
+		table.insert(glyphs, utf8.char(code))
+	end
 	local allWeights = { "Regular", "Medium", "SemiBold", "Bold", "Heavy" }
 	for _, face in
 		{
@@ -142,16 +109,8 @@ it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping b
 		params.Size = sample[1]
 		local expected = library.Vector2.new(sample[2], sample[1])
 		expect(call(service, "GetTextBoundsAsync", params)):toEqual(expected)
-		expect(
-			call(
-				service,
-				"GetTextSize",
-				params.Text,
-				sample[1],
-				library.Enum.Font.RobotoMono,
-				library.Vector2.new(0, 0)
-			)
-		):toEqual(expected)
+		local mono, unlimited = library.Enum.Font.RobotoMono, library.Vector2.new(0, 0)
+		expect(call(service, "GetTextSize", params.Text, sample[1], mono, unlimited)):toEqual(expected)
 	end
 	params.Size = 15
 	for _, text in { utf8.char(0x1F984), "A" .. utf8.char(0x1F984) .. "V" } do
@@ -207,30 +166,27 @@ it("RobotoMono metrics, symbol fallback widths and unsupported Unicode/shaping b
 		end
 	end
 
-	for _, scenario in { "unicode", "rich text", "font", "narrow" } do
-		params.Text, params.Width, params.Size, params.RichText = "Hello", 100, 14, false
-		params.Font = library.Font.new(familyUrl "BuilderSans")
-		if scenario == "unicode" then
-			params.Text = "你好"
-		elseif scenario == "rich text" then
-			params.Text, params.RichText = '<font size="20">Hello</font>', true
-		elseif scenario == "font" then
-			params.Font = library.Font.new(familyUrl "Unknown")
-		else
-			params.Width = 1
-			local actual, widest = call(service, "GetTextBoundsAsync", params), 0
-			params.Width = 0
-			for _, cp in utf8.codes "Hello" do
-				params.Text = utf8.char(cp)
-				local w = xComponent(call(service, "GetTextBoundsAsync", params))
-				assert(type(w) == "number")
-				widest = math.max(widest, w)
-			end
-			expect(actual):toEqual(library.Vector2.new(widest, 6 * 14))
-			continue
-		end
+	params.Width, params.Size = 100, 14
+	for _, row in
+		{
+			{ text = "你好", family = "BuilderSans", rich = false },
+			{ text = '<font size="20">Hello</font>', family = "BuilderSans", rich = true },
+			{ text = "Hello", family = "Unknown", rich = false },
+		}
+	do
+		params.Text, params.Font, params.RichText = row.text, library.Font.new(familyUrl(row.family)), row.rich
 		throws("unsupported_text_metrics", call, service, "GetTextBoundsAsync", params)
 	end
+	params.Text, params.Font, params.Width = "Hello", library.Font.new(familyUrl "BuilderSans"), 1
+	local actual, widest = call(service, "GetTextBoundsAsync", params), 0
+	params.Width = 0
+	for _, cp in utf8.codes "Hello" do
+		params.Text = utf8.char(cp)
+		local w = xComponent(call(service, "GetTextBoundsAsync", params))
+		assert(type(w) == "number")
+		widest = math.max(widest, w)
+	end
+	expect(actual):toEqual(library.Vector2.new(widest, 6 * 14))
 end)
 
 return nil

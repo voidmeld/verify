@@ -2,6 +2,7 @@
 
 local Test = require "./harness"
 local Client = require "./client-probe"
+local UF = require "./lib/ui-fixture"
 local it, expect = Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
@@ -9,7 +10,7 @@ local Lute = require "../src/lute"
 local probe = require "./fixtures/ui-style-selectors"
 
 it("pseudo-instance selectors with hyphenated tags keep physical components independent", function(own)
-	local bridge = Lute.fixture.bridge(nil, { ui = { measureBounds = false, measureText = false } })
+	local bridge = Lute.fixture.bridge(nil, { ui = UF.UNMEASURED })
 	own(bridge.close)
 	local globals: { [string]: unknown } = {
 		env = bridge.environment,
@@ -79,13 +80,7 @@ end)
 
 it(
 	"style hierarchy and phantom resolution matches the same native conformance assertions",
-	Client.matches(
-		"Grid",
-		"ui-style-selectors",
-		240,
-		{ probe },
-		{ ui = { measureBounds = false, measureText = false } }
-	)
+	Client.matches("Grid", "ui-style-selectors", 240, { probe }, { ui = UF.UNMEASURED })
 )
 
 return nil

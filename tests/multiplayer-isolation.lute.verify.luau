@@ -1,7 +1,8 @@
 --!strict
 
 local Test = require "./harness"
-local pair = require("./lib/input-world").pair
+local W = require "./lib/input-world"
+local pair, call = W.pair, W.call
 local Brief = require "./brief"
 local find = Brief.find
 local describe, it, expect = Test.describe, Test.it, Test.expect
@@ -147,18 +148,15 @@ describe("clients of one multiplayer place stay isolated", function()
 		expect(second:GetAttribute "Key"):toBe(nil)
 		expect(second:GetAttribute "Clicks"):toBe(nil)
 		local function held(client: Client): unknown
-			local service = client.engine.service "UserInputService"
-			return (
-				client.engine.environment.method(service, "IsKeyDown")(service, client.engine.datatypes.Enum.KeyCode.E)
-			)
+			local service, code = client.engine.service "UserInputService", client.engine.datatypes.Enum.KeyCode.E
+			return (call(client, service, "IsKeyDown", code))
 		end
 		expect({ held(ada), held(bo) }):toEqual { true, false }
 		ada.device.mouse("left", 60, 40, true)
 		ada.device.mouse("left", 60, 40, false)
 		place.step()
 		local function focused(client: Client): unknown
-			local service = client.engine.service "UserInputService"
-			return (client.engine.environment.method(service, "GetFocusedTextBox")(service))
+			return (call(client, client.engine.service "UserInputService", "GetFocusedTextBox"))
 		end
 		expect(focused(ada)):toBe(find(first, "TextBox"))
 		expect(focused(bo)):toBe(nil)
@@ -185,9 +183,7 @@ describe("clients of one multiplayer place stay isolated", function()
 			world:SetAttribute("Score", 99)
 			find(world, "Door").Transparency = 1
 			world:AddTag "Mine"
-			local extra = ada.engine.newInstance "Part"
-			extra.Name = "Local"
-			extra.Parent = world
+			W.mk(ada, "Part", "Local", world)
 		end)
 		place.sleep(0.2)
 		for _, side in { place.server.engine, bo.engine } do
@@ -225,19 +221,12 @@ describe("clients of one multiplayer place stay isolated", function()
 			expect(first:GetAttribute(name) == second:GetAttribute(name)):toBe(false)
 		end
 		ada.run(function()
-			local folder = ada.engine.newInstance "Folder"
-			folder.Parent = ada.engine.service "Workspace"
-			folder:AddTag "Marked"
+			W.mk(ada, "Folder", nil, W.ws(ada)):AddTag "Marked"
 		end)
 		expect({ first:GetAttribute "Tagged", second:GetAttribute "Tagged" }):toEqual { 1, nil }
 		local function backpack(client: Client): unknown
-			local starter = client.engine.service "StarterGui"
-			return (
-				client.engine.environment.method(starter, "GetCoreGuiEnabled")(
-					starter,
-					client.engine.datatypes.Enum.CoreGuiType.Backpack
-				)
-			)
+			local kind = client.engine.datatypes.Enum.CoreGuiType.Backpack
+			return (call(client, client.engine.service "StarterGui", "GetCoreGuiEnabled", kind))
 		end
 		expect({ backpack(ada), backpack(bo) }):toEqual { true, false }
 	end)
@@ -246,11 +235,9 @@ describe("clients of one multiplayer place stay isolated", function()
 		local place = boot(own, {})
 		local ada, bo = pair(place)
 		local part = ada.engine.newInstance "Folder"
-		local ok, failure = pcall(function()
+		Brief.throws("belong to this environment", function()
 			part.Parent = bo.engine.service "Workspace"
 		end)
-		expect(ok):toBe(false)
-		expect(tostring(failure)):toContain "belong to this environment"
 	end)
 end)
 

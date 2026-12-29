@@ -17,23 +17,9 @@ it("projected layers and text agree with native geometry across camera distances
 	local runtime = Client.runtime(own, bridge, engine, "Projection")
 	Client.mount(roots, runtime)
 	table.insert(roots, engine.service "Workspace")
-	local complete = false
-	local scheduler = bridge.environment.scheduler
-	local thread = scheduler.spawnTagged({ context = "client", source = "ui-projected-layers" }, function()
-		complete = Lute.chunk.load(require "./fixtures/ui-projected-layers", { environment = runtime.globals })()
-			== true
-	end)
-	own(function()
-		scheduler.cancel(thread)
-	end)
-	for _ = 1, 600 do
-		if complete or #scheduler.failures > 0 then
-			break
-		end
-		local ok, message = pcall(runtime.step, 1 / 60)
-		expect(if ok then "" else tostring(message)):toBe ""
-	end
-	expect(scheduler.failures):toEqual {}
+	local source = require "./fixtures/ui-projected-layers"
+	local complete = Client.run(own, bridge, runtime, "ui-projected-layers", 600, { source })
+	expect(bridge.environment.scheduler.failures):toEqual {}
 	expect(engine.diagnostics):toEqual {}
 	expect(complete):toBe(true)
 end)
@@ -87,10 +73,9 @@ it("missing camera and adornee data refuse before publishing any root geometry",
 		table.insert(roots, screen)
 		table.insert(roots, bill)
 		env.poke(screen, "AbsoluteSize", Types.Vector2.new(17, 19))
-		local ok, message = pcall(assert(bridge.layout).step)
-		expect(ok):toBe(false)
-		expect(tostring(message)):toContain "unsupported_ui_layout"
-		expect(tostring(message)):toContain(missing)
+		local message = Brief.failure(assert(bridge.layout).step)
+		expect(message):toContain "unsupported_ui_layout"
+		expect(message):toContain(missing)
 		expect(env.propertyOf(screen, "AbsoluteSize")):toEqual(Types.Vector2.new(17, 19))
 	end
 end)
@@ -98,32 +83,27 @@ end)
 it("host projection revisions invalidate mounted geometry without instance mutations", function(own)
 	local roots: { Roblox.Instance } = {}
 	local revision, distance = 0, 20
+	local function basis(z: number)
+		return {
+			position = { X = 0, Y = 0, Z = z },
+			right = { X = 1, Y = 0, Z = 0 },
+			up = { X = 0, Y = 1, Z = 0 },
+			back = { X = 0, Y = 0, Z = 1 },
+		}
+	end
 	local projection: Roblox.UiProjectionHost = {
 		revision = function()
 			return revision
 		end,
 		camera = function()
 			return {
-				basis = {
-					position = { X = 0, Y = 0, Z = distance },
-					right = { X = 1, Y = 0, Z = 0 },
-					up = { X = 0, Y = 1, Z = 0 },
-					back = { X = 0, Y = 0, Z = 1 },
-				},
+				basis = basis(distance),
 				viewport = { X = 800, Y = 600 },
 				fieldOfView = 70,
 			}
 		end,
 		adornee = function()
-			return {
-				basis = {
-					position = { X = 0, Y = 0, Z = 0 },
-					right = { X = 1, Y = 0, Z = 0 },
-					up = { X = 0, Y = 1, Z = 0 },
-					back = { X = 0, Y = 0, Z = 1 },
-				},
-				size = { X = 4, Y = 6, Z = 2 },
-			}
+			return { basis = basis(0), size = { X = 4, Y = 6, Z = 2 } }
 		end,
 	}
 	local bridge = Lute.fixture.bridge(nil, {

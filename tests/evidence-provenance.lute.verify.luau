@@ -12,10 +12,8 @@ local Evidence = require "../src/evidence"
 local Store = require "../src/lute/evidence-store"
 local Wire = require "../src/lute/wire"
 local Kit = require "./lib/evidence-fixture"
-type Fixture = Kit.Fixture
-type Setup = Kit.Setup
-local build, rejects, checkpoint = Kit.build, Kit.rejects, Kit.checkpoint
-local SEALED_AT = 1000
+local build, accepts, rejects = Kit.build, Kit.accepts, Kit.rejects
+local checkpoint, requirement, SEALED_AT = Kit.checkpoint, Kit.requirement, Kit.SEALED_AT
 
 local function copyArtifact(artifact: Core.Artifact)
 	return {
@@ -29,8 +27,11 @@ local function copyArtifact(artifact: Core.Artifact)
 	}
 end
 
-local function requirement(fixture: Fixture): Evidence.Requirement
-	return fixture.policy.required[1]
+local function detach(report: Core.Report)
+	local captured = checkpoint(report, "client-1")
+	local artifact = copyArtifact(captured.artifacts[1])
+	captured.artifacts[1] = artifact
+	return artifact
 end
 
 describe("evidence provenance acceptance", function()
@@ -60,11 +61,11 @@ describe("evidence provenance acceptance", function()
 	it("the local directory sink stores by content and re-validates from disk", function(_, caseContext)
 		local root = temporary(caseContext, "verify-provenance-sink")
 		local fixture = build(caseContext, { sink = Store.localDirectory(root .. "/store") })
-		expect(Evidence.validate(fixture.report, fixture.policy).ok):toEqual(true)
+		accepts(fixture)
 		local reference = checkpoint(fixture.report, "client-1").artifacts[1].reference
 		fs.removeDirectory(fixture.root, { recursive = true })
 		fs.createDirectory(fixture.root)
-		expect(Evidence.validate(fixture.report, fixture.policy).ok):toEqual(true)
+		accepts(fixture)
 		expect((string.find(reference, root .. "/store/", 1, true))):toEqual(1)
 	end)
 end)
@@ -72,140 +73,125 @@ end)
 describe("evidence provenance rejection", function()
 	it("rejects a different build digest, commit, tree or a dirty build", function(_, caseContext)
 		local fixture = build(caseContext)
-		fixture.policy.build = { digest = "build-2", commit = "c0ffee", tree = "7ee", requireClean = true }
-		rejects(caseContext, fixture, "build_mismatch")
-		fixture.policy.build = { digest = "build-1", commit = "other", tree = "7ee", requireClean = true }
-		rejects(caseContext, fixture, "build_mismatch")
-		fixture.policy.build = { digest = "build-1", commit = "c0ffee", tree = "other", requireClean = true }
-		rejects(caseContext, fixture, "build_mismatch")
+		local function mismatches(digest: string, commit: string, tree: string)
+			fixture.policy.build = { digest = digest, commit = commit, tree = tree, requireClean = true }
+			rejects(fixture, "build_mismatch")
+		end
+		mismatches("build-2", "c0ffee", "7ee")
+		mismatches("build-1", "other", "7ee")
+		mismatches("build-1", "c0ffee", "other")
 		local dirty =
 			build(caseContext, { build = { commit = "c0ffee", tree = "7ee", clean = false, digest = "build-1" } })
-		rejects(caseContext, dirty, "build_dirty")
+		rejects(dirty, "build_dirty")
 		dirty.policy.build = { digest = "build-1", commit = "c0ffee", tree = "7ee", requireClean = false }
-		expect(Evidence.validate(dirty.report, dirty.policy).ok):toEqual(true)
+		accepts(dirty)
 	end)
 
 	it("rejects stale, future and boundary-aged captures against the injected clock", function(_, caseContext)
-		rejects(caseContext, build(caseContext, { checkedAt = SEALED_AT + 61 }), "stale")
-		rejects(caseContext, build(caseContext, { checkedAt = SEALED_AT - 6 }), "future_capture")
-		expect(
-			Evidence.validate(
-				build(caseContext, { checkedAt = SEALED_AT + 60 }).report,
-				build(caseContext, { checkedAt = SEALED_AT + 60 }).policy
-			).ok
-		):toEqual(true)
-		local skewed = build(caseContext, { checkedAt = SEALED_AT - 5 })
-		expect(Evidence.validate(skewed.report, skewed.policy).ok):toEqual(true)
+		rejects(build(caseContext, { checkedAt = SEALED_AT + 61 }), "stale")
+		rejects(build(caseContext, { checkedAt = SEALED_AT - 6 }), "future_capture")
+		accepts(build(caseContext, { checkedAt = SEALED_AT + 60 }))
+		accepts(build(caseContext, { checkedAt = SEALED_AT - 5 }))
 	end)
 
 	it("rejects a run that is not the declared run and an unaccepted host or capability", function(_, caseContext)
 		local fixture = build(caseContext)
 		fixture.policy.runId = "run-2"
-		rejects(caseContext, fixture, "wrong_run")
+		rejects(fixture, "wrong_run")
 		fixture.policy.runId = "run-1"
 		fixture.policy.hosts = { "elsewhere" }
-		rejects(caseContext, fixture, "wrong_host")
+		rejects(fixture, "wrong_host")
 		fixture.policy.hosts = { "fixture" }
 		fixture.policy.capabilities = { "capture", "touch-input" }
-		rejects(caseContext, fixture, "missing_capability")
+		rejects(fixture, "missing_capability")
 		fixture.policy.capabilities = { "capture", "judgment" }
-		expect(Evidence.validate(fixture.report, fixture.policy).ok):toEqual(true)
+		accepts(fixture)
 	end)
 
 	it("rejects missing actors, checkpoints and cases", function(_, caseContext)
 		local fixture = build(caseContext)
 		requirement(fixture).actors = { "client-1", "client-3" }
-		rejects(caseContext, fixture, "missing_observation")
+		rejects(fixture, "missing_observation")
 		requirement(fixture).actors = { "client-1" }
 		requirement(fixture).checkpoints = { "menu" }
-		rejects(caseContext, fixture, "missing_observation")
+		rejects(fixture, "missing_observation")
 		requirement(fixture).checkpoints = { "view" }
 		requirement(fixture).caseId = "absent"
-		rejects(caseContext, fixture, "missing_case")
+		rejects(fixture, "missing_case")
 	end)
 
 	it("rejects an observation from another device class", function(_, caseContext)
 		local fixture = build(caseContext)
 		requirement(fixture).devices = { "tablet" }
-		rejects(caseContext, fixture, "wrong_device")
+		rejects(fixture, "wrong_device")
 		requirement(fixture).devices = { "phone", "tablet" }
-		rejects(caseContext, fixture, "wrong_device")
+		rejects(fixture, "wrong_device")
 	end)
 
 	it("never infers physical device proof from metadata", function(_, caseContext)
 		local fixture = build(caseContext, { device = "physical" })
-		rejects(caseContext, fixture, "unattested_device")
+		rejects(fixture, "unattested_device")
 		local refuse: Evidence.Attestation = constant(false)
 		fixture.policy.attest = { physical = refuse }
-		rejects(caseContext, fixture, "unattested_device")
+		rejects(fixture, "unattested_device")
 		local broken: Evidence.Attestation = function(): boolean
 			error "attestation backend down"
 		end
 		fixture.policy.attest = { physical = broken }
-		rejects(caseContext, fixture, "unattested_device")
+		rejects(fixture, "unattested_device")
 		fixture.policy.attest = {
 			physical = function(artifact: Core.Artifact, provenance: Core.ArtifactProvenance): boolean
 				return provenance.device == "physical" and artifact.sha256 ~= nil
 			end,
 		}
-		expect(Evidence.validate(fixture.report, fixture.policy).ok):toEqual(true)
+		accepts(fixture)
 	end)
 
 	it("rejects evidence filed under a different actor or checkpoint", function(_, caseContext)
 		local fixture = build(caseContext)
 		local first, second = checkpoint(fixture.report, "client-1"), checkpoint(fixture.report, "client-2")
 		first.artifacts, second.artifacts = second.artifacts, first.artifacts
-		rejects(caseContext, fixture, "wrong_identity")
+		rejects(fixture, "wrong_identity")
 	end)
 
 	it("rejects a case that did not pass", function(_, caseContext)
 		local fixture = build(caseContext)
 		fixture.report.results[1].status = "failed"
-		rejects(caseContext, fixture, "case_not_passed")
+		rejects(fixture, "case_not_passed")
 	end)
 
 	it("rejects duplicate and conflicting observations", function(_, caseContext)
 		local fixture = build(caseContext)
 		local first = checkpoint(fixture.report, "client-1")
 		table.insert(first.artifacts, table.clone(first.artifacts[1]))
-		rejects(caseContext, fixture, "duplicate_observation")
+		rejects(fixture, "duplicate_observation")
 		local conflicting = build(caseContext)
 		local other = checkpoint(conflicting.report, "client-1")
 		local twin = copyArtifact(checkpoint(conflicting.report, "client-2").artifacts[1])
 		twin.provenance = other.artifacts[1].provenance
 		table.insert(other.artifacts, twin)
-		rejects(caseContext, conflicting, "conflicting_observation")
+		rejects(conflicting, "conflicting_observation")
 		local repeated = build(caseContext)
 		table.insert(repeated.report.results, table.clone(repeated.report.results[1]))
-		rejects(caseContext, repeated, "conflicting_case")
+		rejects(repeated, "conflicting_case")
 	end)
 
 	it("rejects artifacts without identity or with an invalid recorded identity", function(_, caseContext)
 		local fixture = build(caseContext)
-		local captured = checkpoint(fixture.report, "client-1")
-		local artifact = copyArtifact(captured.artifacts[1])
-		captured.artifacts[1] = artifact
+		local artifact = detach(fixture.report)
 		artifact.sha256, artifact.size, artifact.provenance = nil, nil, nil
-		rejects(caseContext, fixture, "missing_identity")
+		rejects(fixture, "missing_identity")
 		local forged = build(caseContext)
-		local forgedCapture = checkpoint(forged.report, "client-1")
-		local identity = copyArtifact(forgedCapture.artifacts[1])
-		forgedCapture.artifacts[1] = identity
-		identity.sha256 = Store.sha256 "forged"
-		rejects(caseContext, forged, "changed")
+		detach(forged.report).sha256 = Store.sha256 "forged"
+		rejects(forged, "changed")
 		expect(function()
 			local report = build(caseContext).report
-			local capture = checkpoint(report, "client-1")
-			local target = copyArtifact(capture.artifacts[1])
-			capture.artifacts[1] = target
-			target.sha256 = "ABC"
+			detach(report).sha256 = "ABC"
 			Core.decode(report)
 		end):toThrow "lowercase hex sha-256"
 		expect(function()
 			local report = build(caseContext).report
-			local capture = checkpoint(report, "client-1")
-			local target = copyArtifact(capture.artifacts[1])
-			capture.artifacts[1] = target
+			local target = detach(report)
 			target.sha256, target.size = nil, nil
 			Core.decode(report)
 		end):toThrow "requires a content identity"
@@ -230,15 +216,12 @@ describe("evidence provenance rejection", function()
 			device = "phone",
 			mediaType = "image/png",
 		}
-		expect(cells[4].checkpoint):toBe "end"
-		expect(cells[4].device):toBe "wide"
+		expect({ cells[4].checkpoint, cells[4].device }):toEqual { "end", "wide" }
 		expect(cells[9].caseId):toBe "case-b"
-		expect(function()
-			Evidence.expand {}
-		end):toThrow "required coverage"
-		expect(function()
-			Evidence.expand { { caseId = "case-a", actors = {}, checkpoints = { "x" }, devices = { "y" } } }
-		end):toThrow "requirement actors"
+		throws("required coverage", Evidence.expand, {})
+		local unstaffed: Evidence.Requirement =
+			{ caseId = "case-a", actors = {}, checkpoints = { "x" }, devices = { "y" } }
+		throws("requirement actors", Evidence.expand, { unstaffed })
 	end)
 
 	it("rejects policy that could not establish a verdict", function(_, caseContext)
@@ -248,9 +231,7 @@ describe("evidence provenance rejection", function()
 		fixture.policy.required = { { caseId = "flow", actors = {}, checkpoints = { "view" }, devices = { "phone" } } }
 		throws("requirement actors", Evidence.validate, fixture.report, fixture.policy)
 		local clock = build(caseContext)
-		clock.policy.now = function()
-			return math.huge
-		end
+		clock.policy.now = constant(math.huge)
 		throws("injected clock", Evidence.validate, clock.report, clock.policy)
 		local ages = build(caseContext)
 		ages.policy.maxAgeSeconds = 0

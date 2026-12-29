@@ -49,10 +49,9 @@ it("asset versions load independent copies of supplied content under InsertServi
 	call(engine.environment, children(engine.environment, first)[1], "Destroy")
 	expect(#children(engine.environment, second)):toBe(1)
 	expect(#source:GetChildren()):toBe(1)
-	expect((pcall(load, service, 99))):toBe(false)
-	expect((pcall(load, service, -1))):toBe(false)
-	expect((pcall(load, service, math.huge))):toBe(false)
-	expect((pcall(load, service, 1.5))):toBe(false)
+	for _, version in { 99, -1, math.huge, 1.5 } do
+		expect({ version, (pcall(load, service, version)) }):toEqual { version, false }
+	end
 	expect(requested):toEqual { 42, 42, 99 }
 	expect(#service:GetChildren()):toBe(2)
 	local alive = engine.environment.liveObjects()
@@ -90,9 +89,7 @@ it("asset loading refuses absent providers and invalid content without inventing
 	local engine = Lute.fixture.bridge().placeEngine()
 	local service = engine.service "InsertService"
 	local load = engine.environment.method(service, "LoadAssetVersion")
-	local ok, message = pcall(load, service, 42)
-	expect(ok):toBe(false)
-	expect(string.find(tostring(message), "requires an assetVersion provider", 1, true) ~= nil):toBe(true)
+	Brief.throws("requires an assetVersion provider", load, service, 42)
 	local supplied = engine.newInstance "Model"
 	local bridge = Lute.fixture.bridge(nil, { content = {
 		assetVersion = function()
@@ -170,9 +167,9 @@ it("log history records real diagnostics with levels clock ordering copies and b
 	engine.record("error", "failure", "fixture")
 	local rawEntries = history(log)
 	local entries = array(rawEntries)
-	expect(Environment.read(entries[1], "messageType")):toBe(engine.datatypes.Enum.MessageType.MessageOutput)
-	expect(Environment.read(entries[2], "messageType")):toBe(engine.datatypes.Enum.MessageType.MessageWarning)
-	expect(Environment.read(entries[3], "messageType")):toBe(engine.datatypes.Enum.MessageType.MessageError)
+	for index, kind in { "MessageOutput", "MessageWarning", "MessageError" } do
+		expect(Environment.read(entries[index], "messageType")):toBe(engine.datatypes.Enum.MessageType[kind])
+	end
 	expect(Environment.read(entries[2], "timestamp")):toBe(0.5)
 	expect(#received):toBe(3)
 	local entry = entries[1]

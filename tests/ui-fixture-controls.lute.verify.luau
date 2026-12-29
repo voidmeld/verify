@@ -4,13 +4,8 @@ local Test = require "./harness"
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 local Values = require "../src/roblox/ui-values"
-local Bdd = require "../src/bdd"
-local PlaceRuntime = require "../src/roblox/place-runtime"
+local Client = require "./client-probe"
 local UF = require "./lib/ui-fixture"
-
-local function fixture(own: Bdd.Own, client: PlaceRuntime.Client?)
-	return UF.screenAreaBridge(own, client, true)
-end
 
 Test.it("a desktop fixture exposes a medium display class before a runtime is installed", function(own)
 	local bridge = Lute.fixture.bridge()
@@ -20,7 +15,7 @@ Test.it("a desktop fixture exposes a medium display class before a runtime is in
 end)
 
 Test.it("client viewports and captured text bounds produce nonzero hugging geometry", function(own)
-	local bridge, engine, runtime, playerGui = fixture(own)
+	local bridge, engine, runtime, playerGui = UF.screenAreaBridge(own, nil, true)
 	local library = engine.datatypes
 	local camera = bridge.environment.assertInstance(engine.service("Workspace").CurrentCamera)
 	Test.expect(camera.ViewportSize):toBe(library.Vector2.new(800, 600))
@@ -49,25 +44,16 @@ Test.it("client viewports and captured text bounds produce nonzero hugging geome
 end)
 
 Test.it("captured devices expose their display classes across viewport changes", function(own)
-	local bridge, engine, runtime = fixture(own, {
+	local bridge, engine, runtime = UF.screenAreaBridge(own, {
 		name = "Display",
 		userId = 1,
 		viewport = { x = 800, y = 600 },
 		displaySize = "Large",
-	})
+	}, true)
 	local gui = engine.service "GuiService"
 	Test.expect(gui.ViewportDisplaySize):toBe(engine.datatypes.Enum.DisplaySize.Large)
-	local complete = false
-	bridge.environment.scheduler.spawnTagged({ context = "client", source = "device-display-size" }, function()
-		complete = Lute.chunk.load(require "./fixtures/device-display-size", { environment = runtime.globals })()
-			== true
-	end)
-	for _ = 1, 120 do
-		if complete or #bridge.environment.scheduler.failures > 0 then
-			break
-		end
-		runtime.step(1 / 30)
-	end
+	local source = require "./fixtures/device-display-size"
+	local complete = Client.run(own, bridge, runtime, "device-display-size", 120, { source })
 	Test.expect(bridge.environment.scheduler.failures):toEqual {}
 	Test.expect(complete):toBe(true)
 	Test.expect(gui.ViewportDisplaySize):toBe(engine.datatypes.Enum.DisplaySize.Large)

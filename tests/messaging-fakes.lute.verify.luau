@@ -3,18 +3,14 @@
 local Test = require "./harness"
 local Lute = require "../src/lute"
 local Vm = require "../src/roblox/value"
+local field = require("./lib/record").field
 local expect, it = Test.expect, Test.it
 
-local function field(value: unknown, name: string): unknown
-	assert(type(value) == "table")
-	for key, child in value do
-		if key == name then
-			return child
-		end
-	end
-	return nil
+local function disconnect(connection: unknown)
+	local method = field(connection, "Disconnect")
+	assert(type(method) == "function")
+	Vm.invoke(Vm.value(method), connection)
 end
-
 it("messaging defers isolated payloads to current topic subscribers", function()
 	local engine = Lute.fixture.bridge().placeEngine()
 	local env = engine.environment
@@ -46,10 +42,7 @@ it("messaging defers isolated payloads to current topic subscribers", function()
 	expect(#received):toBe(1)
 	expect(other):toEqual { { Data = { nested = { value = 1 } }, Sent = 3 } }
 	for _, value in { first, second, absent, late } do
-		assert(type(value) == "table")
-		local disconnect = field(value, "Disconnect")
-		assert(type(disconnect) == "function")
-		Vm.invoke(Vm.value(disconnect), value)
+		disconnect(value)
 	end
 	publish(service, "updates", false)
 	env.scheduler.drain(8)
@@ -76,11 +69,9 @@ it("messaging rejects invalid topics and payloads and cancels queued delivery", 
 	local connection = subscribe(service, "updates", function()
 		called += 1
 	end)
-	assert(type(connection) == "table")
-	local disconnect = field(connection, "Disconnect")
-	assert(type(disconnect) == "function")
+
 	publish(service, "updates", true)
-	Vm.invoke(Vm.value(disconnect), connection)
+	disconnect(connection)
 	env.scheduler.drain(8)
 	expect(called):toBe(0)
 	subscribe(service, "updates", function()
@@ -92,11 +83,8 @@ it("messaging rejects invalid topics and payloads and cancels queued delivery", 
 	expect(called):toBe(0)
 	expect(env.liveConnections()):toBe(0)
 	local isolated = Lute.fixture.bridge().placeEngine()
-	isolated.environment.method(isolated.service "MessagingService", "PublishAsync")(
-		isolated.service "MessagingService",
-		"updates",
-		{}
-	)
+	local other = isolated.service "MessagingService"
+	isolated.environment.method(other, "PublishAsync")(other, "updates", {})
 	expect(called):toBe(0)
 end)
 

@@ -3,6 +3,7 @@
 local Test = require "./harness"
 local Brief = require "./brief"
 local constant = Brief.constant
+local manualClock = require "./lib/manual-clock"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Scenario = require "../src/scenario"
@@ -160,30 +161,19 @@ describe("using a control", function()
 	end)
 
 	it("never presses a control that is covered, hidden, disabled or absent", function()
-		local function reasonOf(change: (Screen) -> ()): string
-			local self = screen(at(100))
-			change(self)
+		local function refused(reason: string, seen: Scenario.ControlSeen?, blocked: boolean)
+			local self = screen(seen)
+			self.blocked = constant(blocked)
 			local outcome = press(self)
-			expect(outcome.ok):toBe(false)
-			expect(#self.pressed):toBe(0)
+			expect({ outcome.ok, outcome.reason, #self.pressed }):toEqual { false, reason, 0 }
 			expect(outcome.seconds >= 5):toBe(true)
-			return outcome.reason
 		end
-		expect(reasonOf(function(self)
-			self.blocked = constant(true)
-		end)):toBe "covered"
-		expect(reasonOf(function(self)
-			self.seen = { rect = rect(0, 0, 9, 9), shown = nil, visible = false, enabled = true }
-		end)):toBe "hidden"
-		expect(reasonOf(function(self)
-			self.seen = { rect = rect(0, 0, 9, 9), shown = rect(0, 0, 9, 9), visible = true, enabled = false }
-		end)):toBe "disabled"
-		expect(reasonOf(function(self)
-			self.seen = { rect = rect(0, 400, 9, 9), shown = nil, visible = true, enabled = true }
-		end)):toBe "outside"
-		expect(reasonOf(function(self)
-			self.seen = nil
-		end)):toBe "absent"
+		local corner, below = rect(0, 0, 9, 9), rect(0, 400, 9, 9)
+		refused("covered", at(100), true)
+		refused("hidden", { rect = corner, shown = nil, visible = false, enabled = true }, false)
+		refused("disabled", { rect = corner, shown = corner, visible = true, enabled = false }, false)
+		refused("outside", { rect = below, shown = nil, visible = true, enabled = true }, false)
+		refused("absent", nil, false)
 	end)
 
 	it("scrolls toward a control that is outside its area", function()
@@ -343,24 +333,16 @@ end)
 
 describe("pointers for controls", function()
 	it("presses the point it was given with a button or a finger for the time it was given", function()
-		local time = 0
-		local clock: Scenario.Clock = {
-			now = function(): number
-				return time
-			end,
-			sleep = function(seconds: number)
-				time += seconds
-			end,
-		}
+		local clock = manualClock()
 		local events: { unknown } = {}
 		Control.mouse({
 			mouse = function(button: string, x: number, y: number, down: boolean)
-				table.insert(events, { button, x, y, down, time })
+				table.insert(events, { button, x, y, down, clock.now() })
 			end,
 		}, clock).press({ x = 30, y = 70 }, 0.5)
 		Control.touch({
 			touch = function(x: number, y: number, down: boolean)
-				table.insert(events, { x, y, down, time })
+				table.insert(events, { x, y, down, clock.now() })
 			end,
 		}, clock).press({ x = 30, y = 70 }, 0.5)
 		expect(events):toEqual {
@@ -372,15 +354,7 @@ describe("pointers for controls", function()
 	end)
 
 	it("scrolls a mouse wheel at the middle of the area and swipes a finger against the direction", function()
-		local time = 0
-		local clock: Scenario.Clock = {
-			now = function(): number
-				return time
-			end,
-			sleep = function(seconds: number)
-				time += seconds
-			end,
-		}
+		local clock = manualClock()
 		local area = rect(10, 20, 200, 300)
 		local wheel: { number } = {}
 		local mouse = Control.mouse({
@@ -414,9 +388,7 @@ describe("pointers for controls", function()
 		end
 		expect(Control.touch({ touch = function() end }, clock).scroll):toBe(nil)
 		local none: Scenario.ControlMouseDevice = {}
-		local ok, reason: unknown = pcall(Control.mouse, none, clock)
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "the input device has no mouse"
+		Brief.throws("the input device has no mouse", Control.mouse, none, clock)
 	end)
 end)
 

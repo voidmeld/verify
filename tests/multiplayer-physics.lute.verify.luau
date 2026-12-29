@@ -7,7 +7,8 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local boot = require "./multiplayer-fixture"
 local W = require "./lib/input-world"
 local ws, hrp, make, call, cf, raises, x = W.ws, W.hrp, W.mk, W.call, W.cf, W.raisesIn, W.partX
-local expectThrow = Brief.raised
+local throws = Brief.throws
+local AUTOMATIC_OWNER = "unsupported_replication: the automatic network owner"
 
 describe("client physics in a multiplayer place", function()
 	it("moves a character from its owner to the server and the other clients, and from nobody else", function(own)
@@ -128,10 +129,7 @@ describe("client physics in a multiplayer place", function()
 		local cart = make(place.server, "Part", nil, ws(place.server))
 		call(place.server, cart, "SetNetworkOwner", bo.serverPlayer)
 		place.disconnect "client-2"
-		expectThrow(
-			"unsupported_replication: the automatic network owner",
-			pcall(call, place.server, cart, "GetNetworkOwner")
-		)
+		throws(AUTOMATIC_OWNER, call, place.server, cart, "GetNetworkOwner")
 		place.rejoin "client-2"
 		place.settle()
 		expect((pcall(call, place.server, cart, "GetNetworkOwner"))):toBe(false)
@@ -161,19 +159,13 @@ describe("client physics in a multiplayer place", function()
 		place.sleep(0.05)
 		expect(wheel.CFrame):toBe(cf(server, 3))
 
-		expectThrow(
-			"unsupported_replication: the automatic network owner",
-			pcall(call, server, loose, "GetNetworkOwner")
-		)
+		throws(AUTOMATIC_OWNER, call, server, loose, "GetNetworkOwner")
 		expect(raises(ada, function()
 			find(ws(ada), "Loose").CFrame = cf(ada, 1)
 		end)):toContain "whose network owner is automatic"
 		loose.Anchored = true
-		expectThrow("cannot be called on Anchored parts", pcall(call, server, loose, "SetNetworkOwner", nil))
-		expectThrow(
-			"can only be called from the Server",
-			pcall(call, ada, find(ws(ada), "Cart"), "SetNetworkOwner", nil)
-		)
+		throws("cannot be called on Anchored parts", call, server, loose, "SetNetworkOwner", nil)
+		throws("can only be called from the Server", call, ada, find(ws(ada), "Cart"), "SetNetworkOwner", nil)
 	end)
 
 	it("refuses client changes to its own character that the engine may replicate", function(own)
@@ -192,12 +184,7 @@ end)
 describe("limits of a multiplayer place", function()
 	it("refuses instance streaming until the caller accepts full replication", function(own)
 		local tree = { Workspace = { ["$className"] = "Workspace", ["$properties"] = { StreamingEnabled = true } } }
-		expectThrow(
-			"streaming is not modelled",
-			pcall(function(): unknown
-				return boot(own, {}, nil, tree)
-			end)
-		)
+		throws("streaming is not modelled", boot, own, {}, nil, tree, nil)
 		expect(#boot(own, {}, { streaming = "everything" }, tree).clients()):toBe(2)
 	end)
 
@@ -211,7 +198,7 @@ describe("limits of a multiplayer place", function()
 				{ obj = find(find(ws(ada), "Ada"), "Humanoid"), method = "EquipTool" },
 			}
 		do
-			expectThrow("unsupported_method", pcall(call, ada, entry.obj, entry.method))
+			throws("unsupported_method", call, ada, entry.obj, entry.method)
 		end
 		local serverCalls: { [string]: string } = {
 			DataStoreService = "GetDataStore",
@@ -219,10 +206,7 @@ describe("limits of a multiplayer place", function()
 			MessagingService = "PublishAsync",
 		}
 		for service, method in serverCalls do
-			expectThrow(
-				"can only be called from the server",
-				pcall(call, ada, ada.engine.service(service), method, "name")
-			)
+			throws("can only be called from the server", call, ada, ada.engine.service(service), method, "name")
 		end
 	end)
 end)

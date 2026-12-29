@@ -3,6 +3,7 @@
 local Generator = require "../src/core/random"
 local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
+local make = require("./lib/input-world").mk
 
 type Instance = Roblox.Instance
 type Actor = Roblox.MultiplayerPlaceActor
@@ -129,11 +130,8 @@ local function run(own: (() -> ...unknown) -> (), seed: number, frames: number):
 	local objects: { Instance } = {}
 	local changes, created = 0, 0
 	local differences: { string } = {}
-	local event = engine.newInstance "RemoteEvent"
-	event.Name, event.Parent = "Parcel", replicated[2]
-	local menu = engine.newInstance "ScreenGui"
-	menu.Name, menu.Parent = "Menu", engine.service "StarterGui"
-	engine.newInstance("Frame").Parent = menu
+	local event = make(server, "RemoteEvent", "Parcel", replicated[2])
+	make(server, "Frame", nil, make(server, "ScreenGui", "Menu", engine.service "StarterGui"))
 	local sent, heard: { [Client]: number } = 0, {}
 	local function send(client: Client, object: Instance)
 		sent += 1
@@ -157,9 +155,9 @@ local function run(own: (() -> ...unknown) -> (), seed: number, frames: number):
 	local function dress(client: Client)
 		local player = client.serverPlayer
 		local gui = assert(environment.childWhichIsA(player, "PlayerGui"))
-		local host, badge = engine.newInstance "ScreenGui", engine.newInstance "Folder"
-		host.Name, host.ResetOnSpawn = "Host", false
-		badge.Name, badge.Parent = "Badge", host
+		local host = make(server, "ScreenGui", "Host")
+		host.ResetOnSpawn = false
+		local badge = make(server, "Folder", "Badge", host)
 		host.Parent = gui
 		environment.connect(player.CharacterAdded, function()
 			environment.scheduler.defer(function()
@@ -170,8 +168,7 @@ local function run(own: (() -> ...unknown) -> (), seed: number, frames: number):
 				if heard[client] then
 					send(client, copy)
 				end
-				badge = engine.newInstance "Folder"
-				badge.Name, badge.Parent = "Badge", host
+				badge = make(server, "Folder", "Badge", host)
 			end)
 		end)
 	end

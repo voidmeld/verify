@@ -10,19 +10,24 @@ local D = require "../src/roblox/datatypes"
 type Instance = Environment.Instance
 
 local function fixture()
-	local bridge = Lute.fixture.bridge()
-	local engine = bridge.engine
-	local service = bridge.environment.createEngineInstance "TweenService"
-	local create = bridge.environment.method(service, "Create")
-	return bridge.environment,
-		engine,
+	local env = Lute.fixture.bridge().environment
+	local service = env.createEngineInstance "TweenService"
+	local create = env.method(service, "Create")
+	return env,
 		function(target: Instance, info: unknown, goal: { [string]: unknown }): Instance
 			return Environment.assertInstance(create(service, target, info, goal))
 		end
 end
+local function completions(env: Environment.Environment, tween: Instance): { unknown }
+	local states: { unknown } = {}
+	env.event(tween, "Completed"):Connect(function(state)
+		table.insert(states, state)
+	end)
+	return states
+end
 
 it("tweens interpolate after the delay with the declared easing", function()
-	local env, _, create = fixture()
+	local env, create = fixture()
 	local Enum, TweenInfo = D.Enum, D.TweenInfo
 	local frame = env.createEngineInstance "Frame"
 	frame.BackgroundTransparency = 1
@@ -32,11 +37,7 @@ it("tweens interpolate after the delay with the declared easing", function()
 	expect(tween.ClassName):toBe "Tween"
 	expect(tween.Instance):toBe(frame)
 	expect(tween.PlaybackState):toBe(Enum.PlaybackState.Begin)
-	local states: { unknown } = {}
-	local completed = env.event(tween, "Completed")
-	completed:Connect(function(state)
-		table.insert(states, state)
-	end)
+	local states = completions(env, tween)
 	local writes = 0
 	local watch = env.observe(function(event)
 		if event.object == frame and event.member == "BackgroundTransparency" then
@@ -67,16 +68,12 @@ it("tweens interpolate after the delay with the declared easing", function()
 end)
 
 it("pause holds progress and cancellation restarts from the held position", function()
-	local env, _, create = fixture()
+	local env, create = fixture()
 	local Enum, TweenInfo = D.Enum, D.TweenInfo
 	local frame = env.createEngineInstance "Frame"
 	local tween = create(frame, TweenInfo.new(1, Enum.EasingStyle.Linear), { Position = D.UDim2.fromOffset(100, 200) })
 	local play, pause, cancel = env.method(tween, "Play"), env.method(tween, "Pause"), env.method(tween, "Cancel")
-	local states: { unknown } = {}
-	local completed = env.event(tween, "Completed")
-	completed:Connect(function(state)
-		table.insert(states, state)
-	end)
+	local states = completions(env, tween)
 	play(tween)
 	env.step(0.6)
 	expect(frame.Position):toBe(D.UDim2.fromOffset(60, 120))
@@ -108,7 +105,7 @@ it("pause holds progress and cancellation restarts from the held position", func
 end)
 
 it("destroying a playing tween releases the clock and rejects unsupported tweens", function()
-	local env, _, create = fixture()
+	local env, create = fixture()
 	local TweenInfo = D.TweenInfo
 	local frame = env.createEngineInstance "Frame"
 	local tween = create(frame, TweenInfo.new(1), { BackgroundTransparency = 0.5 })

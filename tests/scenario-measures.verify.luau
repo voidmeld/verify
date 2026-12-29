@@ -1,6 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
+local manualClock = require "./lib/manual-clock"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Scenario = require "../src/scenario"
@@ -57,22 +59,15 @@ describe("HUD measurements", function()
 			elements = { { name = "a", rect = rect(0, 0, 5, 5), interactive = true } },
 		}
 		expect(Hud.measure(layout, { touch = false }).series.touch_target_px):toEqual {}
-		expect(function()
-			Hud.measure {
-				screen = rect(0, 0, 10, 10),
-				elements = { { name = "a", rect = rect(0, 0, 5, 5) }, { name = "a", rect = rect(0, 0, 5, 5) } },
-			}
-		end):toThrow "distinct"
-		expect(function()
-			Hud.measure {
-				screen = rect(0, 0, 10, 10),
-				elements = {
-					{ name = "a", rect = rect(0, 0, 5, 5), parent = "b" },
-					{ name = "b", rect = rect(0, 0, 5, 5), parent = "a" },
-					{ name = "c", rect = rect(0, 0, 5, 5) },
-				},
-			}
-		end):toThrow "cycle"
+		local function element(name: string, parent: string?): Scenario.HudElement
+			return { name = name, rect = rect(0, 0, 5, 5), parent = parent }
+		end
+		local function refused(reason: string, elements: { Scenario.HudElement })
+			local layout: Scenario.HudLayout = { screen = rect(0, 0, 10, 10), elements = elements }
+			throws(reason, Hud.measure, layout, nil)
+		end
+		refused("distinct", { element "a", element "a" })
+		refused("cycle", { element("a", "b"), element("b", "a"), element "c" })
 	end)
 end)
 
@@ -115,9 +110,7 @@ describe("camera clearance", function()
 		local summary = tracker.summary()
 		expect(summary.corrections):toBe(1)
 		expect(summary.freeSeconds):toBeNear(3.4, 1e-9)
-		expect(function()
-			tracker.push(3, 4, 0, true)
-		end):toThrow "time order"
+		throws("time order", tracker.push, 3, 4, 0, true)
 	end)
 end)
 
@@ -222,22 +215,14 @@ describe("roster audit", function()
 	end)
 
 	it("waits for a late body and returns the last reading at the deadline", function()
-		local now = 0
-		local clock: Scenario.Clock = {
-			now = function(): number
-				return now
-			end,
-			sleep = function(seconds: number)
-				now += seconds
-			end,
-		}
+		local clock = manualClock()
 		local function reading(at: number): () -> Scenario.RosterReading
 			return function()
-				return Roster.audit({ { id = "guard" } }, { { id = "guard", embodied = now >= at } })
+				return Roster.audit({ { id = "guard" } }, { { id = "guard", embodied = clock.now() >= at } })
 			end
 		end
 		expect(Roster.settle({ clock = clock, timeoutSeconds = 5 }, reading(2)).ok):toBe(true)
-		expect(now):toBe(2)
+		expect(clock.now()):toBe(2)
 		expect(Roster.settle({ clock = clock, timeoutSeconds = 5 }, reading(100)).findings[1].code):toBe "not-embodied"
 		expect(function()
 			Roster.settle({ clock = clock, timeoutSeconds = 1 }, function(): Scenario.RosterReading

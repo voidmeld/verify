@@ -17,16 +17,7 @@ local field, method, number = F.field, F.method, F.num
 local memoryFiles, sourceFixture = F.memFiles, F.sourceFixture
 
 local function mountProject(eng: PlaceRuntime.Engine, project: unknown)
-	local fh = Lute.fixture.host
-	local host: PlaceRuntime.Host<luau.Bytecode> = {
-		readFile = function(): string
-			return Lute.encode(project)
-		end,
-		compile = fh.compile,
-		load = fh.load,
-		encodeJson = fh.encodeJson,
-		decodeJson = fh.decodeJson,
-	}
+	local host = F.host({}, { readFile = constant(Lute.encode(project)) })
 	Roblox.buildPlaceTree(eng, "fixture.project.json", {
 		host = host,
 		cache = Roblox.createPlaceCache(host),
@@ -50,9 +41,7 @@ it("place defaults preserve configured service behavior and release their own ov
 	local expected: { unknown } = { "configured store", true, 0 }
 	expect(read()):toEqual(expected)
 	refuse = true
-	local ok, failure = pcall(read)
-	assert(not ok)
-	expect(tostring(failure)):toContain "configured store unavailable"
+	throws("configured store unavailable", read)
 	refuse = false
 	fixture.close()
 	expect(binding.environment.method(run, "IsStudio")(run)):toBe(true)
@@ -185,9 +174,8 @@ it("place frame readers fail closed before publishing render events and reject i
 	fixture.engine.environment.event(fixture.engine.service "RunService", "RenderStepped"):Connect(function()
 		frames += 1
 	end)
-	local ok, failure = pcall(fixture.runtime.step, 1 / 60)
-	assert(not ok and frames == 0)
-	expect(tostring(failure)):toContain "layout reader failure"
+	throws("layout reader failure", fixture.runtime.step, 1 / 60)
+	expect(frames):toBe(0)
 	for _, duration in { -1, math.huge, math.nan } do
 		expect((pcall(fixture.runtime.step, duration))):toBe(false)
 	end

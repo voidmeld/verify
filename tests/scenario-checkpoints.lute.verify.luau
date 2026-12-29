@@ -1,14 +1,18 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Scenario = require "../src/scenario"
 local boot = require "./booted-place"
+local manualClock = require "./lib/manual-clock"
 
 local Checkpoints = Scenario.checkpoints
+local fields = Checkpoints.FIELDS
 local NAMES = { folder = "ScenarioRun", run = "RunId", results = "Results", done = "Done" }
 
 type Store = { values: { [string]: unknown }, attributes: Scenario.CheckpointAttributes, writes: { string } }
@@ -32,24 +36,12 @@ local function store(): Store
 end
 
 local function clock(onWait: ((number) -> ())?): Scenario.Clock
-	local now = 0
-	return {
-		now = function(): number
-			return now
-		end,
-		sleep = function(seconds: number)
-			now += seconds
-			if onWait then
-				onWait(now)
-			end
-		end,
-	}
+	return manualClock(0, onWait)
 end
 
 describe("scenario checkpoint emitter", function()
 	it("holds until the acknowledgment names the checkpoint, then records it as passed", function()
 		local state = store()
-		local fields = Checkpoints.FIELDS
 		local time = clock(function(now: number)
 			if now >= 0.2 then
 				state.values[fields.ACK_ATTRIBUTE] = "entry"
@@ -82,7 +74,6 @@ describe("scenario checkpoint emitter", function()
 
 	it("releases after its timeout and ignores an acknowledgment for another checkpoint", function()
 		local state = store()
-		local fields = Checkpoints.FIELDS
 		local time = clock(function()
 			state.values[fields.ACK_ATTRIBUTE] = "other"
 		end)
@@ -97,13 +88,10 @@ describe("scenario checkpoint emitter", function()
 
 	it("releases the hold when a wait raises and refuses repeated or invalid holds", function()
 		local state = store()
-		local fields = Checkpoints.FIELDS
 		local emitter = Checkpoints.new {
 			attributes = state.attributes,
 			clock = {
-				now = function(): number
-					return 0
-				end,
+				now = constant(0),
 				sleep = function(_seconds: number): ()
 					error("interrupted", 0)
 				end,
@@ -125,7 +113,6 @@ describe("scenario checkpoint emitter", function()
 
 	it("fails the hold when onHold raises, and publishes the reason instead of the held state", function()
 		local state = store()
-		local fields = Checkpoints.FIELDS
 		local broken = true
 		local emitter = Checkpoints.new {
 			attributes = state.attributes,
@@ -150,7 +137,6 @@ describe("scenario checkpoint emitter", function()
 
 	it("clears what an earlier run left on the same folder", function()
 		local state = store()
-		local fields = Checkpoints.FIELDS
 		local failure = assert(fields.FAILURE_ATTRIBUTE)
 		state.values[fields.CHECKPOINT_ATTRIBUTE] = "exit"
 		state.values[fields.LAST_CHECKPOINT_ATTRIBUTE] = "exit"
@@ -174,7 +160,7 @@ describe("scenario checkpoint emitter", function()
 		end)
 		emitter = Checkpoints.new { attributes = state.attributes, clock = time }
 		expect(emitter.hold "entry"):toBe "closed"
-		expect(state.values[Checkpoints.FIELDS.STATE_ATTRIBUTE]):toBe "running"
+		expect(state.values[fields.STATE_ATTRIBUTE]):toBe "running"
 		local writes = #state.writes
 		expect(emitter.hold "exit"):toBe "closed"
 		expect(#state.writes):toBe(writes)
@@ -193,21 +179,21 @@ describe("scenario checkpoint emitter", function()
 			attributes = {
 				get = state.attributes.get,
 				set = function(name: string, value: unknown)
-					if failing and name == Checkpoints.FIELDS.CHECKPOINT_ATTRIBUTE then
+					if failing and name == fields.CHECKPOINT_ATTRIBUTE then
 						error("attribute refused", 0)
 					end
 					state.attributes.set(name, value)
 				end,
 			},
 			clock = clock(function()
-				state.values[Checkpoints.FIELDS.ACK_ATTRIBUTE] = "next"
+				state.values[fields.ACK_ATTRIBUTE] = "next"
 			end),
 		}
 		local ok, reason: unknown = pcall(emitter.hold, "entry", nil)
 		expect(ok):toBe(false)
 		expect(tostring(reason)):toBe "attribute refused"
 		expect(emitter.holding()):toBe(nil)
-		expect(state.values[Checkpoints.FIELDS.STATE_ATTRIBUTE]):toBe "running"
+		expect(state.values[fields.STATE_ATTRIBUTE]):toBe "running"
 		failing = false
 		expect(emitter.hold "next"):toBe "acknowledged"
 		expect(emitter.released()):toEqual { { name = "next", outcome = "acknowledged" } }
@@ -215,7 +201,6 @@ describe("scenario checkpoint emitter", function()
 
 	it("stops the active clock while a checkpoint is held, whatever ends the hold", function()
 		local state = store()
-		local fields = Checkpoints.FIELDS
 		local during: { number } = {}
 		local emitter: Scenario.CheckpointEmitter
 		local time = clock(function()
@@ -343,9 +328,14 @@ return first, writes
 		folder.Name = "Elsewhere"
 		local part = engine.newInstance "Part"
 		part.Name, part.Parent = NAMES.folder, storage
-		expect(function()
-			Scenario.readback.write(sink, NAMES, "run-3", nil)
-		end):toThrow("needs a Folder named " .. NAMES.folder .. ", but another object has that name")
+		throws(
+			"needs a Folder named " .. NAMES.folder .. ", but another object has that name",
+			Scenario.readback.write,
+			sink,
+			NAMES,
+			"run-3",
+			nil
+		)
 	end)
 
 	it("completes the handshake with the generated poll and release commands in a booted place", function(own)

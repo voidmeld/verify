@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Plan = require "../src/core/plan"
@@ -44,137 +45,113 @@ local function selected(files: { string }, query: Corpus.Query?): { string }
 	return ids
 end
 
+local function dir(name: string): Corpus.DirEntry
+	return { name = name, type = "dir" }
+end
+
+local function file(name: string): Corpus.DirEntry
+	return { name = name, type = "file" }
+end
+
+local function found(tree: Tree, ...: Corpus.Rule): { string }
+	return Corpus.discover { listDir = listDir(tree), rules = { ... } }
+end
+
 local REQUIRE_PATTERN = 'require%("@units/([%w%-_/%.]+)"%)'
+
+local function grouped(files: { string }, sources: { [string]: string }): { { string } }
+	return Corpus.groupByRequire(files, reader(sources), REQUIRE_PATTERN)
+end
 
 describe("corpus discovery", function()
 	it("walks a root recursively and keeps only the files a rule's pattern names", function()
 		local tree: Tree = {
-			["units"] = {
-				{ name = "nested", type = "dir" },
-				{ name = "Root.verify.luau", type = "file" },
-				{ name = "Root.luau", type = "file" },
-			},
-			["units/nested"] = {
-				{ name = "Deep.verify.luau", type = "file" },
-				{ name = "helper.luau", type = "file" },
-			},
+			["units"] = { dir "nested", file "Root.verify.luau", file "Root.luau" },
+			["units/nested"] = { file "Deep.verify.luau", file "helper.luau" },
 		}
-		local files = Corpus.discover {
-			listDir = listDir(tree),
-			rules = { { root = "units", pattern = "%.verify%.luau$" } },
-		}
+		local files = found(tree, { root = "units", pattern = "%.verify%.luau$" })
 		expect(files):toEqual { "units/Root.verify.luau", "units/nested/Deep.verify.luau" }
 	end)
 
 	it("drops a file its rule excludes, whatever the pattern says", function()
 		local tree: Tree = {
-			["units"] = { { name = "A.verify.luau", type = "file" }, { name = "B.engine.verify.luau", type = "file" } },
+			["units"] = { file "A.verify.luau", file "B.engine.verify.luau" },
 		}
-		local files = Corpus.discover {
-			listDir = listDir(tree),
-			rules = { { root = "units", pattern = "%.verify%.luau$", exclude = "%.engine%.verify%.luau$" } },
-		}
+		local rule: Corpus.Rule = { root = "units", pattern = "%.verify%.luau$", exclude = "%.engine%.verify%.luau$" }
+		local files = found(tree, rule)
 		expect(files):toEqual { "units/A.verify.luau" }
 	end)
 
 	it("matches a rule against the file name, so an anchored rule names exactly one file", function()
 		local tree: Tree = {
-			["units"] = {
-				{ name = "Exact.verify.luau", type = "file" },
-				{ name = "NotExact.verify.luau", type = "file" },
-			},
+			["units"] = { file "Exact.verify.luau", file "NotExact.verify.luau" },
 		}
-		local files = Corpus.discover {
-			listDir = listDir(tree),
-			rules = { { root = "units", pattern = "^Exact%.verify%.luau$" } },
-		}
+		local files = found(tree, { root = "units", pattern = "^Exact%.verify%.luau$" })
 		expect(files):toEqual { "units/Exact.verify.luau" }
 	end)
 
 	it("deduplicates and sorts across overlapping rules, so no plan gains a duplicate", function()
 		local tree: Tree = {
-			["units"] = { { name = "nested", type = "dir" }, { name = "Z.verify.luau", type = "file" } },
-			["units/nested"] = { { name = "A.verify.luau", type = "file" } },
+			["units"] = { dir "nested", file "Z.verify.luau" },
+			["units/nested"] = { file "A.verify.luau" },
 		}
-		local files = Corpus.discover {
-			listDir = listDir(tree),
-			rules = {
-				{ root = "units", pattern = "%.verify%.luau$" },
-				{ root = "units/nested", pattern = "%.verify%.luau$" },
-			},
-		}
+		local files = found(
+			tree,
+			{ root = "units", pattern = "%.verify%.luau$" },
+			{ root = "units/nested", pattern = "%.verify%.luau$" }
+		)
 		expect(files):toEqual { "units/Z.verify.luau", "units/nested/A.verify.luau" }
 	end)
 
 	it("refuses a rule with no root or no pattern rather than walking nothing quietly", function()
-		local rootless: Corpus.Discovery = { listDir = listDir {}, rules = { { root = "", pattern = "x" } } }
-		local noRoot, rootThrown: unknown = pcall(Corpus.discover, rootless)
-		expect(noRoot):toEqual(false)
-		expect((tostring(rootThrown))):toContain "has no root"
-		local patternless: Corpus.Discovery = { listDir = listDir {}, rules = { { root = "units", pattern = "" } } }
-		local noPattern, patternThrown: unknown = pcall(Corpus.discover, patternless)
-		expect(noPattern):toEqual(false)
-		expect((tostring(patternThrown))):toContain "has no pattern"
+		local rootless: Corpus.Rule, patternless: Corpus.Rule =
+			{ root = "", pattern = "x" }, { root = "units", pattern = "" }
+		throws("has no root", found, {}, rootless)
+		throws("has no pattern", found, {}, patternless)
 	end)
 end)
 
 describe("corpus fixture grouping", function()
 	it("groups a fixture with every file that requires it", function()
 		local files = { "Consumer.verify.luau", "Fixture.verify.luau", "Standalone.verify.luau" }
-		local groups = Corpus.groupByRequire(
-			files,
-			reader {
-				["Consumer.verify.luau"] = 'require("@units/Fixture.verify")',
-				["Fixture.verify.luau"] = "return {}",
-				["Standalone.verify.luau"] = "return {}",
-			},
-			REQUIRE_PATTERN
-		)
+		local groups = grouped(files, {
+			["Consumer.verify.luau"] = 'require("@units/Fixture.verify")',
+			["Fixture.verify.luau"] = "return {}",
+			["Standalone.verify.luau"] = "return {}",
+		})
 		expect(groups):toEqual { { "Consumer.verify.luau", "Fixture.verify.luau" }, { "Standalone.verify.luau" } }
 	end)
 
 	it("merges a transitive chain into one group", function()
 		local files = { "One.verify.luau", "Three.verify.luau", "Two.verify.luau" }
-		local groups = Corpus.groupByRequire(
-			files,
-			reader {
-				["One.verify.luau"] = 'require("@units/Two.verify")',
-				["Two.verify.luau"] = 'require("@units/Three.verify")',
-				["Three.verify.luau"] = "return {}",
-			},
-			REQUIRE_PATTERN
-		)
+		local groups = grouped(files, {
+			["One.verify.luau"] = 'require("@units/Two.verify")',
+			["Two.verify.luau"] = 'require("@units/Three.verify")',
+			["Three.verify.luau"] = "return {}",
+		})
 		expect(groups):toEqual { { "One.verify.luau", "Three.verify.luau", "Two.verify.luau" } }
 	end)
 
 	it("ignores a require naming something that is not one of the files", function()
 		local files = { "Lonely.verify.luau" }
-		local groups = Corpus.groupByRequire(
-			files,
-			reader { ["Lonely.verify.luau"] = 'require("@units/elsewhere/Fixture.verify")' },
-			REQUIRE_PATTERN
-		)
+		local groups = grouped(files, { ["Lonely.verify.luau"] = 'require("@units/elsewhere/Fixture.verify")' })
 		expect(groups):toEqual { { "Lonely.verify.luau" } }
 	end)
 
 	it("gives a file it could not read no edges rather than abandoning the walk", function()
 		local files = { "A.verify.luau", "B.verify.luau" }
-		local groups = Corpus.groupByRequire(files, reader { ["B.verify.luau"] = "return {}" }, REQUIRE_PATTERN)
+		local groups = grouped(files, { ["B.verify.luau"] = "return {}" })
 		expect(groups):toEqual { { "A.verify.luau" }, { "B.verify.luau" } }
 	end)
 
 	it("carries the affinity into partitioning at every batch count", function()
 		local files = { "A.verify.luau", "B.verify.luau", "C.verify.luau", "D.verify.luau" }
-		local groups = Corpus.groupByRequire(
-			files,
-			reader {
-				["A.verify.luau"] = "return {}",
-				["B.verify.luau"] = 'require("@units/A.verify")',
-				["C.verify.luau"] = 'require("@units/A.verify")',
-				["D.verify.luau"] = "return {}",
-			},
-			REQUIRE_PATTERN
-		)
+		local groups = grouped(files, {
+			["A.verify.luau"] = "return {}",
+			["B.verify.luau"] = 'require("@units/A.verify")',
+			["C.verify.luau"] = 'require("@units/A.verify")',
+			["D.verify.luau"] = "return {}",
+		})
 		local groupOf: { [string]: string } = {}
 		for _, group in groups do
 			for _, file in group do
@@ -325,12 +302,8 @@ describe("corpus selection", function()
 	end)
 
 	it("refuses a query naming both a pattern and a literal name", function()
-		local asked, thrown: unknown =
-			pcall(Lute.chunk.load('return Corpus.selection(files, { name = "a", pattern = "b" })', {
-				environment = { Corpus = Corpus, files = FILES },
-			}))
-		expect(asked):toEqual(false)
-		expect((tostring(thrown))):toContain "never both"
+		local source = 'return Corpus.selection(files, { name = "a", pattern = "b" })'
+		throws("never both", Lute.chunk.load(source, { environment = { Corpus = Corpus, files = FILES } }))
 	end)
 end)
 
@@ -365,25 +338,15 @@ describe("corpus lock bytes", function()
 	end)
 
 	it("refuses a field that is neither a number nor a string", function()
-		local emitted, thrown: unknown = pcall(
-			Lute.chunk.load(
-				'return Corpus.lockText { { name = "s", fields = { { name = "f", value = true } } } }',
-				{ environment = { Corpus = Corpus } }
-			)
-		)
-		expect(emitted):toEqual(false)
-		expect((tostring(thrown))):toContain "neither a number nor a string"
+		local source = 'return Corpus.lockText { { name = "s", fields = { { name = "f", value = true } } } }'
+		throws("neither a number nor a string", Lute.chunk.load(source, { environment = { Corpus = Corpus } }))
 	end)
 end)
 
 describe("corpus discovery order", function()
 	local tree: Tree = {
-		["units"] = {
-			{ name = "b", type = "dir" },
-			{ name = "a.verify.luau", type = "file" },
-			{ name = "b.verify.luau", type = "file" },
-		},
-		["units/b"] = { { name = "z.verify.luau", type = "file" }, { name = "c.verify.luau", type = "file" } },
+		["units"] = { dir "b", file "a.verify.luau", file "b.verify.luau" },
+		["units/b"] = { file "z.verify.luau", file "c.verify.luau" },
 	}
 	local rules: { Corpus.Rule } = { { root = "units", pattern = "%.verify%.luau$" } }
 
@@ -420,8 +383,7 @@ describe("corpus discovery order", function()
 	end)
 
 	it("does not reorder the entries that the runtime returned", function()
-		local entries: { Corpus.DirEntry } =
-			{ { name = "z.verify.luau", type = "file" }, { name = "a.verify.luau", type = "file" } }
+		local entries: { Corpus.DirEntry } = { file "z.verify.luau", file "a.verify.luau" }
 		Corpus.discover {
 			listDir = function()
 				return entries
@@ -434,20 +396,13 @@ describe("corpus discovery order", function()
 
 	it("refuses an unknown order and a comparison that is not a function", function()
 		local environment = { Corpus = Corpus, listDir = listDir(tree), rules = rules }
-		local badOrder = pcall(
-			Lute.chunk.load(
-				'return Corpus.discover { listDir = listDir, rules = rules, order = "random" }',
-				{ environment = environment }
-			)
-		)
-		local badCompare = pcall(
-			Lute.chunk.load(
-				"return Corpus.discover { listDir = listDir, rules = rules, compare = 3 }",
-				{ environment = environment }
-			)
-		)
-		expect(badOrder):toEqual(false)
-		expect(badCompare):toEqual(false)
+		for _, setting in { 'order = "random"', "compare = 3" } do
+			local source = `return Corpus.discover \{ listDir = listDir, rules = rules, {setting} }`
+			expect({ setting, (pcall(Lute.chunk.load(source, { environment = environment }))) }):toEqual {
+				setting,
+				false,
+			}
+		end
 	end)
 end)
 

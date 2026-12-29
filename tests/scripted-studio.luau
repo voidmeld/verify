@@ -6,6 +6,7 @@ local Checkpoints = require "../src/lute/studio-checkpoints"
 local Wire = require "../src/lute/wire"
 
 local PNG = "iVBORw0KGgp2ZXJpZnktZnJhbWU="
+local FIXED: { [string]: string } = { ["return tostring(game.PlaceId)"] = "12", page = '{"score":1}' }
 
 export type Event = { label: string, at: number, arguments: { [string]: unknown } }
 
@@ -14,6 +15,9 @@ export type Fake = {
 	events: { Event },
 	clock: { now: number },
 	states: { string },
+	polls: number,
+	recordings: number,
+	directory: string,
 	startReply: Lute.StudioExchange?,
 	stopText: ((recording: number) -> string)?,
 	source: string,
@@ -31,98 +35,98 @@ local function failure(value: string): unknown
 	return { isError = true, content = { { type = "text", text = value } } }
 end
 
+local function answered(value: string): Lute.StudioExchange
+	return { status = "answered", result = text(value) }
+end
+
+local function execute(self: Fake, code: string, datamodel: string): Lute.StudioExchange
+	local fixed = FIXED[code]
+	if fixed ~= nil then
+		return answered(fixed)
+	end
+	local custom = if self.respond ~= nil then self.respond(code, datamodel) else nil
+	if custom ~= nil then
+		return custom
+	end
+	local raised = self.errors[code]
+	if raised ~= nil then
+		return { status = "answered", result = failure(raised) }
+	end
+	local scripted = self.replies[code]
+	if scripted == nil and code == "poll" then
+		self.polls = math.min(self.polls + 1, #self.states)
+		return answered(self.states[self.polls])
+	end
+	return answered(scripted or "ok")
+end
+
+local function exchange(self: Fake, tool: string, argumentsJson: string): Lute.StudioExchange
+	local arguments = Wire.record(Wire.parse(argumentsJson))
+	local label = tool
+	if tool == "execute_luau" then
+		label = tostring(arguments.code)
+	elseif tool == "video_capture" then
+		label = if arguments.is_start == true then "record" else "stop recording"
+	elseif tool == "start_stop_play" then
+		label = if arguments.is_start == true then "play" else "stop play"
+	end
+	table.insert(self.events, { label = label, at = self.clock.now, arguments = arguments })
+	local known = self.exchanges[label]
+	if known ~= nil then
+		return known
+	end
+	if tool == "list_roblox_studios" then
+		return answered '[{"id":"studio-a","name":"Gallery"}]'
+	elseif tool == "execute_luau" then
+		return execute(self, label, tostring(arguments.datamodel_type))
+	elseif tool == "screen_capture" then
+		return {
+			status = "answered",
+			result = { content = { { type = "image", mimeType = "image/png", data = PNG } } },
+		}
+	elseif label == "record" then
+		return self.startReply or answered "recording"
+	elseif tool == "video_capture" then
+		self.recordings += 1
+		fs.writeStringToFile(self.source, "mp4-bytes-" .. self.recordings)
+		return answered(if self.stopText ~= nil
+			then self.stopText(self.recordings)
+			else Wire.encode {
+				recording_id = "rec-" .. self.recordings,
+				status = "completed",
+				artifacts = { video = self.source, manifest = self.directory .. "/manifest.json" },
+				warnings = {},
+			})
+	end
+	return answered "ok"
+end
+
 local function fake(directory: string, states: { string }): Fake
-	local index = 0
-	local recordings = 0
+	local transport: Lute.StudioTransport = {
+		call = function(): Lute.StudioExchange
+			return { status = "unsent", detail = "unset" }
+		end,
+		close = function() end,
+	}
 	local self: Fake = {
+		transport = transport,
+		directory = directory,
 		events = {},
 		clock = { now = 100 },
 		states = states,
-		startReply = nil,
-		stopText = nil,
+		polls = 0,
+		recordings = 0,
 		source = directory .. "/studio-recording.mp4",
 		replies = {},
 		errors = {},
 		exchanges = {},
+		startReply = nil,
+		stopText = nil,
 		respond = nil,
-		transport = {
-			call = function(): Lute.StudioExchange
-				return { status = "unsent", detail = "unset" }
-			end,
-			close = function() end,
-		},
 	}
-	self.transport = {
-		call = function(tool: string, argumentsJson: string): Lute.StudioExchange
-			local arguments = Wire.record(Wire.parse(argumentsJson))
-			local label = tool
-			if tool == "execute_luau" then
-				label = tostring(arguments.code)
-			elseif tool == "video_capture" then
-				label = if arguments.is_start == true then "record" else "stop recording"
-			elseif tool == "start_stop_play" then
-				label = if arguments.is_start == true then "play" else "stop play"
-			end
-			table.insert(self.events, { label = label, at = self.clock.now, arguments = arguments })
-			local exchange = self.exchanges[label]
-			if exchange ~= nil then
-				return exchange
-			end
-			if tool == "list_roblox_studios" then
-				return { status = "answered", result = text '[{"id":"studio-a","name":"Gallery"}]' }
-			elseif tool == "execute_luau" then
-				if arguments.code == "return tostring(game.PlaceId)" then
-					return { status = "answered", result = text "12" }
-				end
-				if arguments.code == "page" then
-					return { status = "answered", result = text '{"score":1}' }
-				end
-				local respond = self.respond
-				local custom = if respond ~= nil
-					then respond(tostring(arguments.code), tostring(arguments.datamodel_type))
-					else nil
-				if custom ~= nil then
-					return custom
-				end
-				local raised = self.errors[tostring(arguments.code)]
-				if raised ~= nil then
-					return { status = "answered", result = failure(raised) }
-				end
-				local scripted = self.replies[tostring(arguments.code)]
-				if scripted ~= nil then
-					return { status = "answered", result = text(scripted) }
-				end
-				if arguments.code == "poll" then
-					index = math.min(index + 1, #self.states)
-					return { status = "answered", result = text(self.states[index]) }
-				end
-				return { status = "answered", result = text "ok" }
-			elseif tool == "screen_capture" then
-				return {
-					status = "answered",
-					result = { content = { { type = "image", mimeType = "image/png", data = PNG } } },
-				}
-			elseif tool == "video_capture" then
-				if arguments.is_start == true then
-					return self.startReply or { status = "answered", result = text "recording" }
-				end
-				recordings += 1
-				fs.writeStringToFile(self.source, "mp4-bytes-" .. recordings)
-				local stopText = self.stopText
-				local reply = if stopText ~= nil
-					then stopText(recordings)
-					else Wire.encode {
-						recording_id = "rec-" .. recordings,
-						status = "completed",
-						artifacts = { video = self.source, manifest = directory .. "/manifest.json" },
-						warnings = {},
-					}
-				return { status = "answered", result = text(reply) }
-			end
-			return { status = "answered", result = text "ok" }
-		end,
-		close = function() end,
-	}
+	transport.call = function(tool: string, argumentsJson: string): Lute.StudioExchange
+		return exchange(self, tool, argumentsJson)
+	end
 	return self
 end
 
@@ -195,6 +199,7 @@ return {
 	held = held,
 	passed = passed,
 	text = text,
+	answered = answered,
 	failure = failure,
 	fake = fake,
 	session = session,

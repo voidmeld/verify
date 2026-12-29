@@ -2,6 +2,7 @@
 
 local Test = require "./harness"
 local F = require "./lib/ui-fixture"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Audit = require "../src/roblox/ui-audit"
 type Obj = F.Obj
@@ -446,18 +447,13 @@ describe("ui audit analyzer", function()
 			#cRep.violations,
 			cRep.omitted,
 		}):toEqual { 12, 20, 80, 5, 7 }
-		local function refuses(value: unknown, part: string)
-			local ok, problem = pcall(Audit.decode, value)
-			assert(not ok)
-			expect(tostring(problem)):toContain(part)
-		end
-		refuses({ schemaVersion = 2 }, "schemaVersion")
+		throws("schemaVersion", Audit.decode, { schemaVersion = 2 })
 		local base: Obj = { schemaVersion = 1, screen = { width = 10, height = 10 }, roots = {}, elements = { L(2) } }
-		refuses(base, "must equal its position")
+		throws("must equal its position", Audit.decode, base)
 		base.elements = { L(1, { parent = 1 }) }
-		refuses(base, "must name an earlier element")
+		throws("must name an earlier element", Audit.decode, base)
 		base.elements = { B(1, 0, 0, { next = { { direction = "sideways", path = "x" } } }) }
-		refuses(base, "up, down, left or right")
+		throws("up, down, left or right", Audit.decode, base)
 	end)
 end)
 

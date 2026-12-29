@@ -2,21 +2,28 @@
 
 local Test = require "./harness"
 local it, expect = Test.it, Test.expect
+local Roblox = require "../src/roblox"
 local Transition = require "../src/roblox/ui-style-transition"
 local Kit = require "./lib/style-fixture"
 local fixture = Kit.fixture
+
+local function measurements(reads: { [Roblox.Instance]: number }): number
+	local total = 0
+	for _, count in reads do
+		total += count
+	end
+	return total
+end
 
 it("rule and sheet disposal releases indexes and preserves independent scopes", function(own)
 	local f = fixture(own)
 	local a, b = f.mount(), f.mount()
 	f.settle()
 	a.rule:Destroy()
-	f.layout.step()
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(0, 0))
+	f.lays(a.frame, 0, 0)
 	expect(f.reads[b.frame] or 0):toBe(0)
 	b.sheet:Destroy()
-	f.layout.step()
-	expect(b.frame.AbsoluteSize):toEqual(f.types.Vector2.new(0, 0))
+	f.lays(b.frame, 0, 0)
 	a.root:Destroy()
 	table.remove(f.roots, 1)
 	f.settle()
@@ -31,32 +38,21 @@ it("repeated independent mounts and edits require bounded measurements", functio
 		local mounted = f.mount()
 		f.layout.step()
 		f.layout.step()
-		local measured = 0
-		for _, count in f.reads do
-			measured += count
-		end
+		local measured = measurements(f.reads)
 		expect(measured):toBe(1)
 		total += measured
 		table.clear(f.reads)
-		f.set(mounted.rule, "Size", f.types.UDim2.fromOffset(240, 120))
+		f.resize(mounted.rule, 240, 120)
 		f.layout.step()
-		measured = 0
-		for _, count in f.reads do
-			measured += count
-		end
-		expect(measured):toBe(1)
-		expect(mounted.frame.AbsoluteSize):toEqual(f.types.Vector2.new(240, 120))
+		expect(measurements(f.reads)):toBe(1)
+		f.sized(mounted.frame, 240, 120)
 		table.clear(f.reads)
 	end
 	expect(total):toBe(9)
 	local epoch = f.env.layoutEpoch()
 	f.env.invalidateLayout()
 	f.layout.step()
-	local measured = 0
-	for _, count in f.reads do
-		measured += count
-	end
-	expect(measured):toBe(9)
+	expect(measurements(f.reads)):toBe(9)
 	expect(f.env.layoutEpoch() > epoch):toBe(true)
 end)
 
@@ -64,6 +60,12 @@ it("live mount validation and style notifications visit only changed trees", fun
 	local f = fixture(own, true)
 	local mounts = {}
 	local expectedReads: number? = nil
+	local function untouched()
+		for _, previous in mounts do
+			assert((f.layoutReads[previous.frame] or 0) == 0, `old layout reads {f.layoutReads[previous.frame]}`)
+			assert((f.styleVisits[previous.frame] or 0) == 0, `old style visits {f.styleVisits[previous.frame]}`)
+		end
+	end
 	for _ = 1, 24 do
 		f.settle()
 		local mounted = f.mount()
@@ -80,21 +82,14 @@ it("live mount validation and style notifications visit only changed trees", fun
 		expect(count > 0):toBe(true)
 		expectedReads = expectedReads or count
 		expect(count):toBe(expectedReads)
-		for _, previous in mounts do
-			assert((f.layoutReads[previous.frame] or 0) == 0, `old layout reads {f.layoutReads[previous.frame]}`)
-			assert((f.styleVisits[previous.frame] or 0) == 0, `old style visits {f.styleVisits[previous.frame]}`)
-		end
+		untouched()
 		f.settle()
-		f.set(mounted.rule, "Size", f.types.UDim2.fromOffset(250, 125))
+		f.resize(mounted.rule, 250, 125)
 		table.clear(f.styleVisits)
-		f.layout.step()
-		expect(mounted.frame.AbsoluteSize):toEqual(f.types.Vector2.new(250, 125))
+		f.lays(mounted.frame, 250, 125)
 		expect(styledFires):toBe(1)
 		expect(propertyFires):toBe(1)
-		for _, previous in mounts do
-			assert((f.layoutReads[previous.frame] or 0) == 0, `old layout reads {f.layoutReads[previous.frame]}`)
-			assert((f.styleVisits[previous.frame] or 0) == 0, `old style visits {f.styleVisits[previous.frame]}`)
-		end
+		untouched()
 		table.insert(mounts, mounted)
 	end
 end)
@@ -103,19 +98,19 @@ it("geometry reads flush their own roots and leave independent dirty roots pendi
 	local f = fixture(own)
 	local a, b = f.mount(), f.mount()
 	f.settle()
-	f.set(a.rule, "Size", f.types.UDim2.fromOffset(240, 120))
-	f.set(b.rule, "Size", f.types.UDim2.fromOffset(360, 180))
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(240, 120))
+	f.resize(a.rule, 240, 120)
+	f.resize(b.rule, 360, 180)
+	f.sized(a.frame, 240, 120)
 	expect(f.layoutReads[b.frame] or 0):toBe(0)
 	expect(f.env.propertyOf(b.frame, "AbsoluteSize")):toEqual(f.types.Vector2.new(200, 100))
-	expect(b.frame.AbsoluteSize):toEqual(f.types.Vector2.new(360, 180))
+	f.sized(b.frame, 360, 180)
 	f.settle()
 	local invalid = f.env.createInstance("UITableLayout", { Parent = b.frame })
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(240, 120))
+	f.sized(a.frame, 240, 120)
 	expect((pcall(f.layout.step))):toBe(false)
 	invalid:Destroy()
-	f.set(b.rule, "Size", f.types.UDim2.fromOffset(400, 200))
-	expect(b.frame.AbsoluteSize):toEqual(f.types.Vector2.new(400, 200))
+	f.resize(b.rule, 400, 200)
+	f.sized(b.frame, 400, 200)
 end)
 
 it("failed style observations stay dirty until their rules are repaired", function(own)
@@ -127,9 +122,9 @@ it("failed style observations stay dirty until their rules are repaired", functi
 	expect((pcall(f.ui.step))):toBe(false)
 	expect((pcall(f.ui.step))):toBe(false)
 	mounted.rule.Selector = "Frame"
-	f.set(mounted.rule, "Size", f.types.UDim2.fromOffset(300, 150))
+	f.resize(mounted.rule, 300, 150)
 	f.ui.step()
-	expect(mounted.frame.AbsoluteSize):toEqual(f.types.Vector2.new(300, 150))
+	f.sized(mounted.frame, 300, 150)
 end)
 
 it("geometry readers share a flush within each root while other roots stay pending", function(own)
@@ -142,14 +137,14 @@ it("geometry readers share a flush within each root while other roots stay pendi
 		flushes += 1
 		flush(object)
 	end
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(200, 100))
-	expect(child.AbsoluteSize):toEqual(f.types.Vector2.new(200, 100))
+	f.sized(a.frame, 200, 100)
+	f.sized(child, 200, 100)
 	expect(flushes):toBe(1)
-	expect(b.frame.AbsoluteSize):toEqual(f.types.Vector2.new(200, 100))
+	f.sized(b.frame, 200, 100)
 	expect(flushes):toBe(2)
-	f.set(a.rule, "Size", f.types.UDim2.fromOffset(300, 150))
-	expect(child.AbsoluteSize):toEqual(f.types.Vector2.new(300, 150))
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(300, 150))
+	f.resize(a.rule, 300, 150)
+	f.sized(child, 300, 150)
+	f.sized(a.frame, 300, 150)
 	expect(flushes):toBe(3)
 	f.env.method(a.rule, "SetPropertyTransition")(
 		a.rule,
@@ -158,10 +153,10 @@ it("geometry readers share a flush within each root while other roots stay pendi
 	)
 	f.ui.styled(a.frame, "Size")
 	f.ui.styled(child, "Size")
-	f.set(a.rule, "Size", f.types.UDim2.fromOffset(400, 200))
+	f.resize(a.rule, 400, 200)
 	f.env.step(0.5)
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(350, 175))
-	expect(child.AbsoluteSize):toEqual(f.types.Vector2.new(350, 175))
+	f.sized(a.frame, 350, 175)
+	f.sized(child, 350, 175)
 	expect(flushes):toBe(4)
 end)
 
@@ -221,22 +216,22 @@ it("unread sheet edits coalesce scope work and reads reopen invalidation", funct
 		stamps += 1
 		stamp(object)
 	end
-	f.set(a.rule, "Size", f.types.UDim2.fromOffset(201, 101))
+	f.resize(a.rule, 201, 101)
 	local first = stamps
 	expect(first > 0):toBe(true)
 	for index = 2, 100 do
-		f.set(a.rule, "Size", f.types.UDim2.fromOffset(200 + index, 100 + index))
+		f.resize(a.rule, 200 + index, 100 + index)
 	end
 	expect(stamps):toBe(first)
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(300, 200))
+	f.sized(a.frame, 300, 200)
 	expect(f.layoutReads[b.frame] or 0):toBe(0)
-	f.set(a.rule, "Size", f.types.UDim2.fromOffset(400, 250))
+	f.resize(a.rule, 400, 250)
 	expect(stamps > first):toBe(true)
 	expect(f.ui.styled(a.frame, "Size")):toEqual(f.types.UDim2.fromOffset(400, 250))
 	local afterRead = stamps
-	f.set(a.rule, "Size", f.types.UDim2.fromOffset(500, 300))
+	f.resize(a.rule, 500, 300)
 	expect(stamps > afterRead):toBe(true)
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(500, 300))
+	f.sized(a.frame, 500, 300)
 end)
 
 it("lays out a styled tree whose folder holds padding without reading folder geometry", function(own)
@@ -245,8 +240,7 @@ it("lays out a styled tree whose folder holds padding without reading folder geo
 	local folder = f.env.createInstance("Folder", { Name = "StateTags", Parent = a.frame })
 	f.env.createInstance("UIPadding", { Parent = folder, PaddingLeft = f.types.UDim.new(0, 12) })
 	local child = f.env.createInstance("Frame", { Parent = a.frame })
-	f.layout.step()
-	expect(a.frame.AbsoluteSize):toEqual(f.types.Vector2.new(200, 100))
+	f.lays(a.frame, 200, 100)
 	expect(child.AbsolutePosition):toEqual(a.frame.AbsolutePosition)
 end)
 

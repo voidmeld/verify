@@ -96,6 +96,17 @@ describe("prejudge gate", function()
 	local policy: Evidence.PrejudgePolicy = { commit = "abc", views = views, clipBlock = 16 }
 	local steady = { grey(10), grey(11), grey(12), grey(13) }
 
+	local snapping = { grey(10), grey(10), grey(10), grey(200) }
+
+	local function capture(
+		frames: { string },
+		clips: { string },
+		path: string,
+		commit: string
+	): Evidence.PrejudgeCapture
+		return { frames = frames, clips = clips, receipts = { { path = path, commit = commit } } }
+	end
+
 	local function gate(
 		capture: Evidence.PrejudgeCapture,
 		frame: Codec.LumaPlane?,
@@ -126,11 +137,8 @@ describe("prejudge gate", function()
 	end)
 
 	it("admits a complete capture", function()
-		expect(gate({
-			frames = { "desktop/a.png" },
-			clips = { "desktop/a.mp4" },
-			receipts = { { path = "run.json", commit = "abc" } },
-		}, plane(40, 20, false), steady)):toEqual {}
+		local complete = capture({ "desktop/a.png" }, { "desktop/a.mp4" }, "run.json", "abc")
+		expect(gate(complete, plane(40, 20, false), steady)):toEqual {}
 	end)
 
 	it("reports every defect of a capture", function()
@@ -138,7 +146,7 @@ describe("prejudge gate", function()
 			frames = { "desktop/a.png", "other/b.png" },
 			clips = { "desktop/a.mp4" },
 			receipts = { { path = "old.json", commit = "def" }, { path = "blank.json" } },
-		}, plane(30, 20, true), { grey(10), grey(10), grey(10), grey(200) })):toEqual {
+		}, plane(30, 20, true), snapping)):toEqual {
 			"clip-snap",
 			"flat-frame",
 			"flat-frame",
@@ -152,9 +160,7 @@ describe("prejudge gate", function()
 			"unreadable-clip",
 			"unreadable-frame",
 		}
-		expect(gate({ frames = {}, clips = {}, receipts = { { path = "r", commit = "abc" } } }, nil)):toEqual {
-			"no-frames",
-		}
+		expect(gate(capture({}, {}, "r", "abc"), nil)):toEqual { "no-frames" }
 	end)
 
 	it("requires declared zero counts and present items to be observed", function()
@@ -196,30 +202,16 @@ describe("prejudge gate", function()
 					return string.find(path, "modal", 1, true) ~= nil
 				end,
 			}
-			expect(gate({
-				frames = { "desktop/modal.png" },
-				clips = { "desktop/a.mp4" },
-				receipts = { { path = "run.json", commit = "abc" } },
-			}, plane(40, 20, true), steady, exemptPolicy)):toEqual {}
-			expect(gate({
-				frames = { "desktop/modal.png", "desktop/outdoor.png" },
-				clips = {},
-				receipts = { { path = "run.json", commit = "abc" } },
-			}, plane(40, 20, true), nil, exemptPolicy)):toEqual { "flat-frame" }
-			expect(gate({
-				frames = { "desktop/modal.png" },
-				clips = { "desktop/a.mp4" },
-				receipts = { { path = "old.json", commit = "def" } },
-			}, plane(30, 20, true), { grey(10), grey(10), grey(10), grey(200) }, exemptPolicy)):toEqual {
-				"clip-snap",
-				"stale-receipt",
-				"view-size",
-			}
-			expect(gate({
-				frames = { "desktop/modal.png" },
-				clips = {},
-				receipts = { { path = "run.json", commit = "abc" } },
-			}, nil, nil, exemptPolicy)):toEqual { "unreadable-frame" }
+			local modal, clips = { "desktop/modal.png" }, { "desktop/a.mp4" }
+			local fresh = capture(modal, clips, "run.json", "abc")
+			expect(gate(fresh, plane(40, 20, true), steady, exemptPolicy)):toEqual {}
+			local mixed = capture({ "desktop/modal.png", "desktop/outdoor.png" }, {}, "run.json", "abc")
+			expect(gate(mixed, plane(40, 20, true), nil, exemptPolicy)):toEqual { "flat-frame" }
+			local stale = capture(modal, clips, "old.json", "def")
+			local refused = { "clip-snap", "stale-receipt", "view-size" }
+			expect(gate(stale, plane(30, 20, true), snapping, exemptPolicy)):toEqual(refused)
+			local unread = capture(modal, {}, "run.json", "abc")
+			expect(gate(unread, nil, nil, exemptPolicy)):toEqual { "unreadable-frame" }
 		end
 	)
 end)

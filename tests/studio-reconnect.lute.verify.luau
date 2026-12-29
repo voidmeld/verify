@@ -18,7 +18,17 @@ type World = {
 	reply: Reconnect.Exchange,
 }
 
-local function world(): (World, Reconnect.Connection)
+type Call = (name: string, arguments: string, deadline: number, replaySafe: boolean?) -> Reconnect.Exchange
+
+local function connection(callRaw: Call, close: (() -> ())?): Reconnect.Connection
+	return { alive = constant(true), close = close or function() end, callRaw = callRaw }
+end
+
+local function wrap(first: Reconnect.Connection?, open: (number) -> Reconnect.Connection, wait: ((number) -> ())?)
+	return Reconnect.wrap(first, { open = open, now = constant(0), wait = wait or function() end })
+end
+
+local function world(): (World, Reconnect.Connection, (number) -> Reconnect.Connection)
 	local self: World = {
 		calls = {},
 		opens = 0,
@@ -32,16 +42,12 @@ local function world(): (World, Reconnect.Connection)
 		if self.failOpen then
 			error("cannot reopen", 0)
 		end
-		return {
-			alive = constant(true),
-			close = function()
-				self.closes += 1
-			end,
-			callRaw = function(name, arguments, deadline): Reconnect.Exchange
-				table.insert(self.calls, name .. ":" .. arguments .. ":" .. deadline)
-				return self.reply
-			end,
-		}
+		return connection(function(name, arguments, deadline)
+			table.insert(self.calls, name .. ":" .. arguments .. ":" .. deadline)
+			return self.reply
+		end, function()
+			self.closes += 1
+		end)
 	end
 	local primary = Reconnect.wrap(open(10), {
 		open = open,
@@ -52,7 +58,7 @@ local function world(): (World, Reconnect.Connection)
 			self.time += seconds
 		end,
 	})
-	return self, primary
+	return self, primary, open
 end
 
 describe("Studio MCP lifetime", function()
@@ -70,34 +76,19 @@ describe("Studio MCP lifetime", function()
 	end)
 
 	it("reopens on the next call after a reset, and a close stays final", function()
-		local self, _ = world()
-		local connection = Reconnect.wrap(nil, {
-			open = function(_deadline): Reconnect.Connection
-				self.opens += 1
-				return {
-					alive = constant(true),
-					close = function()
-						self.closes += 1
-					end,
-					callRaw = function(): Reconnect.Exchange
-						return self.reply
-					end,
-				}
-			end,
-			now = constant(0),
-			wait = function() end,
-		})
+		local self, _, open = world()
+		local reopened = wrap(nil, open)
 		local before = self.opens
-		expect(connection.callRaw("read", "{}", 10).status):toBe "answered"
-		connection.reset()
+		expect(reopened.callRaw("read", "{}", 10).status):toBe "answered"
+		reopened.reset()
 		expect(self.closes):toBe(1)
-		expect(connection.alive()):toBe(false)
-		expect(connection.callRaw("read", "{}", 10).status):toBe "answered"
+		expect(reopened.alive()):toBe(false)
+		expect(reopened.callRaw("read", "{}", 10).status):toBe "answered"
 		expect(self.opens):toBe(before + 2)
-		expect(connection.alive()):toBe(true)
-		connection.close()
-		connection.reset()
-		expect(connection.callRaw("read", "{}", 10).status):toBe "unsent"
+		expect(reopened.alive()):toBe(true)
+		reopened.close()
+		reopened.reset()
+		expect(reopened.callRaw("read", "{}", 10).status):toBe "unsent"
 		expect(self.opens):toBe(before + 2)
 		expect(self.closes):toBe(2)
 	end)
@@ -105,21 +96,17 @@ describe("Studio MCP lifetime", function()
 	it("recovers a failed initial handshake before sending a tool", function()
 		local self, primary = world()
 		local attempts = 0
-		local connection = Reconnect.wrap(nil, {
-			open = function(_deadline): Reconnect.Connection
-				attempts += 1
-				if attempts == 1 then
-					error("handshake exited", 0)
-				end
-				return primary
-			end,
-			now = constant(0),
-			wait = function() end,
-		})
-		expect(connection.callRaw("read", "{}", 10).status):toBe "answered"
+		local recovered = wrap(nil, function()
+			attempts += 1
+			if attempts == 1 then
+				error("handshake exited", 0)
+			end
+			return primary
+		end)
+		expect(recovered.callRaw("read", "{}", 10).status):toBe "answered"
 		expect(attempts):toBe(2)
 		expect(#self.calls):toBe(1)
-		connection.close()
+		recovered.close()
 	end)
 
 	for _, during in { "wait", "open" } do
@@ -127,22 +114,18 @@ describe("Studio MCP lifetime", function()
 			local self, primary = world()
 			local replacement, replacementConnection = world()
 			self.reply = { status = "unanswered", lost = true }
-			local connection: Reconnect.Connection? = nil
-			connection = Reconnect.wrap(primary, {
-				open = function(_deadline): Reconnect.Connection
-					if during == "open" then
-						(assert(connection)).close()
-					end
-					return replacementConnection
-				end,
-				now = constant(0),
-				wait = function()
-					if during == "wait" then
-						(assert(connection)).close()
-					end
-				end,
-			})
-			local connected = assert(connection)
+			local connected: Reconnect.Connection
+			local function closeDuring(step: string)
+				if during == step then
+					connected.close()
+				end
+			end
+			connected = wrap(primary, function()
+				closeDuring "open"
+				return replacementConnection
+			end, function()
+				closeDuring "wait"
+			end)
 			connected.callRaw("read", "{}", 10, true)
 			expect(connected.alive()):toBe(false)
 			expect(#replacement.calls):toBe(0)
@@ -152,8 +135,7 @@ describe("Studio MCP lifetime", function()
 	end
 
 	local statuses: { "unsent" | "unanswered" } = { "unsent", "unanswered" }
-	for statusIndex = 1, #statuses do
-		local status: "unsent" | "unanswered" = statuses[statusIndex]
+	for _, status in statuses do
 		it("bounds reconnect attempts for " .. status .. " loss", function()
 			local self, primary = world()
 			self.reply = { status = status, lost = true, detail = "exited" }
@@ -245,28 +227,20 @@ describe("Studio MCP lifetime", function()
 			local opens, lost = 0, false
 			local function open(_deadline: number): Reconnect.Connection
 				opens += 1
-				return {
-					alive = constant(true),
-					close = function() end,
-					callRaw = function(_name, code, _limit): Reconnect.Exchange
-						local text = engine.run("Server", code)
-						if string.find(code, loseAt, 1, true) ~= nil and not lost then
-							lost = true
-							return { status = "unanswered", lost = true }
-						end
-						return { status = "answered", result = text }
-					end,
-				}
+				return connection(function(_name, code)
+					local text = engine.run("Server", code)
+					if string.find(code, loseAt, 1, true) ~= nil and not lost then
+						lost = true
+						return { status = "unanswered", lost = true }
+					end
+					return { status = "answered", result = text }
+				end)
 			end
-			local connection = Reconnect.wrap(open(10), { open = open, now = os.clock, wait = function() end })
+			local resumed = Reconnect.wrap(open(10), { open = open, now = os.clock, wait = function() end })
 			local outcome = Detached.run {
 				execute = function(_model, code, replaySafe): Detached.Reply
-					local reply = connection.callRaw("execute_luau", code, os.clock() + 300, replaySafe)
-					local text: string? = nil
-					if reply.result ~= nil then
-						assert(type(reply.result) == "string")
-						text = reply.result
-					end
+					local reply = resumed.callRaw("execute_luau", code, os.clock() + 300, replaySafe)
+					local text = if reply.result ~= nil then Brief.asString(reply.result) else nil
 					return { ok = reply.status == "answered", text = text, lost = reply.lost == true, expired = false }
 				end,
 				datamodel = "Server",

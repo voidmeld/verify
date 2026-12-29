@@ -9,31 +9,31 @@ local Scenario = require "../src/scenario"
 
 local PathWalk = Scenario.pathWalk
 
-type World = {
-	time: number,
-	here: Scenario.Point3?,
-	target: Scenario.Point3?,
-	requests: { { from: Scenario.Point3, to: Scenario.Point3 } },
-	legs: { Scenario.PathLeg },
-	path: (from: Scenario.Point3, to: Scenario.Point3) -> Scenario.PathAnswer,
-	leg: (leg: Scenario.PathLeg) -> string,
-}
-
 type P = Scenario.Point3
 type Answer = Scenario.PathAnswer
 type Leg = Scenario.PathLeg
 
+type World = {
+	time: number,
+	here: P?,
+	target: P?,
+	requests: { { from: P, to: P } },
+	legs: { Leg },
+	path: (from: P, to: P) -> Answer,
+	leg: (leg: Leg) -> string,
+}
+
 local SPEED = 10
 
-local function at(x: number, z: number, y: number?): Scenario.Point3
+local function at(x: number, z: number, y: number?): P
 	return { X = x, Y = y or 0, Z = z }
 end
 
-local function studs(a: Scenario.Point3, b: Scenario.Point3): number
+local function studs(a: P, b: P): number
 	return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2)
 end
 
-local function world(target: Scenario.Point3): World
+local function world(target: P): World
 	local self: World
 	local start: P? = at(0, 0)
 	local goal: P? = target
@@ -53,6 +53,26 @@ local function world(target: Scenario.Point3): World
 		end,
 	}
 	return self
+end
+
+local function direct(to: P): Answer
+	return { status = "ok", steps = { { point = to } } }
+end
+
+local function halfway(from: P, to: P): Answer
+	return { status = "ok", steps = { { point = at((from.X + to.X) / 2, to.Z / 2) }, { point = to } } }
+end
+
+local function refusing(refused: (from: P, to: P) -> boolean, answer: Answer): (P, P) -> Answer
+	return function(from: P, to: P): Answer
+		return if refused(from, to) then answer else direct(to)
+	end
+end
+
+local function beyond(reach: number): (P, P) -> boolean
+	return function(from: P, to: P): boolean
+		return studs(from, to) > reach
+	end
 end
 
 local function walk(self: World, options: Scenario.PathWalkOptions?): Scenario.PathWalkOutcome
@@ -130,12 +150,10 @@ describe("path walking", function()
 
 	it("shortens a request that times out, then walks on toward the target", function()
 		local self = world(at(100, 0))
+		local near = refusing(beyond(30), { status = "timed_out" })
 		self.path = function(from: P, to: P): Answer
 			self.time += 1
-			if studs(from, to) > 30 then
-				return { status = "timed_out" }
-			end
-			return { status = "ok", steps = { { point = to } } }
+			return near(from, to)
 		end
 		local outcome = walk(self)
 		expect({ outcome.ok, outcome.reason }):toEqual { true, "arrived" }
@@ -147,9 +165,8 @@ describe("path walking", function()
 		expect(outcome.shortened > 1 and outcome.replans == 0):toBe(true)
 
 		local never = world(at(100, 0))
-		never.path = function(): Answer
-			return { status = "timed_out", detail = "no answer" }
-		end
+		local silence: Answer = { status = "timed_out", detail = "no answer" }
+		never.path = constant(silence)
 		local failed = walk(never)
 		expect({ failed.reason, failed.detail, failed.legs }):toEqual { "path_timed_out", "no answer", 0 }
 	end)
@@ -166,19 +183,15 @@ describe("path walking", function()
 
 	it("tries other sides of the target when the near side cannot be reached", function()
 		local self = world(at(20, 0))
-		self.path = function(_: P, to: P): Answer
-			if to.X < 19 then
-				return { status = "unreachable", detail = "a wall" }
-			end
-			return { status = "ok", steps = { { point = to } } }
-		end
+		local wall: Answer = { status = "unreachable", detail = "a wall" }
+		self.path = refusing(function(_: P, to: P): boolean
+			return to.X < 19
+		end, wall)
 		local outcome = walk(self, { tolerance = 1, maxSeconds = 60, standoff = 6 })
 		expect(outcome.ok):toBe(true)
 		expect(outcome.requests):toBe(4)
 		local blocked = world(at(20, 0))
-		blocked.path = function(): Answer
-			return { status = "unreachable", detail = "a wall" }
-		end
+		blocked.path = constant(wall)
 		local failed = walk(blocked, { tolerance = 1, maxSeconds = 60, standoff = 6 })
 		expect({ failed.reason, failed.detail, failed.requests }):toEqual { "unreachable", "a wall", 8 }
 		blocked.requests = {}
@@ -196,7 +209,7 @@ describe("path walking", function()
 				elseif to.X > first and to.X < last then
 					return { status = "unreachable", detail = "a wall" }
 				end
-				return { status = "ok", steps = { { point = to } } }
+				return direct(to)
 			end
 			return walk(self), self
 		end
@@ -221,12 +234,7 @@ describe("path walking", function()
 	it("walks part of the way when the ground near the target is not loaded yet", function()
 		for _, standoff in { 0, 6 } do
 			local self = world(at(1000, 0))
-			self.path = function(from: P, to: P): Answer
-				if studs(from, to) > 130 then
-					return { status = "unreachable", detail = "no ground" }
-				end
-				return { status = "ok", steps = { { point = to } } }
-			end
+			self.path = refusing(beyond(130), { status = "unreachable", detail = "no ground" })
 			local outcome = walk(self, { tolerance = 1, maxSeconds = 200, standoff = standoff })
 			expect({ outcome.ok, outcome.reason, outcome.replans }):toEqual { true, "arrived", 0 }
 			expect(self.here):toEqual(at(1000 - standoff, 0))
@@ -240,12 +248,9 @@ describe("path walking", function()
 	it("says that a target is unreachable when its ground never loads or a wall stays around it", function()
 		local function failed(open: number): (Scenario.PathWalkOutcome, World)
 			local self = world(at(400, 0))
-			self.path = function(_: P, to: P): Answer
-				if to.X > open then
-					return { status = "unreachable", detail = "no path" }
-				end
-				return { status = "ok", steps = { { point = to } } }
-			end
+			self.path = refusing(function(_: P, to: P): boolean
+				return to.X > open
+			end, { status = "unreachable", detail = "no path" })
 			local outcome = walk(self, { tolerance = 1, maxSeconds = 600 })
 			expect({ outcome.ok, outcome.reason, outcome.detail }):toEqual { false, "unreachable", "no path" }
 			return outcome, self
@@ -263,9 +268,7 @@ describe("path walking", function()
 
 	it("plans again for a target that moved, without using up a replan", function()
 		local self = world(at(40, 0))
-		self.path = function(from: P, to: P): Answer
-			return { status = "ok", steps = { { point = at((from.X + to.X) / 2, to.Z / 2) }, { point = to } } }
-		end
+		self.path = halfway
 		local base = self.leg
 		self.leg = function(leg: Leg): string
 			local reason = base(leg)
@@ -339,9 +342,7 @@ describe("path walking", function()
 	it("follows a target only when it moved farther than the drift, and accepts the height it was given", function()
 		local function chase(moved: number, drift: number?): number
 			local self = world(at(40, 0))
-			self.path = function(from: P, to: P): Answer
-				return { status = "ok", steps = { { point = at((from.X + to.X) / 2, to.Z / 2) }, { point = to } } }
-			end
+			self.path = halfway
 			local base = self.leg
 			self.leg = function(leg: Leg): string
 				self.target = at(40, moved)
@@ -367,12 +368,7 @@ describe("path walking", function()
 
 	it("counts an answer that moves nobody as a replan instead of asking forever", function()
 		local self = world(at(100, 0))
-		self.path = function(from: P, to: P): Answer
-			if studs(from, to) > 60 then
-				return { status = "timed_out" }
-			end
-			return { status = "ok", steps = { { point = to } } }
-		end
+		self.path = refusing(beyond(60), { status = "timed_out" })
 		self.leg = constant "arrived"
 		local outcome = walk(self)
 		expect({ outcome.ok, outcome.reason, outcome.replans }):toEqual { false, "stalled", 4 }

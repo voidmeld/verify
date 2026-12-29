@@ -3,7 +3,7 @@
 local Test = require "./harness"
 local Brief = require "./brief"
 local constant = Brief.constant
-local Client = require "./client-probe"
+local UF = require "./lib/ui-fixture"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -114,51 +114,35 @@ return {
 ]==]
 
 local function stage(own: (() -> ...unknown) -> (), inset: { X: number, Y: number }): Stage
-	local roots: { Roblox.Instance } = {}
-	local placed: Roblox.PlaceRuntime? = nil
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = constant(roots),
-			viewport = constant { X = 800, Y = 600 },
-			screenArea = function(screen)
-				return assert(placed).screenArea(screen)
-			end,
-		},
-	})
-	own(bridge.close)
-	local engine = bridge.placeEngine()
-	local runtime = Client.runtime(own, bridge, engine, "Controls")
-	placed = runtime
-	local playerGui = Client.mount(roots, runtime)
+	local bridge, engine, runtime, playerGui = UF.screenAreaBridge(own, "Controls")
 	local input = Roblox.inputHost.simulated(bridge.environment, {
 		playerGui = playerGui,
 		inputService = engine.service "UserInputService",
 		layout = assert(bridge.layout),
-		inset = function()
-			return inset
-		end,
+		inset = constant(inset),
 		library = engine.datatypes,
 		activationWindowSeconds = 0.5,
 		read = assert(bridge.ui).styled,
 	})
 	own(input.close)
 	local built = Lute.chunk.load(SCENE, { environment = runtime.globals })()
-	local object: unknown = Vm.read(built, "button")
+	local function call(name: string, ...: unknown): unknown
+		return (Vm.invoke(Vm.read(built, name), ...))
+	end
 	local scene: Scene = {
-		button = object,
+		button = Vm.read(built, "button"),
 		shade = Vm.read(built, "shade"),
 		set = function(name: string, property: string, value: unknown)
-			Vm.invoke(Vm.read(built, "set"), name, property, value)
+			call("set", name, property, value)
 		end,
 		clicks = function(): number
-			local count: unknown = Vm.invoke(Vm.read(built, "clicks"))
-			return if type(count) == "number" then count else 0
+			return Brief.asNumber(call "clicks")
 		end,
 		mouse = function(button: string, x: number, y: number, down: boolean)
-			Vm.invoke(Vm.read(built, "mouse"), button, x, y, down)
+			call("mouse", button, x, y, down)
 		end,
 		wheel = function(x: number, y: number, delta: number)
-			Vm.invoke(Vm.read(built, "wheel"), x, y, delta)
+			call("wheel", x, y, delta)
 		end,
 	}
 	runtime.step(1 / 60)
@@ -166,11 +150,7 @@ local function stage(own: (() -> ...unknown) -> (), inset: { X: number, Y: numbe
 		return scene.button
 	end, {
 		playerGui = playerGui,
-		guiService = {
-			GetGuiInset = function()
-				return inset
-			end,
-		},
+		guiService = { GetGuiInset = constant(inset) },
 	})
 	local time = 0
 	local clock: Scenario.Clock = {

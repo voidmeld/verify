@@ -6,45 +6,48 @@ local F = require "./lib/ui-fixture"
 local constant, describe, it, expect = Brief.constant, Test.describe, Test.it, Test.expect
 local Environment = require "../src/roblox/environment"
 local Kit = require "./lib/layout-fixture"
-local box = Kit.box
+local box, rootBox, pad = Kit.box, Kit.root, Kit.pad
 local fixture, ctrl, mk = F.layoutEnv, F.attachLayout, F.mk
 local O, S, U2, U, V, V0, E = F.O, F.S, F.U2, F.U, F.V, F.T.Vector2.zero, F.E
 
+local function anchored()
+	local env = fixture()
+	local root = env.createInstance "ScreenGui"
+	local parent = box(env, root, 200, 100, { Position = O(10, 20) })
+	local props = { Position = U2(0.5, 3, 0.25, 4), Size = U2(0.5, 7, 0.5, 9), AnchorPoint = V(0.5, 0.5) }
+	return env, root, parent, mk(env, "Frame", parent, props)
+end
+
+local function worldLayers(properties: F.Obj?)
+	local env = fixture()
+	env.defineClass("LayerCollector", { super = "Instance", properties = { Enabled = true } })
+	env.defineClass("BillboardGui", { super = "LayerCollector", properties = properties })
+	local root = env.createInstance "Folder"
+	local screen = mk(env, "ScreenGui", root)
+	return env, root, screen, mk(env, "TextButton", screen, { Size = O(100, 100) })
+end
+
 describe("simulated GUI layout", function()
 	it("can explicitly exclude decorative world layers while refusing interactive world controls", function()
-		local env = fixture()
-		env.defineClass("LayerCollector", { super = "Instance", properties = { Enabled = true } })
-		env.defineClass("BillboardGui", { super = "LayerCollector" })
+		local env, root, screen, btn = worldLayers()
 		env.defineClass("GuiButton", { super = "GuiObject" })
 		env.defineClass("InteractiveControl", { super = "GuiButton" })
-		local root = env.createInstance "Folder"
-		local screen = mk(env, "ScreenGui", root)
-		local btn = mk(env, "TextButton", screen, { Size = O(100, 100) })
 		local bill = mk(env, "BillboardGui", root, { Enabled = true })
 		local deco = mk(env, "Frame", bill, { Active = false, Selectable = false })
 		local layout = ctrl(env, screen, { ignoreDecorativeWorldGui = true })
 		layout.step()
 		expect({ bill.Enabled, layout.objectsAtPosition(root, 20, 20) }):toEqual { true, { btn } }
 		deco.Active = true
-		expect(function()
-			layout.objectsAtPosition(root, 20, 20)
-		end):toThrow "requires BillboardGui"
+		Brief.throws("requires BillboardGui", layout.objectsAtPosition, root, 20, 20, nil)
 		deco.Active = false
 		local ctl = mk(env, "InteractiveControl", deco)
-		expect(function()
-			layout.objectsAtPosition(root, 20, 20)
-		end):toThrow "requires BillboardGui"
+		Brief.throws("requires BillboardGui", layout.objectsAtPosition, root, 20, 20, nil)
 		ctl.Visible = false
 		expect(layout.objectsAtPosition(root, 20, 20)):toEqual { btn }
 	end)
 
 	it("excludes disabled world GUI layers but refuses enabled unsupported input", function()
-		local env = fixture()
-		env.defineClass("LayerCollector", { super = "Instance", properties = { Enabled = true } })
-		env.defineClass("BillboardGui", { super = "LayerCollector", properties = { Enabled = false } })
-		local root = env.createInstance "Folder"
-		local screen = mk(env, "ScreenGui", root)
-		local btn = mk(env, "TextButton", screen, { Size = O(100, 100) })
+		local env, root, screen, btn = worldLayers { Enabled = false }
 		local bill = mk(env, "BillboardGui", root, { Enabled = false })
 		mk(env, "TextButton", bill, { Size = O(100, 100) })
 		local layout = ctrl(env, screen)
@@ -54,9 +57,7 @@ describe("simulated GUI layout", function()
 			{ btn },
 		}
 		bill.Enabled = true
-		expect(function()
-			layout.objectsAtPosition(root, 20, 20)
-		end):toThrow "requires BillboardGui"
+		Brief.throws("requires BillboardGui", layout.objectsAtPosition, root, 20, 20, nil)
 	end)
 
 	it("gradient offsets keep layout cached while callback geometry writes reflow", function()
@@ -104,8 +105,7 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("publication callbacks and later steps use current sizes", function()
-		local env = fixture()
-		local root = box(env, nil, 100, 100)
+		local env, root = rootBox(100, 100)
 		local child = mk(env, "Frame", root, { Size = S(0.5, 0.5) })
 		local layout = ctrl(env, root)
 		local conn = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
@@ -120,8 +120,7 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("a failed measurement does not retain sizes for the next step", function()
-		local env = fixture()
-		local root = box(env, nil, 100, 100)
+		local env, root = rootBox(100, 100)
 		local child, fail = mk(env, "Frame", root, { Size = S(0.5, 0.5) }), true
 		local layout = ctrl(env, root, {
 			read = function(o, p)
@@ -146,8 +145,7 @@ describe("simulated GUI layout", function()
 				{ "Left", true, 20, V(40, 0), V(20, 20) },
 			}
 		do
-			local env = fixture()
-			local root = box(env, nil, 100, 100)
+			local env, root = rootBox(100, 100)
 			local list = mk(env, "UIListLayout", root, {
 				FillDirection = "Horizontal",
 				HorizontalFlex = "SpaceEvenly",
@@ -238,15 +236,7 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("matches native scale and padding observations at a nonzero screen origin", function()
-		local env = fixture()
-		local root = env.createInstance "ScreenGui"
-		local parent = box(env, root, 200, 100, { Position = O(10, 20) })
-		local child = mk(
-			env,
-			"Frame",
-			parent,
-			{ Position = U2(0.5, 3, 0.25, 4), Size = U2(0.5, 7, 0.5, 9), AnchorPoint = V(0.5, 0.5) }
-		)
+		local env, root, parent, child = anchored()
 		local layout = ctrl(env, root, { origin = constant { X = 0, Y = -58 } })
 		layout.step()
 		expect({ parent.AbsolutePosition, child.AbsolutePosition, child.AbsoluteSize }):toEqual {
@@ -268,15 +258,7 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("resolves nested scale, offsets and anchor points on each frame", function()
-		local env = fixture()
-		local root = env.createInstance "ScreenGui"
-		local parent = box(env, root, 200, 100, { Position = O(10, 20) })
-		local child = mk(
-			env,
-			"Frame",
-			parent,
-			{ Position = U2(0.5, 3, 0.25, 4), Size = U2(0.5, 7, 0.5, 9), AnchorPoint = V(0.5, 0.5) }
-		)
+		local env, root, parent, child = anchored()
 		local layout = ctrl(env, root)
 		layout.step()
 		expect({ child.AbsoluteSize, child.AbsolutePosition }):toEqual { V(107, 59), V(59.5, 19.5) }
@@ -286,14 +268,8 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("lays out visible siblings in stable order with padding and alignment", function()
-		local env = fixture()
-		local root = box(env, nil, 200, 100)
-		mk(
-			env,
-			"UIPadding",
-			root,
-			{ PaddingLeft = U(0, 10), PaddingRight = U(0, 10), PaddingTop = U(0, 6), PaddingBottom = U(0, 4) }
-		)
+		local env, root = rootBox(200, 100)
+		pad(env, root, 10, 10, 6, 4)
 		local list = mk(env, "UIListLayout", root, {
 			FillDirection = "Horizontal",
 			SortOrder = "LayoutOrder",
@@ -312,8 +288,7 @@ describe("simulated GUI layout", function()
 	end)
 
 	it("scales descendants and applies minimum and maximum size constraints", function()
-		local env = fixture()
-		local root = box(env, nil, 200, 100)
+		local env, root = rootBox(200, 100)
 		mk(env, "UIScale", root, { Scale = 0.5 })
 		local child = mk(env, "Frame", root, { Size = U2(0.5, 10, 1, 20) })
 		mk(env, "UISizeConstraint", child, { MinSize = V(120, 0), MaxSize = V(200, 80) })

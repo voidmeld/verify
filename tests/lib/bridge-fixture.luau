@@ -14,11 +14,10 @@ local UiFakes = require "../../src/roblox/ui-fakes"
 
 local property, class = Fixture.property, Fixture.class
 
-local function database(): Reflection.Database
-	local classes: { [string]: Reflection.Class } = {
+local function interfaceClasses(): { [string]: Reflection.Class }
+	return {
 		Instance = class("Instance", nil, { property("Name", "String") }, { "NotCreatable" }),
 		Folder = class("Folder", "Instance"),
-		PlayerGui = class("PlayerGui", "Instance"),
 		GuiObject = class(
 			"GuiObject",
 			"Instance",
@@ -26,14 +25,19 @@ local function database(): Reflection.Database
 			{ "NotCreatable" }
 		),
 		Frame = class("Frame", "GuiObject"),
-		TextLabel = class("TextLabel", "GuiObject", {
-			property("Text", "String"),
-			property("TextBounds", "Vector2"),
-			{ Name = "TextFits", Datatype = "Bool", Scriptability = "Read", Tags = { "ReadOnly" } },
-			property("Mass", "float"),
-		}),
 		GuiService = class("GuiService", "Instance", { property("SelectedObject", "Ref") }, { "Service" }),
 	}
+end
+
+local function database(): Reflection.Database
+	local classes = interfaceClasses()
+	classes.PlayerGui = class("PlayerGui", "Instance")
+	classes.TextLabel = class("TextLabel", "GuiObject", {
+		property("Text", "String"),
+		property("TextBounds", "Vector2"),
+		{ Name = "TextFits", Datatype = "Bool", Scriptability = "Read", Tags = { "ReadOnly" } },
+		property("Mass", "float"),
+	})
 	classes.GuiObject.DefaultProperties.Visible = true
 	classes.GuiObject.DefaultProperties.Selectable = true
 	classes.TextLabel.DefaultProperties.Text = "Label"
@@ -70,4 +74,4 @@ local function plain(options: Environment.Options?): Environment.Environment
 	return Environment.create(settings)
 end
 
-return { bridge = bridge, plain = plain }
+return { bridge = bridge, interfaceClasses = interfaceClasses, plain = plain }

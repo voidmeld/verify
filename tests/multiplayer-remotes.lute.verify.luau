@@ -7,6 +7,7 @@ local Remotes = require "../src/roblox/multiplayer-remotes"
 local boot = require "./multiplayer-fixture"
 local W = require "./lib/input-world"
 local REMOTES, printed, message, remote, call = W.REMOTES, W.printed, W.failMsg, W.remote, W.rcall
+local direct, make = W.call, W.mk
 
 local function refusal(place: Roblox.MultiplayerPlace): string
 	return message(pcall(function(): nil
@@ -56,8 +57,7 @@ describe("remotes of a multiplayer place", function()
 			]],
 		})
 		local ada = place.client "client-1"
-		local object = remote(ada, "Event")
-		ada.engine.environment.method(object, "FireServer")(object)
+		direct(ada, remote(ada, "Event"), "FireServer")
 		place.step()
 		expect(printed(place, "client-1")):toEqual {}
 		place.step()
@@ -85,8 +85,7 @@ describe("remotes of a multiplayer place", function()
 		expect(answer):toEqual { list = { "changed" } }
 		expect(source.list):toEqual { "kept" }
 		expect({ call(ada, "Ask", "InvokeServer", "same", ada.player) }):toEqual { true, true }
-		local created = ada.engine.newInstance "Folder"
-		created.Parent = ada.engine.service "Workspace"
+		local created = make(ada, "Folder", nil, W.ws(ada))
 		expect(call(ada, "Ask", "InvokeServer", "local", created)):toBe(true)
 		expect({ call(ada, "Ask", "InvokeServer", "keys", { [remote(ada, "Event")] = true }) }):toEqual {
 			"string",
@@ -160,7 +159,7 @@ describe("remotes of a multiplayer place", function()
 		local answered: unknown = nil
 		local ask = remote(ada, "Ask")
 		ada.engine.environment.scheduler.spawn(function()
-			answered = ada.engine.environment.method(ask, "InvokeServer")(ask, 4)
+			answered = direct(ada, ask, "InvokeServer", 4)
 		end)
 		place.sleep(0.1)
 		expect(answered):toBe(nil)
@@ -179,8 +178,7 @@ describe("remotes of a multiplayer place", function()
 		local target = remote(ada, "Event")
 		ada.run(function()
 			for _ = 1, Remotes.QUEUE_LIMIT + 2 do
-				local fire = ada.engine.environment.method(target, "FireServer")
-				fire(target, 1)
+				direct(ada, target, "FireServer", 1)
 			end
 		end)
 		expect(#place.lines()):toBe(0)
@@ -190,7 +188,7 @@ describe("remotes of a multiplayer place", function()
 		place.server.run(function()
 			local object = remote(place.server, "Event")
 			for _ = 1, Remotes.QUEUE_LIMIT + 2 do
-				place.server.engine.environment.method(object, "FireClient")(object, ada.serverPlayer)
+				direct(place.server, object, "FireClient", ada.serverPlayer)
 			end
 		end)
 		place.sleep(0.1)
@@ -218,9 +216,8 @@ describe("remotes of a multiplayer place", function()
 		call(place.server, "Loose", "FireAllClients", string.rep("x", 1001))
 		place.sleep(0.1)
 		expect(received):toEqual { "small" }
-		local object = remote(place.server, "Loose")
-		local fire = place.server.engine.environment.method(object, "FireAllClients")
-		expect(message(pcall(fire, object, string.rep("x", 998)))):toContain "an unreliable payload of between 998 and 1004 bytes"
+		local loose = remote(place.server, "Loose")
+		expect(message(pcall(direct, place.server, loose, "FireAllClients", string.rep("x", 998)))):toContain "an unreliable payload of between 998 and 1004 bytes"
 		expect(refusal(place)):toContain "server: unsupported_remote_argument"
 	end)
 
@@ -231,16 +228,11 @@ describe("remotes of a multiplayer place", function()
 		expect(message(pcall(call, ada, "Event", "FireAllClients"))):toBe "FireAllClients can only be called from the server"
 		expect(message(pcall(call, ada, "Ask", "InvokeClient", ada.player))):toBe "InvokeClient can only be called from the server"
 		expect(message(pcall(call, place.server, "Event", "FireClient", "Ada"))):toBe "FireClient: player argument must be a Player object"
-		local own_remote = ada.engine.newInstance "RemoteEvent"
-		own_remote.Name = "Mine"
-		own_remote.Parent = ada.engine.service "ReplicatedStorage"
-		local fire = ada.engine.environment.method(own_remote, "FireServer")
-		expect(message(pcall(fire, own_remote))):toContain "Mine exists only on client-1"
+		local mine = make(ada, "RemoteEvent", "Mine", W.rs(ada))
+		expect(message(pcall(direct, ada, mine, "FireServer"))):toContain "Mine exists only on client-1"
 		expect(refusal(place)):toContain "unsupported_remote"
-		local stored = place.server.engine.newInstance "RemoteEvent"
-		stored.Parent = place.server.engine.service "ServerStorage"
-		local all = place.server.engine.environment.method(stored, "FireAllClients")
-		expect(message(pcall(all, stored))):toContain "is not in a container that replicates to client-1"
+		local stored = make(place.server, "RemoteEvent", nil, place.server.engine.service "ServerStorage")
+		expect(message(pcall(direct, place.server, stored, "FireAllClients"))):toContain "is not in a container that replicates to client-1"
 		expect(refusal(place)):toContain "unsupported_remote"
 		place.step()
 	end)
@@ -254,13 +246,11 @@ describe("remotes of a multiplayer place", function()
 				end)
 			]],
 		}, { network = { delaySeconds = 0.05 } })
-		local part = place.server.engine.newInstance "Part"
-		part.Parent = place.server.engine.service "ServerStorage"
+		local part = make(place.server, "Part", nil, place.server.engine.service "ServerStorage")
 		local event = remote(place.server, "Event")
-		local fire = place.server.engine.environment.method(event, "FireAllClients")
 		place.server.engine.environment.scheduler.defer(function()
-			fire(event, { 1, part, 3 })
-			fire(event, { 4, 5 })
+			direct(place.server, event, "FireAllClients", { 1, part, 3 })
+			direct(place.server, event, "FireAllClients", { 4, 5 })
 		end)
 		place.sleep(0.2)
 		expect(printed(place, "client-1")):toEqual { "3 1 nil 3", "2 4 5 nil" }
@@ -293,8 +283,7 @@ describe("remotes of a multiplayer place", function()
 		local waiting = ""
 		place.server.engine.environment.scheduler.spawn(function()
 			local ask = remote(place.server, "Ask")
-			local invoke = place.server.engine.environment.method(ask, "InvokeClient")
-			waiting = message(pcall(invoke, ask, ada.serverPlayer, "wait"))
+			waiting = message(pcall(direct, place.server, ask, "InvokeClient", ada.serverPlayer, "wait"))
 		end)
 		place.sleep(0.1)
 		place.respawn "client-1"
@@ -341,8 +330,7 @@ describe("remotes of a multiplayer place", function()
 		local object = remote(place.server, "Ask")
 		local outcome: { unknown } = {}
 		place.server.engine.environment.scheduler.spawn(function()
-			local invoke = place.server.engine.environment.method(object, "InvokeClient")
-			outcome = { pcall(invoke, object, ada.serverPlayer) }
+			outcome = { pcall(direct, place.server, object, "InvokeClient", ada.serverPlayer) }
 		end)
 		place.sleep(0.2)
 		expect(#outcome):toBe(0)

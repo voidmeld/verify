@@ -2,18 +2,12 @@
 
 local Verify = require "../src/core"
 
-type Artifact = Verify.Artifact
-type BatchOutcome = Verify.BatchOutcome
-type BatchStatus = Verify.BatchStatus
-type PlanBatch = Verify.PlanBatch
-type Report = Verify.Report
-
 export type UnitRun = (harness: Verify.Harness) -> ()
 
 export type Fault = {
 	batch: string?,
 	attempt: number?,
-	status: BatchStatus,
+	status: Verify.BatchStatus,
 	detail: string?,
 	report: unknown?,
 }
@@ -47,15 +41,8 @@ export type FakeHost = Verify.Host & {
 
 local DEFAULT_CAPABILITIES = { "in-memory" }
 
-local function matches(fault: Fault, batch: PlanBatch, attempt: number): boolean
-	if fault.batch ~= nil and fault.batch ~= batch.id then
-		return false
-	end
-	return if fault.attempt ~= nil and fault.attempt ~= attempt then false else true
-end
-
-local function contains(values: { string }?, value: string): boolean
-	return if values == nil then false else table.find(values, value) ~= nil
+local function matches(fault: Fault, batch: Verify.PlanBatch, attempt: number): boolean
+	return (fault.batch == nil or fault.batch == batch.id) and (fault.attempt == nil or fault.attempt == attempt)
 end
 
 local function create(options: Options): FakeHost
@@ -80,7 +67,7 @@ local function create(options: Options): FakeHost
 	local attempts: { [string]: number } = {}
 	local dispatched: { string } = {}
 
-	local function failed(unit: Verify.PlanUnit, phase: "load" | "registration", message: string): Report
+	local function failed(unit: Verify.PlanUnit, phase: "load" | "registration", message: string): Verify.Report
 		return Verify.syntheticReport {
 			executor = name,
 			environment = environment,
@@ -93,8 +80,8 @@ local function create(options: Options): FakeHost
 			message = message,
 		}
 	end
-	local function reportFor(batch: PlanBatch): Report
-		local reports: { Report } = {}
+	local function reportFor(batch: Verify.PlanBatch): Verify.Report
+		local reports: { Verify.Report } = {}
 		for _, unit in batch.units do
 			offset += latency[unit.id] or 0
 			local run = options.units[unit.id]
@@ -126,7 +113,7 @@ local function create(options: Options): FakeHost
 		return Verify.merge(reports, name, environment)
 	end
 
-	local function runBatch(batch: PlanBatch): BatchOutcome
+	local function runBatch(batch: Verify.PlanBatch): Verify.BatchOutcome
 		local attempt = (attempts[batch.id] or 0) + 1
 		attempts[batch.id] = attempt
 		table.insert(dispatched, batch.id)
@@ -159,7 +146,7 @@ local function create(options: Options): FakeHost
 	end
 
 	if options.artifactPrefix ~= nil or options.artifactFailsFor ~= nil then
-		host.artifact = function(unitId: string, artifact: Artifact): Artifact
+		host.artifact = function(unitId: string, artifact: Verify.Artifact): Verify.Artifact
 			if options.artifactFailsFor ~= nil and artifact.name == options.artifactFailsFor then
 				error(("the fake artifact sink refused %q"):format(artifact.name), 0)
 			end
@@ -175,24 +162,18 @@ local function create(options: Options): FakeHost
 		end
 	end
 
-	host.runBatches = function(batches: { PlanBatch }, deliver: (number, BatchOutcome) -> ())
-		local outcomes: { { index: number, outcome: BatchOutcome, id: string } } = {}
+	host.runBatches = function(batches: { Verify.PlanBatch }, deliver: (number, Verify.BatchOutcome) -> ())
+		local outcomes: { { index: number, outcome: Verify.BatchOutcome, id: string } } = {}
 		for _, batch in batches do
 			table.insert(outcomes, { index = batch.index, outcome = runBatch(batch), id = batch.id })
 		end
-		if completionOrder == "reverse" then
-			local reversed: typeof(outcomes) = {}
-			for position = #outcomes, 1, -1 do
-				table.insert(reversed, outcomes[position])
-			end
-			outcomes = reversed
-		end
-		for _, entry in outcomes do
-			if contains(options.dropped, entry.id) then
+		for position = 1, #outcomes do
+			local entry = outcomes[if completionOrder == "reverse" then #outcomes + 1 - position else position]
+			if table.find(options.dropped or {}, entry.id) ~= nil then
 				continue
 			end
 			deliver(entry.index, entry.outcome)
-			if contains(options.duplicated, entry.id) then
+			if table.find(options.duplicated or {}, entry.id) ~= nil then
 				deliver(entry.index, entry.outcome)
 			end
 		end

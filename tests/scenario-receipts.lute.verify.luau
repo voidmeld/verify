@@ -14,14 +14,14 @@ local Scenario = require "../src/lute/studio-scenario"
 local Place = require "../src/scenario"
 local Wire = require "../src/lute/wire"
 
+local throws = require("./brief").throws
 local DONE, held = Scripted.DONE, Scripted.held
-local settings, readRun, refusedRun, driving =
-	Recorded.settings, Recorded.readRun, Recorded.refusedRun, Recorded.driving
+local prepared, readRun, refusedRun, driving =
+	Recorded.prepared, Recorded.readRun, Recorded.refusedRun, Recorded.driving
 
 describe("receipts of runs that never started", function()
 	it("leaves a started receipt, not ok, for a host that dies during the run", function(_, context)
-		local root = temporary(context, "verify-receipt-started")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config, root = prepared(context, "verify-receipt-started")
 		config.device = "desktop"
 		config.case = { hour = 22 }
 		config.checks = Place.checks.define { reported = { "console_clean" } }
@@ -48,9 +48,7 @@ describe("receipts of runs that never started", function()
 	end)
 
 	it("writes the reason when the lock is held by another owner", function(_, context)
-		local root = temporary(context, "verify-receipt-lock")
-		local self = Scripted.fake(root, { DONE })
-		local config = settings(self, root)
+		local config, root, self = prepared(context, "verify-receipt-lock", { DONE })
 		config.lock = { path = root .. "/lock", owner = "worker" }
 		config.device = "desktop"
 		config.case = { hour = 22 }
@@ -73,8 +71,7 @@ describe("receipts of runs that never started", function()
 	end)
 
 	it("writes the reason when the attachment is refused", function(_, context)
-		local root = temporary(context, "verify-receipt-attach")
-		local config = settings(Scripted.fake(root, { DONE }), root)
+		local config = prepared(context, "verify-receipt-attach", { DONE })
 		config.attach.studioId = "studio-b"
 		local run = refusedRun(config)
 		expect(run.stage):toBe "attach"
@@ -82,8 +79,7 @@ describe("receipts of runs that never started", function()
 	end)
 
 	it("names both places when the open place is another one", function(_, context)
-		local root = temporary(context, "verify-receipt-place")
-		local config = settings(Scripted.fake(root, { DONE }), root)
+		local config = prepared(context, "verify-receipt-place", { DONE })
 		config.place = { placeId = "13", localFile = "gallery.rbxl" }
 		local run = refusedRun(config)
 		expect(run.stage):toBe "attach"
@@ -91,8 +87,7 @@ describe("receipts of runs that never started", function()
 	end)
 
 	it("writes the reason when preparation or the build check raises", function(_, context)
-		local root = temporary(context, "verify-receipt-prepare")
-		local config = settings(Scripted.fake(root, { DONE }), root)
+		local config = prepared(context, "verify-receipt-prepare", { DONE })
 		config.prepare = function(): (Checkpoints.Options, Core.EvidenceBuild)
 			error("the build is stale", 0)
 		end
@@ -101,23 +96,16 @@ describe("receipts of runs that never started", function()
 	end)
 
 	it("refuses undeclared checks before it reserves a directory", function(_, context)
-		local root = temporary(context, "verify-receipt-undeclared")
-		local config = settings(Scripted.fake(root, { DONE }), root)
+		local config, root = prepared(context, "verify-receipt-undeclared", { DONE })
 		Lute.chunk.load("config.checks = { reported = { 'console_clean' } }", { environment = { config = config } })()
-		local ok, reason: unknown = pcall(Scenario.record, config)
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "scenario checks needs the result of Scenario.checks.define"
+		throws("scenario checks needs the result of Scenario.checks.define", Scenario.record, config)
 		expect(fs.exists(root .. "/sample-1")):toBe(false)
 	end)
 
 	it("refuses to record from Play before it reserves a directory", function(_, context)
-		local root = temporary(context, "verify-receipt-play")
-		local self = Scripted.fake(root, { held "entry", DONE })
-		local config = settings(self, root)
+		local config, root, self = prepared(context, "verify-receipt-play")
 		config.attach.mode = "play"
-		local ok, reason: unknown = pcall(Scenario.record, config)
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "recorded scenarios start in Edit"
+		throws("recorded scenarios start in Edit", Scenario.record, config)
 		expect(#self.events):toBe(0)
 		expect(fs.exists(root .. "/sample-1")):toBe(false)
 	end)
@@ -126,7 +114,7 @@ describe("receipts of runs that never started", function()
 		local root = temporary(context, "verify-receipt-second-attach")
 		local function listing(silent: number, runId: string): (Scenario.RecordOptions, () -> number)
 			local self = Scripted.fake(root, { held "entry", DONE })
-			local config = settings(self, root)
+			local config = Recorded.settings(self, root)
 			config.runId = runId
 			local lists = 0
 			local base = self.transport.call
@@ -157,13 +145,10 @@ describe("receipts of runs that never started", function()
 	end)
 
 	it("refuses to reuse a run id and leaves the earlier receipt alone", function(_, context)
-		local root = temporary(context, "verify-receipt-reuse")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-receipt-reuse")
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(true)
-		local ok, reason: unknown = pcall(Scenario.record, config)
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "use a run id without a directory"
+		throws("use a run id without a directory", Scenario.record, config)
 		expect(readRun(receipt.path).ok):toBe(true)
 	end)
 end)
@@ -175,17 +160,12 @@ describe("declared checks in a receipt", function()
 	}
 
 	it("records the rows, the measurements and the observations of a passing run", function(_, context)
-		local root = temporary(context, "verify-checks-pass")
-		local self = Scripted.fake(root, { held "entry", DONE })
+		local config, root, self = prepared(context, "verify-checks-pass")
 		self.replies["read frames"] = '{"jumps":0}'
-		local config = settings(self, root)
 		config.checks = declared
-		local base = config.prepare
-		config.prepare = function(session, directory)
-			local drive, build = base(session, directory)
+		driving(config, function(drive)
 			drive.observers = { { name = "plate frames", install = "watch", read = "read frames" } }
-			return drive, build
-		end
+		end)
 		config.judge = function(): Scenario.Judgment
 			return {
 				ok = true,
@@ -217,8 +197,7 @@ describe("declared checks in a receipt", function()
 	end)
 
 	it("fails a run whose judge says nothing about a declared check", function(_, context)
-		local root = temporary(context, "verify-checks-silent")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-checks-silent")
 		config.checks = declared
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(false)
@@ -229,8 +208,7 @@ describe("declared checks in a receipt", function()
 	end)
 
 	it("reports every declared check when the judge raises", function(_, context)
-		local root = temporary(context, "verify-checks-raise")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-checks-raise")
 		config.checks = declared
 		config.judge = function(): Scenario.Judgment
 			error("no result", 0)
@@ -241,8 +219,7 @@ describe("declared checks in a receipt", function()
 	end)
 
 	it("fails a reported row without a declaration and a malformed measurement", function(_, context)
-		local root = temporary(context, "verify-checks-row")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-checks-row")
 		config.judge = function(): Scenario.Judgment
 			return {
 				ok = true,
@@ -256,27 +233,21 @@ describe("declared checks in a receipt", function()
 	end)
 
 	it("fails a run with a failed observer or a hold that timed out", function(_, context)
-		local root = temporary(context, "verify-checks-observer")
-		local self = Scripted.fake(root, { held "entry", DONE })
+		local config, _, self = prepared(context, "verify-checks-observer")
 		self.errors["read frames"] = "monitor is gone"
 		self.replies["release:entry"] = "late|entry"
-		local config = settings(self, root)
-		local base = config.prepare
-		config.prepare = function(session, directory)
-			local drive, build = base(session, directory)
+		driving(config, function(drive)
 			local frames: Checkpoints.Observer = { name = "frames", read = "read frames" }
 			drive.observers = table.freeze { table.freeze(frames) }
-			return drive, build
-		end
+		end)
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(false)
 		expect(receipt.detail):toBe "the hold at entry ended before the driver released it; observer frames: read: monitor is gone (answered)"
 	end)
 
 	it("fails a run that missed a hold which nobody listed as expected", function(_, context)
-		local root = temporary(context, "verify-checks-missed-hold")
 		local states = { '{"checkpoint":"exit","held":true,"holds":["entry","exit"]}', DONE }
-		local config = settings(Scripted.fake(root, states), root)
+		local config = prepared(context, "verify-checks-missed-hold", states)
 		driving(config, function(drive)
 			drive.expected = nil
 		end)
@@ -294,7 +265,7 @@ describe("declared checks in a receipt", function()
 		local root = temporary(context, "verify-checks-unfinished")
 		local function unusable(runId: string, change: (Scripted.Fake, Scenario.RecordOptions) -> ()): { string }
 			local self = Scripted.fake(root, { held "entry", DONE })
-			local config = settings(self, root)
+			local config = Recorded.settings(self, root)
 			config.runId = runId
 			driving(config, function(drive)
 				drive.reset = "reset"
@@ -318,8 +289,7 @@ describe("declared checks in a receipt", function()
 	end)
 
 	it("fails a run whose evidence report did not pass", function(_, context)
-		local root = temporary(context, "verify-checks-evidence")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-checks-evidence")
 		config.judge = function(outcome): Scenario.Judgment
 			table.insert(outcome.checkpoints, outcome.checkpoints[1])
 			return { ok = true }
@@ -330,8 +300,7 @@ describe("declared checks in a receipt", function()
 	end)
 
 	it("keeps the receipt when a judge field repeats a receipt field or cannot be written", function(_, context)
-		local root = temporary(context, "verify-checks-fields")
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-checks-fields")
 		config.judge = function(): Scenario.Judgment
 			return { ok = true, fields = { status = "mine", ratio = math.nan, note = "kept" } }
 		end
@@ -349,7 +318,7 @@ describe("sweeps over several axes", function()
 	local desktop, phone = Viewport.profile "desktop", Viewport.profile "phone_portrait"
 
 	local function sweepOptions(self: Scripted.Fake, root: string, axes: { Scenario.Axis }?): Scenario.SweepOptions
-		local base = settings(self, root)
+		local base = Recorded.settings(self, root)
 		for _, view in { desktop, phone } do
 			self.replies[Viewport.source(view)] = Viewport.marker(view)
 			self.replies[Viewport.scaling(view)] = "viewport-scaling:FitToWindow"
@@ -440,11 +409,12 @@ describe("sweeps over several axes", function()
 		locked.lock = { path = root .. "/lock", owner = "worker" }
 		fs.writeStringToFile(root .. "/lock", "other")
 		local refused = Scenario.sweep(locked)
-		expect(assert(refused.entries[1].receipt).stage):toBe "lock"
+		local receipt = assert(refused.entries[1].receipt)
+		expect(receipt.stage):toBe "lock"
 		expect(refused.failed):toEqual { "desktop" }
 		expect(refused.entries[1].case):toEqual { name = "desktop", viewport = desktop, values = {} }
-		expect(readRun(assert(refused.entries[1].receipt).path).stage):toBe "lock"
-		expect(readRun(assert(refused.entries[1].receipt).path).case):toBe(nil)
+		expect(readRun(receipt.path).stage):toBe "lock"
+		expect(readRun(receipt.path).case):toBe(nil)
 	end)
 
 	it("refuses a case without declared checks before it attaches", function(_, context)
@@ -458,9 +428,7 @@ describe("sweeps over several axes", function()
 			"config.checks = function(_, case) if case.values.hour == 13 then return declared end end",
 			{ environment = { config = config, declared = Place.checks.define { reported = { "route_readable" } } } }
 		)()
-		local ok, reason: unknown = pcall(Scenario.sweep, config)
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "the sweep case desktop-hour_22 needs the result of Scenario.checks.define"
+		throws("the sweep case desktop-hour_22 needs the result of Scenario.checks.define", Scenario.sweep, config)
 		expect(#self.events):toBe(0)
 		expect(fs.exists(root .. "/undeclared-desktop-hour_13")):toBe(false)
 	end)
@@ -468,14 +436,12 @@ describe("sweeps over several axes", function()
 	it("refuses an empty axis, a repeated value and a repeated axis before it attaches", function(_, context)
 		local root = temporary(context, "verify-axes-invalid")
 		local self = Scripted.fake(root, { DONE })
-		local function refusal(axes: { Scenario.Axis }): string
-			local ok, reason: unknown = pcall(Scenario.sweep, sweepOptions(self, root, axes))
-			expect(ok):toBe(false)
-			return tostring(reason)
+		local function refused(reason: string, axes: { Scenario.Axis })
+			throws(reason, Scenario.sweep, sweepOptions(self, root, axes))
 		end
-		expect(refusal { { name = "hour", values = {} } }):toContain "sweep axis hour needs at least one value"
-		expect(refusal { { name = "hour", values = { 13, 13 } } }):toContain "sweep axis hour repeats the value 13"
-		expect(refusal { { name = "hour", values = { 1 } }, { name = "hour", values = { 2 } } }):toContain "distinct names"
+		refused("sweep axis hour needs at least one value", { { name = "hour", values = {} } })
+		refused("sweep axis hour repeats the value 13", { { name = "hour", values = { 13, 13 } } })
+		refused("distinct names", { { name = "hour", values = { 1 } }, { name = "hour", values = { 2 } } })
 		expect(#self.events):toBe(0)
 	end)
 end)

@@ -7,6 +7,7 @@ local describe, it, expect, throws = Test.describe, Test.it, Test.expect, Brief.
 local E = require "../src/agent-eval"
 local Agy = require "../src/agent-eval/agy"
 local F = require "./agent-eval-fakes"
+local has = require("./lib/record").has
 local P = require("../src/lute").parse
 local W = require "../src/lute/wire"
 
@@ -98,26 +99,10 @@ describe("agent evaluation Agy adapter", function()
 			enc,
 			P
 		)
-		local expected = {
-			"agy",
-			"--input-format",
-			"stream-json",
-			"--output-format",
-			"stream-json",
-			"--model",
-			"gemini-4-neon-medium",
-			"--effort",
-			"medium",
-			"--agent",
-			"studio-author",
-			"--settings",
-			"/w/.agy-eval-settings.json",
-			"--disable-slash-commands",
-			"--print-timeout",
-			"30m",
-			"--sandbox",
-		}
-		expect(argv):toEqual(expected)
+		local expected = "agy --input-format stream-json --output-format stream-json --model gemini-4-neon-medium"
+			.. " --effort medium --agent studio-author --settings /w/.agy-eval-settings.json"
+			.. " --disable-slash-commands --print-timeout 30m --sandbox"
+		expect(argv):toEqual(expected:split " ")
 		local md = mem.files.read "/w/.agents/agents/studio-author/agent.md"
 		for _, s in { "name: studio-author", "tools: []", "commandExecutionPolicy: off", "Build in Studio only." } do
 			expect(md):toContain(s)
@@ -135,12 +120,9 @@ describe("agent evaluation Agy adapter", function()
 		local out = E.adapters.agyUserMessage(raw)
 		local body = out:sub(1, -2)
 		local dec = W.record(P(body))
-		expect({ out:sub(-1), body:find("\n", 1, true) == nil, dec.event, W.record(dec.message).content }):toEqual {
-			"\n",
-			true,
-			"user",
-			raw,
-		}
+		expect(out:sub(-1)):toBe "\n"
+		expect((body:find("\n", 1, true))):toBe(nil)
+		expect({ dec.event, W.record(dec.message).content }):toEqual { "user", raw }
 	end)
 
 	it("rejects disallowedTools and unknown options", function()
@@ -153,28 +135,10 @@ describe("agent evaluation Agy adapter", function()
 
 	it("parses agy stream-json events, canonical MCP tool names, timings and usage", function()
 		local t = E.transcript.parseAgyStream(stream(), P)
-		expect({ t.status, t.session, t.model, t.startupSeconds, t.durationSeconds }):toEqual {
-			"success",
-			"conv-1",
-			"gemini-4-neon-medium",
-			0.5,
-			6.6,
-		}
-		expect({ t.toolCalls, t.toolErrors, t.permissionDenials, t.messages, t.turns, t.reportedTurns }):toEqual {
-			2,
-			1,
-			1,
-			2,
-			2,
-			1,
-		}
-		expect({ t.usageSource, E.transcript.total(t.usage), t.result, #t.turnLatencies, #t.turnIntervals }):toEqual {
-			"result",
-			4800,
-			"All done.",
-			2,
-			2,
-		}
+		has(t, { status = "success", session = "conv-1", model = "gemini-4-neon-medium", startupSeconds = 0.5 })
+		has(t, { durationSeconds = 6.6, toolCalls = 2, toolErrors = 1, permissionDenials = 1, messages = 2, turns = 2 })
+		has(t, { reportedTurns = 1, usageSource = "result", result = "All done." })
+		expect({ E.transcript.total(t.usage), #t.turnLatencies, #t.turnIntervals }):toEqual { 4800, 2, 2 }
 		expect(t.toolNames):toEqual { mcp__studio__execute_luau = 1, mcp__studio__screen_capture = 1 }
 		expect(t.usage):toEqual { input = 2500, cacheCreation = 0, cacheRead = 2100, output = 200 }
 		expect(t.toolSeconds):toBeCloseTo(1.5)
@@ -195,14 +159,8 @@ describe("agent evaluation Agy adapter", function()
 	it("reports terminal error status and leaves untimed metrics unavailable", function()
 		local err = '{"event":"result","result":{"status":"ERROR","error":"quota exceeded"}}'
 		local t = E.transcript.parseAgyStream({ ln(nil, err), ln(nil, "not json") }, P)
-		expect({ t.status, t.subtype, t.result, t.malformed, t.toolSeconds == nil, t.turnLatencies }):toEqual {
-			"error",
-			"error",
-			"quota exceeded",
-			1,
-			true,
-			{},
-		}
+		has(t, { status = "error", subtype = "error", result = "quota exceeded", malformed = 1, turnLatencies = {} })
+		expect(t.toolSeconds):toBe(nil)
 	end)
 end)
 

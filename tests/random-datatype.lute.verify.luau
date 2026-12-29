@@ -7,20 +7,11 @@ local it, expect = Test.it, Test.expect
 local Types = require "../src/roblox/datatypes"
 local Random = Types.Random
 
-local function rejectMetamethods(values: { [unknown]: unknown })
-	setmetatable(values, {
-		__len = function()
-			error "length metamethod invoked"
-		end,
-		__index = function()
-			error "index metamethod invoked"
-		end,
-		__newindex = function()
-			error "write metamethod invoked"
-		end,
-	})
+local function trap(kind: string): () -> ()
+	return function()
+		error(kind .. " metamethod invoked")
+	end
 end
-
 it("Random normalizes seeds and clones independent mixed-method streams", function()
 	for _, seed in { 0, 0.9, -0.9, math.huge } do
 		expect(Random.new(seed):NextNumber()):toBe(Random.new(0):NextNumber())
@@ -42,7 +33,7 @@ it("Random normalizes seeds and clones independent mixed-method streams", functi
 end)
 it("Random shuffles only dense array entries without invoking metamethods", function()
 	local values: { [unknown]: unknown } = { 1, 2, 3, 4, tag = "retained" }
-	rejectMetamethods(values)
+	setmetatable(values, { __len = trap "length", __index = trap "index", __newindex = trap "write" })
 	Random.new(7):Shuffle(values)
 	local ordered: { number } = {}
 	for index = 1, 4 do

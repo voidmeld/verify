@@ -2,7 +2,8 @@
 
 local Test = require "./harness"
 local Brief = require "./brief"
-local failure, find = Brief.failure, Brief.find
+local failure, find, throws = Brief.failure, Brief.find, Brief.throws
+local nothing, asNumber, asString = Brief.nothing, Brief.asNumber, Brief.asString
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Core = require "../src/core"
 local Lute = require "../src/lute"
@@ -74,35 +75,11 @@ describe("running a multiplayer place", function()
 				event.OnServerEvent:Connect(function(_, amount) workspace:SetAttribute("Total", workspace:GetAttribute("Total") + amount) end)
 			]],
 		})
-		local add = Core.operation {
-			kind = "action",
-			name = "add",
-			input = function(value: unknown): number
-				assert(type(value) == "number")
-				return value
-			end,
-			output = function(value: unknown): nil
-				assert(value == nil)
-				return nil
-			end,
-		}
-		local total = Core.operation {
-			kind = "query",
-			name = "total",
-			input = function(value: unknown): nil
-				assert(value == nil)
-				return nil
-			end,
-			output = function(value: unknown): number
-				assert(type(value) == "number")
-				return value
-			end,
-		}
+		local add = Core.operation { kind = "action", name = "add", input = asNumber, output = nothing }
+		local total = Core.operation { kind = "query", name = "total", input = nothing, output = asNumber }
 		local function totalQuery(actor: Roblox.MultiplayerPlaceActor): Native.Endpoint
 			return Core.bindOperation(total, function(): number
-				local value = actor.engine.service("Workspace"):GetAttribute "Total"
-				assert(type(value) == "number")
-				return value
+				return asNumber(actor.engine.service("Workspace"):GetAttribute "Total")
 			end)
 		end
 		local report = Core.runCase(
@@ -127,7 +104,7 @@ describe("running a multiplayer place", function()
 					return {
 						actions = {
 							add = Core.bindOperation(add, function(value: number): nil
-								client.engine.environment.method(remote, "FireServer")(remote, value)
+								W.call(client, remote, "FireServer", value)
 								return nil
 							end),
 						},
@@ -141,25 +118,12 @@ describe("running a multiplayer place", function()
 		expect(report.executor):toBe "simulated-multiplayer"
 		place.step()
 		place.close()
-		expect(failure(function()
-			place.step()
-		end)):toContain "the multiplayer place is closed"
+		throws("the multiplayer place is closed", place.step, nil)
 	end)
 
 	it("gives a client that joined or rejoined after the host its own operations", function(own)
 		local place = boot(own, {})
-		local whoami = Core.operation {
-			kind = "query",
-			name = "whoami",
-			input = function(value: unknown): nil
-				assert(value == nil)
-				return nil
-			end,
-			output = function(value: unknown): string
-				assert(type(value) == "string")
-				return value
-			end,
-		}
+		local whoami = Core.operation { kind = "query", name = "whoami", input = nothing, output = asString }
 		local function answer(text: string): Native.Registry
 			return {
 				actions = {},
@@ -208,12 +172,11 @@ describe("running a multiplayer place", function()
 				},
 			},
 		}
-		expect(failure(function()
-			host.invoke { kind = "query", actor = "server", name = "frame", deadline = host.now() + 1 }
-		end)):toContain "unavailable capability capture"
-		expect(failure(function()
-			host.invoke { kind = "query", actor = "client-1", name = "frame", deadline = host.now() + 1 }
-		end)):toContain "unavailable query frame"
+		local function ask(actor: string)
+			host.invoke { kind = "query", actor = actor, name = "frame", deadline = host.now() + 1 }
+		end
+		throws("unavailable capability capture", ask, "server")
+		throws("unavailable query frame", ask, "client-1")
 	end)
 
 	it("waits for BindToClose callbacks and then returns", function(own)
@@ -246,9 +209,9 @@ describe("running a multiplayer place", function()
 	end)
 
 	it("names the client that did not settle and the bridge that ignored its options", function(own)
-		expect(failure(function()
+		throws("client-1 at stage server, client-2 at stage server", function()
 			boot(own, {}, { network = { delaySeconds = 5 }, settleSeconds = 1 })
-		end)):toContain "client-1 at stage server, client-2 at stage server"
+		end)
 		local host = Lute.fixture.host
 		local ok, reason = pcall(function(): unknown
 			return Roblox.bootMultiplayerPlace({

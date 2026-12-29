@@ -2,7 +2,7 @@
 
 local Test = require "./harness"
 local it, expect = Test.it, Test.expect
-local Lute = require "../src/lute"
+local Q = require "./lib/query-world"
 local E = require "../src/roblox/environment-types"
 local D = require "../src/roblox/datatypes"
 local Frames = require "../src/roblox/datatypes/cframe"
@@ -11,27 +11,11 @@ local Queries = require "../src/roblox/spatial-query-fakes"
 local Index = require "../src/roblox/spatial-query-index"
 
 local V, CF = D.Vector3, D.CFrame
-type QueryName =
-	"Raycast"
-	| "Blockcast"
-	| "Spherecast"
-	| "Shapecast"
-	| "GetPartBoundsInBox"
-	| "GetPartBoundsInRadius"
-	| "GetPartsInPart"
-local methods: { QueryName } = {
-	"Raycast",
-	"Blockcast",
-	"Spherecast",
-	"Shapecast",
-	"GetPartBoundsInBox",
-	"GetPartBoundsInRadius",
-	"GetPartsInPart",
-}
+local ORIGIN, DOWN = V.new(0, 10, 0), V.new(0, -20, 0)
 
 local function fixture()
-	local engine = Lute.fixture.bridge().placeEngine()
-	local env, world = engine.environment, engine.service "Workspace"
+	local w = Q.open()
+	local engine, env, world = w.engine, w.env, w.world
 	local scanning = false
 	local counts = { scan = 0, indexed = 0 }
 	Queries.attach(env, function(select: Index.Select): Index.Select
@@ -48,7 +32,7 @@ local function fixture()
 	end)
 	local scan: { [string]: E.InstanceMethod } = {}
 	local indexed: { [string]: E.InstanceMethod } = {}
-	for _, method in methods do
+	for _, method in Q.METHODS do
 		local callback = env.method(world, method)
 		scan[method] = function(self: E.Object, ...: unknown): ...unknown
 			scanning = true
@@ -59,17 +43,12 @@ local function fixture()
 			return callback(self, ...)
 		end
 	end
-	local physics = engine.service "PhysicsService"
-	local register, collide =
-		env.method(physics, "RegisterCollisionGroup"), env.method(physics, "CollisionGroupSetCollidable")
-	register(physics, "Sensor")
-	register(physics, "Hidden")
-	collide(physics, "Sensor", "Hidden", false)
-	return engine, world, scan, indexed, counts
+	w.registerGroups()
+	return engine, world, scan, indexed, counts, w.part
 end
 
 local function compare(method: string, actual: unknown, expected: unknown)
-	if method == "Raycast" or method == "Blockcast" or method == "Spherecast" or method == "Shapecast" then
+	if Q.isCast(method) then
 		if expected == nil then
 			expect(actual):toBe(nil)
 		else
@@ -89,7 +68,7 @@ for _, initialSeed in { 1709, 913, 4103 } do
 	it(
 		"matches the scan through movement resizing hierarchy and filters with seed " .. tostring(initialSeed),
 		function()
-			local engine, world, scan, indexed, counts = fixture()
+			local engine, world, scan, indexed, counts, newPart = fixture()
 			local seed = initialSeed
 			local function random(n: number): number
 				seed = (seed * 48271) % 2147483647
@@ -113,8 +92,7 @@ for _, initialSeed in { 1709, 913, 4103 } do
 			for _ = 1, 80 do
 				add()
 			end
-			local source = engine.newInstance "Part"
-			source.Size, source.Parent = V.one * 2, world
+			local source = newPart(V.one * 2)
 			local ray, overlap = D.RaycastParams.new(), D.OverlapParams.new()
 			local observedHits, refusals = 0, 0
 			for step = 1, 120 do
@@ -159,24 +137,17 @@ for _, initialSeed in { 1709, 913, 4103 } do
 					params.CollisionGroup = if step % 3 == 0 then "Sensor" else "Default"
 				end
 				ray.IgnoreWater, overlap.MaxParts = step % 2 == 0, step % 4
-				local origin = Frames.expect(source.CFrame, 1).Position
+				local frame = Frames.expect(source.CFrame, 1)
 				local direction = V.new(random(7) - 3, -25, random(7) - 3)
-				for _, method in methods do
+				local swept: Q.Probe =
+					{ source = source, frame = frame, size = V.one * 2, radius = 1, direction = direction }
+				local bounds: Q.Probe = { source = source, frame = frame, size = V.one * 5, radius = 3 }
+				for _, method in Q.METHODS do
 					local function query(callback: E.InstanceMethod): unknown
-						if method == "Raycast" then
-							return (callback(world, origin, direction, ray))
-						elseif method == "Blockcast" then
-							return (callback(world, source.CFrame, source.Size, direction, ray))
-						elseif method == "Spherecast" then
-							return (callback(world, origin, 1, direction, ray))
-						elseif method == "Shapecast" then
-							return (callback(world, source, direction, ray))
-						elseif method == "GetPartBoundsInBox" then
-							return (callback(world, source.CFrame, V.one * 5, overlap))
-						elseif method == "GetPartBoundsInRadius" then
-							return (callback(world, origin, 3, overlap))
+						if Q.isCast(method) then
+							return (callback(world, Q.arguments(method, swept, ray)))
 						end
-						return (callback(world, source, overlap))
+						return (callback(world, Q.arguments(method, bounds, overlap)))
 					end
 					local actualOk, actual = pcall(query, indexed[method])
 					local expectedOk, expected = pcall(query, scan[method])
@@ -202,26 +173,21 @@ for _, initialSeed in { 1709, 913, 4103 } do
 end
 
 it("preserves descendant tie order after same-world reparenting and during hierarchy events", function()
-	local engine, world, scan, indexed = fixture()
+	local engine, world, scan, indexed, _, newPart = fixture()
 	local first, second = engine.newInstance "Folder", engine.newInstance "Folder"
 	first.Parent, second.Parent = world, world
-	local a, b = engine.newInstance "Part", engine.newInstance "Part"
-	a.Size, b.Size, a.Parent, b.Parent = V.one * 2, V.one * 2, first, second
+	local a, b = newPart(V.one * 2, nil, first), newPart(V.one * 2, nil, second)
+	local params = D.OverlapParams.new()
+	params.MaxParts = 1
+	local unit: Q.Probe = { source = a, frame = CF.identity, size = V.one, radius = 1 }
 	local function check(): E.Instance
-		local actual = indexed.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0))
-		compare("Raycast", actual, scan.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0)))
+		local actual = indexed.Raycast(world, ORIGIN, DOWN)
+		compare("Raycast", actual, scan.Raycast(world, ORIGIN, DOWN))
 		for _, method in { "GetPartBoundsInBox", "GetPartBoundsInRadius" } do
-			local params = D.OverlapParams.new()
-			params.MaxParts = 1
-			if method == "GetPartBoundsInBox" then
-				compare(
-					method,
-					indexed[method](world, CF.identity, V.one, params),
-					scan[method](world, CF.identity, V.one, params)
-				)
-			else
-				compare(method, indexed[method](world, V.zero, 1, params), scan[method](world, V.zero, 1, params))
+			local function query(callback: E.InstanceMethod): unknown
+				return (callback(world, Q.arguments(method, unit, params)))
 			end
+			compare(method, query(indexed[method]), query(scan[method]))
 		end
 		return Queries.expectResult(actual).Instance
 	end
@@ -257,7 +223,7 @@ it("keeps distant unsupported geometry and terrain refusal paths visible", funct
 	invalid.Position, invalid.Parent = V.new(10000, 10000, 10000), world
 	local function check()
 		local function ray(callback: E.InstanceMethod): unknown
-			return (callback(world, V.new(0, 10, 0), V.new(0, -20, 0)))
+			return (callback(world, ORIGIN, DOWN))
 		end
 		local a, actual = pcall(ray, indexed.Raycast)
 		local b, expected = pcall(ray, scan.Raycast)
@@ -269,47 +235,34 @@ it("keeps distant unsupported geometry and terrain refusal paths visible", funct
 	invalid:Destroy()
 	local distant = engine.newInstance "Part"
 	distant.Position, distant.Size, distant.Parent = V.new(10000, 10000, 10000), V.new(2, 2, 4), world
-	indexed.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0))
+	indexed.Raycast(world, ORIGIN, DOWN)
 	distant.Shape = D.Enum.PartType.Ball
 	check()
 	distant.Shape = D.Enum.PartType.Block
-	local terrain = engine.environment.createEngineInstance "Terrain"
+	local function compareWater()
+		for _, ignore in { false, true } do
+			local params = D.RaycastParams.new()
+			params.IgnoreWater = ignore
+			compare("Raycast", indexed.Raycast(world, ORIGIN, DOWN, params), scan.Raycast(world, ORIGIN, DOWN, params))
+		end
+	end
+	local env = engine.environment
+	local terrain = env.createEngineInstance "Terrain"
 	terrain.Parent = world
 	check()
-	engine.environment.poke(terrain, "CFrame", CF.new(0, 5, 0))
-	engine.environment.poke(terrain, "Size", V.one * 2)
-	engine.environment.poke(terrain, "Material", D.Enum.Material.Water)
-	for _, ignore in { false, true } do
-		local params = D.RaycastParams.new()
-		params.IgnoreWater = ignore
-		compare(
-			"Raycast",
-			indexed.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0), params),
-			scan.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0), params)
-		)
-	end
-	engine.environment.method(terrain, "FillBlock")(terrain, CF.new(0, 5, 0), V.one * 2, D.Enum.Material.Water)
-	engine.environment.method(terrain, "FillBall")(terrain, V.zero, 1, D.Enum.Material.Slate)
-	for _, ignore in { false, true } do
-		local params = D.RaycastParams.new()
-		params.IgnoreWater = ignore
-		compare(
-			"Raycast",
-			indexed.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0), params),
-			scan.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0), params)
-		)
-	end
-	engine.environment.method(terrain, "Clear")(terrain)
-	compare(
-		"Raycast",
-		indexed.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0)),
-		scan.Raycast(world, V.new(0, 10, 0), V.new(0, -20, 0))
-	)
+	env.poke(terrain, "CFrame", CF.new(0, 5, 0))
+	env.poke(terrain, "Size", V.one * 2)
+	env.poke(terrain, "Material", D.Enum.Material.Water)
+	compareWater()
+	env.method(terrain, "FillBlock")(terrain, CF.new(0, 5, 0), V.one * 2, D.Enum.Material.Water)
+	env.method(terrain, "FillBall")(terrain, V.zero, 1, D.Enum.Material.Slate)
+	compareWater()
+	env.method(terrain, "Clear")(terrain)
+	compare("Raycast", indexed.Raycast(world, ORIGIN, DOWN), scan.Raycast(world, ORIGIN, DOWN))
 end)
 
 it("keeps the narrow phase bounded when unrelated parts are added", function(own)
-	local engine = Lute.fixture.bridge().placeEngine()
-	local env, world = engine.environment, engine.service "Workspace"
+	local w = Q.open()
 	local count = 0
 	local ray, cast, overlaps = Geometry.ray, Geometry.cast, Geometry.overlaps
 	own(function()
@@ -327,37 +280,26 @@ it("keeps the narrow phase bounded when unrelated parts are added", function(own
 		count += 1
 		return overlaps(...)
 	end
-	local target, source = engine.newInstance "Part", engine.newInstance "Part"
-	target.Size, target.Parent = V.one * 4, world
-	source.Size, source.CFrame, source.Parent = V.one, CF.new(0, 10, 0), world
+	local target, source = w.part(V.one * 4), w.part(V.one, CF.new(0, 10, 0))
+	local swept: Q.Probe = { source = source, frame = CF.new(0, 10, 0), size = V.one, radius = 1, direction = DOWN }
+	local bounds: Q.Probe = { source = target, frame = CF.identity, size = V.one, radius = 1 }
 	local function check()
 		local params = D.RaycastParams.new()
 		params.ExcludeInstances = { source }
-		for _, method in methods do
+		for _, method in Q.METHODS do
 			count = 0
-			local query = env.method(world, method)
-			if method == "Raycast" then
-				query(world, V.new(0, 10, 0), V.new(0, -20, 0), params)
-			elseif method == "Blockcast" then
-				query(world, CF.new(0, 10, 0), V.one, V.new(0, -20, 0), params)
-			elseif method == "Spherecast" then
-				query(world, V.new(0, 10, 0), 1, V.new(0, -20, 0), params)
-			elseif method == "Shapecast" then
-				query(world, source, V.new(0, -20, 0), params)
-			elseif method == "GetPartBoundsInBox" then
-				query(world, CF.identity, V.one)
-			elseif method == "GetPartBoundsInRadius" then
-				query(world, V.zero, 1)
+			if Q.isCast(method) then
+				w.cast(method, Q.arguments(method, swept, params))
 			else
-				query(world, target)
+				w.overlap(method, Q.arguments(method, bounds, nil))
 			end
 			expect(count <= 1):toBeTrueWith(method .. " narrow phase count " .. tostring(count))
 		end
 	end
 	check()
 	for i = 1, 1000 do
-		local part = engine.newInstance "Part"
-		part.Position, part.Parent = V.new(100 + i * 4, 100, 100), world
+		local part = w.engine.newInstance "Part"
+		part.Position, part.Parent = V.new(100 + i * 4, 100, 100), w.world
 	end
 	check()
 	target.Position = V.new(1000, 0, 0)

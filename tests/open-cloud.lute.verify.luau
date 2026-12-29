@@ -13,6 +13,16 @@ local frozen, allow, answer, report, runIdOf, complete =
 local fake, count, session = CF.fake, CF.count, CF.session
 local returnCode, fixedRunId = constant "return 1", constant "run-1"
 
+local function platform(output: string, cloud: Lute.OpenCloudOptions?, caseIds: { string }?): Platform.Result
+	return Platform.run {
+		host = "open-cloud",
+		entry = "examples/platform-entry.luau",
+		caseIds = caseIds,
+		output = output,
+		cloud = cloud,
+	}
+end
+
 describe("Open Cloud execution", function()
 	it("handles complete passing, failing, unsupported, FAILED and CANCELLED tasks", function()
 		local self = fake("case", true)
@@ -261,34 +271,14 @@ describe("Open Cloud execution", function()
 			local execution = Verify.execute(Plan.validate(draft), execHost)
 			assert(execution.report.failed == 1 and execution.report.passed == 0)
 			local root, pFake, failing = temporary(ctx, "verify-open-cloud-tests"), fake("instance-state", true), fake()
-			local res = Platform.run {
-				host = "open-cloud",
-				entry = "examples/platform-entry.luau",
-				caseIds = { "instance-state" },
-				output = root,
-				cloud = pFake.options,
-			}
+			local res = platform(root, pFake.options, { "instance-state" })
 			assert(res.report.passed == 1 and res.cloud ~= nil and runIdOf(pFake.calls[1]) == res.directory)
 			expect(Wire.record(Wire.parse(pFake.calls[1].body or "{}")).script):toContain "'open-cloud'"
-			local mismatch = Platform.run {
-				host = "open-cloud",
-				entry = "examples/platform-entry.luau",
-				caseIds = { "instance-state" },
-				output = root,
-				cloud = fake("other", true).options,
-			}
+			local mismatch = platform(root, fake("other", true).options, { "instance-state" })
 			assert(mismatch.report.passed ~= mismatch.report.total)
 			failing.submit = constant(answer(401, {}))
-			local pRef = Platform.run {
-				host = "open-cloud",
-				entry = "examples/platform-entry.luau",
-				output = root,
-				cloud = failing.options,
-			}
-			expect({
-				pRef.report.passed,
-				Platform.run({ host = "open-cloud", entry = "examples/platform-entry.luau", output = root }).report.passed,
-			}):toEqual { 0, 0 }
+			local pRef = platform(root, failing.options)
+			expect({ pRef.report.passed, platform(root).report.passed }):toEqual { 0, 0 }
 			expect(pRef.report.results[1].failures[1].message):toContain "unsent"
 		end
 	)

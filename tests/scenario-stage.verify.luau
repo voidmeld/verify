@@ -3,6 +3,7 @@
 local Test = require "./harness"
 local Brief = require "./brief"
 local constant, throws = Brief.constant, Brief.throws
+local manualClock = require "./lib/manual-clock"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Scenario = require "../src/scenario"
@@ -19,16 +20,9 @@ type Interface = {
 }
 
 local function interface(): Interface
-	local now, order, count = 0, {}, 0
+	local clock, order, count = manualClock(), {}, 0
 	local shown: { [string]: boolean }, presses: { string }, reactions: { [string]: () -> () } = {}, {}, {}
-	local clock: Scenario.Clock = {
-		now = function(): number
-			return now
-		end,
-		sleep = function(seconds: number)
-			now += seconds
-		end,
-	}
+
 	local function slot(name: string): number
 		if order[name] == nil then
 			count += 1
@@ -157,17 +151,12 @@ describe("world stage", function()
 				end,
 			}
 		end
-		local whole = Stage.ready {
-			clock = ui.clock,
-			timeoutSeconds = 3,
-			conditions = { after("server", 1), after("body", 2) },
-		}
+		local function reach(conditions: { Scenario.StageCondition })
+			return Stage.ready { clock = ui.clock, timeoutSeconds = 3, conditions = conditions }
+		end
+		local whole = reach { after("server", 1), after("body", 2) }
 		expect({ whole.ok, whole.reached }):toEqual { true, { "server", "body" } }
-		local partial = Stage.ready {
-			clock = ui.clock,
-			timeoutSeconds = 3,
-			conditions = { after("server", 0), after("body", 99) },
-		}
+		local partial = reach { after("server", 0), after("body", 99) }
 		expect({ partial.ok, partial.missing, partial.reached }):toEqual { false, "body", { "server" } }
 		expect(partial.seconds):toBeNear(3, 1e-6)
 	end)
@@ -214,9 +203,7 @@ describe("world stage", function()
 		expect(owner.close()):toEqual { "two broke" }
 		expect(order):toEqual { 3, 2, 1 }
 		expect(owner.close()):toEqual {}
-		expect(function()
-			owner.own(function() end)
-		end):toThrow "already closed"
+		throws("already closed", owner.own, function() end)
 	end)
 end)
 
@@ -238,18 +225,12 @@ it("resets owned actors, hooks and metrics between runs and refuses stale cleanu
 			error "start failed"
 		end
 	end)
-	expect(function()
-		harness.start("broken", "visit")
-	end):toThrow "start failed"
+	throws("start failed", harness.start, "broken", "visit")
 	expect(harness.reset "broken"):toBe "reset|broken"
 	for _, id in { "first", "second" } do
 		expect(harness.start(id, "visit")):toBe("started|" .. id)
-		expect(function()
-			harness.reset "stale"
-		end):toThrow "mismatch"
-		expect(function()
-			harness.start("other", "visit")
-		end):toThrow "still active"
+		throws("mismatch", harness.reset, "stale")
+		throws("still active", harness.start, "other", "visit")
 		expect(harness.reset(id)):toBe("reset|" .. id)
 	end
 	expect({ actors, hooks, metrics }):toEqual { 0, 0, 0 }
@@ -262,12 +243,8 @@ it("retires a harness when any owned release fails", function()
 		end)
 	end)
 	harness.start("first", "visit")
-	expect(function()
-		harness.reset "first"
-	end):toThrow "actor survived"
-	expect(function()
-		harness.start("next", "visit")
-	end):toThrow "still active"
+	throws("actor survived", harness.reset, "first")
+	throws("still active", harness.start, "next", "visit")
 end)
 
 return nil

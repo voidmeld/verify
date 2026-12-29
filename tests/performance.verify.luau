@@ -4,6 +4,10 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Performance = require "../src/core/performance"
+local Kit = require "./lib/benchmark-fixture"
+local refuses = Kit.refuses
+
+type Limits = { p95: number?, maximum: number?, threshold: number?, aboveThresholdRatio: number? }
 
 local function input(samples: { number }, timing: ("observed" | "simulated")?): Performance.Input
 	return {
@@ -13,8 +17,16 @@ local function input(samples: { number }, timing: ("observed" | "simulated")?): 
 	}
 end
 
-local function refuses(callback: () -> ()): boolean
-	return not pcall(callback)
+local function limits(minimumSamples: number, extra: Limits?): Performance.Limits
+	local bounds: Limits = extra or {}
+	return {
+		unit = "milliseconds",
+		minimumSamples = minimumSamples,
+		p95 = bounds.p95,
+		maximum = bounds.maximum,
+		threshold = bounds.threshold,
+		aboveThresholdRatio = bounds.aboveThresholdRatio,
+	}
 end
 
 describe("performance samples", function()
@@ -45,9 +57,9 @@ describe("performance samples", function()
 		expect(empty.p95):toEqual(nil)
 		expect(empty.maximum):toEqual(nil)
 		expect(empty.mean):toEqual(nil)
-		expect(Performance.evaluate(empty, { unit = "milliseconds", minimumSamples = 1, maximum = 0 }).reason):toEqual "unmeasured"
+		expect(Performance.evaluate(empty, limits(1, { maximum = 0 })).reason):toEqual "unmeasured"
 		local zero = Performance.summarize(input { 0 })
-		expect(Performance.evaluate(zero, { unit = "milliseconds", minimumSamples = 1, maximum = 0 }).status):toEqual "passed"
+		expect(Performance.evaluate(zero, limits(1, { maximum = 0 })).status):toEqual "passed"
 		local large = Performance.summarize(input { 1e308, 1e308 })
 		expect(large.mean):toEqual(1e308)
 	end)
@@ -58,23 +70,15 @@ describe("performance samples", function()
 		local summary = Performance.summarize(request)
 		expect(summary.aboveThresholdCount):toEqual(2)
 		expect(summary.aboveThresholdRatio):toEqual(0.5)
-		local passed = Performance.evaluate(summary, {
-			unit = "milliseconds",
-			minimumSamples = 4,
-			p95 = 10,
-			maximum = 10,
-			threshold = 5,
-			aboveThresholdRatio = 0.5,
-		})
+		local passed = Performance.evaluate(
+			summary,
+			limits(4, { p95 = 10, maximum = 10, threshold = 5, aboveThresholdRatio = 0.5 })
+		)
 		expect(passed.status):toEqual "passed"
-		local failed = Performance.evaluate(summary, {
-			unit = "milliseconds",
-			minimumSamples = 4,
-			p95 = 9,
-			maximum = 9,
-			threshold = 5,
-			aboveThresholdRatio = 0.25,
-		})
+		local failed = Performance.evaluate(
+			summary,
+			limits(4, { p95 = 9, maximum = 9, threshold = 5, aboveThresholdRatio = 0.25 })
+		)
 		expect(failed.status):toEqual "failed"
 		expect(failed.reason):toEqual "limit_exceeded"
 		expect(failed.violations):toEqual {
@@ -86,33 +90,23 @@ describe("performance samples", function()
 
 	it("refuses insufficient, mismatched and missing measurements", function()
 		local summary = Performance.summarize(input { 1, 2 })
-		expect(Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = 3, p95 = 5 }).reason):toEqual "insufficient_samples"
+		expect(Performance.evaluate(summary, limits(3, { p95 = 5 })).reason):toEqual "insufficient_samples"
 		expect(Performance.evaluate(summary, { unit = "seconds", minimumSamples = 1, p95 = 5 }).reason):toEqual "unit_mismatch"
-		expect(Performance.evaluate(summary, {
-			unit = "milliseconds",
-			minimumSamples = 1,
-			threshold = 5,
-			aboveThresholdRatio = 0.1,
-		}).reason):toEqual "threshold_mismatch"
+		expect(Performance.evaluate(summary, limits(1, { threshold = 5, aboveThresholdRatio = 0.1 })).reason):toEqual "threshold_mismatch"
 		summary.p95 = nil
-		local missing = Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = 1, p95 = 5 })
+		local missing = Performance.evaluate(summary, limits(1, { p95 = 5 }))
 		expect(missing.status):toEqual "unsupported"
 		expect(missing.reason):toEqual "unmeasured"
 		local request = input { 1, 2 }
 		request.threshold = 1
 		local measured = Performance.summarize(request)
-		expect(Performance.evaluate(measured, {
-			unit = "milliseconds",
-			minimumSamples = 1,
-			threshold = 2,
-			aboveThresholdRatio = 1,
-		}).reason):toEqual "threshold_mismatch"
+		expect(Performance.evaluate(measured, limits(1, { threshold = 2, aboveThresholdRatio = 1 })).reason):toEqual "threshold_mismatch"
 	end)
 
 	it("retains simulated sample statistics without qualifying frame performance", function()
 		local summary = Performance.summarize(input({ 0, 0, 0 }, "simulated"))
 		expect(summary.maximum):toEqual(0)
-		local result = Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = 3, maximum = 10 })
+		local result = Performance.evaluate(summary, limits(3, { maximum = 10 }))
 		expect(result.status):toEqual "unsupported"
 		expect(result.reason):toEqual "simulated"
 		expect(result.summary.context.timing):toEqual "simulated"
@@ -120,14 +114,10 @@ describe("performance samples", function()
 
 	it("rejects nonfinite, negative and sparse samples and empty labels", function()
 		for _, value in { -1, math.huge, -math.huge, math.nan } do
-			expect(refuses(function()
-				Performance.summarize(input { value })
-			end)):toEqual(true)
+			refuses(Performance.summarize, input { value })
 		end
 		local sparse: { number } = { [1] = 1, [3] = 3 }
-		expect(refuses(function()
-			Performance.summarize(input(sparse))
-		end)):toEqual(true)
+		refuses(Performance.summarize, input(sparse))
 		for _, field in { "unit", "environment", "signal" } do
 			local request = input { 1 }
 			if field == "unit" then
@@ -137,36 +127,21 @@ describe("performance samples", function()
 			else
 				request.context.signal = ""
 			end
-			expect(refuses(function()
-				Performance.summarize(request)
-			end)):toEqual(true)
+			refuses(Performance.summarize, request)
 		end
 	end)
 
 	it("rejects invalid count, ratio and numeric limits rather than weakening them", function()
 		local summary = Performance.summarize(input { 1 })
 		for _, count in { 0, -1, 1.5, math.huge, math.nan } do
-			expect(refuses(function()
-				Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = count, maximum = 2 })
-			end)):toEqual(true)
+			refuses(Performance.evaluate, summary, limits(count, { maximum = 2 }))
 		end
 		for _, maximum in { -1, math.huge, math.nan } do
-			expect(refuses(function()
-				Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = 1, maximum = maximum })
-			end)):toEqual(true)
+			refuses(Performance.evaluate, summary, limits(1, { maximum = maximum }))
 		end
-		expect(refuses(function()
-			Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = 1 })
-		end)):toEqual(true)
-		expect(refuses(function()
-			Performance.evaluate(
-				summary,
-				{ unit = "milliseconds", minimumSamples = 1, aboveThresholdRatio = 2, threshold = 1 }
-			)
-		end)):toEqual(true)
-		expect(refuses(function()
-			Performance.evaluate(summary, { unit = "milliseconds", minimumSamples = 1, aboveThresholdRatio = 1 })
-		end)):toEqual(true)
+		refuses(Performance.evaluate, summary, limits(1))
+		refuses(Performance.evaluate, summary, limits(1, { aboveThresholdRatio = 2, threshold = 1 }))
+		refuses(Performance.evaluate, summary, limits(1, { aboveThresholdRatio = 1 }))
 	end)
 end)
 
@@ -195,9 +170,7 @@ describe("performance percentiles and series", function()
 		local function summarizing(values: { number }): boolean
 			local request = input { 1, 2, 3 }
 			request.percentiles = values
-			return refuses(function()
-				Performance.summarize(request)
-			end)
+			return not pcall(Performance.summarize, request)
 		end
 		expect(summarizing { 50, 50 }):toEqual(true)
 		expect(summarizing { 0 }):toEqual(true)
@@ -211,9 +184,7 @@ describe("performance percentiles and series", function()
 		local function summarizing(series: Performance.Series): boolean
 			local request = input { 1 }
 			request.series = series
-			return not refuses(function()
-				Performance.summarize(request)
-			end)
+			return (pcall(Performance.summarize, request))
 		end
 		expect(summarizing { frame = { { 16, -1, 0.5 }, {} } }):toEqual(true)
 		expect(summarizing { frame = { { math.nan } } }):toEqual(false)

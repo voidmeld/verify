@@ -3,6 +3,7 @@
 local Test = require "./harness"
 local Brief = require "./brief"
 local constant = Brief.constant
+local manualClock = require "./lib/manual-clock"
 local Scenario = require "../src/lute/studio-scenario"
 local Sources = require "../src/lute/scenario-readback"
 local Player = require "../src/scenario/player"
@@ -69,26 +70,10 @@ Test.describe("scenario components", function()
 				event(tostring(x + y), down)
 			end,
 		}
-		local now = 0
-		local clock: Player.Clock = {
-			now = function()
-				return now
-			end,
-			sleep = function(seconds: number)
-				now += seconds
-			end,
-		}
-		assert(Exhibit(
-			device,
-			clock,
-			function()
-				return 0, "arrived"
-			end,
-			constant(true),
-			function()
-				return { x = 1, y = 2 }
-			end
-		))
+		local clock = manualClock()
+		assert(Exhibit(device, clock, function()
+			return 0, "arrived"
+		end, constant(true), constant { x = 1, y = 2 }))
 		Player.gamepad(device, "ButtonA", clock, 0.05)
 		assert(table.concat(events, ",") == "Etrue,Efalse,3true,3false,ButtonAtrue,ButtonAfalse")
 		assert(not pcall(Input.press, function(down)

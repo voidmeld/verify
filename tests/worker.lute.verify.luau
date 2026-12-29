@@ -10,7 +10,7 @@ local Files = require "../src/lute/files"
 local Lute = require "../src/lute"
 local Verify = require "../src/core"
 local Worker = require "../src/lute/worker"
-local Parsing = require "../src/lute/worker"
+
 local task = require "@std/task"
 
 local function unit(id: string, locator: string): Verify.PlanUnit
@@ -19,6 +19,14 @@ end
 
 local function batchOf(id: string, units: { Verify.PlanUnit }): Verify.PlanBatch
 	return { id = id, index = 1, units = units }
+end
+
+local function registersPass(harness: Verify.Harness)
+	harness:suite("s", function()
+		harness:case("passes", function(context)
+			context:expect(true):toBe(true)
+		end)
+	end)
 end
 
 local function statusesById(report: Verify.Report): { [string]: string }
@@ -112,11 +120,7 @@ describe("self-registering worker batch", function()
 		local report = Worker.runBatchSelfRegistering(batch, {
 			load = function(locator: string, harness: Verify.Harness)
 				seen[locator] = (seen[locator] or 0) + 1
-				harness:suite("s", function()
-					harness:case("one case", function(context)
-						context:expect(true):toBe(true)
-					end)
-				end)
+				registersPass(harness)
 			end,
 		})
 		expect(report.passed):toEqual(2)
@@ -131,11 +135,7 @@ describe("self-registering worker batch", function()
 				if locator == "spec://bad" then
 					error("boom", 0)
 				end
-				harness:suite("s", function()
-					harness:case("passes", function(context)
-						context:expect(true):toBe(true)
-					end)
-				end)
+				registersPass(harness)
 			end,
 		})
 		expect(report.passed):toEqual(1)
@@ -168,22 +168,12 @@ describe("self-registering worker batch", function()
 		local batch = batchOf("b", { unit("u1", "spec://one"), unit("u2", "spec://two") })
 		local returnedReport = Worker.runBatch(batch, {
 			load = function(_locator: string): unknown
-				return function(harness: Verify.Harness)
-					harness:suite("s", function()
-						harness:case("passes", function(context)
-							context:expect(true):toBe(true)
-						end)
-					end)
-				end
+				return registersPass
 			end,
 		})
 		local selfRegisteringReport = Worker.runBatchSelfRegistering(batch, {
 			load = function(_locator: string, harness: Verify.Harness)
-				harness:suite("s", function()
-					harness:case("passes", function(context)
-						context:expect(true):toBe(true)
-					end)
-				end)
+				registersPass(harness)
 			end,
 		})
 		expect((ReportModel.verdictDigest(selfRegisteringReport))):toEqual(ReportModel.verdictDigest(returnedReport))
@@ -195,7 +185,7 @@ local ROOT = ".lute/tmp/verify-worker-spec"
 local UNITS = ROOT .. "/units"
 local ensureDirectory = Files.ensureDirectory
 
-local function selfRegisteringFixture(name: string, body: string): string
+local function selfRegisteringFixture(name: string, case: string, assertion: string): string
 	ensureDirectory(ROOT)
 	ensureDirectory(UNITS)
 	local locator = ("%s/%s.luau"):format(UNITS, name)
@@ -205,8 +195,11 @@ local function selfRegisteringFixture(name: string, body: string): string
 			"--!strict",
 			'local Ambient = require "../../../../examples/self-registering-ambient"',
 			"local harness = Ambient.get()",
-			body,
-
+			'harness:suite("self-registered", function()',
+			('\tharness:case("%s", function(context)'):format(case),
+			"\t\tcontext:expect" .. assertion,
+			"\tend)",
+			"end)",
 			"return nil",
 			"",
 		}, "\n")
@@ -214,27 +207,8 @@ local function selfRegisteringFixture(name: string, body: string): string
 	return locator
 end
 
-local PASSING = selfRegisteringFixture(
-	"passing",
-	table.concat({
-		'harness:suite("self-registered", function()',
-		'\tharness:case("passes", function(context)',
-		"\t\tcontext:expect(2 + 2):toBe(4)",
-		"\tend)",
-		"end)",
-	}, "\n")
-)
-
-local SECOND = selfRegisteringFixture(
-	"second",
-	table.concat({
-		'harness:suite("self-registered", function()',
-		'\tharness:case("also passes", function(context)',
-		"\t\tcontext:expect(true):toBe(true)",
-		"\tend)",
-		"end)",
-	}, "\n")
-)
+local PASSING = selfRegisteringFixture("passing", "passes", "(2 + 2):toBe(4)")
+local SECOND = selfRegisteringFixture("second", "also passes", "(true):toBe(true)")
 
 local function planOf(id: string, locators: { string }): Verify.PlanDraft
 	local units: { Verify.PlanUnitDraft } = {}
@@ -258,7 +232,7 @@ end)
 
 describe("worker arguments", function()
 	local function run(arguments: { string }): Verify.Report
-		local parsed = Parsing.parseArguments(arguments)
+		local parsed = Worker.parseArguments(arguments)
 		local session = Verify.createSession {
 			executor = "args",
 			environment = {},
@@ -275,9 +249,9 @@ describe("worker arguments", function()
 	end
 
 	it("collects the arguments after the separator", function()
-		local plain = Parsing.parseArguments { "batch.json", "result.json", "--", "--tier=fast", "--mine" }
+		local plain = Worker.parseArguments { "batch.json", "result.json", "--", "--tier=fast", "--mine" }
 		expect(plain.extras):toEqual { "--tier=fast", "--mine" }
-		local bare = Parsing.parseArguments { "batch.json", "result.json" }
+		local bare = Worker.parseArguments { "batch.json", "result.json" }
 		expect(bare.extras):toEqual {}
 		expect(bare.selection):toEqual(nil)
 	end)

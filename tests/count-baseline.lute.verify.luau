@@ -6,6 +6,7 @@ local Checks = require "../src/checks"
 local Exemptions = require "../src/checks/exemptions"
 local SourceScan = require "../src/checks/source-scan"
 local fs = require "@std/fs"
+local temp = require("./lib/checks-fixture").temp
 
 local Baseline = Checks.countBaseline
 
@@ -29,7 +30,7 @@ it("rejects both a rise and a new file even when the overall count falls", funct
 end)
 
 it("writes sorted escaped keys and never restores an allowance after cleanup", function()
-	Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "baseline", function(root)
+	temp("baseline", function(root)
 		local file = root .. "/counts.json"
 		expect(Baseline.read(file)):toEqual {}
 		local counts = { z = 2, ['a"b'] = 1 }
@@ -45,12 +46,11 @@ it("writes sorted escaped keys and never restores an allowance after cleanup", f
 		Baseline.write(file, {})
 		expect(Baseline.read(file)):toEqual {}
 		expect(pcall(Baseline.write, file, { z = 1 })):toBe(false)
-		return true
 	end)
 end)
 
 it("provides the store for the specification source check", function()
-	Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "spec-counts", function(root)
+	temp("spec-counts", function(root)
 		local file = root .. "/counts.json"
 		local spec = root .. "/example.verify.luau"
 		local lines: { string } = {}
@@ -67,7 +67,6 @@ it("provides the store for the specification source check", function()
 		fs.writeStringToFile(spec, "return nil")
 		expect(run { "--write-baseline" }):toBe(0)
 		expect(Baseline.read(file)):toEqual {}
-		return true
 	end)
 end)
 
@@ -97,12 +96,11 @@ it("indexes only justified exemptions for the exact file or category", function(
 end)
 
 it("uses the filesystem host for a scan over selected roots", function()
-	Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "source", function(root)
+	temp("source", function(root)
 		local file = root .. "/a.luau"
 		fs.writeStringToFile(file, "return true")
 		fs.writeStringToFile(root .. "/skip.txt", "")
 		expect(SourceScan.collect({ root, root .. "/missing" }, Checks.sourceHost, "%.luau$")):toEqual { file }
-		return true
 	end)
 end)
 
