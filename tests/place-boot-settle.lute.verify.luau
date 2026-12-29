@@ -26,7 +26,7 @@ local function boot(
 	own(bridge.close)
 	local report = Roblox.bootPlace({
 		projectPath = "place.project.json",
-		identity = { universeId = 1, placeId = 2, placeVersion = 3 },
+		identity = { universeId = 0, placeId = 0, placeVersion = 0 },
 		subject = { name = "Runner", userId = 4, jobId = "settle-place" },
 		aliases = {},
 		firstViewport = { x = 800, y = 600 },
