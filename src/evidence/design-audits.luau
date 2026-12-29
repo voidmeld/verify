@@ -275,19 +275,15 @@ local function auditMotion(samples: { PoseFrame }, config: MotionAuditConfig): {
 	local staticLimit = optional(config.maxStaticSeconds, "motion maxStaticSeconds")
 	local seamLimit = optional(config.maxLoopSeamDistance, "motion maxLoopSeamDistance")
 	local peers = optional(config.phaseLockedPeers, "motion phaseLockedPeers") or 0
-	local findings: { Finding } = {}
+	local findings: { Finding }, previous: PoseFrame?, heldSince, longest, longestSince = {}, nil, 0, 0, 0
 	local above = limits(findings)
-	local skates: { [string]: Peak } = {}
-	local steps: { [string]: Peak } = {}
-	local pops: { [string]: Peak } = {}
-	local previous: PoseFrame? = nil
-	local heldSince, longest, longestSince = 0, 0, 0
-
+	local skates: { [string]: Peak }, steps: { [string]: Peak }, pops: { [string]: Peak } = {}, {}, {}
 	for index, frame in samples do
 		local label = ("motion frame %d"):format(index)
 		local now = finite(frame.timeSeconds, label .. " timeSeconds")
 		checkedPoint(frame.rootPos, label .. " rootPos")
-		local contacts, positions = frame.footContacts or {}, frame.footPositions or {}
+		local contacts = frame.footContacts or {}
+		local positions: { read [string]: Vector3 } = frame.footPositions or {}
 		for foot, position in positions do
 			checkedPoint(position, ("%s %s position"):format(label, foot))
 		end
