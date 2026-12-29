@@ -138,7 +138,7 @@ local function profileSource(entry: Facts.Profile, flags: string): string
 		end
 	end
 	local turned = if orientation then ("%q"):format(orientation) else "nil"
-	return ("profile(%s, %q, %q, %q, { %s })"):format(turned, size, input, flags, table.concat(fields, ", "))
+	return ("profile(%s, %q, %q, %q, {\n%s\n})"):format(turned, size, input, flags, table.concat(fields, ",\n"))
 end
 
 local function source(profiles: { [string]: Facts.Profile }, engineVersion: string, template: string): string
