@@ -3,7 +3,7 @@
 local Schema = require "./schema"
 local Shape = require "../core/shape"
 
-export type Step = { read id: string, read view: string, read samples: number? }
+export type Step = { read id: string, read view: string, read samples: number?, read group: string? }
 export type Batch = { read id: string, read steps: { Step } }
 export type Row = {
 	read id: string,
@@ -53,6 +53,7 @@ export type Deps = {
 	read issue: ((group: Group) -> (boolean, string))?,
 	read halted: (() -> string?)?,
 	read log: ((line: string) -> ())?,
+	read pruneGroup: ((step: Step, detail: string) -> boolean)?,
 }
 export type Options = { read batches: { string }?, read attempts: number?, read stalls: number? }
 export type Report = { complete: boolean, halt: string?, problems: { string }, counts: Counts }
@@ -83,6 +84,9 @@ local function validate(plan: Plan): { [string]: Step }
 		for _, step in batch.steps do
 			Schema.identifier(step.id, "step.id")
 			Schema.text(step.view, step.id .. ".view")
+			if step.group ~= nil then
+				Schema.text(step.group, step.id .. ".group")
+			end
 			Schema.number(samplesOf(step), step.id .. ".samples", 1, true)
 			assert(steps[step.id] == nil, step.id .. " is planned twice")
 			steps[step.id] = step
@@ -388,11 +392,35 @@ local function run(plan: Plan, checkpoint: Checkpoint, deps: Deps, options: Opti
 		local ok, thrown = pcall(function()
 			local stalls = 0
 			for index, item in due do
+				if item.sample.state ~= "waiting" and item.sample.state ~= "blocked" then
+					continue
+				end
 				capture(item.step, item.sample)
 				if halt ~= nil then
 					return
 				end
 				settle(item.step, item.sample)
+				local prune = deps.pruneGroup
+				if
+					item.sample.state == "failed"
+					and item.step.group ~= nil
+					and prune ~= nil
+					and prune(item.step, item.sample.detail)
+				then
+					local reason = ("skipped after canary %s failed: %s"):format(item.step.id, item.sample.detail)
+					local pruned = false
+					for rest = index + 1, #due do
+						local sibling = due[rest]
+						if sibling.step.group == item.step.group and sibling.sample.state == "waiting" then
+							sibling.sample.state, sibling.sample.detail = "failed", reason
+							log(("%s failed: %s"):format(key(sibling.sample.step, sibling.sample.sample), reason))
+							pruned = true
+						end
+					end
+					if pruned then
+						deps.save(checkpoint)
+					end
+				end
 				stalls = if item.sample.state == "blocked" then stalls + 1 else 0
 				if stalls >= stallLimit and index < #due then
 					problem(

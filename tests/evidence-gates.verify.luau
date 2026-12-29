@@ -184,6 +184,44 @@ describe("prejudge gate", function()
 		expect(Prejudge.snap(early, { tailFrames = 30 })):toEqual { frame = 2, step = 200 }
 		expect(Prejudge.snap { grey(1) }):toBe(nil)
 	end)
+
+	it(
+		"exempts matching frame paths from flat-frame while still enforcing size, readability, receipts and clips",
+		function()
+			local exemptPolicy: Evidence.PrejudgePolicy = {
+				commit = "abc",
+				views = views,
+				clipBlock = 16,
+				bandExempt = function(path: string): boolean
+					return string.find(path, "modal", 1, true) ~= nil
+				end,
+			}
+			expect(gate({
+				frames = { "desktop/modal.png" },
+				clips = { "desktop/a.mp4" },
+				receipts = { { path = "run.json", commit = "abc" } },
+			}, plane(40, 20, true), steady, exemptPolicy)):toEqual {}
+			expect(gate({
+				frames = { "desktop/modal.png", "desktop/outdoor.png" },
+				clips = {},
+				receipts = { { path = "run.json", commit = "abc" } },
+			}, plane(40, 20, true), nil, exemptPolicy)):toEqual { "flat-frame" }
+			expect(gate({
+				frames = { "desktop/modal.png" },
+				clips = { "desktop/a.mp4" },
+				receipts = { { path = "old.json", commit = "def" } },
+			}, plane(30, 20, true), { grey(10), grey(10), grey(10), grey(200) }, exemptPolicy)):toEqual {
+				"clip-snap",
+				"stale-receipt",
+				"view-size",
+			}
+			expect(gate({
+				frames = { "desktop/modal.png" },
+				clips = {},
+				receipts = { { path = "run.json", commit = "abc" } },
+			}, nil, nil, exemptPolicy)):toEqual { "unreadable-frame" }
+		end
+	)
 end)
 
 return nil

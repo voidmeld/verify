@@ -30,6 +30,7 @@ export type Policy = {
 	read clipBlock: number?,
 	read bandShare: number?,
 	read bandHalfWidth: number?,
+	read bandExempt: ((path: string) -> boolean)?,
 	read snap: SnapOptions?,
 	read zeroCounts: { string }?,
 	read requiredPresent: { string }?,
@@ -130,6 +131,9 @@ local function gate(capture: Capture, policy: Policy, readers: Readers): Result
 			continue
 		end
 		sized(path, plane, false)
+		if policy.bandExempt ~= nil and policy.bandExempt(path) then
+			continue
+		end
 		local band = PixelMetrics.valueBand(plane, policy.bandHalfWidth)
 		if band.share > share then
 			find(

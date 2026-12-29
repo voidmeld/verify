@@ -426,4 +426,49 @@ it("base64-encodes every binary cloud document and restores identical bytes", fu
 		["$properties"] = { Value = "\0plain" },
 	}
 end)
+
+it("partitions multi-group cloud reports per group without discarding valid groups", function()
+	local owner, coveredJourney = group("okA", 1, 10), group("jA", 1, 10)
+	local drifted, noDuration, emptyGroup, okB =
+		group("drifted", 1, 10), group("noDur", 1, 10), group("empty", 1, 10), group("okB", 1, 10)
+	owner.paths, coveredJourney.paths = { spec }, { spec }
+	coveredJourney.journey, coveredJourney.cases = journey, { "one" }
+	local fullId = spec .. "::one"
+	owner.proof.ids = Checks.signature(sample(fullId, "a", false, spec), false)
+	coveredJourney.proof.ids = Checks.signature(journeyReport({ "one" }, "a"), false)
+	drifted.proof.ids = Checks.signature(journeyReport({ "expected" }, "a"), false)
+	noDuration.proof.ids = Checks.signature(journeyReport({ "x" }, "a"), false)
+	emptyGroup.proof.ids = Checks.signature(journeyReport({ "y" }, "a"), false)
+	okB.proof.ids = Checks.signature(journeyReport({ "z" }, "a"), false)
+	local batch: Lute.CloudBatch = { commit = "rev", groups = { owner, drifted, noDuration, emptyGroup, okB } }
+	local h = Core.createHarness { now = os.clock, source = spec, prefixIds = false }
+	h:case("1/" .. fullId, function() end)
+	local hOther = Core.createHarness { now = os.clock, prefixIds = false }
+	hOther:case("2/drifted-case", function() end)
+	hOther:case("3/x", function() end)
+	hOther:case("5/z", function() end)
+	local joined = Core.merge(
+		{
+			h:run { executor = "cloud", environment = { commit = "rev", runner = "2", runId = "r1" } },
+			hOther:run { executor = "cloud", environment = { commit = "rev", runner = "2", runId = "r1" } },
+		},
+		"cloud",
+		{ commit = "rev", runner = "2", runId = "r1", okA = "0.1", drifted = "0.1", empty = "0.1", okB = "0.2" }
+	)
+	local part = Checks.partitionReports(batch, joined, { okA = { coveredJourney } })
+	expect(part.valid.okA.passed):toBe(1)
+	expect(part.valid.jA.results[1].id):toBe "one"
+	expect(part.valid.okB.results[1].id):toBe "z"
+	expect(part.valid.drifted):toBeNil()
+	expect(part.valid.noDur):toBeNil()
+	expect(part.valid.empty):toBeNil()
+	expect(part.invalid.okA):toBeNil()
+	expect(part.invalid.okB):toBeNil()
+	expect(part.invalid.drifted):toContain "unexpected cloud cases for drifted"
+	expect(part.invalid.noDur):toContain "invalid cloud duration for noDur"
+	expect(part.invalid.empty):toContain "missing or duplicate cloud group empty"
+	expect(pcall(Checks.reports, batch, joined, { okA = { coveredJourney } })):toBe(false)
+	joined.environment.commit = "wrong"
+	expect(pcall(Checks.partitionReports, batch, joined, nil)):toBe(false)
+end)
 return nil

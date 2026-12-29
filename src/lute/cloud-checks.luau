@@ -14,6 +14,7 @@ export type Registry = Planner.Registry
 export type Build = Bundle.Options
 export type Project = Bundle.Project
 export type Plan = { batches: { Batch }, covered: { [string]: { Group } }, paths: { string } }
+export type Partition = { valid: { [string]: Core.Report }, invalid: { [string]: string } }
 export type Observation = { source: string, spec: string, journey: string?, report: Core.Report, seconds: number }
 type Results = { [string]: Observation }
 type Host = (Cloud.BundleInput) -> { Cloud.BatchResult }
@@ -137,20 +138,49 @@ local function serialize(registry: Registry): string
 	return table.concat(lines, "\n") .. "\n"
 end
 
-local function reports(batch: Batch, report: Core.Report, covered: { [string]: { Group } }?): { [string]: Core.Report }
-	local samples = observe(batch, report)
-	local results: { [string]: Core.Report } = {}
-	for _, group in batch.groups do
-		local part = samples[group.id].report
-		assert(Planner.signature(part, false) == group.proof.ids, "unexpected cloud cases for " .. group.id)
-		results[group.id] = part
-		if covered and covered[group.id] then
-			for _, journey in covered[group.id] do
-				results[journey.id] = Planner.selector(part, journey)
+local function partitionReports(batch: Batch, report: Core.Report, covered: { [string]: { Group } }?): Partition
+	local checked = Core.decode(report)
+	local env = checked.environment
+	assert(
+		checked.executor == "cloud" and env.commit == batch.commit and env.runId and env.runner,
+		"wrong cloud candidate"
+	)
+	local parts = Planner.split(checked, #batch.groups)
+	local valid: { [string]: Core.Report }, invalid: { [string]: string }, seen: { [string]: boolean } = {}, {}, {}
+	for index, group in batch.groups do
+		assert(not seen[group.id], "missing or duplicate cloud group " .. group.id)
+		seen[group.id] = true
+		local part = parts[index]
+		local seconds = tonumber(env[group.id])
+		if not (seconds and seconds >= 0 and seconds < math.huge) then
+			invalid[group.id] = "invalid cloud duration for " .. group.id
+		elseif part.total == 0 then
+			invalid[group.id] = "missing or duplicate cloud group " .. group.id
+		elseif Planner.signature(part, false) ~= group.proof.ids then
+			invalid[group.id] = "unexpected cloud cases for " .. group.id
+		else
+			part.environment = { commit = batch.commit, runtime = "roblox", runner = env.runner, runId = env.runId }
+			valid[group.id] = part
+			if covered and covered[group.id] then
+				for _, journey in covered[group.id] do
+					local selected = Planner.selector(part, journey)
+					if selected ~= nil then
+						valid[journey.id] = selected
+					end
+				end
 			end
 		end
 	end
-	return results
+	return { valid = valid, invalid = invalid }
+end
+
+local function reports(batch: Batch, report: Core.Report, covered: { [string]: { Group } }?): { [string]: Core.Report }
+	local partitioned = partitionReports(batch, report, covered)
+	for _, group in batch.groups do
+		local reason = partitioned.invalid[group.id]
+		assert(reason == nil, reason or "")
+	end
+	return partitioned.valid
 end
 
 local function deliver(batch: Core.PlanBatch, group: Group, report: Core.Report, commit: string): Core.Report
@@ -253,5 +283,6 @@ return {
 	document = Bundle.document,
 	dispatch = dispatch,
 	reports = reports,
+	partitionReports = partitionReports,
 	deliver = deliver,
 }

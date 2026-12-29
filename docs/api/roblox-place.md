@@ -53,7 +53,7 @@ Source: [src/roblox/place-boot.luau](../../src/roblox/place-boot.luau).
 ### `Roblox.bootPlace`
 
 Source: [src/roblox/place-boot.luau](../../src/roblox/place-boot.luau).
-`bootPlace<B>(config, dependencies) -> Report` — runs bounded boot stages and returns stages, diagnostics, and observed roots ([headless place boot](../experience.md#headless-place-boot), [example](../../examples/place-boot.luau)).
+`bootPlace<B>(config, dependencies) -> Report` — runs bounded boot stages (`settleEarly = true` stops early after warmup once quiescent) and returns stages, diagnostics, and observed roots ([headless place boot](../experience.md#headless-place-boot), [example](../../examples/place-boot.luau)).
 
 ### `Roblox.groundSampler`
 

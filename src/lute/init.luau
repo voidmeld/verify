@@ -44,6 +44,7 @@ export type CloudBuild = CloudChecks.Build
 export type CloudProject = CloudChecks.Project
 export type CloudObservation = CloudChecks.Observation
 export type CloudPlan = CloudChecks.Plan
+export type CloudPartition = CloudChecks.Partition
 export type PlatformOptions = Platform.Options
 export type EvidenceValidateOptions = EvidenceStore.ValidateOptions
 export type StudioInfo = Attach.StudioInfo

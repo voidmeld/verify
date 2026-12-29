@@ -142,6 +142,7 @@ Source: [cloud-checks](../../src/lute/cloud-checks.luau), [planner](../../src/lu
 | `resolve(options, file, target)` / `factory(source)` / `archive(bytes)` / `document(path, bytes)` | Resolves imports, binds module factories, chunks large binaries, or builds a project document node (`.rbxm`/`.bin` bytes are base64 with a `Base64` attribute and decode byte-exact in the cloud entry); escaping/unresolved imports raise. |
 | `dispatch(host, places, bundleBytes, batches, runId, receive?, options?)` | Runs one `bundleHost` call with optional `receive(index, result)` and `{ timeoutSeconds? }` (default 240, max 300); mismatched run IDs/foreign reports raise. |
 | `reports(batch, report, covered?)` | Extracts validated per-group reports (preserves failures; covered journeys require passing owner and exact IDs). |
+| `partitionReports(batch, report, covered?)` | Validates each group independently, returning `{ valid, invalid }` (`CloudPartition`) so valid groups survive single-group drift or missing metadata while batch-level errors still raise. |
 | `deliver(workerBatch, group, report, commit)` | Validates a whole-spec or journey report for one `Core.PlanBatch` unit (`group.id .. ":" .. locator`); wrong commit, case digest or journey `cases` (IDs and order) raise. Failed cases are preserved. |
 
 - `CloudLimits`: positive `seconds`, `bytes`, `fixtures` per task; optional `overhead`, `singleSeconds`, `parallel`, `serialSeconds`, `starts`, `windowSeconds`, `windows`.
@@ -172,7 +173,7 @@ Source: [src/lute/player.luau](../../src/lute/player.luau).
 ### `Lute.studio`
 
 Source: [src/lute/studio.luau](../../src/lute/studio.luau).
-`run(options) -> BatchOutcome`; `worker(path) -> ()`; `host(options) -> Host`; `attach(options) -> (Session?, Refusal?)`; `checkpoints(session, options) -> CheckpointOutcome`; `launch(options) -> (Launched?, string?)`; `processes(list?) -> StudioProcessInventory` — Studio execution, attachment (requires `authorize`), checkpoint driving, disposable sessions, and process listing.
+`run(options) -> BatchOutcome`; `worker(path) -> ()`; `host(options) -> Host`; `attach(options) -> (Session?, Refusal?)`; `checkpoints(session, options) -> CheckpointOutcome`; `launch(options) -> (Launched?, string?)`; `processes(list?) -> StudioProcessInventory`. Handles Studio execution, attachment (requires `authorize`), checkpoint driving (`pollSeconds` defaults to `0.15`), disposable sessions, and process listing.
 
 ### `Lute.worker`
 
