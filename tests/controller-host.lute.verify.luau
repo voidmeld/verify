@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local PF = require "./lib/place-fixture"
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 
@@ -8,11 +9,7 @@ Test.it("opt-in controller motion follows the configured direction and stops on 
 	local bridge = Lute.fixture.bridge()
 	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-	})
+	local runtime = PF.plainRuntime(engine)
 	local motion = Roblox.controllerHost.simulated(engine)
 	local model = engine.newInstance "Model"
 	model.Parent = engine.service "Workspace"
@@ -42,11 +39,7 @@ Test.it("controller floor sensing uses the host raycast and preserves manual sen
 	local bridge = Lute.fixture.bridge()
 	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-	})
+	local runtime = PF.plainRuntime(engine)
 	local motion = Roblox.controllerHost.simulated(engine)
 	own(function()
 		motion:Disconnect()

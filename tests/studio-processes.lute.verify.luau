@@ -10,47 +10,7 @@ local Files = require "../src/lute/files"
 local Processes = require "../src/lute/studio-processes"
 local Powershell = require "../src/lute/powershell"
 
-type Fake = {
-	deps: Processes.Deps,
-	alive: { [number]: boolean },
-	signals: { string },
-}
-
-local function fake(procs: { Processes.Proc }, stubborn: { [number]: boolean }, immortal: { [number]: boolean }): Fake
-	local clock = 0
-	local alive: { [number]: boolean } = {}
-	for _, proc in procs do
-		alive[proc.pid] = true
-	end
-	local signals: { string } = {}
-	local deps: Processes.Deps = {
-		list = function(): { Processes.Proc }
-			local out: { Processes.Proc } = {}
-			for _, proc in procs do
-				if alive[proc.pid] then
-					table.insert(out, proc)
-				end
-			end
-			return out
-		end,
-		signal = function(pid: number, name: "TERM" | "KILL")
-			table.insert(signals, name .. ":" .. pid)
-			if name == "KILL" and not immortal[pid] then
-				alive[pid] = false
-			elseif name == "TERM" and not stubborn[pid] then
-				alive[pid] = false
-			end
-		end,
-		wait = function(seconds: number)
-			clock += seconds
-		end,
-		now = function(): number
-			return clock
-		end,
-	}
-	return { deps = deps, alive = alive, signals = signals }
-end
-
+local fake = require("./lib/studio-fake").procFake
 local STUDIO = "/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio"
 
 describe("launched Studio process ownership", function()

@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local PF = require "./lib/place-fixture"
 local Brief = require "./brief"
 local constant = Brief.constant
 local Lute = require "../src/lute"
@@ -11,11 +12,7 @@ local function fixture(own: (() -> ...unknown) -> ())
 	local bridge = Lute.fixture.bridge()
 	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-	})
+	local runtime = PF.plainRuntime(engine)
 	local player = engine.newInstance("Player", true)
 	player.Name, player.Parent = "Witness", engine.service "Players"
 	return engine, runtime, player

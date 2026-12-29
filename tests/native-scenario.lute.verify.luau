@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local PF = require "./lib/place-fixture"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local temporary = require "./temporary"
@@ -40,11 +41,7 @@ local function drive(own: (() -> ...unknown) -> (), directory: string): Lute.Stu
 	})
 	local runtime = boot.runtime
 	local scheduler = boot.engine.environment.scheduler
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
+	PF.ownRuntime(own, runtime)
 	local session: Checkpoints.Session = {
 		execute = function(_datamodel: string, code: string): Lute.StudioResponse
 			local finished, ok, reply: unknown = false, false, nil

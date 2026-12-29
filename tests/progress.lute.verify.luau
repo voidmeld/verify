@@ -2,6 +2,7 @@
 
 local Test = require "./harness"
 local Brief = require "./brief"
+local nothing = Brief.nothing
 local throws = Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
@@ -38,10 +39,6 @@ local function historyReader(rows: { unknown }): StudioEngine.Engine
 	}
 end
 
-local function nothing(value: unknown): nil
-	assert(value == nil, "expected no payload")
-	return nil
-end
 local ask = Core.operation {
 	kind = "query",
 	name = "answer",

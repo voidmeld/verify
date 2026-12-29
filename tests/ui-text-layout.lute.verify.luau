@@ -1,39 +1,12 @@
 --!strict
 
 local Test = require "./harness"
+local UF = require "./lib/ui-fixture"
+local lays, mountProbe = UF.lays, UF.mountProbe
 local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
-local Bdd = require "../src/bdd"
-local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
 local probe = require "./fixtures/ui-text-layout"
-
-local function mountProbe(own: Bdd.Own, source: string): (boolean, { string })
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	own(bridge.close)
-	local runtime = Client.runtime(own, bridge, bridge.placeEngine(), "Text")
-	Client.mount(roots, runtime)
-	local scheduler = bridge.environment.scheduler
-	local stepped, complete = pcall(Client.run, own, bridge, runtime, "ui-text-layout", 240, { source })
-	if not stepped then
-		return false, { tostring(complete) }
-	end
-	local messages: { string } = {}
-	for _, failure in scheduler.failures do
-		table.insert(messages, tostring(failure))
-	end
-	return complete, messages
-end
-
-local function lays(source: string): Test.Body
-	return function(own)
-		local complete, messages = mountProbe(own, source)
-		expect(table.concat(messages, "\n")):toBe ""
-		expect(complete):toBe(true)
-	end
-end
 
 it(
 	"scaled text grows along automatic axes and respects avatar size constraints",

@@ -1,12 +1,8 @@
 --!strict
 
 local Test = require "./harness"
+local asNumber = require("./brief").asNumber
 local it, expect = Test.it, Test.expect
-
-local function asNumber(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
 
 local Types = require "../src/roblox/datatypes"
 local Random = Types.Random

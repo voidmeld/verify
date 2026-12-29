@@ -1,400 +1,328 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
 local it, expect = Test.it, Test.expect
-
-local fs = require "@std/fs"
-local process = require "@std/process"
-local parser = require "@std/syntax/parser"
+local F = require "./lib/checks-fixture"
+local eq, be, noop, val = F.eq, F.be, F.noop, F.val
+local fs, path, parser = require "@std/fs", require "@std/path", require "@std/syntax/parser"
 local Checks = require "../src/checks"
 local Denylist = require "../src/checks/denylist"
 local BoundaryLint = require "../src/checks/boundary-lint"
 local SpecificationLint = require "../src/checks/specification-lint"
 local Consumer = require "../src/consumer"
-local path = require "@std/path"
 local Corpus = require "../src/lute/corpus"
 local Comments = require "../src/checks/comments"
 local Provenance = require "../src/checks/provenance"
+local Surface = require "../src/checks/surface"
 
-local function fixture(body: (string) -> ())
-	Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "checks-spec", function(root)
-		body(root)
-		return true
+local function fCase(name: string, body: (string) -> ())
+	it(name, function()
+		F.temp("checks-spec", body)
 	end)
 end
-
-local function write(root: string, path: string, source: string)
-	local parent = string.match(path, "^(.*)/[^/]+$")
-	if parent ~= nil then
-		fs.createDirectory(root .. "/" .. parent, { makeParents = true })
-	end
-	fs.writeStringToFile(root .. "/" .. path, source)
+local function parse(source: string)
+	return parser.parse(source).root
 end
-
-local function git(root: string, args: { string })
-	local argv = { "git" }
-	for _, arg in args do
-		table.insert(argv, arg)
+local function ret(v: unknown): () -> unknown
+	return function()
+		return v
 	end
-	local result = process.run(argv, { cwd = root })
-	assert(result.ok, result.stdout .. result.stderr)
 end
 
 it("passes the complete maintained file list to one parallel lint invocation", function()
-	local lint = require "../src/checks/lint-repository"
-	local paths = {}
-	for index = 1, 241 do
-		table.insert(paths, "sources/file " .. index .. ".luau")
+	local lint, paths, cmds: { { string } } = require "../src/checks/lint-repository", {}, {}
+	for i = 1, 241 do
+		table.insert(paths, "sources/file " .. i .. ".luau")
 	end
-	local commands: { { string } } = {}
 	lint(function(argv)
-		table.insert(commands, argv)
+		table.insert(cmds, argv)
 		return { ok = true, stderr = "", stdout = if argv[1] == "git" then table.concat(paths, "\0") else "" }
-	end, constant(true))
-	expect(#commands):toBe(2)
-	local lintCommand = commands[2]
-	expect(table.find(lintCommand, "--sequential")):toBe(nil)
-	local first = assert(table.find(lintCommand, paths[1]))
-	expect(table.move(lintCommand, first, #lintCommand, 1, {})):toEqual(paths)
+	end, val(true))
+	local first = assert(table.find(cmds[2], paths[1]))
+	eq({ #cmds, table.find(cmds[2], "--sequential") }, { 2, nil })
+	eq(table.move(cmds[2], first, #cmds[2], 1, {}), paths)
 end)
 
 it("lint distinguishes type escapes from ordinary identifiers and text", function()
-	local function count(source: string): number
-		return #Checks.lintRules.typeBoundaries.lint(parser.parse(source).root, nil)
-	end
-	expect(count "local any = 'any :: number' -- any"):toBe(0)
-	expect(count "local x: { any } = {}"):toBe(1)
-	expect(count "return (1 :: number) :: number"):toBe(2)
+	local tb = Checks.lintRules.typeBoundaries.lint
+	local s1, s2, s3 = "local any = 'any :: number' -- any", "local x: { any } = {}", "return (1 :: number) :: number"
+	eq({ #tb(parse(s1), nil), #tb(parse(s2), nil), #tb(parse(s3), nil) }, { 0, 1, 2 })
 end)
 
 it("lint checks strict directives and comments through the end of file", function()
-	expect(#Checks.lintRules.sourceDirectives.inspect("--!strict\nreturn '-- text'\n", nil)):toBe(0)
-	expect(#Checks.lintRules.sourceDirectives.inspect("--!strict\n--!native\nreturn 1\n-- trailing", nil)):toBe(1)
-	expect(#Checks.lintRules.sourceDirectives.inspect("--!strict\n--!nocheck\n", nil)):toBe(1)
-	expect(#Checks.lintRules.sourceDirectives.inspect("-- explanation", nil)):toBe(2)
+	local sd = Checks.lintRules.sourceDirectives.inspect
+	local a, b = "--!strict\nreturn '-- text'\n", "--!strict\n--!native\nreturn 1\n-- trailing"
+	eq({ #sd(a, nil), #sd(b, nil), #sd("--!strict\n--!nocheck\n", nil), #sd("-- explanation", nil) }, { 0, 1, 1, 2 })
 end)
 
-it("checks walk sorts files skips subtrees and reports lines", function()
-	fixture(function(root)
-		write(root, "b.luau", "b")
-		write(root, "a/nested.luau", "nested")
-		write(root, "a/ignore.txt", "text")
-		expect(#Checks.walk.files(root, { ".luau" })):toBe(2)
-		expect(Checks.walk.files(root, { ".luau" })[1].contents):toBe "nested"
-		expect(#Checks.walk.pathsSkipping(root, { "" }, function(relative, kind)
-			return relative == "a" and kind == "dir"
-		end)):toBe(1)
-		expect(Checks.walk.lineOf("a\nb\nc", 5)):toBe(3)
-		expect(#Checks.walk.paths(root .. "/absent", { "" })):toBe(0)
+fCase("checks walk sorts files skips subtrees and reports lines", function(root)
+	F.writeTree(root, { ["b.luau"] = "b", ["a/nested.luau"] = "nested", ["a/ignore.txt"] = "text" })
+	local files = Checks.walk.files(root, { ".luau" })
+	local skip = Checks.walk.pathsSkipping(root, { "" }, function(rel, kind)
+		return rel == "a" and kind == "dir"
 	end)
+	eq({
+		#files,
+		files[1].contents,
+		#skip,
+		Checks.walk.lineOf("a\nb\nc", 5),
+		#Checks.walk.paths(root .. "/absent", { "" }),
+	}, { 2, "nested", 1, 3, 0 })
 end)
 
-it("lint identifies host calls and harness style at their source lines", function()
-	fixture(function(root)
-		local source = "--!strict\nlocal Test = {}\nTest.it(os.clock())"
-		local tree = parser.parse(source).root
-		local rule = SpecificationLint(Consumer.generic, true)
-		write(root, "portable.verify.luau", source)
-		write(root, "host.lute.verify.luau", source)
-		local found = rule.lint(tree, path.join(root, "portable.verify.luau"))
-		expect(#found):toBe(2)
-		expect(found[1].location.beginLine):toBe(3)
-		expect(#rule.lint(tree, path.join(root, "host.lute.verify.luau"))):toBe(1)
-		expect(#rule.lint(tree, path.join(root, "module.luau"))):toBe(0)
-	end)
+fCase("lint identifies host calls and harness style at their source lines", function(root)
+	local src = "--!strict\nlocal Test = {}\nTest.it(os.clock())"
+	local tree, rule = parse(src), SpecificationLint(Consumer.generic, true)
+	F.writeTree(root, { ["portable.verify.luau"] = src, ["host.lute.verify.luau"] = src })
+	local f = rule.lint(tree, path.join(root, "portable.verify.luau"))
+	local h, m =
+		#rule.lint(tree, path.join(root, "host.lute.verify.luau")), #rule.lint(tree, path.join(root, "module.luau"))
+	eq({ #f, f[1].location.beginLine, h, m }, { 2, 3, 1, 0 })
 end)
 
-it("lint reports boundary matches only inside the configured source root", function()
-	fixture(function(root)
-		local source = "--!strict\nreturn os.clock()"
-		write(root, "core/case.luau", source)
-		local rule = BoundaryLint {
-			{ root = root .. "/core", rules = { { pattern = "os.clock", plain = true, why = "Inject the clock" } } },
-		}
-		local tree = parser.parse(source).root
-		local found = rule.lint(tree, path.join(root, "core", "case.luau"))
-		expect(#found):toBe(1)
-		expect(found[1].location.beginLine):toBe(2)
-		expect(found[1].message):toBe "Inject the clock"
-		expect(#rule.lint(tree, path.join(root, "core-extra", "case.luau"))):toBe(0)
-	end)
+fCase("lint reports boundary matches only inside the configured source root", function(root)
+	local src = "--!strict\nreturn os.clock()"
+	F.write(root, "core/case.luau", src)
+	local rule = BoundaryLint {
+		{ root = root .. "/core", rules = { { pattern = "os.clock", plain = true, why = "Inject the clock" } } },
+	}
+	local tree = parse(src)
+	local f = rule.lint(tree, path.join(root, "core", "case.luau"))
+	eq(
+		{ #f, f[1].location.beginLine, f[1].message, #rule.lint(tree, path.join(root, "core-extra", "case.luau")) },
+		{ 1, 2, "Inject the clock", 0 }
+	)
 end)
 
 it("checks temporary directory cleans exceptions and rejects traversal", function()
 	local allocated = ""
-	local ok, failure = pcall(function()
-		fixture(function(root)
+	local ok, fail = pcall(function()
+		F.temp("checks-spec", function(root)
 			allocated = root
-			write(root, "evidence", "x")
+			F.write(root, "evidence", "x")
 			error("body failed", 0)
 		end)
 	end)
-	expect(ok):toBe(false)
-	expect(tostring(failure)):toContain "body failed"
-	expect(fs.exists(allocated)):toBe(false)
-	expect(pcall(function()
-		Checks.temporaryDirectory.run(Checks.temporaryDirectory.root(), "../escape", constant(true))
-	end)):toBe(false)
+	local esc = pcall(Checks.temporaryDirectory.run, Checks.temporaryDirectory.root(), "../escape", val(true))
+	eq({ ok, fs.exists(allocated), esc }, { false, false, false })
+	expect(tostring(fail)):toContain "body failed"
 end)
 
 it("checks denylist preserves lines applies literal masks and scoped exemptions", function()
+	local scan = Checks.denylist.scan
 	local rules: { Denylist.Rule } = { { pattern = "secret", why = "private" } }
-	expect(#Checks.denylist.scan("a", "safe", rules)):toBe(0)
-	expect(Checks.denylist.scan("a", "safe\nsecret", rules)[1]):toContain "a:2:"
-	expect(#Checks.denylist.scan("a", "secret", rules, { a = { "secret" } })):toBe(0)
-	expect(#Checks.denylist.scan("b", "secret", rules, { a = { "secret" } })):toBe(1)
-	expect(
-		#Checks.denylist.scan("a", "secret", { { pattern = "secret", why = "private", exempt = { a = "reviewed" } } })
-	):toBe(0)
-	expect(#Checks.denylist.scan("a", "aXb", { { pattern = "a.b", plain = true, why = "literal" } })):toBe(0)
-	local scoped: { Denylist.Rule } =
+	local ex: { Denylist.Rule } = { { pattern = "secret", why = "private", exempt = { a = "reviewed" } } }
+	local lit: { Denylist.Rule } = { { pattern = "a.b", plain = true, why = "literal" } }
+	local sc: { Denylist.Rule } =
 		{ { pattern = "value%d+", why = "private", allMatches = true, exempt = { ["a:value1"] = "fixture" } } }
-	expect(#Checks.denylist.scan("a", "value1", scoped)):toBe(0)
-	expect(#Checks.denylist.scan("a", "value1 value2 value3", scoped)):toBe(2)
-	expect(#Checks.denylist.scan("b", "value1", scoped)):toBe(1)
+	expect(scan("a", "safe\nsecret", rules)[1]):toContain "a:2:"
+	local a = {
+		#scan("a", "safe", rules),
+		#scan("a", "secret", rules, { a = { "secret" } }),
+		#scan("b", "secret", rules, { a = { "secret" } }),
+		#scan("a", "secret", ex),
+	}
+	local b = {
+		#scan("a", "aXb", lit),
+		#scan("a", "value1", sc),
+		#scan("a", "value1 value2 value3", sc),
+		#scan("b", "value1", sc),
+	}
+	eq({ a, b }, { { 0, 0, 1, 0 }, { 0, 0, 2, 1 } })
 end)
 
-it("checks boundary rejects empty and forbidden roots with configured exclusions", function()
-	fixture(function(root)
-		local rules: { Denylist.Rule } = { { pattern = "HOST", why = "host" } }
-		expect(#Checks.boundary { root = root, rules = rules }):toBe(1)
-		write(root, "pure.luau", "return 1")
-		expect(#Checks.boundary { root = root, rules = rules }):toBe(0)
-		write(root, "sample.verify.luau", "HOST")
-		expect(#Checks.boundary { root = root, rules = rules }):toBe(1)
-		expect(#Checks.boundary { root = root, rules = rules, exclude = "%.verify%.luau$" }):toBe(0)
-		expect(#Checks.boundary { root = root .. "/absent", rules = rules, allowMissing = true }):toBe(0)
-	end)
+fCase("checks boundary rejects empty and forbidden roots with configured exclusions", function(root)
+	local rules: { Denylist.Rule }, b = { { pattern = "HOST", why = "host" } }, Checks.boundary
+	local r1 = #b { root = root, rules = rules }
+	F.write(root, "pure.luau", "return 1")
+	local r2 = #b { root = root, rules = rules }
+	F.write(root, "sample.verify.luau", "HOST")
+	local r3, r4, r5 =
+		#b { root = root, rules = rules },
+		#b { root = root, rules = rules, exclude = "%.verify%.luau$" },
+		#b { root = root .. "/absent", rules = rules, allowMissing = true }
+	eq({ r1, r2, r3, r4, r5 }, { 1, 0, 1, 0, 0 })
 end)
 
-it("checks manifest detects omissions duplicates order and writes discovery", function()
-	fixture(function(root)
-		write(root, "b.verify.luau", "return nil")
-		write(root, "a.verify.luau", "return nil")
-		local rules: { Corpus.Rule } = { { root = root, pattern = "%.verify%.luau$" } }
-		local entries = { root .. "/a.verify.luau", root .. "/b.verify.luau" }
-		expect(#Checks.testManifest { path = root .. "/manifest.luau", rules = rules, entries = entries }):toBe(0)
-		expect(#Checks.testManifest { path = "manifest", rules = rules, entries = { entries[2], entries[1] } }):toBe(2)
-		expect(#Checks.testManifest { path = "manifest", rules = rules, entries = { entries[1], entries[1] } }):toBe(1)
-		expect(#Checks.testManifest { path = "manifest", rules = rules, entries = {} }):toBe(2)
-		expect(#Checks.testManifest { path = root .. "/manifest.luau", rules = rules, write = true }):toBe(0)
-		expect(fs.readFileToString(root .. "/manifest.luau")):toContain(entries[2])
-	end)
+fCase("checks manifest detects omissions duplicates order and writes discovery", function(root)
+	F.writeTree(root, { ["b.verify.luau"] = "return nil", ["a.verify.luau"] = "return nil" })
+	local rules: { Corpus.Rule }, tm = { { root = root, pattern = "%.verify%.luau$" } }, Checks.testManifest
+	local e, m = { root .. "/a.verify.luau", root .. "/b.verify.luau" }, root .. "/manifest.luau"
+	local got = {
+		#tm { path = m, rules = rules, entries = e },
+		#tm { path = "manifest", rules = rules, entries = { e[2], e[1] } },
+		#tm { path = "manifest", rules = rules, entries = { e[1], e[1] } },
+		#tm { path = "manifest", rules = rules, entries = {} },
+		#tm { path = m, rules = rules, write = true },
+	}
+	eq(got, { 0, 2, 1, 2, 0 })
+	expect(fs.readFileToString(m)):toContain(e[2])
 end)
 
-it("checks public surface detects undocumented stale failed and nested exports", function()
-	fixture(function(root)
-		write(root, "init.luau", "export type Item = string\nreturn {}")
-		write(root, "api.md", "### `Sample.run`\n")
-		local packages = {
-			{
-				prefix = "Sample",
-				entry = root .. "/init.luau",
-				load = function(): unknown
-					return { run = function() end }
-				end,
-			},
+fCase("checks public surface detects undocumented stale failed and nested exports", function(root)
+	local api, more = root .. "/api.md", root .. "/more.md"
+	local pkgs: { Surface.Package } = { { prefix = "Sample", entry = root .. "/init.luau", load = ret { run = noop } } }
+	local function surf(docs: string | { string }): { string }
+		return Checks.publicSurface { docs = docs, packages = pkgs }
+	end
+	F.writeTree(root, { ["init.luau"] = "export type Item = string\nreturn {}", ["api.md"] = "### `Sample.run`\n" })
+	local ok = #surf(api)
+	F.write(root, "api.md", "### `Sample.stale`\n")
+	local stale = #surf(api)
+	F.writeTree(root, { ["api.md"] = "### `Sample.run`\n", ["more.md"] = "### `Sample.stop`\n" })
+	pkgs[1].load = ret { run = noop, stop = noop }
+	local pages = { api, more }
+	eq({ ok, stale, #surf(pages), (pcall(surf, {})) }, { 0, 2, 0, false })
+	eq(surf(api), { "Sample.stop is exported but undocumented" })
+	F.write(root, "more.md", "### `Sample.stop`\n### `Sample.run`\n")
+	eq(surf(pages), { `Sample.run is documented in {api} and {more}` })
+	F.write(root, "api.md", "`Sample.nested.call` `Sample.Item`\n")
+	pkgs[1].load = ret { nested = { call = noop } }
+	be(#Checks.publicSurface {
+		docs = api,
+		packages = pkgs,
+		recursive = true,
+		codeReferences = true,
+		includeTypes = true,
+	}, 0)
+	pkgs[1].load = function(): unknown
+		error "load refused"
+	end
+	be(#surf(api) > 0, true)
+end)
+
+fCase("checks comments handle interpolation directives licenses and reversible rewriting", function(root)
+	local file, toml, cm = root .. "/code.luau", root .. "/config.toml", Checks.comments
+	local cfg: Comments.Config = { files = { file }, allowed = { "^%-%-!" } }
+	local lic = { "Copyright", "Permission" }
+	F.write(
+		root,
+		"code.luau",
+		"--!strict\nlocal quoted = '-- ordinary text'\nlocal value = `{(function() -- forbidden\nreturn 1 end)()}`\n-- tail\n"
+	)
+	local c1, c2, c3 = #cm(cfg), #cm { files = { file }, allowed = cfg.allowed, write = true }, #cm(cfg)
+	expect(fs.readFileToString(file)):toContain "-- ordinary text"
+	F.write(root, "code.luau", "local text = '\u{e9}' --[[same]] --[[same]]\nreturn text\n")
+	local c4 = #cm(cfg)
+	cm { files = { file }, write = true }
+	local c5 = #cm(cfg)
+	F.write(root, "code.luau", "-- Copyright\nreturn 1\n")
+	local c6 = #cm { files = { file }, licenseFragments = lic }
+	F.write(root, "code.luau", "--[[Copyright Permission]]\nreturn 1\n")
+	local c7 = #cm { files = { file }, licenseFragments = lic }
+	F.write(root, "config.toml", "text = '# literal' # forbidden\n#! permitted only as first bytes\n")
+	local c8 = #cm { configFiles = { toml } }
+	cm { configFiles = { toml }, write = true }
+	eq({ c1, c2, c3, c4, c5, c6, c7, c8 }, { 2, 0, 0, 2, 0, 1, 0, 2 })
+	expect(fs.readFileToString(toml)):toContain "'# literal'"
+end)
+
+fCase("checks leakage and type policy honor git selection and ignored files", function(root)
+	F.gitInit(root, true)
+	F.writeTree(root, { [".gitignore"] = "ignored.luau\n", ["tracked.luau"] = "--!strict\nreturn 1\n" })
+	F.git(root, "add", ".")
+	F.writeTree(root, { ["fresh.luau"] = "--!strict\nlocal x: any = 'private'\n", ["ignored.luau"] = "private" })
+	local rules: { Denylist.Rule }, na = { { pattern = "private", why = "private" } }, Checks.noAny
+	local got = {
+		#Checks.leakage { root = root, rules = rules },
+		#Checks.leakage { root = root, rules = rules, untracked = true },
+		#na { root = root },
+		#na { root = root, untracked = true },
+	}
+	for _, step in
+		{
+			{ "fresh.luau", "--!nonstrict\nreturn 1\n" },
+			{ "fresh.luau", "--!strict\nreturn (1 :: number)\n" },
+			{ "escape.lua", "--!strict\nreturn (1 :: unknown)\n" },
 		}
-		expect(#Checks.publicSurface { docs = root .. "/api.md", packages = packages }):toBe(0)
-		write(root, "api.md", "### `Sample.stale`\n")
-		expect(#Checks.publicSurface { docs = root .. "/api.md", packages = packages }):toBe(2)
-		write(root, "api.md", "### `Sample.run`\n")
-		write(root, "more.md", "### `Sample.stop`\n")
-		packages[1].load = function(): unknown
-			return { run = function() end, stop = function() end }
-		end
-		local pages: { string } = { root .. "/api.md", root .. "/more.md" }
-		local function surfaceOf(docs: string | { string }): { string }
-			return Checks.publicSurface { docs = docs, packages = packages }
-		end
-		expect(surfaceOf(pages)):toEqual {}
-		expect(Checks.publicSurface { docs = root .. "/api.md", packages = packages }):toEqual {
-			"Sample.stop is exported but undocumented",
-		}
-		write(root, "more.md", "### `Sample.stop`\n### `Sample.run`\n")
-		expect(surfaceOf(pages)):toEqual { `Sample.run is documented in {pages[1]} and {pages[2]}` }
-		expect((pcall(surfaceOf, {}))):toBe(false)
-		write(root, "api.md", "`Sample.nested.call` `Sample.Item`\n")
-		packages[1].load = function(): unknown
-			return { nested = { call = function() end } }
-		end
-		expect(#Checks.publicSurface {
-			docs = root .. "/api.md",
-			packages = packages,
-			recursive = true,
-			codeReferences = true,
-			includeTypes = true,
-		}):toBe(0)
-		packages[1].load = function(): unknown
-			error "load refused"
-		end
-		expect(#Checks.publicSurface { docs = root .. "/api.md", packages = packages } > 0):toBe(true)
-	end)
+	do
+		F.write(root, step[1], step[2])
+		table.insert(got, #na { root = root, untracked = true })
+	end
+	local cast = "--!strict\nreturn (1 :: number)\n"
+	F.writeTree(root, { ["src/kept.luau"] = cast, ["src/vendor/copied.luau"] = cast, ["srcs/beside.luau"] = cast })
+	local scoped = na { root = root, untracked = true, include = { "src" }, exempt = { "src/vendor/" } }
+	eq(got, { 0, 1, 0, 1, 2, 1, 2 })
+	eq({ #scoped, #na { root = root, untracked = true, exempt = { "src", "srcs" } } }, { 1, 2 })
+	expect(scoped[1]):toContain "src/kept.luau:2"
 end)
 
-it("checks comments handle interpolation directives licenses and reversible rewriting", function()
-	fixture(function(root)
-		local path = root .. "/code.luau"
-		write(
-			root,
-			"code.luau",
-			"--!strict\nlocal quoted = '-- ordinary text'\nlocal value = `{(function() -- forbidden\nreturn 1 end)()}`\n-- tail\n"
-		)
-		local config: Comments.Config = { files = { path }, allowed = { "^%-%-!" } }
-		expect(#Checks.comments(config)):toBe(2)
-		expect(#Checks.comments { files = { path }, allowed = config.allowed, write = true }):toBe(0)
-		expect(#Checks.comments(config)):toBe(0)
-		expect(fs.readFileToString(path)):toContain "-- ordinary text"
-		write(root, "code.luau", "local text = '\u{e9}' --[[same]] --[[same]]\nreturn text\n")
-		expect(#Checks.comments(config)):toBe(2)
-		Checks.comments { files = { path }, write = true }
-		expect(#Checks.comments(config)):toBe(0)
-		write(root, "code.luau", "-- Copyright\nreturn 1\n")
-		expect(#Checks.comments { files = { path }, licenseFragments = { "Copyright", "Permission" } }):toBe(1)
-		write(root, "code.luau", "--[[Copyright Permission]]\nreturn 1\n")
-		expect(#Checks.comments { files = { path }, licenseFragments = { "Copyright", "Permission" } }):toBe(0)
-		write(root, "config.toml", "text = '# literal' # forbidden\n#! permitted only as first bytes\n")
-		expect(#Checks.comments { configFiles = { root .. "/config.toml" } }):toBe(2)
-		Checks.comments { configFiles = { root .. "/config.toml" }, write = true }
-		expect(fs.readFileToString(root .. "/config.toml")):toContain "'# literal'"
-	end)
+fCase("checks spec style rejects colon registration and dotted harness calls", function(root)
+	F.gitInit(root)
+	F.writeTree(root, {
+		["compact.verify.luau"] = "--!strict\nlocal describe, it, expect = T.describe, T.it, T.expect\ndescribe('a', function()\n\tit('b', function()\n\t\texpect(1):toBe(1)\n\tend)\nend)\n",
+		["colon.verify.luau"] = "--!strict\nsuite:case('b', function(context)\n\tcontext\n\t\t:expect(1)\nend)\n",
+		["dotted.verify.luau"] = "--!strict\nTest.it('b', function()\n\tTest.expect(1):toBe(1)\nend)\n",
+		["module.luau"] = "--!strict\nreturn suite:case\n",
+	})
+	F.git(root, "add", ".")
+	local f = Checks.specStyle { root = root }
+	local ex =
+		Checks.specStyle { root = root, exclude = { ["colon.verify.luau"] = true, ["dotted.verify.luau"] = true } }
+	eq({ #f, #ex }, { 4, 0 })
+	F.hasAll(table.concat(f, "\n"), { "colon.verify.luau:2", "dotted.verify.luau:2" })
 end)
 
-it("checks leakage and type policy honor git selection and ignored files", function()
-	fixture(function(root)
-		git(root, { "init", "--quiet" })
-		git(root, { "config", "user.name", "voidmeld" })
-		git(root, { "config", "user.email", "158495725+voidmeld@users.noreply.github.com" })
-		write(root, ".gitignore", "ignored.luau\n")
-		write(root, "tracked.luau", "--!strict\nreturn 1\n")
-		git(root, { "add", "." })
-		write(root, "fresh.luau", "--!strict\nlocal x: any = 'private'\n")
-		write(root, "ignored.luau", "private")
-		local rules: { Denylist.Rule } = { { pattern = "private", why = "private" } }
-		expect(#Checks.leakage { root = root, rules = rules }):toBe(0)
-		expect(#Checks.leakage { root = root, rules = rules, untracked = true }):toBe(1)
-		expect(#Checks.noAny { root = root }):toBe(0)
-		expect(#Checks.noAny { root = root, untracked = true }):toBe(1)
-		write(root, "fresh.luau", "--!nonstrict\nreturn 1\n")
-		expect(#Checks.noAny { root = root, untracked = true }):toBe(2)
-		write(root, "fresh.luau", "--!strict\nreturn (1 :: number)\n")
-		expect(#Checks.noAny { root = root, untracked = true }):toBe(1)
-		write(root, "escape.lua", "--!strict\nreturn (1 :: unknown)\n")
-		expect(#Checks.noAny { root = root, untracked = true }):toBe(2)
-		write(root, "src/kept.luau", "--!strict\nreturn (1 :: number)\n")
-		write(root, "src/vendor/copied.luau", "--!strict\nreturn (1 :: number)\n")
-		write(root, "srcs/beside.luau", "--!strict\nreturn (1 :: number)\n")
-		local scoped = Checks.noAny { root = root, untracked = true, include = { "src" }, exempt = { "src/vendor/" } }
-		expect(#scoped):toBe(1)
-		expect(scoped[1]):toContain "src/kept.luau:2"
-		expect(#Checks.noAny { root = root, untracked = true, exempt = { "src", "srcs" } }):toBe(2)
-	end)
+fCase("checks provenance rejects missing license unmanaged notices scripts and dependency failure", function(root)
+	local cfg: Provenance.Config =
+		{ forbiddenPaths = { root .. "/vendor" }, license = root .. "/LICENSE", licenseFragments = { "Grant" } }
+	local a = #Checks.provenance(cfg)
+	F.write(root, "LICENSE", "Grant" .. string.rep(" ", 40))
+	local b = #Checks.provenance(cfg)
+	fs.createDirectory(root .. "/vendor")
+	local c = #Checks.provenance(cfg)
+	F.writeTree(root, { ["nested/NOTICE"] = "unreviewed", ["nested/tool.sh"] = "echo", ["nested/package.json"] = "{}" })
+	local d = #Checks.provenance {
+		forbiddenPaths = {},
+		license = cfg.license,
+		licenseFragments = cfg.licenseFragments,
+		root = root,
+		noticeNames = { "LICENSE", "NOTICE" },
+		expectedNotices = { LICENSE = "reviewed" },
+		justifiedSuffixes = { ".sh" },
+		descriptors = { "package.json" },
+	}
+	local e = #Checks.provenance {
+		forbiddenPaths = {},
+		license = cfg.license,
+		licenseFragments = {},
+		dependencyCommand = { "git", "checks-nonexistent-command" },
+	}
+	eq({ a, b, c, d, e }, { 1, 0, 1, 3, 1 })
 end)
 
-it("checks spec style rejects colon registration and dotted harness calls", function()
-	fixture(function(root)
-		git(root, { "init", "--quiet" })
-		write(
-			root,
-			"compact.verify.luau",
-			"--!strict\nlocal describe, it, expect = T.describe, T.it, T.expect\ndescribe('a', function()\n\tit('b', function()\n\t\texpect(1):toBe(1)\n\tend)\nend)\n"
-		)
-		write(
-			root,
-			"colon.verify.luau",
-			"--!strict\nsuite:case('b', function(context)\n\tcontext\n\t\t:expect(1)\nend)\n"
-		)
-		write(root, "dotted.verify.luau", "--!strict\nTest.it('b', function()\n\tTest.expect(1):toBe(1)\nend)\n")
-		write(root, "module.luau", "--!strict\nreturn suite:case\n")
-		git(root, { "add", "." })
-		local findings = Checks.specStyle { root = root }
-		expect(#findings):toBe(4)
-		expect(table.concat(findings, "\n")):toContain "colon.verify.luau:2"
-		expect(table.concat(findings, "\n")):toContain "dotted.verify.luau:2"
-		expect(
-			#Checks.specStyle { root = root, exclude = { ["colon.verify.luau"] = true, ["dotted.verify.luau"] = true } }
-		):toBe(0)
-	end)
-end)
-
-it("checks provenance rejects missing license unmanaged notices scripts and dependency failure", function()
-	fixture(function(root)
-		local config: Provenance.Config = {
-			forbiddenPaths = { root .. "/vendor" },
-			license = root .. "/LICENSE",
-			licenseFragments = { "Grant" },
-		}
-		expect(#Checks.provenance(config)):toBe(1)
-		write(root, "LICENSE", "Grant" .. string.rep(" ", 40))
-		expect(#Checks.provenance(config)):toBe(0)
-		fs.createDirectory(root .. "/vendor")
-		expect(#Checks.provenance(config)):toBe(1)
-		write(root, "nested/NOTICE", "unreviewed")
-		write(root, "nested/tool.sh", "echo")
-		write(root, "nested/package.json", "{}")
-		expect(#Checks.provenance {
-			forbiddenPaths = {},
-			license = config.license,
-			licenseFragments = config.licenseFragments,
-			root = root,
-			noticeNames = { "LICENSE", "NOTICE" },
-			expectedNotices = { LICENSE = "reviewed" },
-			justifiedSuffixes = { ".sh" },
-			descriptors = { "package.json" },
-		}):toBe(3)
-		expect(#Checks.provenance {
-			forbiddenPaths = {},
-			license = config.license,
-			licenseFragments = {},
-			dependencyCommand = { "git", "checks-nonexistent-command" },
-		}):toBe(1)
-	end)
-end)
-
-it("checks clean clone proves committed content gate failure and dirty refusal", function()
-	fixture(function(root)
-		git(root, { "init", "--quiet" })
-		git(root, { "config", "user.name", "voidmeld" })
-		git(root, { "config", "user.email", "158495725+voidmeld@users.noreply.github.com" })
-		write(
-			root,
-			"gate.luau",
-			"--!strict\nlocal fs = require '@std/fs'\nassert(fs.readFileToString('payload') == 'committed')\n"
-		)
-		write(root, "payload", "committed")
-		git(root, { "add", "." })
-		git(root, { "commit", "--quiet", "-m", "fixture" })
-		expect(
-			table.concat(
-				Checks.cleanClone { root = root, command = { tostring(process.execPath()), "run", "gate.luau" } },
-				"\n"
-			)
-		):toBe ""
-		expect(#Checks.cleanClone { root = root, command = { "git", "checks-nonexistent-command" } }):toBe(1)
-		expect(#Checks.cleanClone {
-			root = root,
-			command = { "git", "status" },
-			requiredPaths = { root .. "/absent" },
-		}):toBe(1)
-		write(root, "payload", "dirty")
-		expect(#Checks.cleanClone { root = root, command = { "git", "status" } }):toBe(1)
-	end)
+fCase("checks clean clone proves committed content gate failure and dirty refusal", function(root)
+	F.gitInit(root, true)
+	F.writeTree(root, {
+		["gate.luau"] = "--!strict\nlocal fs = require '@std/fs'\nassert(fs.readFileToString('payload') == 'committed')\n",
+		payload = "committed",
+	})
+	F.git(root, "add", ".")
+	F.git(root, "commit", "--quiet", "-m", "fixture")
+	local cc = Checks.cleanClone
+	local a = table.concat(cc { root = root, command = { F.lute, "run", "gate.luau" } }, "\n")
+	local b, c =
+		#cc { root = root, command = { "git", "checks-nonexistent-command" } },
+		#cc { root = root, command = { "git", "status" }, requiredPaths = { root .. "/absent" } }
+	F.write(root, "payload", "dirty")
+	eq({ a, b, c, #cc { root = root, command = { "git", "status" } } }, { "", 1, 1, 1 })
 end)
 
 it("checks lint rules reject shared globals misplaced comparisons and invalid escapes", function()
-	local function parse(source: string)
-		return parser.parse(source).root
-	end
-	expect(#Checks.lintRules.globalTableUsage.lint(parse "return _G.value", nil, {})):toBe(1)
-	expect(#Checks.lintRules.globalTableUsage.lint(parse "local _G = {}; return _G.value", nil, {})):toBe(0)
-	expect(#Checks.lintRules.typeCheckInsideCall.lint(parse "return type(value == 'table')", nil, {})):toBe(1)
-	expect(#Checks.lintRules.typeCheckInsideCall.lint(parse "return type(value) == 'table'", nil, {})):toBe(0)
-	expect(#Checks.lintRules.badStringEscape.lint(parse 'return "\\q"', nil, {})):toBe(1)
-	expect(#Checks.lintRules.badStringEscape.lint(parse 'return "\\n"', nil, {})):toBe(0)
-	expect(#Checks.lintRules.badStringEscape.lint(parse "return `a \\{ {1} b`", nil, {})):toBe(0)
-	expect(#Checks.lintRules.badStringEscape.lint(parse 'return "a \\{ b"', nil, {})):toBe(1)
+	local r = Checks.lintRules
+	local g, t, b = r.globalTableUsage.lint, r.typeCheckInsideCall.lint, r.badStringEscape.lint
+	local a = {
+		#g(parse "return _G.value", nil, {}),
+		#g(parse "local _G = {}; return _G.value", nil, {}),
+		#t(parse "return type(value == 'table')", nil, {}),
+		#t(parse "return type(value) == 'table'", nil, {}),
+	}
+	local c = {
+		#b(parse 'return "\\q"', nil, {}),
+		#b(parse 'return "\\n"', nil, {}),
+		#b(parse "return `a \\{ {1} b`", nil, {}),
+		#b(parse 'return "a \\{ b"', nil, {}),
+	}
+	eq({ a, c }, { { 1, 0, 1, 0 }, { 1, 0, 0, 1 } })
 end)
-
 return nil

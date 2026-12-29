@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local UF = require "./lib/ui-fixture"
 local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
@@ -70,9 +71,7 @@ it("settled style watches follow inherited Interactable state", function(own)
 end)
 
 it("hit queries observe style changes between queries", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	own(bridge.close)
+	local bridge, roots = UF.layoutBridge(own)
 	local env = bridge.environment
 	local library = bridge.placeEngine().datatypes
 	local screen = env.createInstance("ScreenGui", { ZIndexBehavior = library.Enum.ZIndexBehavior.Global })

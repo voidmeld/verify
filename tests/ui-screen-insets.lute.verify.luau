@@ -1,13 +1,9 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
 local Client = require "./client-probe"
+local UF = require "./lib/ui-fixture"
 local it, expect = Test.it, Test.expect
-
-local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
 
 local probe = [==[
 local simulator = game:GetService("StudioDeviceSimulatorService")
@@ -47,22 +43,7 @@ return true
 ]==]
 
 it("screen insets place each ScreenGui in its captured device area", function(own)
-	local roots: { Roblox.Instance } = {}
-	local runtime: Roblox.PlaceRuntime? = nil
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = constant(roots),
-			viewport = constant { X = 800, Y = 600 },
-			screenArea = function(screen: Roblox.Instance)
-				return assert(runtime).screenArea(screen)
-			end,
-		},
-	})
-	own(bridge.close)
-	local engine = bridge.placeEngine()
-	local created = Client.runtime(own, bridge, engine, "Insets")
-	runtime = created
-	Client.mount(roots, created)
+	local bridge, engine, created = UF.screenAreaBridge(own, "Insets")
 	local complete = Client.run(own, bridge, created, "ui-screen-insets", 600, { probe })
 	expect(created.device().guiInset):toEqual { 0, 58, 0, 0 }
 	expect(bridge.environment.scheduler.failures):toEqual {}

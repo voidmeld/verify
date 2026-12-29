@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local UF = require "./lib/ui-fixture"
 local Brief = require "./brief"
 local constant = Brief.constant
 local Client = require "./client-probe"
@@ -11,9 +12,7 @@ local Lute = require "../src/lute"
 local Types = require "../src/roblox/datatypes"
 
 it("projected layers and text agree with native geometry across camera distances and culling", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	own(bridge.close)
+	local bridge, roots = UF.layoutBridge(own)
 	local engine = bridge.placeEngine()
 	local runtime = Client.runtime(own, bridge, engine, "Projection")
 	Client.mount(roots, runtime)

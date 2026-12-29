@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local pair = require("./lib/input-world").pair
 local Brief = require "./brief"
 local find = Brief.find
 local describe, it, expect = Test.describe, Test.it, Test.expect
@@ -9,10 +10,6 @@ local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
 
 type Client = Roblox.MultiplayerPlaceClient
-
-local function pair(place: Roblox.MultiplayerPlace): (Client, Client)
-	return place.client "client-1", place.client "client-2"
-end
 
 describe("clients of one multiplayer place stay isolated", function()
 	it("gives each client its own LocalPlayer, PlayerGui, PlayerScripts and script instances", function(own)

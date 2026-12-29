@@ -1,49 +1,17 @@
 --!strict
 
 local Test = require "./harness"
-local Client = require "./client-probe"
+local UF = require "./lib/ui-fixture"
+local mounted, refuses = UF.mountedScreen, UF.refuses
 local it, expect = Test.it, Test.expect
 
-local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
-local Core = require "../src/core"
 
 local UNKNOWN = "你好"
 local REFUSAL = "unsupported_text_metrics: character U+4F60 at byte 1"
 
-local function mounted(caseContext: Core.Context)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	caseContext:defer(function()
-		bridge.close()
-	end)
-	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
-	local env, layout = bridge.environment, assert(bridge.layout)
-	local screen = env.createInstance "ScreenGui"
-	table.insert(roots, screen)
-	local function add(className: string, parent: Roblox.Instance, properties: { [string]: unknown }): Roblox.Instance
-		local object = env.createInstance(className, { Name = className, Parent = parent })
-		if object:IsA "TextLabel" then
-			object.FontFace, object.TextSize = library.Font.new "rbxasset://fonts/families/BuilderSans.json", 14
-		end
-		for name, value in properties do
-			object[name] = value
-		end
-		return object
-	end
-	return { env = env, layout = layout, screen = screen, add = add, library = library }
-end
-
-local function refuses(object: Roblox.Instance, properties: { string }, message: string)
-	for _, property in properties do
-		expect(function()
-			return object[property]
-		end):toThrow(message)
-	end
-end
-
-it("withholds only what an unknown text decides on a label of a fixed size", function(_, caseContext)
-	local ui = mounted(caseContext)
+it("withholds only what an unknown text decides on a label of a fixed size", function(own)
+	local ui = mounted(own)
 	local size, automatic = ui.library.UDim2.fromOffset, ui.library.Enum.AutomaticSize
 	local unknown = ui.add("TextLabel", ui.screen, { Name = "Title", Text = UNKNOWN, Size = size(40, 20) })
 	local known = ui.add("TextLabel", ui.screen, { Text = "Hello", AutomaticSize = automatic.XY })
@@ -55,8 +23,8 @@ it("withholds only what an unknown text decides on a label of a fixed size", fun
 	refuses(unknown, { "TextBounds", "TextFits" }, `{REFUSAL} (ScreenGui.Title)`)
 end)
 
-it("withholds the smallest container whose sizes follow from an unknown text", function(_, caseContext)
-	local ui = mounted(caseContext)
+it("withholds the smallest container whose sizes follow from an unknown text", function(own)
+	local ui = mounted(own)
 	local size, automatic = ui.library.UDim2.fromOffset, ui.library.Enum.AutomaticSize
 	local boxes = { "AbsoluteSize", "AbsolutePosition", "AbsoluteRotation" }
 	local outside = ui.add("TextLabel", ui.screen, { Text = "Hello", Size = size(60, 20) })
@@ -82,8 +50,8 @@ it("withholds the smallest container whose sizes follow from an unknown text", f
 	refuses(canvas, { "AbsoluteCanvasSize", "AbsoluteWindowSize" }, REFUSAL)
 end)
 
-it("publishes a withheld size again once its text is known, and tells its listeners", function(_, caseContext)
-	local ui = mounted(caseContext)
+it("publishes a withheld size again once its text is known, and tells its listeners", function(own)
+	local ui = mounted(own)
 	local automatic = ui.library.Enum.AutomaticSize
 	local row = ui.add("Frame", ui.screen, { Size = ui.library.UDim2.fromOffset(300, 40) })
 	ui.add("UIListLayout", row, {})
@@ -111,8 +79,8 @@ it("publishes a withheld size again once its text is known, and tells its listen
 	expect(after.AbsolutePosition):toEqual(position)
 end)
 
-it("asks for a withheld box in a hit test only where it can decide the answer", function(_, caseContext)
-	local ui = mounted(caseContext)
+it("asks for a withheld box in a hit test only where it can decide the answer", function(own)
+	local ui = mounted(own)
 	local size, automatic = ui.library.UDim2.fromOffset, ui.library.Enum.AutomaticSize
 	local button = ui.add("TextButton", ui.screen, { Name = "Button", Size = size(50, 20), Text = "" })
 	local clipped = ui.add("Frame", ui.screen, {
@@ -138,8 +106,8 @@ it("asks for a withheld box in a hit test only where it can decide the answer", 
 	end):toThrow(REFUSAL)
 end)
 
-it("lays out every object class with a relative width in a parent that sizes itself", function(_, caseContext)
-	local ui = mounted(caseContext)
+it("lays out every object class with a relative width in a parent that sizes itself", function(own)
+	local ui = mounted(own)
 	local scale, automatic = ui.library.UDim2.fromScale, ui.library.Enum.AutomaticSize
 	local classes = { "Frame", "ScrollingFrame", "CanvasGroup", "ImageLabel", "ImageButton", "TextLabel", "TextButton" }
 	local children: { Roblox.Instance } = {}
@@ -155,8 +123,8 @@ it("lays out every object class with a relative width in a parent that sizes its
 	end
 end)
 
-it("keeps the layout of a screen that holds a scrolling frame of negative height", function(_, caseContext)
-	local ui = mounted(caseContext)
+it("keeps the layout of a screen that holds a scrolling frame of negative height", function(own)
+	local ui = mounted(own)
 	local size = ui.library.UDim2.fromOffset
 	local panel = ui.add("Frame", ui.screen, { Size = size(100, 10) })
 	local scroller = ui.add("ScrollingFrame", panel, { Size = ui.library.UDim2.new(1, 0, 1, -40) })

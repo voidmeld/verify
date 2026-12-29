@@ -1,37 +1,15 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
-local Client = require "./client-probe"
 local Roblox = require "../src/roblox"
 local Lute = require "../src/lute"
 local Values = require "../src/roblox/ui-values"
 local Bdd = require "../src/bdd"
 local PlaceRuntime = require "../src/roblox/place-runtime"
+local UF = require "./lib/ui-fixture"
 
 local function fixture(own: Bdd.Own, client: PlaceRuntime.Client?)
-	local roots: { Roblox.Instance } = {}
-	local runtime: Roblox.PlaceRuntime? = nil
-	local bridge = Lute.fixture.bridge(nil, {
-		layout = {
-			roots = constant(roots),
-			viewport = function()
-				local viewport = assert(runtime).device().viewport
-				return { X = viewport[1], Y = viewport[2] }
-			end,
-			screenArea = function(screen)
-				return assert(runtime).screenArea(screen)
-			end,
-		},
-	})
-	own(bridge.close)
-	local engine = bridge.placeEngine()
-	local created =
-		Client.runtime(own, bridge, engine, client or { name = "Layout", userId = 1, viewport = { x = 800, y = 600 } })
-	runtime = created
-	Client.mount(roots, created)
-	return bridge, engine, created, roots[1]
+	return UF.screenAreaBridge(own, client, true)
 end
 
 Test.it("a desktop fixture exposes a medium display class before a runtime is installed", function(own)

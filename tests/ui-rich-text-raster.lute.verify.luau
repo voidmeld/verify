@@ -1,11 +1,10 @@
 --!strict
 
 local Test = require "./harness"
+local UF = require "./lib/ui-fixture"
 local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
-local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
 local probe = require "./fixtures/ui-rich-text-raster"
 
 local function replace(source: string, from: string, to: string): string
@@ -15,9 +14,7 @@ local function replace(source: string, from: string, to: string): string
 end
 
 local function run(own: (() -> ...unknown) -> (), source: string): (boolean, { string }, number)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	own(bridge.close)
+	local bridge, roots = UF.layoutBridge(own)
 	local engine = bridge.placeEngine()
 	local runtime = Client.runtime(own, bridge, engine, "Text")
 	Client.mount(roots, runtime)

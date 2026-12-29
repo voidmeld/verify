@@ -1,494 +1,373 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local F = require "./lib/checks-fixture"
+local noop, val, eq = F.noop, F.val, F.eq
+local Memory = require "../src/lute/memory"
+local M = (require "../src/lute").memory
+local Scheduler = require "../src/roblox/scheduler"
+local Datatypes = require "../src/roblox/datatypes"
+local Environment = require "../src/roblox/environment"
 
-local Lute = require "../src/lute"
+local MB = 1024 * 1024
+local function weak(token: {}?): Memory.Witness
+	local w: { token: {}? } = { token = token }
+	return setmetatable(w, { __mode = "" })
+end
+local function fake(heap: () -> number, onWitness: (() -> ())?, grow: (() -> { string })?): Memory.Memory
+	local now = 0
+	local function tick()
+		now += 1
+		return now
+	end
+	local function wit()
+		if onWitness then
+			onWitness()
+		end
+		return weak(nil)
+	end
+	return M.create { now = tick, heap = heap, witness = wit, growStringTable = grow, pressure = noop }
+end
+local function mrun<S>(
+	mem: Memory.Memory,
+	setup: () -> S,
+	body: (S) -> (),
+	td: ((S) -> ())?,
+	cyc: number?,
+	reh: number?,
+	warm: number?,
+	iters: number?
+): Memory.Result
+	local spec: Memory.Spec<S> = {
+		setup = setup,
+		run = body,
+		teardown = td or noop,
+		iterations = iters or 1,
+		rehearsals = reh,
+		warmup = warm,
+	}
+	return mem.measure(spec, if cyc then { cycles = cyc } else nil)
+end
+local function bufRun(mb: number, byte: number, cyc: number?, warm: number?, iters: number?): Memory.Result
+	local function setup()
+		return buffer.create(mb * MB)
+	end
+	local function run(s: buffer)
+		buffer.writeu8(s, 0, byte)
+	end
+	local function td(s: buffer)
+		eq(buffer.readu8(s, 0), byte)
+	end
+	return mrun(M, setup, run, td, cyc, nil, warm, iters)
+end
+local function log(list: { string }, tag: string): (...unknown) -> ()
+	return function()
+		table.insert(list, tag)
+	end
+end
 
 describe("retained heap estimates", function()
 	it("resolves smaller retained allocations without retaining collection pressure", function()
-		local result = Lute.memory.measure({
-			setup = function()
-				return buffer.create(1024 * 1024)
-			end,
-			run = function(state: buffer)
-				buffer.writeu8(state, 0, 17)
-			end,
-			teardown = function(state: buffer)
-				expect(buffer.readu8(state, 0)):toEqual(17)
-			end,
-			iterations = 1,
-		}, { cycles = 8 })
-		expect(result.mountedKb > 960 and result.mountedKb < 1088):toBeTrueWith(
-			`mounted {result.mountedKb} teardown {result.teardownRetainedKb} baseline {result.baseline.heapKb}`
+		local r = bufRun(1, 17, 8)
+		expect(r.mountedKb > 960 and r.mountedKb < 1088):toBeTrueWith(
+			`mounted {r.mountedKb} teardown {r.teardownRetainedKb} baseline {r.baseline.heapKb}`
 		)
-		expect(result.teardownRetainedKb < 32):toEqual(true)
+		eq(r.teardownRetainedKb < 32, true)
 	end)
-
 	it("finds a retained buffer and observes its release after the state scope ends", function()
-		local result = Lute.memory.measure {
-			setup = function()
-				return buffer.create(4 * 1024 * 1024)
-			end,
-			run = function(state: buffer)
-				buffer.writeu8(state, 0, 42)
-			end,
-			teardown = function(state: buffer)
-				expect(buffer.readu8(state, 0)):toEqual(42)
-			end,
-			warmup = 2,
-			iterations = 3,
-		}
-		expect(result.method):toEqual(Lute.memory.METHOD)
-		expect(result.mountedKb > 3968 and result.mountedKb < 4224):toEqual(true)
-		expect(result.teardownRetainedKb < 128):toEqual(true)
-		expect(result.mounted.cycles):toEqual(4)
+		local r = bufRun(4, 42, nil, 2, 3)
+		local ok = r.mountedKb > 3968 and r.mountedKb < 4224
+		eq({ r.method, ok, r.teardownRetainedKb < 128, r.mounted.cycles }, { M.METHOD, true, true, 4 })
 	end)
-
 	it("retains evidence of an allocation deliberately held beyond teardown", function(own)
 		local held: { buffer } = {}
 		own(function()
 			table.clear(held)
 		end)
-		local result = Lute.memory.measure {
-			setup = function()
-				return buffer.create(4 * 1024 * 1024)
+		local r = mrun(
+			M,
+			function()
+				return buffer.create(4 * MB)
 			end,
-			run = function(_state: buffer) end,
-			teardown = function(state: buffer)
-				table.insert(held, state)
-			end,
-			iterations = 1,
-		}
-		expect(result.teardownRetainedKb > 3968):toEqual(true)
-		expect(result.mountedKb > 3968):toBeTrueWith(`mounted {result.mountedKb}`)
-		expect(result.releasedKb < 128):toBeTrueWith(`released {result.releasedKb}`)
-		expect(#held):toEqual(1)
+			noop,
+			function(s: buffer)
+				table.insert(held, s)
+			end
+		)
+		expect(r.mountedKb > 3968):toBeTrueWith(`mounted {r.mountedKb}`)
+		expect(r.releasedKb < 128):toBeTrueWith(`released {r.releasedKb}`)
+		eq({ r.teardownRetainedKb > 3968, #held }, { true, 1 })
 	end)
-
 	it("bounds collection progress by allocations and time", function()
 		local clock = 0
-		local memory = Lute.memory.create {
+		local mem = M.create {
 			now = function()
 				return clock
 			end,
-			heap = constant(100),
+			heap = val(100),
 			witness = function()
-				local weak: { token: {}? } = { token = {} }
-				return setmetatable(weak, { __mode = "" })
+				return weak {}
 			end,
 			pressure = function()
 				clock += 1
 			end,
 		}
 		expect(function()
-			memory.settle { maxAllocations = 2, deadlineSeconds = 100 }
+			mem.settle { maxAllocations = 2, deadlineSeconds = 100 }
 		end):toThrow "allocation limit"
 		expect(function()
-			memory.settle { maxAllocations = 100, deadlineSeconds = 2 }
+			mem.settle { maxAllocations = 100, deadlineSeconds = 2 }
 		end):toThrow "deadline"
 	end)
-
 	it("rejects invalid collection bounds and heap readings", function()
-		for _, cycles in { 0, 1, 2.5, math.huge, math.nan } do
+		for _, c in { 0, 1, 2.5, math.huge, math.nan } do
 			expect(function()
-				Lute.memory.settle { cycles = cycles }
+				M.settle { cycles = c }
 			end):toThrow "cycles"
 		end
-		local memory = Lute.memory.create {
-			now = constant(0),
-			heap = function()
-				return math.nan
-			end,
-			witness = function()
-				local weak: { token: {}? } = { token = nil }
-				return setmetatable(weak, { __mode = "" })
-			end,
-			pressure = function() end,
-		}
 		expect(function()
-			memory.settle()
+			fake(val(math.nan)).settle()
 		end):toThrow "heap reading"
 	end)
-
 	it("runs cleanup after a workload error and keeps both failures", function()
 		local cleaned = false
 		expect(function()
-			Lute.memory.measure {
-				setup = constant(1),
-				run = function(_state: number)
-					error("workload failed", 0)
-				end,
-				teardown = function(_state: number)
-					cleaned = true
-					error("release failed", 0)
-				end,
-				iterations = 1,
-			}
+			mrun(M, val(1), function()
+				error("workload failed", 0)
+			end, function()
+				cleaned = true
+				error("release failed", 0)
+			end)
 		end):toThrow "workload failed; cleanup failed: release failed"
-		expect(cleaned):toEqual(true)
+		eq(cleaned, true)
 	end)
 end)
 
 describe("rehearsed lifecycles", function()
 	it("keeps a one-time cache out of teardown retention after a rehearsal", function()
-		local function measured(rehearsals: number): number
+		local function measured(reh: number): number
 			local cache: { buffer } = {}
-			local result = Lute.memory.measure({
-				setup = constant(true),
-				run = function(_state: boolean)
-					if #cache == 0 then
-						table.insert(cache, buffer.create(2 * 1024 * 1024))
-					end
-				end,
-				teardown = function(_state: boolean) end,
-				iterations = 1,
-				rehearsals = rehearsals,
-			}, { cycles = 4 })
-			return result.teardownRetainedKb
+			return mrun(M, val(true), function()
+				if #cache == 0 then
+					table.insert(cache, buffer.create(2 * MB))
+				end
+			end, nil, 4, reh).teardownRetainedKb
 		end
-		local cold = measured(0)
-		local rehearsed = measured(1)
+		local cold, reh = measured(0), measured(1)
 		expect(cold > 1900):toBeTrueWith(`cold teardown {cold}`)
-		expect(rehearsed < 256):toBeTrueWith(`rehearsed teardown {rehearsed}`)
+		expect(reh < 256):toBeTrueWith(`rehearsed teardown {reh}`)
 	end)
-
 	it("still finds growth that repeats every lifecycle", function()
 		local held: { buffer } = {}
-		local result = Lute.memory.measure({
-			setup = constant(true),
-			run = function(_state: boolean)
-				table.insert(held, buffer.create(1024 * 1024))
-			end,
-			teardown = function(_state: boolean) end,
-			iterations = 1,
-			rehearsals = 1,
-		}, { cycles = 4 })
-		expect(result.teardownRetainedKb > 960):toBeTrueWith(`teardown {result.teardownRetainedKb}`)
-		expect(#held):toEqual(2)
+		local r = mrun(M, val(true), function()
+			table.insert(held, buffer.create(MB))
+		end, nil, 4, 1)
+		expect(r.teardownRetainedKb > 960):toBeTrueWith(`teardown {r.teardownRetainedKb}`)
+		eq(#held, 2)
 	end)
-
 	it("settles a rehearsal the same way as the measured lifecycle", function()
 		local steps: { string } = {}
-		local now = 0
-		local memory = Lute.memory.create {
-			now = function()
-				now += 1
-				return now
-			end,
-			heap = constant(1),
-			witness = function()
-				table.insert(steps, "settle")
-				local weak: { token: {}? } = { token = nil }
-				return setmetatable(weak, { __mode = "" })
-			end,
-			pressure = function() end,
-		}
-		memory.measure({
-			setup = function()
-				table.insert(steps, "setup")
-				return true
-			end,
-			run = function(_state: boolean) end,
-			teardown = function(_state: boolean)
-				table.insert(steps, "teardown")
-			end,
-			iterations = 1,
-			rehearsals = 1,
-		}, { cycles = 2 })
-		local rehearsal = "setup settle settle teardown"
-		local baseline = "settle settle"
-		local measured = "setup settle settle teardown settle settle"
-		expect(table.concat(steps, " ")):toEqual(`{rehearsal} {baseline} {measured}`)
+		local function setup()
+			table.insert(steps, "setup")
+			return true
+		end
+		mrun(fake(val(1), log(steps, "settle")), setup, noop, log(steps, "teardown"), 2, 1)
+		eq(
+			table.concat(steps, " "),
+			"setup settle settle teardown settle settle setup settle settle teardown settle settle"
+		)
 	end)
-
 	it("grows the string table before anything it would otherwise count as retained", function()
 		local steps: { string } = {}
-		local now = 0
-		local memory = Lute.memory.create {
-			now = function()
-				now += 1
-				return now
-			end,
-			heap = constant(1),
-			witness = function()
-				table.insert(steps, "settle")
-				local weak: { token: {}? } = { token = nil }
-				return setmetatable(weak, { __mode = "" })
-			end,
-			growStringTable = function()
-				table.insert(steps, "grow")
-				return { "anchor" }
-			end,
-			pressure = function() end,
-		}
-		memory.measure({
-			setup = function()
-				table.insert(steps, "setup")
-				return true
-			end,
-			run = function(_state: boolean) end,
-			teardown = function(_state: boolean) end,
-			iterations = 1,
-			rehearsals = 1,
-		}, { cycles = 2 })
-		expect(table.concat(steps, " ", 1, 4)):toEqual "grow settle settle setup"
+		local function grow()
+			table.insert(steps, "grow")
+			return { "anchor" }
+		end
+		local function setup()
+			table.insert(steps, "setup")
+			return true
+		end
+		mrun(fake(val(1), log(steps, "settle"), grow), setup, noop, nil, 2, 1)
+		eq(table.concat(steps, " ", 1, 4), "grow settle settle setup")
 	end)
-
 	it("does not count string table capacity reached during a lifecycle as retained", function()
 		local held: { string } = {}
-		local result = Lute.memory.measure({
-			setup = function()
-				held = table.create(70000, "")
-				return true
-			end,
-			run = function(_state: boolean)
-				for index = 1, 70000 do
-					held[index] = `retained{index}`
-				end
-			end,
-			teardown = function(_state: boolean)
-				held = {}
-			end,
-			iterations = 1,
-			rehearsals = 1,
-		}, { cycles = 4 })
-		expect(result.teardownRetainedKb < 256):toBeTrueWith(`teardown {result.teardownRetainedKb}`)
+		local r = mrun(M, function()
+			held = table.create(70000, "")
+			return true
+		end, function()
+			for i = 1, 70000 do
+				held[i] = `retained{i}`
+			end
+		end, function()
+			held = {}
+		end, 4, 1)
+		expect(r.teardownRetainedKb < 256):toBeTrueWith(`teardown {r.teardownRetainedKb}`)
 	end)
-
 	it("measures the mounted footprint from the baseline and the release from the teardown", function()
 		local heap = 100
-		local now = 0
-		local memory = Lute.memory.create {
-			now = function()
-				now += 1
-				return now
-			end,
-			heap = function()
+		local r = mrun(
+			fake(function()
 				return heap
-			end,
-			witness = function()
-				local weak: { token: {}? } = { token = nil }
-				return setmetatable(weak, { __mode = "" })
-			end,
-			pressure = function() end,
-		}
-		local result = memory.measure({
-			setup = function()
+			end),
+			function()
 				heap = 150
 				return true
 			end,
-			run = function(_state: boolean) end,
-			teardown = function(_state: boolean)
+			noop,
+			function()
 				heap = 90
 			end,
-			iterations = 1,
-		}, { cycles = 2 })
-		expect(result.mountedKb):toEqual(50)
-		expect(result.releasedKb):toEqual(60)
-		expect(result.teardownRetainedKb):toEqual(0)
+			2
+		)
+		eq({ r.mountedKb, r.releasedKb, r.teardownRetainedKb }, { 50, 60, 0 })
 	end)
-
 	it("rejects a negative rehearsal count", function()
 		expect(function()
-			Lute.memory.measure {
-				setup = constant(true),
-				run = function(_state: boolean) end,
-				teardown = function(_state: boolean) end,
-				iterations = 1,
-				rehearsals = -1,
-			}
+			mrun(M, val(true), noop, nil, nil, -1)
 		end):toThrow "memory rehearsals must be a nonnegative integer"
 	end)
 end)
 
 describe("engine scheduler retention", function()
 	it("releases terminal task contexts while callers retain their threads", function()
-		local Scheduler = require "../src/roblox/scheduler"
 		for _, terminal in { "finished", "failed", "cancelled" } do
-			local scheduler = Scheduler.create()
-			local probe: { context: {}? } = {}
+			local s, probe: { context: {}? } = Scheduler.create(), {}
 			setmetatable(probe, { __mode = "v" })
-			local function launch(): thread
-				local context = {}
-				probe.context = context
-				return scheduler.spawnTagged(context, function()
+			local thread = (function(): thread
+				local ctx = {}
+				probe.context = ctx
+				return s.spawnTagged(ctx, function()
 					if terminal == "failed" then
 						error("task failed", 0)
 					elseif terminal == "cancelled" then
-						scheduler.wait(1)
+						s.wait(1)
 					end
 				end)
-			end
-			local thread = launch()
+			end)()
 			if terminal == "cancelled" then
-				scheduler.cancel(thread)
+				s.cancel(thread)
 			end
-			Lute.memory.settle { cycles = 4 }
-			expect(probe.context):toBe(nil)
-			expect(coroutine.status(thread)):toBe "dead"
-			expect(scheduler.pending()):toBe(0)
+			M.settle { cycles = 4 }
+			eq({ probe.context, coroutine.status(thread), s.pending() }, { nil, "dead", 0 })
 		end
 	end)
-
 	it("preserves a suspended task's context until it completes", function()
-		local Scheduler = require "../src/roblox/scheduler"
-		local scheduler = Scheduler.create()
-		local context = {}
-		local seen: { unknown } = {}
-		local thread = scheduler.spawnTagged(context, function()
-			table.insert(seen, scheduler.context())
-			scheduler.wait(1)
-			table.insert(seen, scheduler.context())
+		local s, ctx, seen: { unknown } = Scheduler.create(), {}, {}
+		local thread = s.spawnTagged(ctx, function()
+			table.insert(seen, s.context())
+			s.wait(1)
+			table.insert(seen, s.context())
 		end)
-		Lute.memory.settle { cycles = 4 }
-		scheduler.advance(1)
-		scheduler.drain(16)
-		expect(seen):toEqual { context, context }
-		expect(coroutine.status(thread)):toBe "dead"
+		M.settle { cycles = 4 }
+		s.advance(1)
+		s.drain(16)
+		eq({ seen, coroutine.status(thread) }, { { ctx, ctx }, "dead" })
 	end)
-
 	it("releases a finished tagged thread", function()
-		local Scheduler = require "../src/roblox/scheduler"
-		local scheduler = Scheduler.create()
-		local probe: { [thread]: true } = {}
-		setmetatable(probe, { __mode = "k" })
-		local function launch()
-			local thread = scheduler.spawnTagged("finished", function() end)
-			probe[thread] = true
-		end
-		launch()
-		scheduler.drain(16)
-		local pressure = 0
-		while next(probe) ~= nil and pressure < 512 do
-			pressure += 1
+		local s, probe: { [thread]: true } = Scheduler.create(), {}
+		setmetatable(probe, { __mode = "k" });
+		(function()
+			probe[s.spawnTagged("finished", noop)] = true
+		end)()
+		s.drain(16)
+		for _ = 1, 512 do
+			if next(probe) == nil then
+				break
+			end
 			buffer.create(64 * 1024)
 		end
-		expect(next(probe)):toEqual(nil)
+		eq(next(probe), nil)
 	end)
 end)
 
 describe("engine registry capacity", function()
 	it("releases datatype registry capacity after a burst", function()
-		local Datatypes = require "../src/roblox/datatypes"
-		local result = Lute.memory.measure({
-			setup = function()
-				local values: { Datatypes.UDim2Value } = {}
-				for index = 1, 32768 do
-					values[index] = Datatypes.UDim2.new(0, index, 0, index)
-				end
-				return values
-			end,
-			run = function(values: { Datatypes.UDim2Value })
-				expect(values[32768].X.Offset):toBe(32768)
-			end,
-			teardown = function(_values: { Datatypes.UDim2Value }) end,
-			iterations = 1,
-		}, { cycles = 8 })
-		expect(result.mountedKb > 2048):toBeTrueWith(`mounted {result.mountedKb}`)
-		expect(result.teardownRetainedKb < 128):toBeTrueWith(`teardown {result.teardownRetainedKb}`)
+		local r = mrun(M, function()
+			local v: { Datatypes.UDim2Value } = {}
+			for i = 1, 32768 do
+				v[i] = Datatypes.UDim2.new(0, i, 0, i)
+			end
+			return v
+		end, function(v: { Datatypes.UDim2Value })
+			F.be(v[32768].X.Offset, 32768)
+		end, nil, 8)
+		expect(r.mountedKb > 2048):toBeTrueWith(`mounted {r.mountedKb}`)
+		expect(r.teardownRetainedKb < 128):toBeTrueWith(`teardown {r.teardownRetainedKb}`)
 	end)
-
 	it("releases instance registration capacity after an environment is discarded", function()
-		local Environment = require "../src/roblox/environment"
-		type State = { environment: Environment.Environment, objects: { Environment.Instance } }
-		local result = Lute.memory.measure({
-			setup = function(): State
-				local environment = Environment.create()
-				local objects: { Environment.Instance } = {}
-				for index = 1, 32768 do
-					objects[index] = environment.createInstance "Folder"
-				end
-				return { environment = environment, objects = objects }
-			end,
-			run = function(state: State)
-				expect(state.environment.liveObjects()):toBe(32768)
-			end,
-			teardown = function(state: State)
-				for _, object in state.objects do
-					object:Destroy()
-				end
-			end,
-			iterations = 1,
-		}, { cycles = 8 })
-		expect(result.teardownRetainedKb < 128):toBeTrueWith(`teardown {result.teardownRetainedKb}`)
+		type State = { env: Environment.Environment, objects: { Environment.Instance } }
+		local r = mrun(M, function(): State
+			local env, objects: { Environment.Instance } = Environment.create(), {}
+			for i = 1, 32768 do
+				objects[i] = env.createInstance "Folder"
+			end
+			return { env = env, objects = objects }
+		end, function(s: State)
+			F.be(s.env.liveObjects(), 32768)
+		end, function(s: State)
+			for _, o in s.objects do
+				o:Destroy()
+			end
+		end, 8)
+		expect(r.teardownRetainedKb < 128):toBeTrueWith(`teardown {r.teardownRetainedKb}`)
 	end)
-
 	it("releases the signals of destroyed instances while their environment stays alive", function()
-		local Environment = require "../src/roblox/environment"
-		local environment = Environment.create()
+		local env = Environment.create()
 		local function cycle()
 			for _ = 1, 2000 do
-				local object = environment.createInstance "Folder"
-				object:GetPropertyChangedSignal("Name"):Connect(function() end)
-				object.Changed:Connect(function() end)
-				object.AncestryChanged:Connect(function() end)
-				object:Destroy()
+				local o = env.createInstance "Folder"
+				o:GetPropertyChangedSignal("Name"):Connect(noop)
+				o.Changed:Connect(noop)
+				o.AncestryChanged:Connect(noop)
+				o:Destroy()
 			end
 		end
 		cycle()
-		local before = Lute.memory.settle({ cycles = 8 }).heapKb
+		local before = M.settle({ cycles = 8 }).heapKb
 		cycle()
 		cycle()
-		local after = Lute.memory.settle({ cycles = 8 }).heapKb
+		local after = M.settle({ cycles = 8 }).heapKb
 		expect(after - before < 64):toBeTrueWith(`retained {after - before} KiB`)
 	end)
-
 	it("returns registry capacity after a burst of instances while their environment stays alive", function()
-		local Environment = require "../src/roblox/environment"
-		local environment = Environment.create()
+		local env, before = Environment.create(), M.settle({ cycles = 8 }).heapKb
 		local function burst()
-			local objects: { Environment.Instance } = {}
-			local root = environment.createInstance "Frame"
-			for index = 1, 32768 do
-				local object = environment.createInstance "Frame"
-				object.Parent = root
-				objects[index] = object
+			local objects: { Environment.Instance }, root = {}, env.createInstance "Frame"
+			for i = 1, 32768 do
+				local o = env.createInstance "Frame"
+				o.Parent, objects[i] = root, o
 			end
-			for _, object in objects do
-				object:Destroy()
+			for _, o in objects do
+				o:Destroy()
 			end
 			table.clear(objects)
 			root:Destroy()
 		end
-		local before = Lute.memory.settle({ cycles = 8 }).heapKb
 		burst()
-		local after = Lute.memory.settle({ cycles = 8 }).heapKb
+		local after = M.settle({ cycles = 8 }).heapKb
 		expect(after - before < 128):toBeTrueWith(`retained {after - before} KiB`)
 	end)
-
 	it("reads the same mounted heap whatever the number of strings already alive", function()
 		local readings: { number } = {}
 		for offset = 0, 280000, 40000 do
 			local alive = table.create(offset, "")
-			for index = 1, offset do
-				alive[index] = `alive{index}`
+			for i = 1, offset do
+				alive[i] = `alive{i}`
 			end
-			local result = Lute.memory.measure({
-				setup = function(): { string }
-					return {}
-				end,
-				run = function(state: { string })
-					for index = 1, 40000 do
-						state[index] = `mounted{index}`
-					end
-				end,
-				teardown = function(state: { string })
-					table.clear(state)
-				end,
-				iterations = 1,
-			}, { cycles = 8 })
-			table.insert(readings, result.mountedKb)
-			expect(#alive):toBe(offset)
+			local r = mrun(M, function(): { string }
+				return {}
+			end, function(s)
+				for i = 1, 40000 do
+					s[i] = `mounted{i}`
+				end
+			end, table.clear, 8)
+			table.insert(readings, r.mountedKb)
+			F.be(#alive, offset)
 		end
-		local low, high = math.huge, 0
-		for _, reading in readings do
-			low, high = math.min(low, reading), math.max(high, reading)
-		end
+		local low, high = math.min(table.unpack(readings)), math.max(table.unpack(readings))
 		expect(high - low < 256):toBeTrueWith(`mounted readings {table.concat(readings, ", ")} KiB`)
 	end)
 end)
-
 return nil
