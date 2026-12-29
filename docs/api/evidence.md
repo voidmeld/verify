@@ -81,15 +81,27 @@ Refuses a capture that no judge should spend time on. Run it after [`Lute.scenar
 
 ### `Evidence.design`
 
-Source: [src/evidence/design.luau](../../src/evidence/design.luau).
-`auditLayout(elements, config) -> { DesignLayoutFinding }`; `buildPacket(runId, commit, artifacts, options?) -> { manifest, markdown }`; `SCHEMA`
+Source: [src/evidence/design.luau](../../src/evidence/design.luau), [src/evidence/design-audits.luau](../../src/evidence/design-audits.luau).
+`auditLayout(elements, config)`, `auditScene3D(scene, config)`, `auditMotion(samples, config)`, `auditAudio(sounds, config)`, `auditReadability(sample, config) -> { DesignFinding }`; `buildPacket(runId, commit, artifacts, options?) -> { manifest, markdown }`; `SCHEMA`
 
-Checks captured layouts and binds each capture to its design target, so that a judge can compare the two.
+Checks captured measurements and binds each capture to its design target, so that a judge can compare the two.
 - `DesignLayoutConfig` is `{ viewport, safeTop? (0), safeBottom? (0), minTouchPx? (48), maxOverlapPx? (1) }`. Sizes are pixels. `DesignLayoutElement` is `{ id, kind?, rect, parentRect?, interactive?, textTruncated?, clipped?, visible? }`.
 - Findings carry `clipped`, `text_truncated`, `safe_area_overlap`, `touch_target_small`, `collapsed_bounds` or `sibling_overlap`. All are errors, except that a non-interactive element in a safe area is a warning. Elements with `visible = false` are skipped. Siblings are interactive elements with equal `parentRect`. Non-finite rectangles raise.
-- `DesignArtifact` is `{ spec, actualPath, stripPath?, audioObserved?, durationSeconds?, elements? }`. `spec` is `{ document, space ("2d"|"3d"), id, kind ("still"|"clip"), view?, sequence?, audio?, targetPath?, note? }`.
+- `DesignArtifact` is `{ spec, actualPath, stripPath?, audioObserved?, durationSeconds?, elements?, scene3d?, motion?, audio?, readability? }`. `spec` is `{ document, space ("2d"|"3d"), id, kind ("still"|"clip"), view?, sequence?, audio?, targetPath?, note? }`.
 - `options.layouts` maps a view name to its config. `options.layout` serves every other view.
 - Each manifest entry holds `actual`, `target?`, `problems` and `layout` (`{ audited, clean, errors, warnings, findings }`). `clean` needs an audit without errors. Without `elements`, nothing is audited.
-- Problems are `actual_missing`, `target_missing`, `audio_missing`, `audio_on_still`, `duration_invalid`, `layout_unconfigured` and `duplicate_capture`. Any problem or layout error sets `ok = false`. `ok` never states visual quality, and Verify does not open the named files.
+- Problems are `actual_missing`, `target_missing`, `audio_missing`, `audio_on_still`, `duration_invalid`, `layout_unconfigured` and `duplicate_capture`. Any problem or audit error sets `ok = false`. `ok` never states visual quality, and Verify does not open the named files.
+
+The other audits take plain tables that the consumer measured. Each finding is `{ code, elementId, detail, severity }`, and all are errors.
+A check runs only when its limit is set and its measurement is present, so an empty list does not prove that every limit was checked. A value equal to its limit passes. Numbers that no comparison could judge raise.
+- `auditScene3D` takes `{ parts, floorY? (0), totalDrawcalls?, totalTriangles?, interiorHolePixels?, silhouettePixels?, occludedRays?, totalRays?, frameHeightShare? }`. A part is `{ id, bounds, attached?, drawcalls?, triangles?, doubleSided?, visible? }`. Parts with `visible = false` are skipped. Without a total, the visible parts are summed. `doubleSided` has no check.
+- `DesignScene3DConfig` sets `requireAttached` (`detached_part`), `maxFloatingStuds` (`floating_subject`), `maxSunkStuds` (`sunk_subject`), `maxInteriorHoleShare` (`interior_silhouette_hole`), `maxOccludedRayShare` (`camera_occluded`), `minFrameHeightShare` and `maxFrameHeightShare` (`frame_height_out_of_range`), `maxDrawcalls` (`drawcall_budget_exceeded`) and `maxTriangles` (`triangle_budget_exceeded`).
+- `auditMotion` takes frames in time order: `{ timeSeconds, rootPos, poseHash?, footContacts?, footPositions?, maxJointDeltaDeg? }`. It reports the worst moment of each foot, the root and the joints once.
+- `DesignMotionConfig` sets `maxFootSkateSpeed` in studs per second (`foot_skate`), `maxRootStepDistance` (`root_teleport`), `maxJointPopDeg` (`joint_pop`), `maxStaticSeconds` (`pose_frozen`), `looping` with `maxLoopSeamDistance` (`loop_seam_jump`) and the measured count `phaseLockedPeers` (`phase_locked_peers`).
+- `auditAudio` takes a list of `{ id, soundGroup?, startedAtSeconds?, peakDb?, durationSeconds? }`. `DesignAudioConfig` sets `requireSoundGroup` (`unrouted_sound`), `requireAudible` with `minPeakDb` (-60) (`missing_audio`), `maxPeakDb` (-0.5) (`audio_clipping`) and `visualImpactSeconds` with `maxSyncLatencyMs` (`audio_sync_late`). An unmeasured peak is not audible. Every sound with a start time is compared with the impact, early or late.
+- `auditReadability` takes `{ subjectLuma, backdropLuma, crushedBlackShare?, blownWhiteShare?, dominantBandShare? }`. `DesignReadabilityConfig` sets `minContrastDelta` (`low_value_separation`), `maxCrushedBlackShare` (`crushed_blacks`), `maxBlownWhiteShare` (`blown_whites`) and `maxDominantBandShare` (`flat_luminance_band`).
+
+In a packet, `scene3d`, `motion`, `audio` and `readability` are each `{ sample?, config?, findings? }`. Give a sample with its config, finished findings, or both.
+The entry then holds a summary of the same shape as `layout` under the same name. An incomplete input adds the problem `scene3d_unconfigured`, `motion_unconfigured`, `audio_unconfigured` or `readability_unconfigured`, and a motion sample without frames adds `motion_empty`.
 
 Render the comparison sheets with [`Lute.designCompare`](lute.md#lutedesigncompare).

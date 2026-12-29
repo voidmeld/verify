@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.30.0
+
+- Added `auditScene3D`, `auditMotion`, `auditAudio` and `auditReadability` to `Evidence.design`. They check geometry and render budgets, animation, sound and luminance on plain Luau tables.
+- `Evidence.design.buildPacket` accepts `scene3d`, `motion`, `audio` and `readability` on an artifact and adds their results to the same `verify.design-packet.v1` manifest and brief. Artifacts without these fields give the same output as before.
+
 ## 0.29.0
 
 - Added `Evidence.design`, which audits captured 2D layouts and binds still, clip and audio captures to their design targets in one JSON manifest and Markdown brief.

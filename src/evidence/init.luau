@@ -1,6 +1,7 @@
 --!strict
 
 local Design = require "@self/design"
+local DesignAudits = require "@self/design-audits"
 local Prejudge = require "@self/prejudge"
 local RowPins = require "@self/row-pins"
 local Seal = require "@self/seal"
@@ -32,6 +33,19 @@ export type DesignRect = Design.Rect
 export type DesignLayoutElement = Design.LayoutElement
 export type DesignLayoutConfig = Design.LayoutAuditConfig
 export type DesignLayoutFinding = Design.LayoutFinding
+export type DesignFinding = DesignAudits.Finding
+export type DesignAuditSummary = DesignAudits.Summary
+export type DesignVector3 = DesignAudits.Vector3
+export type DesignBounds3 = DesignAudits.Bounds3
+export type DesignPartSample = DesignAudits.PartSample
+export type DesignScene3DSample = DesignAudits.Scene3DSample
+export type DesignScene3DConfig = DesignAudits.Scene3DAuditConfig
+export type DesignPoseFrame = DesignAudits.PoseFrame
+export type DesignMotionConfig = DesignAudits.MotionAuditConfig
+export type DesignSoundSample = DesignAudits.SoundSample
+export type DesignAudioConfig = DesignAudits.AudioAuditConfig
+export type DesignReadabilitySample = DesignAudits.ReadabilitySample
+export type DesignReadabilityConfig = DesignAudits.ReadabilityAuditConfig
 export type DesignArtifact = Design.CaptureArtifact
 export type DesignPacketOptions = Design.PacketOptions
 export type DesignEntry = Design.Entry
