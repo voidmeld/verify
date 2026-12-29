@@ -212,6 +212,68 @@ describe("ledger compiler", function()
 		expect(Ledger.diff({ path = "l.md", text = "a\nb" }, { [2] = "B" }, 0)):toBe "--- a/l.md\n+++ b/l.md\n@@ -2,1 +2,1 @@\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
 		expect(Ledger.diff({ path = "l.md", text = "a\n" }, {})):toBe ""
 	end)
+
+	it("memoizes passing verification results by record identity and media digest", function()
+		local stored: { [string]: AgentEval.LedgerEvidence } = {}
+		local digest: string? = "sha-v1"
+		local calls, problems = 0, {}
+		local verify = Ledger.cachedVerify(function(record): AgentEval.LedgerEvidence
+			calls += 1
+			return { views = { wide = true, tall = true }, marks = { record.run }, problems = problems }
+		end, {
+			store = {
+				get = function(key: string): AgentEval.LedgerEvidence?
+					return stored[key]
+				end,
+				set = function(key: string, evidence: AgentEval.LedgerEvidence)
+					stored[key] = evidence
+				end,
+			},
+			mediaDigest = function(): string?
+				return digest
+			end,
+		})
+		local reportText = "| AB-01 | PASS |"
+		local record = Ledger.decodeRecord {
+			run = "r1",
+			judgedAt = "2026-01-01T10:00:00Z",
+			commit = string.rep("a", 40),
+			builder = { family = "north", session = "build-1" },
+			judge = { family = "south", session = "judge-1" },
+			report = "r1.md",
+			reportSha256 = Lute.sha256(reportText),
+			captures = { { directory = "captures/r1", view = "wide" } },
+			rows = { { id = "AB-01", verdict = "PASS", views = { "wide", "tall" } } },
+		}
+		local first = verify(record)
+		expect({ calls, first.marks }):toEqual { 1, { "r1" } }
+		first.marks[1] = "mutated"
+		local second = verify(record)
+		expect({ calls, second.marks }):toEqual { 1, { "r1" } }
+
+		digest = "sha-v2"
+		expect(verify(record).marks):toEqual { "r1" }
+		expect(calls):toBe(2)
+
+		digest = nil
+		expect(verify(record).marks):toEqual { "r1" }
+		expect(calls):toBe(3)
+
+		digest = "sha-fail"
+		problems = { "flat frame" }
+		expect(verify(record).problems):toEqual { "flat frame" }
+		expect(verify(record).problems):toEqual { "flat frame" }
+		expect(calls):toBe(5)
+
+		for key, value in stored do
+			value.problems = { "poisoned" }
+			stored[key] = value
+		end
+		digest = "sha-v1"
+		problems = {}
+		expect(verify(record).problems):toEqual {}
+		expect(calls):toBe(6)
+	end)
 end)
 
 return nil

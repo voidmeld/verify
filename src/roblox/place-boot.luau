@@ -43,6 +43,7 @@ export type Config = {
 	finalViewport: Viewport,
 	frames: number?,
 	frameSeconds: number?,
+	settleEarly: boolean?,
 	engineProvidedInput: boolean,
 	attributes: Attributes?,
 	opaque: Opaque?,
@@ -95,7 +96,7 @@ export type Report = {
 }
 
 local FRAME_SECONDS = 1 / 60
-local DEFAULT_FRAME_BUDGET = 240
+local DEFAULT_FRAME_BUDGET, SETTLE_WARMUP_FRAMES, SETTLE_IDLE_FRAMES = 240, 2, 2
 local COMMIT_PATTERN = string.rep("%x", 40)
 local COMMIT_TOKEN = "<commit>"
 local INIT_CLASSES: { [string]: string } = {
@@ -242,22 +243,10 @@ local function projectValue(engine: PlaceRuntime.Engine, declared: string?, valu
 		local v = numbers(encoded, 2)
 		return engine.datatypes.Vector2.new(v[1], v[2])
 	elseif declared == "CFrame" then
+		local makeCFrame = engine.datatypes.CFrame.new
 		if explicit == nil then
 			local v = numbers(encoded, 12)
-			return engine.datatypes.CFrame.new(
-				v[1],
-				v[2],
-				v[3],
-				v[4],
-				v[5],
-				v[6],
-				v[7],
-				v[8],
-				v[9],
-				v[10],
-				v[11],
-				v[12]
-			)
+			return makeCFrame(v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12])
 		end
 		assert(type(encoded) == "table", "project CFrame requires position and orientation")
 		local frame = Shape.record(encoded, "project CFrame")
@@ -265,7 +254,7 @@ local function projectValue(engine: PlaceRuntime.Engine, declared: string?, valu
 		assert(type(rows) == "table" and #rows == 3, "project CFrame requires three rows")
 		local x, y, z =
 			numbers(projectField(rows, 1), 3), numbers(projectField(rows, 2), 3), numbers(projectField(rows, 3), 3)
-		return engine.datatypes.CFrame.new(p[1], p[2], p[3], x[1], x[2], x[3], y[1], y[2], y[3], z[1], z[2], z[3])
+		return makeCFrame(p[1], p[2], p[3], x[1], x[2], x[3], y[1], y[2], y[3], z[1], z[2], z[3])
 	end
 	return encoded
 end
@@ -295,16 +284,13 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 				if type(key) ~= "string" then
 					continue
 				end
-				if engine.surface.memberKind(object.ClassName, key) == "property" then
-					engine.environment.poke(
-						object,
-						key,
-						projectValue(engine, engine.surface.memberType(object.ClassName, key), value)
-					)
+				local kind, mtype = engine.surface.memberKind, engine.surface.memberType
+				if kind(object.ClassName, key) == "property" then
+					engine.environment.poke(object, key, projectValue(engine, mtype(object.ClassName, key), value))
 				elseif
 					type(value) == "string"
-					and engine.surface.memberKind(object.ClassName, key .. "Content") == "property"
-					and engine.surface.memberType(object.ClassName, key .. "Content") == "Content"
+					and kind(object.ClassName, key .. "Content") == "property"
+					and mtype(object.ClassName, key .. "Content") == "Content"
 				then
 					engine.environment.poke(object, key .. "Content", engine.datatypes.Content.fromUri(value))
 				end
@@ -321,11 +307,8 @@ local function buildTree<B>(engine: PlaceRuntime.Engine, projectPath: string, de
 		local modern = project.emitLegacyScripts == false and className ~= "ModuleScript"
 		local object = engine.newInstance(if modern then "Script" else className, true)
 		if modern then
-			engine.environment.poke(
-				object,
-				"RunContext",
-				engine.datatypes.Enum.RunContext[if className == "LocalScript" then "Client" else "Server"]
-			)
+			local ctx = if className == "LocalScript" then "Client" else "Server"
+			engine.environment.poke(object, "RunContext", engine.datatypes.Enum.RunContext[ctx])
 		end
 		engine.environment.poke(object, "Name", name)
 		object.Parent = parent
@@ -456,11 +439,8 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 	)
 	local engine = deps.newEngine()
 	local env = engine.environment
-	local mounted = buildTree(
-		engine,
-		config.projectPath,
-		{ cache = deps.cache, host = deps.host, files = deps.files, opaque = config.opaque }
-	)
+	local treeDeps = { cache = deps.cache, host = deps.host, files = deps.files, opaque = config.opaque }
+	local mounted = buildTree(engine, config.projectPath, treeDeps)
 	local runtime =
 		PlaceRuntime.create(engine, mounted, { aliases = config.aliases, cache = deps.cache, host = deps.host })
 	local watcher, identified: Instance?, identifiedGui: Instance? = config.observe, nil, nil
@@ -589,8 +569,25 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 			workspace:SetAttribute(attributes.workspace, true)
 		end
 	end
-	for _ = 1, config.frames or DEFAULT_FRAME_BUDGET do
+	local runService, stats = engine.service "RunService", engine.service "Stats"
+	local function quiescent(): boolean
+		return env.scheduler.pending() == 0
+			and next(runtime.renderSteps) == nil
+			and env.connectionsOf(env.heartbeat) == 0
+			and env.connectionsOf(env.tweens) == 0
+			and env.connectionsOfInstance(runService) == 0
+			and env.connectionsOfInstance(stats) == 0
+	end
+	local budget, idle = config.frames or DEFAULT_FRAME_BUDGET, 0
+	for frame = 1, budget do
+		local quietBefore, beforeDiagnostics = if config.settleEarly then quiescent() else false, #engine.diagnostics
 		runtime.step(frameSeconds)
+		if config.settleEarly then
+			idle = if quietBefore and quiescent() and #engine.diagnostics == beforeDiagnostics then idle + 1 else 0
+			if frame >= SETTLE_WARMUP_FRAMES and idle >= SETTLE_IDLE_FRAMES then
+				break
+			end
+		end
 	end
 	reachedStage "settled"
 
@@ -609,11 +606,8 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 	local stabilize, lines: { string } = config.stabilize or stabilizeCommit, {}
 	for _, entry in engine.diagnostics do
 		if entry.kind == "error" or entry.kind == "warn" then
-			lines[#lines + 1] = entry.kind
-				.. " "
-				.. entry.source
-				.. ": "
-				.. stabilize(string.match(entry.text, "^([^\n]*)") or entry.text)
+			local head = stabilize(string.match(entry.text, "^([^\n]*)") or entry.text)
+			lines[#lines + 1] = ("%s %s: %s"):format(entry.kind, entry.source, head)
 		end
 	end
 

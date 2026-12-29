@@ -1,5 +1,6 @@
 --!strict
 
+local LedgerCache = require "./ledger-cache"
 local RowPins = require "../evidence/row-pins"
 local Schema = require "./schema"
 
@@ -21,7 +22,9 @@ export type Record = {
 	captures: { Capture },
 	rows: { Ruling },
 }
-export type Evidence = { views: { [string]: boolean }, marks: { string }, problems: { string } }
+export type Evidence = LedgerCache.Evidence
+export type VerifyStore = LedgerCache.VerifyStore
+export type VerifyCacheOptions = LedgerCache.VerifyCacheOptions<Record>
 export type Sources = {
 	read rows: { Row },
 	read records: { Document },
@@ -200,9 +203,8 @@ local function audit(record: Record, report: string?, sources: Sources): { strin
 	)
 	issue(record.judgedAt > sources.now, "is dated in the future")
 	issue(#record.captures == 0, "names no capture")
-	if report == nil then
-		issue(true, "has no report " .. record.report)
-	else
+	issue(report == nil, "has no report " .. record.report)
+	if report ~= nil then
 		issue(string.lower(sources.hash(report)) ~= record.reportSha256, "has a report that changed after the ruling")
 	end
 	return issues
@@ -239,10 +241,8 @@ local function settle(
 		return { record = record, evidence = evidence, verdict = verdict, detail = record.run .. " " .. detail }
 	end
 	if ruling == nil then
-		return entry(
-			if said == "rebuild" then "rebuild" else "unproved",
-			"rules on it in the report but omits it from the record"
-		)
+		local verdict: Verdict = if said == "rebuild" then "rebuild" else "unproved"
+		return entry(verdict, "rules on it in the report but omits it from the record")
 	elseif ruling.verdict == "rebuild" or said == "rebuild" then
 		return entry("rebuild", if ruling.verdict == "rebuild" then ruling.detail else "is rejected in the report")
 	elseif ruling.verdict ~= "pass" then
@@ -274,9 +274,7 @@ local function stand(row: Row, entries: { Entry }, held: string?, passes: number
 	local state: State, detail: string, streak: { Entry } = "unjudged", "has no judge run", {}
 	for _, entry in entries do
 		if entry.verdict ~= "pass" then
-			streak = {}
-			state = if entry.verdict == "rebuild" then "rebuild" else "unproved"
-			detail = entry.detail
+			streak, state, detail = {}, if entry.verdict == "rebuild" then "rebuild" else "unproved", entry.detail
 			continue
 		end
 		local reused: string?, conflict = nil, 0
@@ -320,11 +318,7 @@ end
 
 local function compile(sources: Sources): Result
 	Schema.expect(string.match(sources.now, TIME) ~= nil, "sources.now", "must be a UTC time")
-	Schema.expect(
-		sources.since == nil or string.match(sources.since, TIME) ~= nil,
-		"sources.since",
-		"must be a UTC time"
-	)
+	Schema.expect(string.match(sources.since or sources.now, TIME) ~= nil, "sources.since", "must be a UTC time")
 	local passes = Schema.number(sources.passes or 2, "sources.passes", 1, true)
 	local problems: { string }, known: { [string]: Row } = {}, {}
 	for _, row in sources.rows do
@@ -365,8 +359,7 @@ local function compile(sources: Sources): Result
 		if claimed[record.report] > 1 then
 			issues[#issues + 1] = "shares its report with another record"
 		end
-		local rulings: { [string]: Ruling }, passed = {}, false
-		local ids: { [string]: boolean } = {}
+		local rulings: { [string]: Ruling }, ids: { [string]: boolean }, passed = {}, {}, false
 		for _, ruling in record.rows do
 			rulings[ruling.id], ids[ruling.id] = ruling, true
 			passed = passed or ruling.verdict == "pass"
@@ -438,14 +431,11 @@ local function dashboard(title: string, result: Result, groupOf: ((id: string) -
 		groups[name] = counts
 		counts[standing.state] = (counts[standing.state] or 0) + 1
 	end
+	local status = if result.complete then "The ledger is complete." else "The ledger is open."
 	local lines = {
 		"# " .. title,
 		"",
-		("**%d/%d cleared.** %s"):format(
-			result.cleared,
-			result.total,
-			if result.complete then "The ledger is complete." else "The ledger is open."
-		),
+		("**%d/%d cleared.** %s"):format(result.cleared, result.total, status),
 		"",
 		"| Group | " .. table.concat(STATES, " | ") .. " |",
 		"| --- |" .. string.rep(" ---: |", #STATES),
@@ -547,10 +537,20 @@ local function diff(document: Document, edits: { [number]: string }, context: nu
 	return table.concat(out, "\n") .. "\n"
 end
 
+local function cachedVerify(
+	verify: (record: Record) -> Evidence,
+	options: VerifyCacheOptions
+): (record: Record) -> Evidence
+	return LedgerCache.wrap(verify, options, function(record: Record): { string }
+		return { record.run, record.commit, record.reportSha256 }
+	end)
+end
+
 return table.freeze {
 	decodeRecord = decodeRecord,
 	reportReader = reportReader,
 	compile = compile,
+	cachedVerify = cachedVerify,
 	dashboard = dashboard,
 	restate = restate,
 	diff = diff,

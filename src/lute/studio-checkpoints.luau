@@ -140,7 +140,7 @@ end
 
 local function collect(session: Session, options: Options, shared: boolean): Outcome
 	local context, now, wait = options.context or "Client", options.now or os.clock, options.wait or Common.wait
-	local deadline, pollSeconds = now() + (options.deadlineSeconds or 600), options.pollSeconds or 0.5
+	local deadline, pollSeconds = now() + (options.deadlineSeconds or 600), options.pollSeconds or 0.15
 	local outcome: Outcome = {
 		status = "faulted",
 		checkpoints = {},

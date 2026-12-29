@@ -75,7 +75,7 @@ Source: [src/evidence/prejudge.luau](../../src/evidence/prejudge.luau).
 
 Refuses a capture that no judge should spend time on. Run it after [`Lute.scenario.checkReady`](lute.md#lutescenario), which checks the receipts themselves.
 - `PrejudgeCapture` is `{ frames, clips, receipts ({ path, commit? }), counts?, present? }`. `readers` decode one path at a time and return `nil, reason` on failure.
-- `PrejudgePolicy` is `{ commit, views, clipBlock? (16), bandShare? (0.6), bandHalfWidth?, snap?, zeroCounts?, requiredPresent?, allowNoFrames? }`. Each path must name one view. A clip may lose up to one encoder block per side.
+- `PrejudgePolicy` is `{ commit, views, clipBlock? (16), bandShare? (0.6), bandHalfWidth?, bandExempt?, snap?, zeroCounts?, requiredPresent?, allowNoFrames? }`. Each path must name one view; `bandExempt(path)` skips only `flat-frame`. A clip may lose up to one encoder block per side.
 - `snap` finds a camera cut in the last `tailFrames` (12) of a clip: a mean luma step of at least `minimumStep` (16) and `medianRatio` (6) times the median step.
 - A count in `zeroCounts` that nobody took fails, as does a nonzero one. `ok` states that the capture is fit to judge. It never states quality.
 

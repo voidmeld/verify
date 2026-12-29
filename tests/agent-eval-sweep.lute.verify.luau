@@ -225,6 +225,65 @@ describe("acceptance sweep", function()
 			)
 		end):toThrow "unplanned step X"
 	end)
+
+	it("prunes remaining waiting siblings in the same batch group when a canary fails", function()
+		local grouped: AgentEval.SweepPlan = {
+			batches = {
+				{
+					id = "main",
+					steps = {
+						{ id = "A1", view = "wide", group = "alpha" },
+						{ id = "A2", view = "tall", group = "alpha" },
+						{ id = "B1", view = "wide", group = "beta" },
+						{ id = "A3", view = "wide", samples = 2, group = "alpha" },
+					},
+				},
+			},
+			rows = {
+				{ id = "RA", views = { "wide", "tall" }, steps = { "A1", "A2", "A3" } },
+				{ id = "RB", views = { "wide" }, steps = { "B1" } },
+			},
+		}
+		local function withPrune(host: World, prune: (AgentEval.SweepStep, string) -> boolean): AgentEval.SweepDeps
+			return {
+				capture = host.deps.capture,
+				check = host.deps.check,
+				save = host.deps.save,
+				now = host.deps.now,
+				enter = host.deps.enter,
+				leave = host.deps.leave,
+				pruneGroup = prune,
+			}
+		end
+		local host, checkpoint = world(), Sweep.fresh(IDENTITY)
+		host.script["A1#1@1"] = { state = "failed", detail = "crash on boot" }
+		local report = Sweep.run(
+			grouped,
+			checkpoint,
+			withPrune(host, function(step, detail)
+				return step.group == "alpha" and string.find(detail, "crash", 1, true) ~= nil
+			end)
+		)
+		expect(host.log):toEqual { "enter main", "A1#1@1", "B1#1@1", "leave main" }
+		expect({ report.counts.failed, report.counts.clean, report.counts.waiting }):toEqual { 4, 1, 0 }
+		for _, sample in checkpoint.samples do
+			if sample.step == "A2" or sample.step == "A3" then
+				expect(sample.state):toBe "failed"
+				expect(sample.detail):toBe "skipped after canary A1 failed: crash on boot"
+			end
+		end
+
+		local keepHost, keepCheckpoint = world(), Sweep.fresh(IDENTITY)
+		keepHost.script["A1#1@1"] = { state = "failed", detail = "transient" }
+		local kept = Sweep.run(
+			grouped,
+			keepCheckpoint,
+			withPrune(keepHost, function(_, detail)
+				return string.find(detail, "crash", 1, true) ~= nil
+			end)
+		)
+		expect({ kept.counts.failed, kept.counts.clean }):toEqual { 1, 4 }
+	end)
 end)
 
 describe("blind packet", function()

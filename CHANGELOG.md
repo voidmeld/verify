@@ -3,6 +3,14 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.31.0
+
+- Added `Lute.cloudChecks.partitionReports` to validate multi-group cloud batch reports per group without discarding valid groups when one group drifts or misses metadata, keeping `Lute.cloudChecks.reports` strict.
+- Added optional `settleEarly` to `Roblox.bootPlace` config to stop stepping once warmup and consecutive quiescent frames pass with no pending tasks, timers, render steps, or frame-event listeners.
+- Lowered default `pollSeconds` in `Lute.studio.checkpoints` from `0.5` to `0.15` while keeping explicit overrides.
+- Added optional `bandExempt` on `Evidence.prejudge` policy to exempt matching frame paths from `flat-frame` checks while preserving readability, size, receipt, count, and clip enforcement.
+- Added canary sibling pruning (`Step.group`, `Deps.pruneGroup`) to `AgentEval.sweep` and `AgentEval.ledger.cachedVerify` to memoize passing `Evidence` keyed by run, commit, report SHA-256, and caller media digest.
+
 ## 0.30.0
 
 - Added `auditScene3D`, `auditMotion`, `auditAudio` and `auditReadability` to `Evidence.design`. They check geometry and render budgets, animation, sound and luminance on plain Luau tables.
@@ -75,18 +83,11 @@ release may change a public contract.
 
 ## 0.23.0
 
-- Cloud bundles now base64-encode `.bin` project documents (such as `fixtures/text/metrics.bin`) as well as `.rbxm`,
-  and mark encoded documents with a `Base64` attribute so the cloud entry restores identical bytes;
-  `Lute.cloudChecks.document` exposes the encoder.
-- Simulated `Vector2`, `Vector3`, `Color3`, `UDim` and `CFrame` values keep genuine `userdata` but index their fields
-  through a direct table, so component reads skip two Luau calls (named fields cost `Vector3`/`Color3` +80 B per
-  value); `CFrame` and `Vector*int16` drop four and one per-value weak side tables (CFrame heap −12%).
-- Spatial queries run separating-axis tests and orthonormal checks on f32-rounded numbers instead of temporary
-  `Vector3` values, with bit-identical results (the spatial index spec runs 3.8× faster).
-- `FindFirstChild`, `WaitForChild` and child member reads use an epoch-checked name index for parents with at least 16
-  children (`FindFirstChild` over 3,000 children is 130× faster).
-- Reflection property validation checks numeric, boolean and string types before it resolves a type name and caches
-  `Enum.` prefixes; signal connections share one dispatcher; property announcements cache `prop:` keys.
+- Cloud bundles now base64-encode `.bin` project documents (such as `fixtures/text/metrics.bin`) as well as `.rbxm`, and mark encoded documents with a `Base64` attribute so the cloud entry restores identical bytes; `Lute.cloudChecks.document` exposes the encoder.
+- Simulated `Vector2`, `Vector3`, `Color3`, `UDim` and `CFrame` values keep genuine `userdata` but index their fields through a direct table, so component reads skip two Luau calls (named fields cost `Vector3`/`Color3` +80 B per value); `CFrame` and `Vector*int16` drop four and one per-value weak side tables (CFrame heap −12%).
+- Spatial queries run separating-axis tests and orthonormal checks on f32-rounded numbers instead of temporary `Vector3` values, with bit-identical results (the spatial index spec runs 3.8× faster).
+- `FindFirstChild`, `WaitForChild` and child member reads use an epoch-checked name index for parents with at least 16 children (`FindFirstChild` over 3,000 children is 130× faster).
+- Reflection property validation checks numeric, boolean and string types before it resolves a type name and caches `Enum.` prefixes; signal connections share one dispatcher; property announcements cache `prop:` keys.
 - Shared one generic `Names.lens` cast across datatypes, the engine adapter, signals and instance minting.
 - Fixed `src/scenario/frame-timing.luau` typechecking under `luau-lsp@1.70.1`.
 

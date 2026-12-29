@@ -105,6 +105,7 @@ return table.freeze {
 	"tests/pack-native-facts.lute.verify.luau",
 	"tests/pathfinding-host.lute.verify.luau",
 	"tests/performance.verify.luau",
+	"tests/place-boot-settle.lute.verify.luau",
 	"tests/place-bridge.lute.verify.luau",
 	"tests/place-cache.lute.verify.luau",
 	"tests/place-runtime.lute.verify.luau",

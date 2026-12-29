@@ -26,7 +26,7 @@ return {
 		["src/roblox/input-host.luau"] = 1653,
 		["src/roblox/multiplayer-place.luau"] = 694,
 		["src/roblox/multiplayer-replication.luau"] = 855,
-		["src/roblox/place-boot.luau"] = 714,
+		["src/roblox/place-boot.luau"] = 708,
 		["src/roblox/place-runtime.luau"] = 577,
 		["src/roblox/place-services.luau"] = 678,
 		["src/roblox/scheduler.luau"] = 541,

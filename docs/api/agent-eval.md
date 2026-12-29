@@ -73,8 +73,8 @@ Source: [src/agent-eval/sweep-runner.luau](../../src/agent-eval/sweep-runner.lua
 `fresh(identity) -> SweepCheckpoint`; `decode(value) -> SweepCheckpoint`; `resume(saved?, identity, plan) -> SweepCheckpoint`; `run(plan, checkpoint, deps, options?) -> SweepReport`; `tally(plan, checkpoint) -> Counts`; `standings(plan, checkpoint) -> { Standing }`; `groups(plan, checkpoint) -> { SweepGroup }`
 
 Runs one capture at a time and saves the checkpoint around every step, so a stopped sweep resumes.
-- `SweepPlan` is `{ batches ({ id, steps ({ id, view, samples? }) }), rows ({ id, views, steps, held? }) }`.
-- `SweepDeps` is `{ capture, check, save, now, recover?, enter?, leave?, issue?, halted?, log? }`. `capture` returns `{ state ("captured"|"failed"|"stalled"), detail, directory?, retry? }`. `check` returns `"clean"` or `"refused"` with a reason.
+- `SweepPlan` is `{ batches ({ id, steps ({ id, view, samples?, group? }) }), rows ({ id, views, steps, held? }) }`.
+- `SweepDeps` is `{ capture, check, save, now, recover?, enter?, leave?, issue?, halted?, log?, pruneGroup? }`. `capture` returns `{ state ("captured"|"failed"|"stalled"), detail, directory?, retry? }`. `check` returns `"clean"` or `"refused"` with a reason. When a failed step has `group` and `pruneGroup(step, detail)` returns `true`, remaining `"waiting"` siblings in the same batch and group fail as skipped after the canary.
 - A stall retries up to `attempts` (2) and then blocks the sample. `stalls` (2) blocked samples in a row end the batch until the next resume. A failed or refused sample keeps its state on resume.
 - `enter` may return a reason to wait. The batch then moves to the end of the queue once. `leave` always runs after `enter` succeeds.
 - `issue` receives each group of rows whose captures are all clean, once. `complete` needs every sample clean, no problem and no halt.
@@ -94,11 +94,11 @@ Gives every item of a lineup a seeded code and copies its frames under that code
 ### `AgentEval.ledger`
 
 Source: [src/agent-eval/ledger-compiler.luau](../../src/agent-eval/ledger-compiler.luau).
-`compile(sources) -> LedgerResult`; `decodeRecord(value) -> LedgerRecord`; `reportReader(idPattern) -> (report) -> { [id]: verdict }`; `dashboard(title, result, groupOf?) -> string`; `restate(line, status) -> string`; `diff(document, edits, context?) -> string`
+`compile(sources) -> LedgerResult`; `cachedVerify(verify, options) -> verify`; `decodeRecord(value) -> LedgerRecord`; `reportReader(idPattern) -> (report) -> { [id]: verdict }`; `dashboard(title, result, groupOf?) -> string`; `restate(line, status) -> string`; `diff(document, edits, context?) -> string`
 
 Compiles judge records and their reports into one standing per row: `cleared`, `partial`, `rebuild`, `unproved` or `unjudged`.
 - A record is `{ run, judgedAt, commit, builder, judge, report, reportSha256, captures ({ directory, view }), rows ({ id, verdict, views, findings? }) }`. Seats are `{ family, session }`.
-- `sources` is `{ rows, records, reports, now, since?, passes? (2), judges?, decode, hash, readReport, verify }`. `verify(record)` returns `{ views, marks, problems }`, where a mark identifies one captured run or its media.
+- `sources` is `{ rows, records, reports, now, since?, passes? (2), judges?, decode, hash, readReport, verify }`. `verify(record)` returns `{ views, marks, problems }`, where a mark identifies one captured run or its media. `cachedVerify(verify, { store, mediaDigest })` memoizes passing `Evidence` in `store` keyed by `(run, commit, reportSha256, mediaDigest)`.
 - A row clears after `passes` independent passes in a row. Two passes that share a judge session, a report, a time or a mark count once. Any other ruling starts the count again.
 - A pass needs an unqualified pass in the report, every required view judged and every view verified. A judge from the builder's family or session never counts.
 - A report that no record claims is a problem, and its rejections hold their rows. `complete` needs every row cleared and no problem.
