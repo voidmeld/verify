@@ -7,12 +7,11 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Benchmark = require "../src/benchmark"
 local Verify = require "../src/core"
 local Kit = require "./lib/benchmark-fixture"
-type Timeline = Kit.Timeline
-type Extra = Kit.Extra
+local failedWith = Kit.failedWith
 local timeline, spec, execute, makeBaseline = Kit.timeline, Kit.spec, Kit.execute, Kit.makeBaseline
 
 local function steady(): { number }
-	return { 2, 2, 2, 2, 2, 2, 2, 2 }
+	return table.create(8, 2)
 end
 
 local function reasonsOf(issues: { Benchmark.Invalid }): { string }
@@ -95,12 +94,10 @@ describe("benchmark execution", function()
 			execute(spec(timeline(), steady(), { baseline = match, acceptedBaselines = { "run-7" } })).results[1].status
 		):toEqual "passed"
 		local slow = execute(
-			spec(timeline(), { 4, 4, 4, 4, 4, 4, 4, 4 }, { baseline = match, acceptedBaselines = { "run-7" } })
+			spec(timeline(), table.create(8, 4), { baseline = match, acceptedBaselines = { "run-7" } })
 		).results[1]
-		expect(slow.status):toEqual "failed"
-		expect(slow.failures[1].message):toContain "exceeds the baseline"
-		local comp =
-			assert(Benchmark.run(spec(timeline(), { 4, 4, 4, 4, 4, 4, 4, 4 }, { baseline = match })).comparison)
+		failedWith(slow, "exceeds the baseline")
+		local comp = assert(Benchmark.run(spec(timeline(), table.create(8, 4), { baseline = match })).comparison)
 		expect(comp.regressed):toEqual(true)
 		expect(comp.limit):toBeCloseTo(2.5, 1e-9)
 	end)
@@ -268,34 +265,21 @@ describe("benchmark execution", function()
 		assert(dl.status == "unsupported" and #assert(dl.evidence).measurements[1].input.samples < 4)
 		expect(table.find(dl.missingCapabilities, "measurement:deadline_exceeded")):toBeTruthy()
 
-		local raising = execute({
-			name = "raises",
-			unit = "milliseconds",
-			warmup = 0,
-			samples = 3,
-			workload = function()
-				error "workload broke"
-			end,
-			budget = { p95 = 5 },
-			environment = { observed = "any" },
-		}).results[1]
-		expect(raising.status):toEqual "failed"
-		expect(raising.failures[1].message):toContain "workload broke"
+		local raises = Kit.lab("raises", 3)
+		raises.budget, raises.environment = { p95 = 5 }, { observed = "any" }
+		raises.workload = function(): ()
+			error "workload broke"
+		end
+		failedWith(execute(raises).results[1], "workload broke")
 
 		local ticks, pos = { 5, 5, 3, 3 }, 0
-		expect(Benchmark.run({
-			name = "backwards",
-			unit = "milliseconds",
-			warmup = 0,
-			samples = 1,
-			workload = function() end,
-			budget = { p95 = 5 },
-			environment = { observed = "any" },
-			clock = function()
-				pos += 1
-				return ticks[math.min(pos, #ticks)]
-			end,
-		}).failure):toContain "invalid"
+		local backwards = Kit.lab("backwards", 1)
+		backwards.budget, backwards.environment = { p95 = 5 }, { observed = "any" }
+		backwards.clock = function()
+			pos += 1
+			return ticks[math.min(pos, #ticks)]
+		end
+		expect(Benchmark.run(backwards).failure):toContain "invalid"
 
 		local base = spec(timeline(), steady())
 		local noSamples = table.clone(base)
@@ -329,7 +313,7 @@ describe("benchmark measurement without a budget", function()
 		expect(good.baseline):toBeCloseTo(2, 1e-9)
 		expect(good.regressed):toEqual(false)
 		expect(
-			assert(Benchmark.run(spec(timeline(), { 4, 4, 4, 4, 4, 4, 4, 4 }, { baseline = recorded })).comparison).regressed
+			assert(Benchmark.run(spec(timeline(), table.create(8, 4), { baseline = recorded })).comparison).regressed
 		):toEqual(true)
 
 		local both = table.clone(recorded)

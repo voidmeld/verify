@@ -7,32 +7,35 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Benchmark = require "../src/benchmark"
 local Verify = require "../src/core"
 local Kit = require "./lib/phases-fixture"
-type Timeline = Kit.Timeline
+local lab = require("./lib/benchmark-fixture").lab
 local timeline, clockOf, advance, execute, failsWith, phased =
 	Kit.timeline, Kit.clockOf, Kit.advance, Kit.execute, Kit.failsWith, Kit.phased
+
+local COLD_BASELINE: Benchmark.Baseline = {
+	identity = "run-1",
+	environment = "lab",
+	unit = "milliseconds",
+	metric = "p50",
+	value = 2,
+	tolerance = 0.5,
+}
 
 describe("benchmark sample lifecycle", function()
 	it("warms up the workload only by default and the whole sample on request", function()
 		local log: { string } = {}
 		local function lifecycle(scope: Benchmark.WarmupScope?): Benchmark.Spec
-			return {
-				name = "lifecycle",
-				unit = "milliseconds",
-				warmup = 2,
-				warmupScope = scope,
-				samples = 3,
-				environment = { observed = "lab" },
-				beforeSample = function()
-					table.insert(log, "before")
-					return nil
-				end,
-				workload = function()
-					table.insert(log, "work")
-				end,
-				afterSample = function()
-					table.insert(log, "after")
-				end,
-			}
+			local spec = lab("lifecycle", 3, 2, scope)
+			spec.beforeSample = function()
+				table.insert(log, "before")
+				return nil
+			end
+			spec.workload = function()
+				table.insert(log, "work")
+			end
+			spec.afterSample = function()
+				table.insert(log, "after")
+			end
+			return spec
 		end
 		Benchmark.run(lifecycle(nil))
 		expect(table.concat(log, " ")):toEqual "work work before work after before work after before work after"
@@ -45,107 +48,62 @@ describe("benchmark sample lifecycle", function()
 	it("hands the per-sample state to the workload, finalize and release", function()
 		local seen: { string } = {}
 		local counter = 0
-		Benchmark.run {
-			name = "state",
-			unit = "milliseconds",
-			warmup = 1,
-			warmupScope = "sample",
-			samples = 2,
-			environment = { observed = "lab" },
-			beforeSample = function()
-				counter += 1
-				return counter
-			end,
-			workload = function(state)
-				table.insert(seen, "work" .. tostring(state))
-			end,
-			finalize = function(state)
-				table.insert(seen, "drain" .. tostring(state))
-			end,
-			afterSample = function(state)
-				table.insert(seen, "free" .. tostring(state))
-			end,
-		}
+		local function step(label: string): (unknown, unknown) -> ()
+			return function(state)
+				table.insert(seen, label .. tostring(state))
+			end
+		end
+		local spec = lab("state", 2, 1, "sample")
+		spec.beforeSample = function()
+			counter += 1
+			return counter
+		end
+		spec.workload, spec.finalize, spec.afterSample = step "work", step "drain", step "free"
+		Benchmark.run(spec)
 		expect(seen):toEqual { "work1", "drain1", "free1", "work2", "drain2", "free2", "work3", "drain3", "free3" }
 	end)
 
 	it("fails when a warmup sample cannot be prepared and still releases a failed sample", function()
 		local released = 0
-		local broken = Benchmark.run {
-			name = "broken warmup",
-			unit = "milliseconds",
-			warmup = 1,
-			warmupScope = "sample",
-			samples = 1,
-			environment = { observed = "lab" },
-			beforeSample = function()
-				error "no environment"
-			end,
-			workload = function() end,
-		}
+		local unprepared = lab("broken warmup", 1, 1, "sample")
+		unprepared.beforeSample = function()
+			error "no environment"
+		end
+		local broken = Benchmark.run(unprepared)
 		expect(broken.failure):toContain "no environment"
 		expect(#broken.samples):toEqual(0)
-		local failing = Benchmark.run {
-			name = "failing sample",
-			unit = "milliseconds",
-			warmup = 0,
-			samples = 1,
-			environment = { observed = "lab" },
-			beforeSample = function()
-				return nil
-			end,
-			workload = function()
-				error "workload broke"
-			end,
-			afterSample = function()
-				released += 1
-			end,
-		}
-		expect(failing.failure):toContain "workload broke"
+		local failing = lab("failing sample", 1)
+		failing.beforeSample = constant(nil)
+		failing.workload = function(): ()
+			error "workload broke"
+		end
+		failing.afterSample = function()
+			released += 1
+		end
+		expect(Benchmark.run(failing).failure):toContain "workload broke"
 		expect(released):toEqual(1)
 	end)
 
 	it("times the finalize step inside the sample and leaves the release untimed", function()
 		local line = timeline()
-		local result = Benchmark.run {
-			name = "drain",
-			unit = "milliseconds",
-			warmup = 0,
-			samples = 3,
-			environment = { observed = "lab" },
-			clock = clockOf(line),
-			workload = function()
-				advance(line, 2)
-			end,
-			finalize = function()
-				advance(line, 3)
-			end,
-			afterSample = function()
-				advance(line, 50)
-			end,
-		}
-		expect(rounded(result.samples)):toEqual { 5, 5, 5 }
-		expect(failsWith({
-			name = "drain",
-			unit = "milliseconds",
-			warmup = 0,
-			samples = 1,
-			iterations = 4,
-			environment = { observed = "lab" },
-			workload = function() end,
-			finalize = function() end,
-		}, "finalize needs one iteration")):toEqual(true)
-		local raising = Benchmark.run {
-			name = "drain",
-			unit = "milliseconds",
-			warmup = 0,
-			samples = 1,
-			environment = { observed = "lab" },
-			workload = function() end,
-			finalize = function()
-				error "drain stuck"
-			end,
-		}
+		local function taking(milliseconds: number): (unknown, unknown) -> ()
+			return function()
+				advance(line, milliseconds)
+			end
+		end
+		local drain = lab("drain", 3)
+		drain.clock = clockOf(line)
+		drain.workload, drain.finalize, drain.afterSample = taking(2), taking(3), taking(50)
+		expect(rounded(Benchmark.run(drain).samples)):toEqual { 5, 5, 5 }
+		local repeated = lab("drain", 1)
+		repeated.iterations = 4
+		repeated.finalize = function() end
+		expect(failsWith(repeated, "finalize needs one iteration")):toEqual(true)
+		local stuck = lab("drain", 1)
+		stuck.finalize = function(): ()
+			error "drain stuck"
+		end
+		local raising = Benchmark.run(stuck)
 		expect(raising.failure):toContain "drain stuck"
 		expect(#raising.samples):toEqual(0)
 	end)
@@ -193,14 +151,7 @@ describe("benchmark phases", function()
 		local line = timeline()
 		local spec = phased(line, { { 4, 1 }, { 4, 1 }, { 4, 1 } })
 		local phases = assert(spec.phases)
-		phases[1].baseline = {
-			identity = "run-1",
-			environment = "lab",
-			unit = "milliseconds",
-			metric = "p50",
-			value = 2,
-			tolerance = 0.5,
-		}
+		phases[1].baseline = COLD_BASELINE
 		local judged: { string } = {}
 		phases[2].judge = function(view)
 			table.insert(judged, tostring(view.phase))
@@ -245,14 +196,7 @@ describe("benchmark phases", function()
 		local line = timeline()
 		local member = phased(line, { { 4, 1 }, { 4, 1 }, { 4, 1 } }, 0)
 		local phases = assert(member.phases)
-		phases[1].baseline = {
-			identity = "run-1",
-			environment = "lab",
-			unit = "milliseconds",
-			metric = "p50",
-			value = 2,
-			tolerance = 0.5,
-		}
+		phases[1].baseline = COLD_BASELINE
 		local collection: Benchmark.Collection = {
 			name = "group",
 			clock = clockOf(line),

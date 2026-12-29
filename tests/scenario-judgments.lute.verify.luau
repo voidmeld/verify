@@ -4,7 +4,7 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
-local temporary = require "./temporary"
+
 local Recorded = require "./recorded-scenario"
 local Scripted = require "./scripted-studio"
 local Checkpoints = require "../src/lute/studio-checkpoints"
@@ -15,17 +15,15 @@ local Place = require "../src/scenario"
 local Wire = require "../src/lute/wire"
 
 local DONE, held, passed = Scripted.DONE, Scripted.held, Scripted.passed
-local settings, readRun, refusedRun, driving =
-	Recorded.settings, Recorded.readRun, Recorded.refusedRun, Recorded.driving
+local prepared, readRun, refusedRun, driving =
+	Recorded.prepared, Recorded.readRun, Recorded.refusedRun, Recorded.driving
 local recordLoosely = Recorded.recordLoosely
 local RESERVED: { string } =
 	{ "stage", "checks", "case", "observations", "recordings", "measurements", "unreported", "viewport", "detail" }
 
 describe("receipts of runs that broke off", function()
 	it("stops before Play when the lock changes hands during preparation", function(_, context)
-		local root = temporary(context, "verify-receipt-lock-prepare")
-		local self = Scripted.fake(root, { held "entry", DONE })
-		local config = settings(self, root)
+		local config, root, self = prepared(context, "verify-receipt-lock-prepare")
 		config.lock = { path = root .. "/lock", owner = "worker" }
 		fs.writeStringToFile(root .. "/lock", "worker")
 		driving(config, function()
@@ -38,9 +36,7 @@ describe("receipts of runs that broke off", function()
 	end)
 
 	it("fails a finished run whose lock changed hands during the drive, and keeps its frames", function(_, context)
-		local root = temporary(context, "verify-receipt-lock-drive")
-		local self = Scripted.fake(root, { held "entry", DONE })
-		local config = settings(self, root)
+		local config, root, self = prepared(context, "verify-receipt-lock-drive")
 		config.lock = { path = root .. "/lock", owner = "worker" }
 		fs.writeStringToFile(root .. "/lock", "worker")
 		self.respond = function(code: string): Lute.StudioExchange?
@@ -56,8 +52,7 @@ describe("receipts of runs that broke off", function()
 	end)
 
 	it("says that the drive raised when the caller's clock raises", function(_, context)
-		local root = temporary(context, "verify-receipt-drive")
-		local config = settings(Scripted.fake(root, { DONE }), root)
+		local config = prepared(context, "verify-receipt-drive", { DONE })
 		driving(config, function(drive)
 			drive.now = function(): number
 				error("the clock stopped", 0)
@@ -68,10 +63,8 @@ describe("receipts of runs that broke off", function()
 	end)
 
 	it("keeps the drive data when the receipt itself cannot be finished", function(_, context)
-		local root = temporary(context, "verify-receipt-unwritable")
-		local self = Scripted.fake(root, { held "entry", DONE })
+		local config, root, self = prepared(context, "verify-receipt-unwritable")
 		self.replies["read frames"] = '{"jumps":0}'
-		local config = settings(self, root)
 		driving(config, function(drive)
 			drive.observers = { { name = "frames", read = "read frames" } }
 		end)
@@ -102,9 +95,7 @@ describe("reasons that fail a receipt", function()
 		states: { string },
 		change: (Scripted.Fake, Scenario.RecordOptions) -> ()
 	): string
-		local root = temporary(context, "verify-reason-" .. name)
-		local self = Scripted.fake(root, states)
-		local config = settings(self, root)
+		local config, _, self = prepared(context, "verify-reason-" .. name, states)
 		change(self, config)
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(false)
@@ -176,8 +167,7 @@ describe("judgments", function()
 		judgment: string,
 		checks: Place.DeclaredChecks?
 	): { [string]: unknown }
-		local root = temporary(context, "verify-judgment-" .. name)
-		local config = settings(Scripted.fake(root, { held "entry", DONE }), root)
+		local config = prepared(context, "verify-judgment-" .. name)
 		config.checks = checks
 		return recordLoosely(config, judgment)
 	end

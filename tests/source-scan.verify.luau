@@ -10,21 +10,7 @@ local TREE: { [string]: { string } } = {
 	other = { "d.luau" },
 }
 
-local host: SourceScan.Host = {
-	exists = function(path: string): boolean
-		return TREE[path] ~= nil or string.match(path, "%.%a+$") ~= nil
-	end,
-	kind = function(path: string): string
-		if TREE[path] ~= nil then
-			return "dir"
-		end
-		return if string.match(path, "%.%a+$") ~= nil then "file" else "other"
-	end,
-	children = function(path: string): { string }
-		return TREE[path] or {}
-	end,
-}
-
+local host = require "./lib/tree-host"(TREE)
 describe("source scan", function()
 	it("collects matching files depth first in name order and skips absent roots", function()
 		expect(SourceScan.collect({ "src", "missing", "other" }, host, "%.luau$")):toEqual {

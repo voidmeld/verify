@@ -37,8 +37,8 @@ end
 function M.runIdOf(call: Lute.OpenCloudCall): string
 	return assert(asString(Wire.record(Wire.parse(call.body or "{}")).script):match 'local runId = "([^"]+)"')
 end
-function M.complete(payload: unknown): Lute.OpenCloudExchange
-	return M.answer(200, { path = PATH, state = "COMPLETE", output = { results = payload } })
+function M.complete(payload: unknown, path: string?): Lute.OpenCloudExchange
+	return M.answer(200, { path = path or PATH, state = "COMPLETE", output = { results = payload } })
 end
 function M.fake(caseId: string?, passing: boolean?): Fake
 	local self: Fake
@@ -141,18 +141,8 @@ end
 function M.group(id: string, seconds: number, bytes: number): Lute.CloudGroup
 	return { id = id, paths = { id .. ".luau" }, proof = { source = "s", ids = "i", seconds = seconds, bytes = bytes } }
 end
-function M.sample(id: string, run: string?, red: boolean?, source: string?): Verify.Report
+function M.journeyReport(ids: { string }, run: string?, prefix: string?, red: string?, source: string?): Verify.Report
 	local h = Verify.createHarness { now = os.clock, source = source, prefixIds = false }
-	h:case(id, function()
-		assert(not red, "failure")
-	end)
-	return h:run {
-		executor = if run then "cloud" else "lute",
-		environment = { commit = "rev", runner = "2", runId = run or "local" },
-	}
-end
-function M.journeyReport(ids: { string }, run: string?, prefix: string?, red: string?): Verify.Report
-	local h = Verify.createHarness { now = os.clock, prefixIds = false }
 	for _, id in ids do
 		h:case((prefix or "") .. id, function()
 			assert(id ~= red, "failure")
@@ -162,6 +152,9 @@ function M.journeyReport(ids: { string }, run: string?, prefix: string?, red: st
 		executor = if run then "cloud" else "lute",
 		environment = { commit = "rev", runner = "2", runId = run or "local" },
 	}
+end
+function M.sample(id: string, run: string?, red: boolean?, source: string?): Verify.Report
+	return M.journeyReport({ id }, run, nil, if red then id else nil, source)
 end
 function M.worker(unitId: string, locator: string): Verify.PlanBatch
 	return {

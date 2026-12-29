@@ -2,7 +2,6 @@
 
 local Test = require "./harness"
 local UF = require "./lib/ui-fixture"
-local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
 local probe = require "./fixtures/ui-rich-text-raster"
@@ -14,12 +13,7 @@ local function replace(source: string, from: string, to: string): string
 end
 
 local function run(own: (() -> ...unknown) -> (), source: string): (boolean, { string }, number)
-	local bridge, roots = UF.layoutBridge(own)
-	local engine = bridge.placeEngine()
-	local runtime = Client.runtime(own, bridge, engine, "Text")
-	Client.mount(roots, runtime)
-	local complete = Client.run(own, bridge, runtime, "ui-rich-text-raster", 4800, { source })
-	return complete, bridge.environment.scheduler.failures, #engine.diagnostics
+	return UF.mountProbe(own, source, 4800, "Text", "ui-rich-text-raster")
 end
 
 it("rich text preserves native raster bounds, line spacing and the missing-family fallback", function(own)

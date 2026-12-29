@@ -85,6 +85,20 @@ local function hostOf(face: Metrics.Face, scale: number?): Capture.Host
 	}
 end
 
+local function altered(
+	host: Capture.Host,
+	change: (text: string, size: number, width: number) -> (number, number)
+): Capture.Host
+	return {
+		bounds = function(text: string, size: number, limit: number): (number, number)
+			local width, height = host.bounds(text, size, limit)
+			local wider, taller = change(text, size, width)
+			return width + wider, height + taller
+		end,
+		pause = host.pause,
+	}
+end
+
 local function recorded(face: Metrics.Face): Metrics.Face
 	local capture = Capture.capture(hostOf(face), CHARACTERS, TEXTS)
 	local packed = Archive.pack { face = Record.face(capture, FACE, "9.9.9.9") }
@@ -177,17 +191,15 @@ describe("text capture", function()
 		throws("was measured on a display at scale 1.5", Record.face, scaled, FACE, "9.9.9.9")
 		local plain = hostOf(build())
 		local function padded(wanted: string): Capture.Capture
-			return Capture.capture({
-				bounds = function(text: string, size: number, limit: number): (number, number)
-					local width, height = plain.bounds(text, size, limit)
-					return if text == wanted then width + 1 else width, height
-				end,
-				pause = plain.pause,
-			}, CHARACTERS, TEXTS)
+			return Capture.capture(
+				altered(plain, function(text: string): (number, number)
+					return if text == wanted then 1 else 0, 0
+				end),
+				CHARACTERS,
+				TEXTS
+			)
 		end
-		expect(function()
-			Record.face(padded "V", FACE, "9.9.9.9")
-		end):toThrow '"V" at size 1, limit 0: recorded 1 x 1, native 2 x 1'
+		throws('"V" at size 1, limit 0: recorded 1 x 1, native 2 x 1', Record.face, padded "V", FACE, "9.9.9.9")
 		throws("the text model does not reproduce its own capture", Record.face, padded(TEXTS[2]), FACE, "9.9.9.9")
 	end)
 
@@ -196,17 +208,11 @@ describe("text capture", function()
 		local without = table.clone(CHARACTERS)
 		table.remove(without, assert(table.find(without, Capture.SEPARATOR)))
 		throws("the capture tokens need the separator " .. Capture.SEPARATOR, Capture.capture, host, without, TEXTS)
-		expect(function()
-			Capture.tokenizer(CHARACTERS) "A AZ"
-		end):toThrow "a capture text needs a token for every character: A AZ"
-		expect(function()
-			Capture.displayScale {
-				bounds = function(): (number, number)
-					return 0, 1
-				end,
-				pause = function() end,
-			}
-		end):toThrow "the separator has no width at size 1"
+		throws("a capture text needs a token for every character: A AZ", Capture.tokenizer(CHARACTERS), "A AZ")
+		local flat = altered(host, function(_, _, width: number): (number, number)
+			return -width, 0
+		end)
+		throws("the separator has no width at size 1", Capture.displayScale, flat)
 	end)
 
 	it("finds a ligature that only a character before a shorter one completes", function()
@@ -220,35 +226,15 @@ describe("text capture", function()
 
 	it("refuses an engine with fractional advances, another empty height or a ligature of five characters", function()
 		local plain = hostOf(build())
-		local function changed(change: (text: string, size: number, width: number) -> (number, number)): Capture.Host
-			return {
-				bounds = function(text: string, size: number, limit: number): (number, number)
-					local width, height = plain.bounds(text, size, limit)
-					local wider, taller = change(text, size, width)
-					return width + wider, height + taller
-				end,
-				pause = plain.pause,
-			}
-		end
 		local separators = string.rep(Capture.SEPARATOR, Capture.COPIES * 2)
-		expect(function()
-			Capture.capture(
-				changed(function(text: string, size: number): (number, number)
-					return if size == 9 and string.sub(text, 1, #separators) == separators then 1 else 0, 0
-				end),
-				CHARACTERS,
-				TEXTS
-			)
-		end):toThrow "advances are not whole 1/64 pixels at size 9"
-		expect(function()
-			Capture.capture(
-				changed(function(text: string, size: number): (number, number)
-					return 0, if text == "" and size == 9 then 1 else 0
-				end),
-				CHARACTERS,
-				TEXTS
-			)
-		end):toThrow "an empty text has another height at size 9"
+		local fractional = altered(plain, function(text: string, size: number): (number, number)
+			return if size == 9 and string.sub(text, 1, #separators) == separators then 1 else 0, 0
+		end)
+		throws("advances are not whole 1/64 pixels at size 9", Capture.capture, fractional, CHARACTERS, TEXTS)
+		local taller = altered(plain, function(text: string, size: number): (number, number)
+			return 0, if text == "" and size == 9 then 1 else 0
+		end)
+		throws("an empty text has another height at size 9", Capture.capture, taller, CHARACTERS, TEXTS)
 		local characters = { " ", "A", "H", "f", "…", Capture.SEPARATOR }
 		local joined = table.clone(characters)
 		for length = 2, 5 do
@@ -260,13 +246,10 @@ describe("text capture", function()
 	it("measures every pair by itself at two sizes", function()
 		local plain = hostOf(build())
 		for _, size in { 57, 100 } do
-			local capture = Capture.capture({
-				bounds = function(text: string, at: number, limit: number): (number, number)
-					local width, height = plain.bounds(text, at, limit)
-					return if text == "AV" and at == size then width + 1 else width, height
-				end,
-				pause = plain.pause,
-			}, CHARACTERS, TEXTS)
+			local host = altered(plain, function(text: string, at: number): (number, number)
+				return if text == "AV" and at == size then 1 else 0, 0
+			end)
+			local capture = Capture.capture(host, CHARACTERS, TEXTS)
 			throws(`"AV" at size {size}, limit 0`, Record.face, capture, FACE, "9.9.9.9")
 		end
 	end)
@@ -317,41 +300,30 @@ describe("text capture", function()
 				readings = {},
 			}
 		end
+		local function borrowed(
+			latin: number,
+			ring: number,
+			tick: number,
+			erase: number,
+			accented: number,
+			arrow: number?
+		): { [string]: number }
+			return {
+				A = latin,
+				["◉"] = ring,
+				["✓"] = tick,
+				["⌫"] = erase,
+				["ṽ"] = accented,
+				["東"] = 70,
+				["→"] = arrow,
+			}
+		end
 		local function check(name: string, widths: { [string]: number })
 			local captures: { [string]: Capture.Capture } = {
-				["SourceSansPro-Regular-Normal"] = captured {
-					A = 11,
-					["◉"] = 21,
-					["✓"] = 31,
-					["⌫"] = 9,
-					["ṽ"] = 41,
-					["東"] = 70,
-					["→"] = 80,
-				},
-				["SourceSansPro-SemiBold-Normal"] = captured {
-					A = 12,
-					["◉"] = 22,
-					["✓"] = 32,
-					["⌫"] = 9,
-					["ṽ"] = 42,
-					["東"] = 70,
-				},
-				["SourceSansPro-Bold-Normal"] = captured {
-					A = 13,
-					["◉"] = 23,
-					["✓"] = 33,
-					["⌫"] = 9,
-					["ṽ"] = 43,
-					["東"] = 70,
-				},
-				["SourceSansPro-Heavy-Normal"] = captured {
-					A = 14,
-					["◉"] = 24,
-					["✓"] = 34,
-					["⌫"] = 44,
-					["ṽ"] = 45,
-					["東"] = 70,
-				},
+				["SourceSansPro-Regular-Normal"] = captured(borrowed(11, 21, 31, 9, 41, 80)),
+				["SourceSansPro-SemiBold-Normal"] = captured(borrowed(12, 22, 32, 9, 42)),
+				["SourceSansPro-Bold-Normal"] = captured(borrowed(13, 23, 33, 9, 43)),
+				["SourceSansPro-Heavy-Normal"] = captured(borrowed(14, 24, 34, 44, 45)),
 			}
 			captures[name] = captured(widths)
 			Record.fallback(captures, Faces.named(name))
@@ -361,15 +333,13 @@ describe("text capture", function()
 		check("Nunito-Medium-Normal", { A = 50, ["ṽ"] = 52, ["東"] = 70 })
 		check("Guru-Regular-Normal", { A = 50, ["◉"] = 60, ["✓"] = 61, ["⌫"] = 62, ["ṽ"] = 63, ["東"] = 70 })
 		check("LegacyArial-Regular-Normal", { A = 50, ["◉"] = 60, ["東"] = 64 })
-		expect(function()
-			check("BuilderSans-Heavy-Normal", { A = 50, ["◉"] = 24, ["✓"] = 33, ["⌫"] = 44 })
-		end):toThrow 'BuilderSans-Heavy-Normal: "✓" was not measured with the fallback font at weight Heavy but with its weight Bold'
-		expect(function()
-			check("BuilderSans-Heavy-Normal", { A = 50, ["◉"] = 24, ["✓"] = 34, ["⌫"] = 9 })
-		end):toThrow '"⌫" was not measured with the fallback font at weight Heavy'
-		expect(function()
-			check("Nunito-Medium-Normal", { A = 50, ["◉"] = 51, ["✓"] = 31, ["⌫"] = 51 })
-		end):toThrow '"◉" was not measured with the fallback font at weight Regular but with another font'
+		local function refuses(name: string, ring: number, tick: number, erase: number, message: string)
+			throws(message, check, name, { A = 50, ["◉"] = ring, ["✓"] = tick, ["⌫"] = erase })
+		end
+		local heavy, unfit = "BuilderSans-Heavy-Normal", "was not measured with the fallback font at weight"
+		refuses(heavy, 24, 33, 44, `{heavy}: "✓" {unfit} Heavy but with its weight Bold`)
+		refuses(heavy, 24, 34, 9, `"⌫" {unfit} Heavy`)
+		refuses("Nunito-Medium-Normal", 51, 31, 51, `"◉" {unfit} Regular but with another font`)
 		local unguarded: { [string]: string } = {
 			["BuilderSans-Heavy-Normal"] = "ṽ",
 			["Guru-Regular-Normal"] = "東",
@@ -398,9 +368,7 @@ describe("text capture", function()
 			seen[face.name] = true
 		end
 		expect(seen["SourceSansPro-Heavy-Normal"]):toBe(true)
-		expect(function()
-			Faces.named "SourceSansPro-Black-Normal"
-		end):toThrow "unknown text face SourceSansPro-Black-Normal"
+		throws("unknown text face SourceSansPro-Black-Normal", Faces.named, "SourceSansPro-Black-Normal")
 	end)
 end)
 

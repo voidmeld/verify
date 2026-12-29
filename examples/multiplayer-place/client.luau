@@ -7,7 +7,7 @@ local Roblox = require "../../src/roblox/multiplayer"
 
 type Point = { read X: number, read Y: number, read Z: number }
 
-local show = Probe.show
+local show, mk = Probe.show, Probe.make
 local function near(at: Point, x: number, y: number, z: number): boolean
 	return math.abs(at.X - x) + math.abs(at.Y - y) + math.abs(at.Z - z) < 0.01
 end
@@ -17,17 +17,12 @@ return function(own: { read Name: string }?)
 		return
 	end
 	local g = getfenv(0)
-	local game, task, new = g.game, g.task, g.Instance.new
+	local game, task = g.game, g.task
 	local storage, ws, players =
 		game:GetService "ReplicatedStorage", game:GetService "Workspace", game:GetService "Players"
 	local rf, ss = game:GetService "ReplicatedFirst", game:GetService "ServerStorage"
 	local player = players.LocalPlayer
 	local before = player.Character == nil
-	local function mk(c: string, n: string, p: unknown)
-		local item = new(c)
-		item.Name, item.Parent = n, p
-		return item
-	end
 	local function has(p, n: string): boolean
 		return p:FindFirstChild(n) ~= nil
 	end

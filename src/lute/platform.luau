@@ -102,6 +102,17 @@ local function appendFailure(report: Core.Report, options: Options, name: string
 	return Core.merge({ report, failed }, "verify-run", { host = options.host, entry = options.entry })
 end
 
+local function carriesContent(report: Core.Report): boolean
+	for _, result in report.results do
+		for _, artifact in result.artifacts do
+			if artifact.content ~= nil then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function run(options: Options): Result
 	local directory = Files.claimDirectory(absolute(options.output or ".verify"))
 	local framework, seconds = options.frameworkDirectory or ".", options.deadlineSeconds or 90
@@ -298,19 +309,7 @@ local function run(options: Options): Result
 		)
 	end
 	if ok then
-		local carried = false
-		for _, r in report.results do
-			for _, a in r.artifacts do
-				if a.content ~= nil then
-					carried = true
-					break
-				end
-			end
-			if carried then
-				break
-			end
-		end
-		if carried then
+		if carriesContent(report) then
 			local delivered, issues = Attachments.materialize(report, {
 				directory = directory,
 				sink = options.attachmentSink,

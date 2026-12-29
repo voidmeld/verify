@@ -88,59 +88,25 @@ export type Library = {
 	readCFrame: (value: CFrameValue) -> (number, number, number, { number }),
 }
 
-local ATTRIBUTE_TYPES: { [string]: boolean } = {
-	Vector2 = true,
-	Vector3 = true,
-	Color3 = true,
-	UDim = true,
-	UDim2 = true,
-	CFrame = true,
-	NumberRange = true,
-	NumberSequence = true,
-	ColorSequence = true,
-	Rect = true,
-	TweenInfo = true,
-	EnumItem = true,
-	BrickColor = true,
-	Font = true,
-	Instance = true,
-}
+local ATTRIBUTE_TYPES = Names.setOf(
+	"Vector2 Vector3 Color3 UDim UDim2 CFrame NumberRange NumberSequence "
+		.. "ColorSequence Rect TweenInfo EnumItem BrickColor Font Instance"
+)
 
 local function isAttributeType(name: string): boolean
 	return ATTRIBUTE_TYPES[name] == true
 end
 
 local function protect(library: Library): Library
-	local constructors: { unknown } = {
-		library.Vector2,
-		library.Vector3,
-		library.Vector2int16,
-		library.Vector3int16,
-		library.CFrame,
-		library.Ray,
-		library.Region3,
-		library.RaycastParams,
-		library.Random,
-		library.DateTime,
-		library.OverlapParams,
-		library.Color3,
-		library.BrickColor,
-		library.UDim,
-		library.UDim2,
-		library.Rect,
-		library.NumberRange,
-		library.NumberSequence,
-		library.NumberSequenceKeypoint,
-		library.ColorSequence,
-		library.ColorSequenceKeypoint,
-		library.Font,
-		library.TweenInfo,
-		library.Content,
-		library.FloatCurveKey,
-		library.Path2DControlPoint,
-	}
-	for _, constructor in constructors do
-		if type(constructor) == "table" and getmetatable(constructor) == nil and not table.isfrozen(constructor) then
+	local members: unknown = library
+	assert(type(members) == "table")
+	for name, constructor in members do
+		if
+			name ~= "Enum"
+			and type(constructor) == "table"
+			and getmetatable(constructor) == nil
+			and not table.isfrozen(constructor)
+		then
 			table.freeze(constructor)
 		end
 	end

@@ -44,13 +44,15 @@ return {
 }
 ]==]
 
+type Drained = { message: string, kind: string, actor: string, source: string?, line: number? }
+
 type World = {
 	game: unknown,
 	Instance: unknown,
 	switch: (string) -> (),
 	emit: (string, string, string) -> (),
 	history: { [string]: { { message: string, messageType: string } } },
-	drain: () -> { { message: string, kind: string, actor: string, source: string?, line: number? } },
+	drain: () -> { Drained },
 }
 
 local function fake(): World
@@ -67,6 +69,21 @@ local function fake(): World
 		engine.run(model, Logs.source)
 	end
 	return native
+end
+
+local function run(
+	cases: { Core.NamedCase },
+	drain: () -> { Drained },
+	expectedErrors: { [string]: { string } }?
+): Core.Report
+	return Entry.run(function()
+		return {
+			cases = cases,
+			expectedErrors = expectedErrors,
+			options = { executor = "fake-studio" },
+			now = os.clock,
+		}
+	end, "studio", nil, nil, "logs", drain)
 end
 
 describe("Studio engine log capture", function()
@@ -147,25 +164,18 @@ return {
 
 	it("fails the first case on startup crashes and isolates later warnings and expected errors", function()
 		local native = fake()
-		local report = Entry.run(function()
-			return {
-				cases = {
-					{ id = "startup", name = "startup", run = function() end },
-					{
-						id = "expected",
-						name = "expected",
-						run = function()
-							native.emit("Client", "ClientScript:7: deliberate error", "MessageError")
-							native.emit("Server", "plain warning", "MessageWarning")
-						end,
-					},
-					{ id = "clean", name = "clean", run = function() end },
-				},
-				expectedErrors = { expected = { "deliberate error" } },
-				options = { executor = "fake-studio" },
-				now = os.clock,
-			}
-		end, "studio", nil, nil, "logs", native.drain)
+		local report = run({
+			{ id = "startup", name = "startup", run = function() end },
+			{
+				id = "expected",
+				name = "expected",
+				run = function()
+					native.emit("Client", "ClientScript:7: deliberate error", "MessageError")
+					native.emit("Server", "plain warning", "MessageWarning")
+				end,
+			},
+			{ id = "clean", name = "clean", run = function() end },
+		}, native.drain, { expected = { "deliberate error" } })
 		expect(report.failed):toBe(1)
 		expect(report.passed):toBe(2)
 		expect(report.results[1].failures[1].message):toContain "startup crash"
@@ -177,44 +187,24 @@ return {
 	it("retains cleanup errors, rejects unmatched errors and fails a broken collector", function()
 		local native = fake()
 		native.drain()
-		local report = Entry.run(function()
-			return {
-				cases = {
-					{
-						id = "case",
-						name = "case",
-						run = function(context: Core.Context)
-							context:defer(function()
-								native.emit("Server", "ServerScript:3: unexpected", "MessageError")
-								error "cleanup failed"
-							end)
-						end,
-					},
-				},
-				expectedErrors = { case = { "different" } },
-				options = { executor = "fake-studio" },
-				now = os.clock,
-			}
-		end, "studio", nil, nil, "logs", native.drain)
+		local report = run({
+			{
+				id = "case",
+				name = "case",
+				run = function(context: Core.Context)
+					context:defer(function()
+						native.emit("Server", "ServerScript:3: unexpected", "MessageError")
+						error "cleanup failed"
+					end)
+				end,
+			},
+		}, native.drain, { case = { "different" } })
 		expect(report.failed):toBe(1)
 		expect(#report.results[1].failures):toBe(2)
 		expect(report.results[1].artifacts[1].content):toContain "unexpected"
-		local broken = Entry.run(
-			function()
-				return {
-					cases = { { id = "broken", name = "broken", run = function() end } },
-					options = { executor = "fake-studio" },
-					now = os.clock,
-				}
-			end,
-			"studio",
-			nil,
-			nil,
-			"logs",
-			function()
-				error "collector lost"
-			end
-		)
+		local broken = run({ { id = "broken", name = "broken", run = function() end } }, function()
+			error "collector lost"
+		end)
 		expect(broken.failed):toBe(1)
 		expect(broken.results[1].failures[1].message):toContain "collector lost"
 	end)

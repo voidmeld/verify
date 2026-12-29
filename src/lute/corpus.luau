@@ -68,63 +68,12 @@ local function discover(spec: Discovery): { string }
 	return files
 end
 
-local function groupByRequire(files: { string }, readFile: ReadFile, aliasPattern: string): { { string } }
-	assert(type(aliasPattern) == "string" and aliasPattern ~= "", "grouping needs the consumer's require pattern")
-	local indexOf: { [string]: number } = {}
-	local parent = table.create<<number>>(#files)
-	for i, file in files do
-		indexOf[file], parent[i] = i, i
-	end
-	local function find(node: number): number
-		while parent[node] ~= node do
-			parent[node] = parent[parent[node]]
-			node = parent[node]
-		end
-		return node
-	end
-	local function link(i: number, target: number?)
-		if target ~= nil then
-			local a, b = find(i), find(target)
-			if a ~= b then
-				parent[a] = b
-			end
-		end
-	end
-	for i, file in files do
-		local read, source = pcall(readFile, file)
-		if read then
-			for capture in string.gmatch(source, aliasPattern) do
-				link(i, indexOf[capture])
-				link(i, indexOf[capture .. ".luau"])
-				link(i, indexOf[capture .. "/init.luau"])
-			end
-		end
-	end
-	local byRoot: { [number]: { string } } = {}
-	for i, file in files do
-		local root = find(i)
-		local group = byRoot[root]
-		if group == nil then
-			group = {}
-			byRoot[root] = group
-		end
-		group[#group + 1] = file
-	end
-	local groups: { { string } } = {}
-	for _, group in byRoot do
-		table.sort(group)
-		groups[#groups + 1] = group
-	end
-	table.sort(groups, function(l: { string }, r: { string })
-		return l[1] < r[1]
-	end)
-	return groups
-end
+type Find = (node: number) -> number
+type Link = (from: number, to: number) -> ()
 
-local function groupBySingleKey(groups: { { string } }, keysOf: (file: string) -> { string }): { { string } }
-	assert(type(keysOf) == "function", "single-key grouping needs a key extractor")
-	local parent = table.create<<number>>(#groups)
-	for index in groups do
+local function disjoint(count: number): (Find, Link)
+	local parent = table.create<<number>>(count)
+	for index = 1, count do
 		parent[index] = index
 	end
 	local function find(node: number): number
@@ -134,6 +83,60 @@ local function groupBySingleKey(groups: { { string } }, keysOf: (file: string) -
 		end
 		return node
 	end
+	return find, function(from: number, to: number)
+		parent[find(from)] = find(to)
+	end
+end
+
+local function firstFile(left: { string }, right: { string }): boolean
+	return left[1] < right[1]
+end
+
+local function joinGroups(groups: { { string } }, find: Find): { { string } }
+	local byRoot: { [number]: { string } }, joined: { { string } } = {}, {}
+	for index, group in groups do
+		local root = find(index)
+		local target = byRoot[root]
+		if target == nil then
+			target = {}
+			byRoot[root] = target
+			joined[#joined + 1] = target
+		end
+		table.move(group, 1, #group, #target + 1, target)
+	end
+	for _, group in joined do
+		table.sort(group)
+	end
+	table.sort(joined, firstFile)
+	return joined
+end
+
+local function groupByRequire(files: { string }, readFile: ReadFile, aliasPattern: string): { { string } }
+	assert(type(aliasPattern) == "string" and aliasPattern ~= "", "grouping needs the consumer's require pattern")
+	local indexOf: { [string]: number }, singles: { { string } } = {}, {}
+	for i, file in files do
+		indexOf[file], singles[i] = i, { file }
+	end
+	local find, link = disjoint(#files)
+	for i, file in files do
+		local read, source = pcall(readFile, file)
+		if read then
+			for capture in string.gmatch(source, aliasPattern) do
+				for _, suffix in { "", ".luau", "/init.luau" } do
+					local target = indexOf[capture .. suffix]
+					if target ~= nil then
+						link(i, target)
+					end
+				end
+			end
+		end
+	end
+	return joinGroups(singles, find)
+end
+
+local function groupBySingleKey(groups: { { string } }, keysOf: (file: string) -> { string }): { { string } }
+	assert(type(keysOf) == "function", "single-key grouping needs a key extractor")
+	local find, link = disjoint(#groups)
 	local owner: { [string]: number } = {}
 	for index, group in groups do
 		local seen: { [string]: boolean } = {}
@@ -149,38 +152,11 @@ local function groupBySingleKey(groups: { { string } }, keysOf: (file: string) -
 			end
 		end
 		if count == 1 and single ~= nil then
-			local first = owner[single]
-			if first == nil then
-				owner[single] = index
-			else
-				local left, right = find(first), find(index)
-				if left ~= right then
-					parent[right] = left
-				end
-			end
+			owner[single] = owner[single] or index
+			link(index, owner[single])
 		end
 	end
-	local byRoot: { [number]: { string } } = {}
-	local joined: { { string } } = {}
-	for index, group in groups do
-		local root = find(index)
-		local target = byRoot[root]
-		if target == nil then
-			target = {}
-			byRoot[root] = target
-			joined[#joined + 1] = target
-		end
-		for _, file in group do
-			target[#target + 1] = file
-		end
-	end
-	for _, group in joined do
-		table.sort(group)
-	end
-	table.sort(joined, function(left: { string }, right: { string }): boolean
-		return left[1] < right[1]
-	end)
-	return joined
+	return joinGroups(groups, find)
 end
 
 type WeightedGroup = { files: { string }, seconds: number }
@@ -245,9 +221,7 @@ local function capGroups(
 			out[#out + 1] = chunk.files
 		end
 	end
-	table.sort(out, function(left: { string }, right: { string }): boolean
-		return left[1] < right[1]
-	end)
+	table.sort(out, firstFile)
 	return out
 end
 

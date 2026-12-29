@@ -32,18 +32,13 @@ end
 
 local function steps(): { [string]: () -> () }
 	local g = getfenv(0)
-	local game, task, new, Vector3 = g.game, g.task, g.Instance.new, g.Vector3
+	local game, task, Vector3 = g.game, g.task, g.Vector3
 	local ws, ss = game:GetService "Workspace", game:GetService "ServerStorage"
 	local lobby, rf = game:GetService("ReplicatedStorage"):WaitForChild "Lobby", game:GetService "ReplicatedFirst"
 	local kept = g.table.create(16)
 	local places = { w = ws, s = ss, l = lobby, r = rf }
-	local function make(class: string, name: string, parent: unknown)
-		local item = new(class)
-		item.Name, item.Parent = name, parent
-		return item
-	end
 	local function mk(name: string, parent: unknown)
-		return make("Folder", PREFIX .. name, parent)
+		return Probe.make("Folder", PREFIX .. name, parent)
 	end
 	local function fire(label: string, item: unknown)
 		lobby.Trace:FireAllClients(label, item)
@@ -67,9 +62,9 @@ local function steps(): { [string]: () -> () }
 					mk("Child", item)
 					item.Parent, kept[tostring(i)] = ws, item
 				end
-				local part = make("Part", PREFIX .. "Part", nil)
+				local part = Probe.make("Part", PREFIX .. "Part", nil)
 				part.Anchored, part.Parent = true, ws
-				kept.part, kept.text = part, make("StringValue", PREFIX .. "Text", ws)
+				kept.part, kept.text = part, Probe.make("StringValue", PREFIX .. "Text", ws)
 			elseif op == "sc" then
 				local item = kept["7"]
 				local child = item:FindFirstChild(PREFIX .. "Child")

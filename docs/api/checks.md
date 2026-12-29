@@ -97,10 +97,12 @@ Source: [src/checks/agentic-cli.luau](../../src/checks/agentic-cli.luau).
 ### `Checks.bloat`
 
 Source: [src/checks/bloat.luau](../../src/checks/bloat.luau).
-`check(config: { policy: string }) -> ({ string }, Report?)`; `policy(value) -> Policy`; `audit(policy, paths, read) -> Report`; `matches(path, glob) -> boolean`; `literalShare(text) -> number`
+`check(config: { policy: string }) -> ({ string }, Report?)`; `policy(value) -> Policy`; `audit(policy, paths, read) -> Report`; `auditCached(policy, paths, read, keyOf?, cache?) -> (Report, Cache)`; `fingerprint(policy) -> string`; `matches(path, glob) -> boolean`; `literalShare(text) -> number`
 
 - `check` loads the [bloat policy](../checks.md#bloat-policy) and audits tracked and new files. It skips ignored and binary files. A missing or invalid policy gives one finding and no report. Git and read errors raise.
 - `audit` does the same work on the paths and the reader that you supply. `Report` is `{ findings, trees, files, lines }`.
+- `auditCached` gives the same report and a `Cache` for the next call. It reads a file again only when `keyOf(path)` differs from the cached key. A `nil` key always reads and stores nothing. A cache from a different policy is ignored. Use a key that changes with the file bytes, such as a digest.
+- `fingerprint` returns the text that identifies a policy in `Cache.policy`. Equal policies give equal text.
 - `matches` and `literalShare` help you select policy values.
 
 ### `Checks.bloatCli`

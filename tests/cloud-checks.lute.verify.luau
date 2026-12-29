@@ -5,7 +5,7 @@ local CF = require "./lib/cloud-fixture"
 local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Checks = Lute.cloudChecks
-local expect, it = Test.expect, Test.it
+local expect, it, throws = Test.expect, Test.it, require("./brief").throws
 local group, sample, journeyReport = CF.group, CF.sample, CF.journeyReport
 
 local limits: Lute.CloudLimits = { seconds = 10, bytes = 600, fixtures = 2 }
@@ -176,9 +176,7 @@ it("refuses journey deliveries that differ from the admitted worker, cases, sign
 		return CF.worker("selector:" .. spec, spec)
 	end
 	local function refuses(message: string, batch: Core.PlanBatch, value: Core.Report, commit: string?)
-		local ok, thrown = pcall(Checks.deliver, batch, item, value, commit or "rev")
-		expect(ok):toBe(false)
-		expect(tostring(thrown)):toContain(message)
+		throws(message, Checks.deliver, batch, item, value, commit or "rev")
 	end
 	expect(Checks.deliver(worker(), item, report, "rev").passed):toBe(2)
 
@@ -223,20 +221,16 @@ it("keeps selected owners together when moving work to save a start window", fun
 	expect(rest[3].id):toBe "j"
 end)
 
-local function model(directory: string, tree: { [string]: unknown }, output: string)
-	local file = directory .. "/bundle.project.json"
-	fs.writeStringToFile(file, Lute.encode { name = "Bundle", tree = tree })
-	local result = process.run { "rojo", "build", file, "-o", output }
-	assert(result.ok, result.stderr)
-end
-
 local function build(directory: string): Lute.CloudBuild
 	return {
 		src = "src",
 		aliases = { harness = "tests/harness" },
 		surfaces = { ["tests/harness/init.luau"] = "Test" },
-		model = function(tree, output)
-			model(directory, tree, output)
+		model = function(tree: { [string]: unknown }, output: string)
+			local file = directory .. "/bundle.project.json"
+			fs.writeStringToFile(file, Lute.encode { name = "Bundle", tree = tree })
+			local result = process.run { "rojo", "build", file, "-o", output }
+			assert(result.ok, result.stderr)
 		end,
 	}
 end
@@ -392,17 +386,18 @@ end)
 
 it("partitions multi-group cloud reports per group without discarding valid groups", function()
 	local owner, coveredJourney = group("okA", 1, 10), group("jA", 1, 10)
-	local drifted, noDuration, emptyGroup, okB =
-		group("drifted", 1, 10), group("noDur", 1, 10), group("empty", 1, 10), group("okB", 1, 10)
+	local function admitted(id: string, caseId: string): Lute.CloudGroup
+		local item = group(id, 1, 10)
+		item.proof.ids = Checks.signature(journeyReport({ caseId }, "a"), false)
+		return item
+	end
+	local drifted, noDuration = admitted("drifted", "expected"), admitted("noDur", "x")
+	local emptyGroup, okB = admitted("empty", "y"), admitted("okB", "z")
 	owner.paths, coveredJourney.paths = { spec }, { spec }
 	coveredJourney.journey, coveredJourney.cases = journey, { "one" }
 	local fullId = spec .. "::one"
 	owner.proof.ids = Checks.signature(sample(fullId, "a", false, spec), false)
 	coveredJourney.proof.ids = Checks.signature(journeyReport({ "one" }, "a"), false)
-	drifted.proof.ids = Checks.signature(journeyReport({ "expected" }, "a"), false)
-	noDuration.proof.ids = Checks.signature(journeyReport({ "x" }, "a"), false)
-	emptyGroup.proof.ids = Checks.signature(journeyReport({ "y" }, "a"), false)
-	okB.proof.ids = Checks.signature(journeyReport({ "z" }, "a"), false)
 	local batch: Lute.CloudBatch = { commit = "rev", groups = { owner, drifted, noDuration, emptyGroup, okB } }
 	local h = Core.createHarness { now = os.clock, source = spec, prefixIds = false }
 	h:case("1/" .. fullId, function() end)

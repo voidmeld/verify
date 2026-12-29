@@ -14,6 +14,24 @@ local ONE = SF.ONE
 local allow, deny = SF.allow, SF.deny
 local fake, attached, clockOf, tools = SF.fake, SF.attached, SF.clockOf, SF.tools
 
+type Authorize = (Lute.StudioRequest) -> Lute.StudioAuthorization
+
+local function runAttached(self: SF.Fake, directory: string, authorize: Authorize?, progressFile: string?)
+	return Lute.studio.run {
+		code = "return 1",
+		directory = directory,
+		progressFile = progressFile,
+		attach = { authorize = authorize or allow, studioId = "studio-a", transport = self.transport },
+	}
+end
+
+local function recording(seen: { string }): Authorize
+	return function(req): Lute.StudioAuthorization
+		table.insert(seen, req.tool)
+		return allow()
+	end
+end
+
 describe("one authored case, launched or attached", function()
 	it("platform.run in studio host attaches, starts play, reports and stops", {
 		timeoutSeconds = 600,
@@ -87,11 +105,7 @@ describe("one authored case, launched or attached", function()
 		"an attached run fails when the consumer refuses or the Studio is absent or a player count is invalid",
 		function(_, ctx)
 			local self, dir = fake(ONE), temporary(ctx, "verify-attach-tests-refused")
-			local refused = Lute.studio.run {
-				code = "return 1",
-				directory = dir,
-				attach = { authorize = deny "no grant", studioId = "studio-a", transport = self.transport },
-			}
+			local refused = runAttached(self, dir, deny "no grant")
 			expect({
 				refused.status,
 				#self.calls,
@@ -220,19 +234,7 @@ describe("a Studio MCP child that exits", function()
 		self.console = SF.makeConsole(false, function(id)
 			runIdSeen = id
 		end)
-		local out = Lute.studio.run {
-			code = "return 1",
-			directory = dir,
-			progressFile = file,
-			attach = {
-				authorize = function(req)
-					table.insert(seen, req.tool)
-					return allow()
-				end,
-				studioId = "studio-a",
-				transport = self.transport,
-			},
-		}
+		local out = runAttached(self, dir, recording(seen), file)
 		local read, injected = false, false
 		for _, call in self.calls do
 			read = read or tostring(call.arguments.code):find("local PROGRESS_TOKEN = ", 1, true) ~= nil
@@ -269,12 +271,7 @@ describe("a Studio MCP child that exits", function()
 			end
 			return Wire.encode(rows)
 		end
-		expect(Lute.studio.run({
-			code = "return 1",
-			directory = dir,
-			progressFile = file,
-			attach = { authorize = allow, studioId = "studio-a", transport = self.transport },
-		}).status):toEqual "returned"
+		expect(runAttached(self, dir, nil, file).status):toEqual "returned"
 		local ev: { Verify.ProgressEvent } = if fs.exists(file) then ProgressFile.read(file, runIdSeen) else {}
 		expect({ #ev, fs.exists(file .. ".diagnostics") }):toEqual { 512, false }
 		for i, e in ev do
@@ -287,45 +284,20 @@ describe("a Studio MCP child that exits", function()
 		tampered.console = SF.makeConsole(true)
 		refused.console = tampered.console
 		local first, second = temporary(ctx, "verify-attach-progress-b"), temporary(ctx, "verify-attach-progress-c")
-		expect(Lute.studio.run({
-			code = "return 1",
-			directory = first,
-			progressFile = first .. "/progress.jsonl",
-			attach = { authorize = allow, studioId = "studio-a", transport = tampered.transport },
-		}).status):toEqual "returned"
+		expect(runAttached(tampered, first, nil, first .. "/progress.jsonl").status):toEqual "returned"
 		expect(fs.exists(first .. "/progress.jsonl.diagnostics")):toBe(true)
-		expect(Lute.studio.run({
-			code = "return 1",
-			directory = second,
-			progressFile = second .. "/progress.jsonl",
-			attach = {
-				authorize = function(req): Lute.StudioAuthorization
-					return {
-						ok = tostring(req.fields.code):find("local PROGRESS_TOKEN = ", 1, true) == nil,
-						reason = "history reads are not granted",
-					}
-				end,
-				studioId = "studio-a",
-				transport = refused.transport,
-			},
-		}).status):toEqual "returned"
+		local denied = runAttached(refused, second, function(req): Lute.StudioAuthorization
+			local allowed = tostring(req.fields.code):find("local PROGRESS_TOKEN = ", 1, true) == nil
+			return { ok = allowed, reason = "history reads are not granted" }
+		end, second .. "/progress.jsonl")
+		expect(denied.status):toEqual "returned"
 		expect(fs.readFileToString(second .. "/progress.jsonl.diagnostics")):toContain "history read"
 	end)
 
 	it("an attached run without a listener never reads the console or injects a token", function(_, ctx)
 		local self, seen: { string } = fake(ONE), {}
-		expect(Lute.studio.run({
-			code = "return 1",
-			directory = temporary(ctx, "verify-attach-progress-d"),
-			attach = {
-				authorize = function(req)
-					table.insert(seen, req.tool)
-					return allow()
-				end,
-				studioId = "studio-a",
-				transport = self.transport,
-			},
-		}).status):toEqual "returned"
+		local out = runAttached(self, temporary(ctx, "verify-attach-progress-d"), recording(seen))
+		expect(out.status):toEqual "returned"
 		expect(table.find(seen, "get_console_output")):toBeNil()
 		for _, src in self.calls_by_source do
 			expect(src:find("progressToken", 1, true)):toBeNil()

@@ -250,12 +250,8 @@ local function shard(draft: Gate.Draft, slot: Shard, weights: Weights, tiers: { 
 		loads[lightest] += item.weight
 		if lightest == slot.index then
 			share.load += item.weight
-			for _, file in item.files do
-				share.files[#share.files + 1] = file
-			end
-			for _, id in item.producers do
-				share.only[#share.only + 1] = id
-			end
+			table.move(item.files, 1, #item.files, #share.files + 1, share.files)
+			table.move(item.producers, 1, #item.producers, #share.only + 1, share.only)
 		end
 	end
 	return share

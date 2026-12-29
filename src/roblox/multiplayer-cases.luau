@@ -10,7 +10,7 @@ export type Options = {
 	executor: string,
 	environment: { [string]: string },
 	server: Actor,
-	clients: { Actor },
+	clients: { read [number]: Actor },
 	registryOf: (actor: Actor) -> Registries.Registry?,
 	resolve: (actor: string) -> Actor,
 	capabilities: { string },

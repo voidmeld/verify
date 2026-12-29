@@ -1,28 +1,24 @@
 --!strict
 
 local Test = require "./harness"
-local Lute = require "../src/lute"
+local PF = require "./lib/place-fixture"
 local Roblox = require "../src/roblox"
 
-local function fixture(own: (() -> ...unknown) -> ())
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local engine = bridge.placeEngine()
-	local env = engine.environment
+local function fixture(own: PF.Own)
+	local engine, env, types = PF.engine(own)
+	local make, workspace = env.createInstance, engine.service "Workspace"
 	local player = engine.newInstance("Player", true)
-	local character = engine.newInstance "Model"
-	character.Parent = engine.service "Workspace"
-	local root = engine.newInstance "Part"
-	root.Name, root.Parent = "HumanoidRootPart", character
-	root.Position = engine.datatypes.Vector3.zero
+	local character = make("Model", { Parent = workspace })
+	local root = make("Part", { Name = "HumanoidRootPart", Parent = character, Position = types.Vector3.zero })
 	player.Character = character
-	local part = engine.newInstance "Part"
-	part.Parent = engine.service "Workspace"
-	part.Position = engine.datatypes.Vector3.new(5, 0, 0)
-	local prompt = engine.newInstance "ProximityPrompt"
-	prompt.Enabled, prompt.MaxActivationDistance, prompt.HoldDuration = true, 10, 0.5
-	prompt.KeyboardKeyCode = engine.datatypes.Enum.KeyCode.E
-	prompt.Parent = part
+	local part = make("Part", { Parent = workspace, Position = types.Vector3.new(5, 0, 0) })
+	local prompt = make("ProximityPrompt", {
+		Enabled = true,
+		MaxActivationDistance = 10,
+		HoldDuration = 0.5,
+		KeyboardKeyCode = types.Enum.KeyCode.E,
+		Parent = part,
+	})
 	local visible = true
 	local host = Roblox.promptHost.simulated(engine, {
 		player = player,
@@ -51,7 +47,7 @@ local function fixture(own: (() -> ...unknown) -> ())
 		env = env,
 		player = player,
 		prompt = prompt,
-		part = part,
+
 		root = root,
 		host = host,
 		events = events,

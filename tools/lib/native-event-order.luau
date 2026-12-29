@@ -2,27 +2,14 @@
 
 local fs = require "@std/fs"
 
-local Core = require "../../src/core"
 local Files = require "../../src/lute/files"
 local Lute = require "../../src/lute"
-local NativeCode = require "./native-code"
+local NativeRunner = require "./native-runner"
 local events = require "../../tests/fixtures/event-order"
 local frames = require "../../tests/fixtures/frame-order"
 local tasks = require "../../tests/fixtures/task-order"
 
 local ROOT = "VerifyEventOrder"
-local HEAD = [==[
-local root = game:GetService("ReplicatedStorage").VerifyEventOrder
-local Core = require(root.src.core)
-local Roblox = require(root.src.roblox)
-local harness = Core.createHarness { now = os.clock }
-]==]
-local TAIL = [==[
-return game:GetService("HttpService"):JSONEncode(Roblox.reportChannel.envelope(runId, harness:run {
-	executor = "native-event-order",
-	environment = { engineVersion = version() },
-}))
-]==]
 
 local function case(name: string, probe: string): string
 	return ("harness:case(%q, function(check) check:attach('result.txt', 'text/plain', (function()\n%s\nend)()) end)\n"):format(
@@ -57,20 +44,15 @@ end
 return function()
 	local places = { Immediate = build "Immediate", Deferred = build "Deferred" }
 	for _, run in RUNS do
-		local result = Lute.studio.run {
+		print(("%s, %s signals"):format(run.context, run.behavior))
+		local report = NativeRunner {
 			place = places[run.behavior],
-			worker = "tools/studio-worker.luau",
+			root = ROOT,
+			executor = "native-event-order",
 			context = run.context,
 			deadlineSeconds = 120,
-			code = NativeCode(
-				ROOT,
-				HEAD .. case("frame order", frames) .. case("event order", events) .. case("task order", tasks) .. TAIL
-			),
+			cases = case("frame order", frames) .. case("event order", events) .. case("task order", tasks),
 		}
-		assert(result.status == "returned", result.detail)
-		local report = Core.decode(result.report)
-		print(("%s, %s signals"):format(run.context, run.behavior))
-		print(Core.format(report))
 		assert(
 			report.total == 3 and report.passed == 3,
 			("%s frames, or %s events or tasks, ran in another order"):format(run.context, run.behavior)

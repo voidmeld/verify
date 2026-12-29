@@ -6,23 +6,16 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Evidence = require "../src/evidence"
 local Lute = require "../src/lute"
+local UF = require "./lib/ui-fixture"
 
-local Design, Compare = Evidence.design, Lute.designCompare
+local Design, Compare, rect = Evidence.design, Lute.designCompare, UF.rect
 
 local VIEWPORT: Evidence.DesignLayoutConfig =
 	{ viewport = { x = 0, y = 0, width = 400, height = 800 }, safeTop = 40, safeBottom = 30 }
 local OPTIONS: Lute.DesignCompareOptions = { command = { "encoder", "--quiet" }, directory = "out", frames = 4 }
 
-local function rect(x: number, y: number, width: number, height: number): Evidence.DesignRect
-	return { x = x, y = y, width = width, height = height }
-end
-
 local function audit(elements: { Evidence.DesignLayoutElement }, config: Evidence.DesignLayoutConfig?): { string }
-	local out: { string } = {}
-	for index, finding in Design.auditLayout(elements, config or VIEWPORT) do
-		out[index] = ("%s %s %s"):format(finding.elementId, finding.code, finding.severity)
-	end
-	return out
+	return UF.designCodes(Design.auditLayout(elements, config or VIEWPORT), true)
 end
 
 local function still(target: string?, elements: { Evidence.DesignLayoutElement }?): Evidence.DesignArtifact
@@ -60,11 +53,11 @@ local function clip(heard: boolean?, seconds: number?): Evidence.DesignArtifact
 end
 
 local function problems(packet: Evidence.DesignPacket, index: number): { string }
-	local out: { string } = {}
-	for at, problem in packet.manifest.entries[index].problems do
-		out[at] = problem.code
-	end
-	return out
+	return UF.designProblems(packet.manifest.entries[index])
+end
+
+local function succeed(): (boolean, string?)
+	return true, nil
 end
 
 describe("design layout audit", function()
@@ -117,13 +110,12 @@ describe("design layout audit", function()
 	end)
 
 	it("reports overlapping sibling controls once in any input order", function()
-		local first: Evidence.DesignLayoutElement =
-			{ id = "a", rect = rect(20, 100, 60, 60), parentRect = rect(0, 90, 400, 90), interactive = true }
-		local second: Evidence.DesignLayoutElement =
-			{ id = "b", rect = rect(78, 100, 60, 60), parentRect = rect(0, 90, 400, 90), interactive = true }
-		local touching: Evidence.DesignLayoutElement =
-			{ id = "c", rect = rect(137, 100, 60, 60), parentRect = rect(0, 90, 400, 90), interactive = true }
-		local cousin: Evidence.DesignLayoutElement = { id = "d", rect = rect(20, 100, 60, 60), interactive = true }
+		local function control(id: string, x: number, parent: Evidence.DesignRect?): Evidence.DesignLayoutElement
+			return { id = id, rect = rect(x, 100, 60, 60), parentRect = parent, interactive = true }
+		end
+		local row = rect(0, 90, 400, 90)
+		local first, second, touching = control("a", 20, row), control("b", 78, row), control("c", 137, row)
+		local cousin = control("d", 20)
 		local forward = Design.auditLayout({ first, second, touching, cousin }, VIEWPORT)
 		expect(#forward):toBe(1)
 		expect({ forward[1].code, forward[1].elementId, forward[1].detail }):toEqual {
@@ -135,12 +127,10 @@ describe("design layout audit", function()
 	end)
 
 	it("raises on numbers that no comparison could judge", function()
-		Brief.throws("finite", function()
-			audit { { id = "a", rect = rect(math.nan, 0, 1, 1) } }
-		end)
-		Brief.throws("positive size", function()
-			audit({}, { viewport = rect(0, 0, 0, 10) })
-		end)
+		local endless: { Evidence.DesignLayoutElement } = { { id = "a", rect = rect(math.nan, 0, 1, 1) } }
+		local empty: Evidence.DesignLayoutConfig = { viewport = rect(0, 0, 0, 10) }
+		Brief.throws("finite", audit, endless, nil)
+		Brief.throws("positive size", audit, {}, empty)
 	end)
 end)
 
@@ -261,9 +251,7 @@ describe("design comparison sheets", function()
 		local plan = Compare.plan(manifest, OPTIONS)
 		expect(#plan.sheets):toBe(0)
 		expect(plan.skipped):toEqual { { document = "effects.md", id = "burst", reason = "names no clip duration" } }
-		expect(Compare.run(plan, function(): (boolean, string?)
-			return true, nil
-		end)):toEqual { ok = false, results = {} }
+		expect(Compare.run(plan, succeed)):toEqual { ok = false, results = {} }
 		manifest.schema = "other"
 		Brief.throws("verify.design-packet.v1", Compare.plan, manifest, OPTIONS)
 	end)
@@ -284,9 +272,7 @@ describe("design comparison sheets", function()
 				{ output = "out/002-effects-md-burst.png", ok = true },
 			},
 		}
-		expect(Compare.run(plan, function(): (boolean, string?)
-			return true, nil
-		end).ok):toBe(true)
+		expect(Compare.run(plan, succeed).ok):toBe(true)
 	end)
 end)
 

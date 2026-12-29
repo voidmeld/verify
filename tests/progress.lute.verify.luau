@@ -1,9 +1,9 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local nothing = Brief.nothing
-local throws = Brief.throws
+local Answering = require "./lib/answering-host"
+local manualClock = require "./lib/manual-clock"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local temporary = require "./temporary"
@@ -18,6 +18,16 @@ local Roblox = require "../src/roblox"
 local StudioProgress = require "../src/lute/studio-progress"
 local StudioEngine = require "./studio-engine"
 local Wire = require "../src/lute/wire"
+
+local function simulator(output: string): Platform.Options
+	return {
+		host = "simulator",
+		entry = "examples/platform-entry.luau",
+		caseIds = { "instance-state" },
+		output = output,
+		deadlineSeconds = 300,
+	}
+end
 
 local function historyReader(rows: { unknown }): StudioEngine.Engine
 	return StudioEngine.new {
@@ -39,24 +49,16 @@ local function historyReader(rows: { unknown }): StudioEngine.Engine
 	}
 end
 
-local ask = Core.operation {
-	kind = "query",
-	name = "answer",
-	input = nothing,
-	output = function(value: unknown): number
-		assert(type(value) == "number", "expected a number")
-		return value
-	end,
-}
+local ask, Channel = Answering.ask, Roblox.progressChannel
+local LOGGER = Channel.LOGGER
+local clock = manualClock()
 
-local time = 0
-
-local function clock(): number
-	return time
+local function now(): number
+	return clock.now()
 end
 
 local function options(events: { Core.ProgressEvent }, silent: string?): Core.RunOptions
-	time = 0
+	clock = manualClock()
 	return {
 		executor = "progress-test",
 		capabilities = { "query:answer" },
@@ -64,29 +66,15 @@ local function options(events: { Core.ProgressEvent }, silent: string?): Core.Ru
 			table.insert(events, event)
 		end),
 		bind = function(): Experience.Host
-			return {
-				name = "memory",
-				capabilities = { "query:answer" },
-				environment = { runtime = "memory" },
-				now = function()
-					return time
-				end,
-				sleep = function(seconds: number)
-					time += seconds
-				end,
-				invoke = function(request)
-					if request.actor == silent then
-						while time < request.deadline do
-							time += 0.5
-						end
-						error("no answer", 0)
-					end
-					time += 0.1
-					return 1
-				end,
-			}
+			return Answering.host(clock, if silent ~= nil then { [silent] = true } else {})
 		end,
 	}
+end
+
+local function collecting(rows: { unknown }): (string, unknown) -> ()
+	return function(_message: string, context: unknown)
+		table.insert(rows, { loggerFullPath = LOGGER, context = context })
+	end
 end
 
 local function twoActorCase(): Core.NamedCase
@@ -117,9 +105,9 @@ describe("run progress", function()
 
 	it("orders per-actor events with one monotonic sequence and never changes the report", function()
 		local events: { Core.ProgressEvent } = {}
-		local timeNow = clock
-		local report = Core.runCases({ twoActorCase() }, options(events, nil), timeNow)
-		local plain = Core.runCases({ twoActorCase() }, options({}, nil), timeNow)
+
+		local report = Core.runCases({ twoActorCase() }, options(events, nil), now)
+		local plain = Core.runCases({ twoActorCase() }, options({}, nil), now)
 		expect(report.passed):toBe(1)
 		expect(#events):toBe(6)
 		for index, event in events do
@@ -142,7 +130,7 @@ describe("run progress", function()
 
 	it("leaves a started step open until it finishes so a watchdog can see a stalled actor", function()
 		local events: { Core.ProgressEvent } = {}
-		local report = Core.runCases({ twoActorCase() }, options(events, "client-2"), clock)
+		local report = Core.runCases({ twoActorCase() }, options(events, "client-2"), now)
 		expect(report.timedOut):toBe(1)
 		expect(events[#events].phase):toBe "finished"
 		expect(events[#events].status):toBe "timed_out"
@@ -164,35 +152,32 @@ describe("run progress", function()
 				error "listener failed"
 			end),
 			bind = options({}, nil).bind,
-		}, clock)
+		}, now)
 		expect(report.passed):toBe(1)
 		expect(calls > 0):toBe(true)
 	end)
 
 	it("collects structured contexts in order, deduplicates and rejects invalid events", function()
 		local rows: { unknown } = {}
-		local publisher = Roblox.progressChannel.publisher("/tmp/run/1", "abc123", function(message, context)
-			table.insert(rows, { message = message, loggerFullPath = Roblox.progressChannel.LOGGER, context = context })
+		local publisher = Channel.publisher("/tmp/run/1", "abc123", function(message, context)
+			table.insert(rows, { message = message, loggerFullPath = LOGGER, context = context })
 		end)
 		publisher.publish("dir/case::one", "client/1", "step/one", "started", nil)
 		publisher.publish("dir/case::one", "client/1", "step/one", "finished", "passed")
 		table.insert(rows, rows[1])
 		table.insert(rows, { loggerFullPath = "Other", context = {} })
-		local collected = Roblox.progressChannel.collect(rows, "abc123", "/tmp/run/1")
+		local collected = Channel.collect(rows, "abc123", "/tmp/run/1")
 		expect(#collected.events):toBe(2)
 		expect(collected.events[1].sequence):toBe(1)
 		expect(collected.events[2].sequence):toBe(2)
 		expect(collected.events[1].caseId):toBe "dir/case::one"
 		expect(collected.rejected):toBe(0)
-		local foreign = Roblox.progressChannel.collect(rows, "different", "/tmp/run/1")
+		local foreign = Channel.collect(rows, "different", "/tmp/run/1")
 		expect(foreign.foreign):toBe(3)
 		expect(#foreign.events):toBe(0)
-		table.insert(rows, { loggerFullPath = Roblox.progressChannel.LOGGER })
-		table.insert(
-			rows,
-			{ loggerFullPath = Roblox.progressChannel.LOGGER, context = { token = "abc123", event = {} } }
-		)
-		local broken = Roblox.progressChannel.collect(rows, "abc123", "/tmp/run/1")
+		table.insert(rows, { loggerFullPath = LOGGER })
+		table.insert(rows, { loggerFullPath = LOGGER, context = { token = "abc123", event = {} } })
+		local broken = Channel.collect(rows, "abc123", "/tmp/run/1")
 		expect(broken.rejected):toBe(2)
 		expect(#broken.events):toBe(2)
 		expect(broken.first):toContain "context"
@@ -203,45 +188,37 @@ describe("Studio progress history", function()
 	it("pages only newer events of the token and retains malformed contexts for diagnosis", function()
 		local rows: { unknown } = {}
 		local token = 'quoted"\\é'
-		local function receive(_message: string, context: unknown)
-			table.insert(rows, { loggerFullPath = Roblox.progressChannel.LOGGER, context = context })
-		end
-		local own = Roblox.progressChannel.publisher("run", token, receive)
-		local foreign = Roblox.progressChannel.publisher("other", "foreign", receive)
+		local receive = collecting(rows)
+		local own = Channel.publisher("run", token, receive)
+		local foreign = Channel.publisher("other", "foreign", receive)
 		own.publish("case", "client", "step", "started", nil)
 		foreign.publish("case", "client", "step", "started", nil)
 		own.publish("case", "client", "step", "finished", "passed")
-		table.insert(rows, { loggerFullPath = Roblox.progressChannel.LOGGER })
-		table.insert(rows, { loggerFullPath = Roblox.progressChannel.LOGGER, context = { token = token, event = {} } })
+		table.insert(rows, { loggerFullPath = LOGGER })
+		table.insert(rows, { loggerFullPath = LOGGER, context = { token = token, event = {} } })
 		local native = historyReader(rows)
-		local page = native.run("Client", Roblox.progressChannel.readPage(token, 1))
-		local collected = Roblox.progressChannel.collect(Wire.array(Wire.parse(page)), token, "run")
+		local page = native.run("Client", Channel.readPage(token, 1))
+		local collected = Channel.collect(Wire.array(Wire.parse(page)), token, "run")
 		expect(#page <= 32768):toBe(true)
 		expect(#collected.events):toBe(1)
 		expect(collected.events[1].sequence):toBe(2)
 		expect(collected.rejected):toBe(2)
 		expect(collected.foreign):toBe(0)
-		local all = Roblox.progressChannel.collect(
-			Wire.array(Wire.parse(native.run("Client", Roblox.progressChannel.read))),
-			token,
-			"run"
-		)
+		local all = Channel.collect(Wire.array(Wire.parse(native.run("Client", Channel.read))), token, "run")
 		expect(#all.events):toBe(2)
 		expect(all.foreign):toBe(1)
 	end)
 
 	it("refuses an oversized event and invalid cursors instead of truncating progress", function()
 		local rows: { unknown } = {}
-		local publisher = Roblox.progressChannel.publisher("run", "token", function(_, context)
-			table.insert(rows, { loggerFullPath = Roblox.progressChannel.LOGGER, context = context })
-		end)
+		local publisher = Channel.publisher("run", "token", collecting(rows))
 		publisher.publish("case", "client", string.rep("x", 40000), "started", nil)
 		local native = historyReader(rows)
-		throws("page limit", native.run, "Client", Roblox.progressChannel.readPage("token", 0))
+		throws("page limit", native.run, "Client", Channel.readPage("token", 0))
 		for _, cursor in { -1, 1.5, math.huge, math.nan } do
-			throws("cursor", Roblox.progressChannel.readPage, "token", cursor)
+			throws("cursor", Channel.readPage, "token", cursor)
 		end
-		throws("token", Roblox.progressChannel.readPage, "", 0)
+		throws("token", Channel.readPage, "", 0)
 	end)
 
 	it("reports overwritten history while appending each surviving sequence once", function(_, caseContext)
@@ -251,9 +228,7 @@ describe("Studio progress history", function()
 		local listener = StudioProgress.listener(path, "run", function()
 			return Wire.encode(rows)
 		end)
-		local publisher = Roblox.progressChannel.publisher("run", listener.token, function(_, context)
-			table.insert(rows, { loggerFullPath = Roblox.progressChannel.LOGGER, context = context })
-		end)
+		local publisher = Channel.publisher("run", listener.token, collecting(rows))
 		publisher.publish("case", "server", "step", "started", nil)
 		publisher.publish("case", "server", "step", "finished", "passed")
 		table.remove(rows, 1)
@@ -271,17 +246,12 @@ describe("platform progress", function()
 		run = function(_, caseContext)
 			local root = temporary(caseContext, "verify-progress-tests")
 			local heard: { Core.ProgressEvent } = {}
-			local result = Platform.run {
-				host = "simulator",
-				entry = "examples/platform-entry.luau",
-				caseIds = { "instance-state" },
-				output = root,
-				deadlineSeconds = 300,
-				progressFile = root .. "/steps.jsonl",
-				onProgress = function(event)
-					table.insert(heard, event)
-				end,
-			}
+			local settings = simulator(root)
+			settings.progressFile = root .. "/steps.jsonl"
+			settings.onProgress = function(event)
+				table.insert(heard, event)
+			end
+			local result = Platform.run(settings)
 			expect(result.report.passed):toEqual(1)
 			local written = ProgressFile.read(root .. "/steps.jsonl", result.directory)
 			expect(#written > 0):toBe(true)
@@ -290,13 +260,7 @@ describe("platform progress", function()
 				expect(event.sequence):toBe(index)
 				expect(event.caseId):toBe "instance-state"
 			end
-			local plain = Platform.run {
-				host = "simulator",
-				entry = "examples/platform-entry.luau",
-				caseIds = { "instance-state" },
-				output = root .. "/plain",
-				deadlineSeconds = 300,
-			}
+			local plain = Platform.run(simulator(root .. "/plain"))
 			expect(plain.report.passed):toBe(1)
 			expect(fs.exists(root .. "/plain/progress.jsonl")):toBe(false)
 		end,

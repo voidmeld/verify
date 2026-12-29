@@ -214,18 +214,8 @@ local function create(settings: Types.Options)
 		return if cached.isFresh[key] then defaultOf(className, class, key) else cached.values[key]
 	end
 
-	local function defaultsOf(className: string, class: Resolved): { [string]: unknown }
-		local cached = cachedDefaults(className, class)
-		local values = table.clone(cached.values)
-		for _, key in cached.fresh do
-			values[key] = defaultOf(className, class, key)
-		end
-		return values
-	end
-
 	return {
 		specs = specs,
-		resolved = resolved,
 		plainReads = plainReads,
 		defineClass = defineClass,
 		resolve = resolve,
@@ -234,10 +224,11 @@ local function create(settings: Types.Options)
 		computedFor = computedFor,
 		writableComputed = writableComputed,
 		defaultOf = defaultOf,
-		defaultsOf = defaultsOf,
 		sharedDefaults = cachedDefaults,
 		defaultValueOf = defaultValueOf,
 	}
 end
+
+export type Model = typeof(create {})
 
 return create

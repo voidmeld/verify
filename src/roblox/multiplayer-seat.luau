@@ -7,13 +7,13 @@ local FixtureBridge = require "./fixture-bridge"
 local Generator = require "../core/random"
 local InputHost = require "./input-host"
 local MultiplayerTypes = require "./multiplayer-types"
-local Ownership = require "./multiplayer-ownership"
 local PlaceBoot = require "./place-boot"
 local PlaceRuntime = require "./place-runtime"
 local Remotes = require "./multiplayer-remotes"
 local Replication = require "./multiplayer-replication"
 local Scheduler = require "./scheduler"
 local Scripts = require "./multiplayer-scripts"
+local Server = require "./multiplayer-server"
 local TeleportFakes = require "./teleport-fakes"
 local Types = require "./place-types"
 local UiLayout = require "./ui-layout"
@@ -30,18 +30,10 @@ export type World<B> = {
 	seed: number,
 	group: Scheduler.Group,
 	courier: Courier.Courier,
-	server: Remotes.Side,
-	sources: { [Instance]: string },
-	remotes: Remotes.Remotes,
-	ownership: Ownership.Ownership,
+	session: Server.Session,
+	host: Server.Server,
 	newBridge: (actor: string, layout: UiLayout.Options?) -> (FixtureBridge.Bridge, Scheduler.Scheduler),
-	identify: (engine: Types.Engine) -> (),
-	refuser: (actor: string) -> (string) -> never,
-	runner: (engine: Types.Engine, actor: string, alive: () -> boolean) -> MultiplayerTypes.Run,
 	reach: (seat: Seat, stage: Stage) -> (),
-	depart: (actor: string) -> (),
-	post: (player: Instance, run: () -> ()) -> boolean,
-	destroyedAt: (object: Instance) -> number?,
 }
 export type Visit = { subject: Subject, actor: string, ordinal: number, visit: number }
 
@@ -78,8 +70,9 @@ end
 local function create<B>(world: World<B>, visit: Visit): Seat
 	local subject, actor, ordinal = visit.subject, visit.actor, visit.ordinal
 	local cfg, deps, seed = world.config, world.deps, world.seed
-	local group, courier, remotes, ownership = world.group, world.courier, world.remotes, world.ownership
-	local server, workspace = world.server.engine, world.server.engine.service "Workspace"
+	local group, courier, host = world.group, world.courier, world.host
+	local remotes, ownership, server = host.remotes, host.ownership, host.side.engine
+	local workspace = server.service "Workspace"
 	local profile = if subject.device then DeviceProfiles.get(subject.device) else nil
 	assert(profile == nil or subject.viewport == nil, "choose a client device or a viewport, not both")
 	local viewport = if profile then { x = profile.width, y = profile.height } else subject.viewport or DEFAULT_VIEWPORT
@@ -99,7 +92,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 	})
 	local eng = bridge.placeEngine()
 	local env: Environment.Environment = eng.environment
-	world.identify(eng)
+	Server.identify(eng, cfg.identity)
 	local layout = assert(bridge.layout, "newBridge must pass options.layout to the bridge of a client")
 	local label = actor .. ":" .. tostring(visit.visit)
 	local chosen: Network = subject.network or cfg.network or {}
@@ -118,7 +111,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 	local function mirrored(): Replication.Mirror
 		return assert(bound.mirror, "the client is still joining")
 	end
-	local refuse = world.refuser(actor)
+	local refuse = host.refuser(actor)
 	local lanes = {
 		up = courier.lane(label .. ":up:state", "state", network),
 		reliable = courier.lane(label .. ":up:reliable", "reliable", network),
@@ -138,7 +131,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 		down = {
 			reliable = {
 				send = function(run: () -> ())
-					if not world.post(serverPlayer, run) then
+					if not host.tracker.post(serverPlayer, run) then
 						lanes.down.send(run)
 					end
 				end,
@@ -169,7 +162,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 			if mirrored().toServer(plr) ~= serverPlayer then
 				error("Cannot kick a non-local Player from a LocalScript", 0)
 			end
-			world.depart(actor)
+			table.insert(world.session.departures, actor)
 		end,
 	}
 	for service, names in SERVER_SERVICES do
@@ -223,7 +216,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 
 	local spawned = false
 	local mirror = Replication.mirror(
-		{ engine = server, sources = world.sources, refuse = world.server.refuse },
+		{ engine = server, sources = host.sources, refuse = host.side.refuse },
 		{ engine = eng, sources = sources, refuse = refuse },
 		{
 			created = function(obj: Instance)
@@ -275,7 +268,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 				local owner = ownership.ownerOf(obj)
 				return if owner == "automatic" then "automatic" elseif owner == serverPlayer then "client" else "other"
 			end,
-			destroyedAt = world.destroyedAt,
+			destroyedAt = host.tracker.destroyedAt,
 			carries = function(obj: Instance): boolean
 				return ownership.carriedBy(obj) == serverPlayer
 			end,
@@ -329,7 +322,7 @@ local function create<B>(world: World<B>, visit: Visit): Seat
 		engine = eng,
 		runtime = runtime,
 		bridge = bridge,
-		run = world.runner(eng, actor, function(): boolean
+		run = host.run(eng, actor, function(): boolean
 			return seated().connected
 		end),
 		scripts = scriptsRunner.names,

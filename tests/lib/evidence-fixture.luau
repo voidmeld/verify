@@ -3,21 +3,16 @@
 local Test = require "../harness"
 
 local expect = Test.expect
-
+local Brief = require "../brief"
 local temporary = require "../temporary"
-
 local fs = require "@std/fs"
-
 local Core = require "../../src/core"
-
+local Types = require "../../src/core/types"
 local Evidence = require "../../src/evidence"
-
 local Store = require "../../src/lute/evidence-store"
 
 local BUILD: Core.EvidenceBuild = { commit = "c0ffee", tree = "7ee", clean = true, digest = "build-1" }
-
 local SEALED_AT = 1000
-
 local CHECKED_AT = 1010
 
 export type Fixture = {
@@ -36,8 +31,21 @@ export type Setup = {
 	bind: boolean?,
 	sealedAt: number?,
 	checkedAt: number?,
-	status: string?,
 }
+
+local function host(
+	capabilities: { string },
+	capture: (actor: string, name: string) -> { Core.Artifact }
+): Core.CaseHost
+	return {
+		name = "fixture",
+		capabilities = capabilities,
+		environment = {},
+		now = os.clock,
+		invoke = Brief.constant(nil),
+		capture = capture,
+	}
+end
 
 local function produce(files: { [string]: string }, mediaType: string?): Core.Report
 	local harness = Core.createHarness { now = os.clock }
@@ -51,21 +59,13 @@ local function produce(files: { [string]: string }, mediaType: string?): Core.Re
 		executor = "fixture",
 		capabilities = { "capture", "judgment" },
 		bind = function(): Core.CaseHost
-			return {
-				name = "fixture",
-				capabilities = { "capture", "judgment" },
-				environment = {},
-				now = os.clock,
-				invoke = function(): unknown
-					return nil
-				end,
-				capture = function(actor: string, name: string): { Core.Artifact }
-					return { { name = "view", reference = files[actor], mediaType = mediaType or "image/png" } }
-				end,
-				judge = function()
-					return { status = "passed", reviewer = "reviewer-1", detail = "looks right" }
-				end,
-			}
+			local bound = host({ "capture", "judgment" }, function(actor: string): { Core.Artifact }
+				return { { name = "view", reference = files[actor], mediaType = mediaType or "image/png" } }
+			end)
+			bound.judge = function(): Types.Judgment
+				return { status = "passed", reviewer = "reviewer-1", detail = "looks right" }
+			end
+			return bound
 		end,
 	}
 end
@@ -89,9 +89,7 @@ local function build(caseContext: Core.Context, setup: Setup?): Fixture
 		build = options.build or BUILD,
 		device = options.device or "phone",
 		sink = sink,
-		now = function()
-			return options.sealedAt or SEALED_AT
-		end,
+		now = Brief.constant(options.sealedAt or SEALED_AT),
 	})
 	local report = sealed.report
 	if options.bind ~= false then
@@ -114,9 +112,7 @@ local function build(caseContext: Core.Context, setup: Setup?): Fixture
 		policy = {
 			runId = "run-1",
 			build = { digest = "build-1", commit = "c0ffee", tree = "7ee", requireClean = true },
-			now = function()
-				return options.checkedAt or CHECKED_AT
-			end,
+			now = Brief.constant(options.checkedAt or CHECKED_AT),
 			maxAgeSeconds = 60,
 			maxSkewSeconds = 5,
 			required = {
@@ -146,16 +142,26 @@ local function codes(result: Evidence.Result): { string }
 	return found
 end
 
-local function rejects(caseContext: Core.Context, fixture: Fixture, code: string)
+local function rejects(fixture: Fixture, code: string)
 	local result = Evidence.validate(fixture.report, fixture.policy)
 	expect(result.ok):toEqual(false)
 	expect(codes(result)):toContain(code)
 end
 
+local function accepts(fixture: Fixture)
+	expect(Evidence.validate(fixture.report, fixture.policy).ok):toEqual(true)
+end
+
+local function requirement(fixture: Fixture): Evidence.Requirement
+	return fixture.policy.required[1]
+end
+
+local function evidenceOf(report: Core.Report): Types.Evidence
+	return assert(report.results[1].evidence)
+end
+
 local function checkpoint(report: Core.Report, actor: string): Core.Checkpoint
-	local evidence = report.results[1].evidence
-	assert(evidence)
-	for _, candidate in evidence.checkpoints do
+	for _, candidate in evidenceOf(report).checkpoints do
 		if candidate.actor == actor then
 			return candidate
 		end
@@ -163,4 +169,17 @@ local function checkpoint(report: Core.Report, actor: string): Core.Checkpoint
 	error "no checkpoint"
 end
 
-return { build = build, produce = produce, codes = codes, rejects = rejects, checkpoint = checkpoint }
+return {
+	BUILD = BUILD,
+	SEALED_AT = SEALED_AT,
+	CHECKED_AT = CHECKED_AT,
+	accepts = accepts,
+	build = build,
+	checkpoint = checkpoint,
+	codes = codes,
+	evidenceOf = evidenceOf,
+	host = host,
+	produce = produce,
+	rejects = rejects,
+	requirement = requirement,
+}

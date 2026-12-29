@@ -18,6 +18,12 @@ local function continued(): (string, string?)
 	return "continued", nil
 end
 
+local function failing(message: string): () -> ()
+	return function()
+		error(message, 0)
+	end
+end
+
 describe("dependent steps", function()
 	it("propagates the first failure unchanged when collection is off", function()
 		local runner = Core.steps.new { collect = false }
@@ -25,10 +31,7 @@ describe("dependent steps", function()
 		runner.step("a", nil, function()
 			table.insert(ran, "a")
 		end)
-		local function broken(): ()
-			error("b broke", 0)
-		end
-		local ok, failure = pcall(runner.step, "b", nil, broken)
+		local ok, failure = pcall(runner.step, "b", nil, failing "b broke")
 		expect(ok):toBe(false)
 		expect(failure):toBe "b broke"
 		expect(#ran):toBe(1)
@@ -40,9 +43,7 @@ describe("dependent steps", function()
 	it("records a failed step and keeps running the independent steps after it", function()
 		local runner = Core.steps.new { collect = true, recover = continued }
 		local ran: { string } = {}
-		expect(runner.step("walk", nil, function()
-			error("walk stalled", 0)
-		end)):toBe(false)
+		expect(runner.step("walk", nil, failing "walk stalled")):toBe(false)
 		expect(runner.step("talk", nil, function()
 			table.insert(ran, "talk")
 		end)):toBe(true)
@@ -59,21 +60,14 @@ describe("dependent steps", function()
 	it("skips a step whose prerequisite failed or was itself skipped, naming the blocker", function()
 		local runner = Core.steps.new { collect = true, recover = continued }
 		local ran = 0
-		runner.step("accept", nil, function()
-			error("no choice", 0)
-		end)
-		runner.step("gather", { "accept" }, function()
+		local function count()
 			ran += 1
-		end)
-		runner.step("turn_in", { "gather" }, function()
-			ran += 1
-		end)
-		runner.step("unknown_need", { "never_declared" }, function()
-			ran += 1
-		end)
-		runner.step("walk_home", nil, function()
-			ran += 1
-		end)
+		end
+		runner.step("accept", nil, failing "no choice")
+		runner.step("gather", { "accept" }, count)
+		runner.step("turn_in", { "gather" }, count)
+		runner.step("unknown_need", { "never_declared" }, count)
+		runner.step("walk_home", nil, count)
 		local report = runner.report()
 		expect(statuses(report)):toBe "accept=failed,gather=skipped,turn_in=skipped,unknown_need=skipped,walk_home=passed"
 		expect(report.rows[2].blockedBy):toBe "accept:failed"
@@ -91,9 +85,7 @@ describe("dependent steps", function()
 				return "replaced", "new subject at start"
 			end,
 		}
-		runner.step("fight", nil, function()
-			error("subject lost", 0)
-		end)
+		runner.step("fight", nil, failing "subject lost")
 		runner.step("walk", nil, function() end)
 		local report = runner.report()
 		expect(report.rows[1].recovery):toBe "replaced"
@@ -119,9 +111,7 @@ describe("dependent steps", function()
 		for index = 1, 4 do
 			local runner = Core.steps.new { collect = true, recover = recoveries[index] }
 			local ran = 0
-			runner.step("fight", nil, function()
-				error("subject lost", 0)
-			end)
+			runner.step("fight", nil, failing "subject lost")
 			runner.step("walk", nil, function()
 				ran += 1
 			end)
@@ -143,9 +133,7 @@ describe("dependent steps", function()
 				return "traced:" .. tostring(message) .. string.rep("x", 1000)
 			end,
 		}
-		runner.step("long", nil, function()
-			error("boom", 0)
-		end)
+		runner.step("long", nil, failing "boom")
 		local row = runner.report().rows[1]
 		expect(string.sub(row.error or "", 1, 11)):toBe "traced:boom"
 		expect(#(row.error or "")):toBe(600)

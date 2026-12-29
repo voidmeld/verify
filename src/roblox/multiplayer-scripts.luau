@@ -1,4 +1,5 @@
 --!strict
+local Names = require "./datatypes/names"
 local Types = require "./place-types"
 
 type Instance = Types.Instance
@@ -12,26 +13,12 @@ export type Options = {
 }
 export type Runner = { open: (containers: { string }) -> (), names: () -> { string }, close: () -> () }
 
-local SERVER_LEGACY: Set = { Workspace = true, ServerScriptService = true, Backpack = true }
-local SERVER_CONTEXT: Set = {
-	Workspace = true,
-	ServerScriptService = true,
-	Backpack = true,
-	ReplicatedStorage = true,
-	ReplicatedFirst = true,
-	ServerStorage = true,
-}
-local CLIENT_LEGACY: Set =
-	{ ReplicatedFirst = true, PlayerScripts = true, PlayerGui = true, Backpack = true, Character = true }
-local CLIENT_CONTEXT: Set = {
-	Workspace = true,
-	ReplicatedStorage = true,
-	ReplicatedFirst = true,
-	PlayerScripts = true,
-	PlayerGui = true,
-	Backpack = true,
-}
-local PLAYER_CONTAINERS: Set = { PlayerScripts = true, PlayerGui = true, Backpack = true }
+local setOf = Names.setOf
+local SERVER_LEGACY = setOf "Workspace ServerScriptService Backpack"
+local SERVER_CONTEXT = setOf "Workspace ServerScriptService Backpack ReplicatedStorage ReplicatedFirst ServerStorage"
+local CLIENT_LEGACY = setOf "ReplicatedFirst PlayerScripts PlayerGui Backpack Character"
+local CLIENT_CONTEXT = setOf "Workspace ReplicatedStorage ReplicatedFirst PlayerScripts PlayerGui Backpack"
+local PLAYER_CONTAINERS = setOf "PlayerScripts PlayerGui Backpack"
 local WEAK_K = { __mode = "ks" }
 
 local function create(options: Options): Runner

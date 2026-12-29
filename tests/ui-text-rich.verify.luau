@@ -23,33 +23,41 @@ it("handles uniform rich-text bold/heavy weights and missing-family GUI fallback
 		)
 	end
 
-	for _, family in { "BuilderSans", "Nunito", "SourceSansPro" } do
-		local params: Values.TextParameters =
-			{ Font = mkFont(family), Size = 14, Width = 0, Text = "", RichText = true }
-		local expected = table.clone(params)
-		expected.Font, expected.Text = mkFont(family, "Bold"), "Lap record & SAVE"
-		for _, size in { 7, 14, 18, 28 } do
-			params.Size, expected.Size = size, size
+	local function agree(
+		actual: Values.TextParameters,
+		expected: Values.TextParameters,
+		sizes: { number },
+		texts: { string },
+		modes: { string }
+	)
+		for _, size in sizes do
+			actual.Size, expected.Size = size, size
 			for _, width in { 0, 40, 120 } do
-				params.Width, expected.Width = width, width
-				for _, text in
-					{
-						"<b>Lap record &amp; SAVE</b>",
-						"<b>Lap <b>record</b> &amp; SAVE</b>",
-						"<u><b>Lap record &amp; <uc>save</uc></b></u>",
-					}
-				do
-					params.Text = text
-					expect(measure(params)):toEqual(measure(expected))
-					expect(height(params, 3, 1.2)):toBe(height(expected, 3, 1.2))
+				actual.Width, expected.Width = width, width
+				for _, text in texts do
+					actual.Text = text
+					expect(measure(actual)):toEqual(measure(expected))
+					expect(height(actual, 3, 1.2)):toBe(height(expected, 3, 1.2))
 					if width > 0 then
-						for _, mode in { "AtEnd", "SplitWord" } do
-							expect(truncate(params, mode, 1, false)):toBe(truncate(expected, mode, 1, false))
+						for _, mode in modes do
+							expect(truncate(actual, mode, 1, false)):toBe(truncate(expected, mode, 1, false))
 						end
 					end
 				end
 			end
 		end
+	end
+
+	for _, family in { "BuilderSans", "Nunito", "SourceSansPro" } do
+		local params: Values.TextParameters =
+			{ Font = mkFont(family), Size = 14, Width = 0, Text = "", RichText = true }
+		local expected = table.clone(params)
+		expected.Font, expected.Text = mkFont(family, "Bold"), "Lap record & SAVE"
+		agree(params, expected, { 7, 14, 18, 28 }, {
+			"<b>Lap record &amp; SAVE</b>",
+			"<b>Lap <b>record</b> &amp; SAVE</b>",
+			"<u><b>Lap record &amp; <uc>save</uc></b></u>",
+		}, { "AtEnd", "SplitWord" })
 		params.Text, params.Width, expected.Text, expected.Font = "<b>Lap record</b>", 0, "Lap record", mkFont(family)
 		expect(measure(params) == measure(expected)):toBe(false)
 		params.Font, expected.Font, params.Text, expected.Text =
@@ -62,26 +70,11 @@ it("handles uniform rich-text bold/heavy weights and missing-family GUI fallback
 			{ Font = mkFont(face[1]), Size = 14, Width = 0, Text = "", RichText = true }
 		local expected = table.clone(params)
 		expected.Font, expected.Text = mkFont(face[1], face[2]), "Lap record & SAVE"
-		for _, size in { 1, 7, 14, 18, 28, 100 } do
-			params.Size, expected.Size = size, size
-			for _, width in { 0, 40, 120 } do
-				params.Width, expected.Width = width, width
-				for _, text in
-					{
-						'<font weight="heavy">Lap record &amp; SAVE</font>',
-						"<font weight='900'>Lap record &amp; SAVE</font>",
-						'<font weight="HeAvY"><font color="#ffffff">Lap record</font> &amp; <uc>save</uc></font>',
-					}
-				do
-					params.Text = text
-					expect(measure(params)):toEqual(measure(expected))
-					expect(height(params, 3, 1.2)):toBe(height(expected, 3, 1.2))
-					if width > 0 then
-						expect(truncate(params, "AtEnd", 1, false)):toBe(truncate(expected, "AtEnd", 1, false))
-					end
-				end
-			end
-		end
+		agree(params, expected, { 1, 7, 14, 18, 28, 100 }, {
+			'<font weight="heavy">Lap record &amp; SAVE</font>',
+			"<font weight='900'>Lap record &amp; SAVE</font>",
+			'<font weight="HeAvY"><font color="#ffffff">Lap record</font> &amp; <uc>save</uc></font>',
+		}, { "AtEnd" })
 		params.Font, params.Text = mkFont(face[1], "Heavy"), expected.Text
 		expect(measure(params)):toEqual(measure(expected))
 	end
@@ -96,9 +89,7 @@ it("handles uniform rich-text bold/heavy weights and missing-family GUI fallback
 		}
 	do
 		badRich.Text = text
-		expect(function()
-			measure(badRich)
-		end):toThrow "unsupported_text_metrics"
+		throws("unsupported_text_metrics", measure, badRich, nil)
 	end
 
 	local marked: Values.TextParameters =
@@ -117,25 +108,13 @@ it("handles uniform rich-text bold/heavy weights and missing-family GUI fallback
 	for _, weight in { "Regular", "Bold", "Heavy" } do
 		local params: Values.TextParameters =
 			{ Font = mkFont("DoesNotExist", weight), Size = 14, Width = 0, Text = "Unknown family text" }
-		expect(function()
-			measure(params)
-		end):toThrow "Temp read failed."
+		throws("Temp read failed.", measure, params, nil)
 		params.Gui = true
 		local expected = table.clone(params)
 		expected.Font = mkFont("SourceSansPro", weight)
-		for _, size in { 7, 14, 28 } do
-			params.Size, expected.Size = size, size
-			for _, width in { 0, 40, 120 } do
-				params.Width, expected.Width = width, width
-				for _, rich in { false, true } do
-					params.RichText, expected.RichText = rich, rich
-					expect(measure(params)):toEqual(measure(expected))
-					expect(height(params, 3, 1.2)):toBe(height(expected, 3, 1.2))
-					if width > 0 then
-						expect(truncate(params, "SplitWord", 1, false)):toBe(truncate(expected, "SplitWord", 1, false))
-					end
-				end
-			end
+		for _, rich in { false, true } do
+			params.RichText, expected.RichText = rich, rich
+			agree(params, expected, { 7, 14, 28 }, { "Unknown family text" }, { "SplitWord" })
 		end
 	end
 end)
@@ -158,77 +137,46 @@ it("names each cut-off text and invalid input whose shown width is not known", f
 			RichText = rich,
 		}
 	end
-	local cutCases: { { f: string, s: number, t: string, w: number, l: number, wrap: boolean, rich: boolean?, msg: string } } =
-		{
-			{
-				f = "BuilderSans",
-				s = 16,
-				t = "Automatic transmission mode",
-				w = 144,
-				l = 1,
-				wrap = true,
-				msg = "AtEnd where the last whole word ends near the middle of the line",
-			},
-			{
-				f = "BuilderSans",
-				s = 18,
-				t = " Go",
-				w = 12,
-				l = 1,
-				wrap = false,
-				msg = "on a line that starts with a space and has no room for it and the ellipsis",
-			},
-			{
-				f = "BuilderSans",
-				s = 18,
-				t = "  Go",
-				w = 20,
-				l = 1,
-				wrap = false,
-				msg = "AtEnd on a line that starts with several spaces where no whole word fits",
-			},
-			{
-				f = "Nunito",
-				s = 21,
-				t = "one two\nthree affluent",
-				w = 23,
-				l = 3,
-				wrap = true,
-				msg = "with TextWrapped after an earlier line that also ends without a space",
-			},
-			{
-				f = "BuilderSans",
-				s = 16,
-				t = "% AV Way",
-				w = 8,
-				l = 2,
-				wrap = true,
-				msg = "with TextWrapped where a character wider than the label comes before a space",
-			},
-			{
-				f = "SourceSansPro",
-				s = 18,
-				t = "A ffice office",
-				w = 19,
-				l = 2,
-				wrap = true,
-				msg = "on a line that starts with a ligature wider than its room",
-			},
-			{
-				f = "BuilderSans",
-				s = 16,
-				t = "one\n\ntwo ",
-				w = 300,
-				l = 1,
-				wrap = false,
-				rich = true,
-				msg = "with RichText above an empty line that is out of view",
-			},
-		}
-	for _, c in cutCases do
-		expect(function()
-			truncate(makeParams(c.f, c.s, c.t, c.w, c.rich), "AtEnd", c.l, c.wrap)
-		end):toThrow("unsupported_text_metrics: TextTruncate " .. c.msg)
+	local cuts: { [string]: { params: Values.TextParameters, lines: number, wrapped: boolean } } = {
+		["AtEnd where the last whole word ends near the middle of the line"] = {
+			params = makeParams("BuilderSans", 16, "Automatic transmission mode", 144),
+			lines = 1,
+			wrapped = true,
+		},
+		["on a line that starts with a space and has no room for it and the ellipsis"] = {
+			params = makeParams("BuilderSans", 18, " Go", 12),
+			lines = 1,
+			wrapped = false,
+		},
+		["AtEnd on a line that starts with several spaces where no whole word fits"] = {
+			params = makeParams("BuilderSans", 18, "  Go", 20),
+			lines = 1,
+			wrapped = false,
+		},
+		["with TextWrapped after an earlier line that also ends without a space"] = {
+			params = makeParams("Nunito", 21, "one two\nthree affluent", 23),
+			lines = 3,
+			wrapped = true,
+		},
+		["with TextWrapped where a character wider than the label comes before a space"] = {
+			params = makeParams("BuilderSans", 16, "% AV Way", 8),
+			lines = 2,
+			wrapped = true,
+		},
+		["on a line that starts with a ligature wider than its room"] = {
+			params = makeParams("SourceSansPro", 18, "A ffice office", 19),
+			lines = 2,
+			wrapped = true,
+		},
+		["with RichText above an empty line that is out of view"] = {
+			params = makeParams("BuilderSans", 16, "one\n\ntwo ", 300, true),
+			lines = 1,
+			wrapped = false,
+		},
+	}
+	for message, row in cuts do
+		local reason = "unsupported_text_metrics: TextTruncate " .. message
+		throws(reason, truncate, row.params, "AtEnd", row.lines, row.wrapped)
 	end
 	for _, c in
 		{
@@ -237,9 +185,7 @@ it("names each cut-off text and invalid input whose shown width is not known", f
 			{ s = 14, t = "Ready \255", msg = "byte 0xFF at byte 7 is not valid UTF-8" },
 		}
 	do
-		expect(function()
-			measure(makeParams("BuilderSans", c.s, c.t, 0))
-		end):toThrow("unsupported_text_metrics: " .. c.msg)
+		throws("unsupported_text_metrics: " .. c.msg, measure, makeParams("BuilderSans", c.s, c.t, 0), nil)
 	end
 end)
 

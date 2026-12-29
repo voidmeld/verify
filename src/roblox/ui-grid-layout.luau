@@ -8,7 +8,7 @@ local Values = require "./ui-values"
 type Instance = Environment.Instance
 type Dimension = { Scale: number, Offset: number }
 export type Rectangle = List.Rectangle
-export type Item = { object: Instance, rectangle: Rectangle, index: number }
+export type Item = List.Item
 export type Result = {
 	items: { Item },
 	columns: number,
@@ -34,16 +34,13 @@ local function applyAspect(
 	if kind == "FitWithinMaxSize" then
 		width = math.min(width, height * ratio)
 		return width, width / ratio
-	elseif kind == "ScaleWithParentSize" or validate == nil then
-		if tostring(read(aspect, "DominantAxis")):match "([^%.]+)$" == "Width" then
-			return width, width / ratio
-		end
-		return height * ratio, height
-	end
-	if validate then
+	elseif validate and kind ~= "ScaleWithParentSize" then
 		validate "grid aspect type"
 	end
-	return width, height
+	if tostring(read(aspect, "DominantAxis")):match "([^%.]+)$" == "Width" then
+		return width, width / ratio
+	end
+	return height * ratio, height
 end
 
 local function measure(grid: Instance, content: Rectangle, read: (Instance, string) -> unknown): Result
@@ -118,16 +115,12 @@ local function measure(grid: Instance, content: Rectangle, read: (Instance, stri
 			})
 		end
 	end
-	local order = enum("SortOrder", "Name")
-	table.sort(items, function(left: Item, right: Item): boolean
-		if order == "LayoutOrder" then
-			local a, b =
-				Values.number(read(left.object, "LayoutOrder")), Values.number(read(right.object, "LayoutOrder"))
-			return if a == b then left.index < right.index else a < b
-		end
-		local a, b = tostring(left.object.Name), tostring(right.object.Name)
-		return if a == b then left.index < right.index else a < b
-	end)
+	table.sort(
+		items,
+		List.byOrder(enum("SortOrder", "Name"), function(object)
+			return Values.number(read(object, "LayoutOrder"))
+		end)
+	)
 	local occupied: { [number]: boolean } = {}
 	local columns, rows, cursor = 0, 0, 0
 	for _, item in items do
@@ -136,25 +129,15 @@ local function measure(grid: Instance, content: Rectangle, read: (Instance, stri
 			if horizontal then span.columns else span.rows, if horizontal then span.rows else span.columns
 		while true do
 			local main, cross = cursor % capacity, cursor // capacity
-			local free = main + along <= capacity
-			if free then
-				for oy = 0, across - 1 do
-					for ox = 0, along - 1 do
-						if occupied[(cross + oy) * capacity + main + ox] then
-							free = false
-							break
-						end
-					end
-					if not free then
-						break
-					end
-				end
+			local cells: { number }, free = {}, main + along <= capacity
+			for offset = 0, across * along - 1 do
+				local cell = (cross + offset // along) * capacity + main + offset % along
+				table.insert(cells, cell)
+				free = free and not occupied[cell]
 			end
 			if free then
-				for oy = 0, across - 1 do
-					for ox = 0, along - 1 do
-						occupied[(cross + oy) * capacity + main + ox] = true
-					end
+				for _, cell in cells do
+					occupied[cell] = true
 				end
 				item.rectangle.x, item.rectangle.y =
 					if horizontal then main else cross, if horizontal then cross else main
@@ -167,25 +150,14 @@ local function measure(grid: Instance, content: Rectangle, read: (Instance, stri
 		end
 	end
 	local width, height = columns * cellW + math.max(0, columns - 1) * gapX, rows * cellH + math.max(0, rows - 1) * gapY
-	local xAlign, yAlign, corner =
-		enum("HorizontalAlignment", "Left"), enum("VerticalAlignment", "Top"), enum("StartCorner", "TopLeft")
-	local x = if xAlign == "Center"
-		then (content.width - width) / 2
-		elseif xAlign == "Right" then content.width - width
-		else 0
-	local y = if yAlign == "Center"
-		then (content.height - height) / 2
-		elseif yAlign == "Bottom" then content.height - height
-		else 0
+	local x = List.alignment(enum("HorizontalAlignment", "Left"), content.width, width)
+	local y = List.alignment(enum("VerticalAlignment", "Top"), content.height, height)
+	local corner = enum("StartCorner", "TopLeft")
 	for _, item in items do
 		local span = spans[item.object]
 		local col, row = item.rectangle.x, item.rectangle.y
-		if corner == "TopRight" or corner == "BottomRight" then
-			col = columns - col - span.columns
-		end
-		if corner == "BottomLeft" or corner == "BottomRight" then
-			row = rows - row - span.rows
-		end
+		col = if corner:find "Right$" then columns - col - span.columns else col
+		row = if corner:find "^Bottom" then rows - row - span.rows else row
 		local allocW = span.columns * cellW + (span.columns - 1) * gapX
 		local allocH = span.rows * cellH + (span.rows - 1) * gapY
 		item.rectangle.x = content.x + x + col * (cellW + gapX) + (allocW - item.rectangle.width) / 2

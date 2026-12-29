@@ -257,12 +257,9 @@ describe("design readability audit", function()
 	it("compares the subject with its backdrop in both directions", function()
 		local config: Evidence.DesignReadabilityConfig = { minContrastDelta = 0.2 }
 		expect(Design.auditReadability({ subjectLuma = 0.6, backdropLuma = 0.4 }, config)):toEqual {}
-		expect(codes(Design.auditReadability({ subjectLuma = 0.5, backdropLuma = 0.4 }, config))):toEqual {
-			"subject low_value_separation",
-		}
-		expect(codes(Design.auditReadability({ subjectLuma = 0.4, backdropLuma = 0.5 }, config))):toEqual {
-			"subject low_value_separation",
-		}
+		local low = { "subject low_value_separation" }
+		expect(codes(Design.auditReadability({ subjectLuma = 0.5, backdropLuma = 0.4 }, config))):toEqual(low)
+		expect(codes(Design.auditReadability({ subjectLuma = 0.4, backdropLuma = 0.5 }, config))):toEqual(low)
 	end)
 
 	it("reports crushed, blown and flat frames past their share", function()

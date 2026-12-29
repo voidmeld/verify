@@ -1,7 +1,9 @@
 --!strict
 
 local Test = require "./harness"
-local printed = require("./lib/input-world").printed
+local W = require "./lib/input-world"
+local Brief = require "./brief"
+local printed, make, call, ws = W.printed, W.mk, W.call, W.ws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
@@ -46,7 +48,7 @@ local function watched(own: (() -> ...unknown) -> ()): (Place, (label: string, o
 	local seen = 0
 	return place,
 		function(label: string, object: unknown)
-			server.environment.method(event, "FireAllClients")(event, label, object)
+			call(place.server, event, "FireAllClients", label, object)
 		end,
 		function(): { string }
 			place.sleep(0.1)
@@ -73,8 +75,7 @@ describe("the order of one frame in a multiplayer place", function()
 		local place, fire, seen = watched(own)
 		local server = place.server.engine
 		place.server.run(function(): nil
-			local item = server.newInstance "Folder"
-			item.Name = "A"
+			local item = make(place.server, "Folder", "A")
 			fire("before", item)
 			item.Parent = server.service "Workspace"
 			item:SetAttribute("Kind", 1)
@@ -95,9 +96,7 @@ describe("the order of one frame in a multiplayer place", function()
 
 	it("gives a change the place of the first change of its member in the frame", function(own)
 		local place, fire, seen = watched(own)
-		local server = place.server.engine
-		local item = server.newInstance "Folder"
-		item.Name, item.Parent = "A", server.service "Workspace"
+		local item = make(place.server, "Folder", "A", ws(place.server))
 		expect(seen()):toEqual { "added A nil" }
 		place.server.run(function(): nil
 			fire("first", item)
@@ -112,8 +111,7 @@ describe("the order of one frame in a multiplayer place", function()
 	it("changes an instance that returns before its own signals run, without attribute signals", function(own)
 		local place, _, seen = watched(own)
 		local server = place.server.engine
-		local item = server.newInstance "Folder"
-		item.Name, item.Parent = "A", server.service "Workspace"
+		local item = make(place.server, "Folder", "A", ws(place.server))
 		seen()
 		item.Parent = server.service "ServerStorage"
 		expect(seen()):toEqual { "removed A" }
@@ -133,9 +131,7 @@ describe("the order of one frame in a multiplayer place", function()
 		local server, ada = place.server.engine, place.client("client-1").engine
 		local items: { [string]: Roblox.Instance } = {}
 		for _, name in { "Stored", "Destroyed" } do
-			local item = server.newInstance "Folder"
-			item.Name, item.Parent = name, server.service "Workspace"
-			items[name] = item
+			items[name] = make(place.server, "Folder", name, ws(place.server))
 		end
 		place.sleep(0.1)
 		local event = assert(ada.service("ReplicatedStorage"):FindFirstChild "Event")
@@ -151,10 +147,8 @@ describe("the order of one frame in a multiplayer place", function()
 
 	it("resolves what the server still holds and refuses what was destroyed long before", function(own)
 		local place, fire, seen = watched(own)
-		local server = place.server.engine
-		local held, gone = server.newInstance "Folder", server.newInstance "Folder"
-		held.Name, gone.Name = "Held", "Gone"
-		held.Parent, gone.Parent = server.service "Workspace", server.service "Workspace"
+		local world = ws(place.server)
+		local held, gone = make(place.server, "Folder", "Held", world), make(place.server, "Folder", "Gone", world)
 		place.sleep(0.1)
 		local ada = place.client("client-1").engine
 		local copy = assert(ada.service("Workspace"):FindFirstChild "Gone")
@@ -167,12 +161,7 @@ describe("the order of one frame in a multiplayer place", function()
 		expect(seen()):toEqual { "event late Held nil nil" }
 		local function refused(body: () -> ())
 			body()
-			local ok, reason = pcall(function(): nil
-				place.sleep(0.1)
-				return nil
-			end)
-			expect(ok):toBe(false)
-			expect(tostring(reason)):toContain "unsupported_remote_argument: Gone was destroyed more than 1 second ago"
+			Brief.throws("unsupported_remote_argument: Gone was destroyed more than 1 second ago", place.sleep, 0.1)
 		end
 		refused(function()
 			fire("late", gone)
@@ -185,9 +174,7 @@ describe("the order of one frame in a multiplayer place", function()
 
 	it("sends in a step the work that was done before it", function(own)
 		local place, fire = watched(own)
-		local server = place.server.engine
-		local item = server.newInstance "Folder"
-		item.Name, item.Parent = "A", server.service "Workspace"
+		local item = make(place.server, "Folder", "A", ws(place.server))
 		fire("now", item)
 		place.step()
 		expect(printed(place, "client-1")):toEqual { "added A nil", "event now A nil Workspace" }
@@ -245,10 +232,9 @@ describe("the order of one frame in a multiplayer place", function()
 		local lines = printed(place, "client-1")
 		local expected: { string } = {}
 		for _ = 1, 2 do
-			table.insert(expected, "spawn Host PlayerGui")
-			table.insert(expected, "character Workspace")
-			table.insert(expected, "added Menu")
-			table.insert(expected, "copy Menu PlayerGui")
+			for _, line in { "spawn Host PlayerGui", "character Workspace", "added Menu", "copy Menu PlayerGui" } do
+				table.insert(expected, line)
+			end
 			table.insert(expected, "badge Badge Menu")
 		end
 		expect(table.move(lines, before + 1, #lines, 1, {})):toEqual(expected)
@@ -272,20 +258,14 @@ describe("the order of one frame in a multiplayer place", function()
 		expect(#copy:GetChildren()):toBe(3)
 		assert(box:FindFirstChild "Gone"):Destroy()
 		assert(box:FindFirstChild "Moved").Parent = server.service "ServerStorage"
-		local late = server.newInstance "Folder"
-		late.Name, late.Parent = "Late", box
+		make(place.server, "Folder", "Late", box)
 		place.sleep(0.1)
 		expect(#copy:GetChildren()):toBe(3)
 		box.Parent = server.service "Workspace"
 		place.sleep(0.1)
 		expect(client.service("ReplicatedFirst"):FindFirstChild "Box"):toBe(nil)
 		local arrived = assert(client.service("Workspace"):FindFirstChild "Box")
-		local names: { string } = {}
-		for _, child in arrived:GetChildren() do
-			table.insert(names, tostring(child.Name))
-		end
-		table.sort(names)
-		expect(names):toEqual { "Late", "Stays" }
+		expect(W.names(arrived:GetChildren())):toEqual { "Late", "Stays" }
 	end)
 
 	it("raises for modules that require each other, on every actor", function(own)

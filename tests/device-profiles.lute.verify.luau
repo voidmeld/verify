@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
 local Client = require "./client-probe"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
@@ -48,9 +49,8 @@ describe("named device profiles", function()
 			true,
 			true,
 		}
-		local ok, reason: unknown = pcall(Profiles.get, "tablet")
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "console, desktop, phone_landscape, phone_portrait, tablet_landscape, tablet_portrait"
+		local listed = "console, desktop, phone_landscape, phone_portrait, tablet_landscape, tablet_portrait"
+		Brief.throws(listed, Profiles.get, "tablet")
 	end)
 
 	it("applies a profile to the simulated device service of a booted place", function(own)
@@ -135,23 +135,21 @@ describe("named device profiles", function()
 		local engine = bridge.placeEngine()
 		local runtime = Client.runtime(own, bridge, engine, "Device")
 		local simulator = engine.service "StudioDeviceSimulatorService"
-		local method = engine.environment.method
-		local function active(): unknown
-			local id = method(simulator, "GetDeviceAsync")(simulator)
-			return id
+		local function call(name: string, ...: unknown): unknown
+			return (engine.environment.method(simulator, name)(simulator, ...))
 		end
-		expect(active()):toBe "default"
-		method(simulator, "SetDeviceAsync")(simulator, "xbox")
-		expect(active()):toBe "xbox"
-		method(simulator, "SetDeviceAsync")(simulator, "iphone_14")
-		expect(active()):toBe "iphone_14"
-		method(simulator, "StopSimulationAsync")(simulator)
-		expect(active()):toBe "default"
+		expect(call "GetDeviceAsync"):toBe "default"
+		call("SetDeviceAsync", "xbox")
+		expect(call "GetDeviceAsync"):toBe "xbox"
+		call("SetDeviceAsync", "iphone_14")
+		expect(call "GetDeviceAsync"):toBe "iphone_14"
+		call "StopSimulationAsync"
+		expect(call "GetDeviceAsync"):toBe "default"
 		expect(runtime.device().id):toBe "desktop"
 		expect(runtime.device().viewport):toEqual { 800, 600 }
-		method(simulator, "SetDeviceAsync")(simulator, "xbox")
-		method(simulator, "SetDeviceAsync")(simulator, "default")
-		expect(active()):toBe "default"
+		call("SetDeviceAsync", "xbox")
+		call("SetDeviceAsync", "default")
+		expect(call "GetDeviceAsync"):toBe "default"
 		expect(runtime.device().viewport):toEqual { 800, 600 }
 	end)
 
@@ -164,8 +162,7 @@ describe("named device profiles", function()
 		local input, gui = engine.service "UserInputService", engine.service "GuiService"
 		local camera = assert(engine.service("Workspace"):FindFirstChildOfClass "Camera")
 		local function call(name: string, ...: unknown): unknown
-			local answer = environment.method(simulator, name)(simulator, ...)
-			return answer
+			return (environment.method(simulator, name)(simulator, ...))
 		end
 		environment.poke(input, "GamepadEnabled", true)
 		expect((pcall(runtime.device))):toBe(false)

@@ -9,7 +9,7 @@ local Verify = require "../src/core"
 local Gate = require "../src/gate"
 local Kit = require "./lib/benchmark-fixture"
 type Timeline = Kit.Timeline
-type Extra = Kit.Extra
+local failedWith = Kit.failedWith
 local timeline, frozen, spec, execute, makeBaseline = Kit.timeline, Kit.frozen, Kit.spec, Kit.execute, Kit.makeBaseline
 
 describe("benchmark collections, normalization, judgment, hooks and heap", function()
@@ -48,17 +48,17 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		}
 	end
 
-	local function executeCollection(options: Benchmark.Collection): Verify.Report
+	local function executeCollection(options: Benchmark.Collection): Verify.CaseResult
 		local harness = Verify.createHarness { now = frozen }
 		harness:case("group", Benchmark.collection(options))
-		return harness:run { executor = "bench-test" }
+		return harness:run({ executor = "bench-test" }).results[1]
 	end
 
 	it("checks collection yardstick, retries invalid calibration, validates bounds and binds gate digest", function()
-		local passed = executeCollection(collection({ 1, 1, 1, 1 }, 0.2)).results[1]
+		local passed = executeCollection(collection({ 1, 1, 1, 1 }, 0.2))
 		assert(passed.status == "passed" and #assert(passed.evidence).measurements == 2)
 
-		local drifted = executeCollection(collection({ 1, 1, 3, 3 }, 0.2)).results[1]
+		local drifted = executeCollection(collection({ 1, 1, 3, 3 }, 0.2))
 		assert(drifted.status == "unsupported" and #assert(drifted.evidence).measurements == 2)
 		expect(drifted.missingCapabilities):toEqual { "measurement:yardstick_drift" }
 		local raw = Benchmark.collect(collection({ 1, 1, 3, 3 }, 0.2))
@@ -82,7 +82,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		expect(rounded(attempts[1].yardstickAfter)):toEqual { 3, 3 }
 		expect(rounded(attempts[1].results[1].samples)):toEqual { 2, 2, 2, 2 }
 
-		local rep = executeCollection(collection({ 1, 1, 3, 3, 1, 1, 1, 1 }, 0.2, 2)).results[1]
+		local rep = executeCollection(collection({ 1, 1, 3, 3, 1, 1, 1, 1 }, 0.2, 2))
 		local art = rep.artifacts[1]
 		assert(rep.status == "passed" and art.name == "calibration-attempts.tsv")
 		expect(assert(art.content)):toContain "attempt\t1"
@@ -105,7 +105,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		end
 		assert(digest(nil) == digest(1) and digest(1) ~= digest(2) and digest(2) ~= digest(3))
 
-		local stillBad = executeCollection(collection({ 1, 1, 3, 3, 1, 1, 3, 3 }, 0.2, 2)).results[1]
+		local stillBad = executeCollection(collection({ 1, 1, 3, 3, 1, 1, 3, 3 }, 0.2, 2))
 		assert(stillBad.status == "unsupported" and #stillBad.artifacts == 1)
 		for _, bad in { 0, 5, 1.5, math.huge, math.nan } do
 			throws("calibrationAttempts", Benchmark.collect, collection({ 1, 1, 1, 1 }, 0.2, bad))
@@ -123,7 +123,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		expect(#assert(Benchmark.collect(slow).attempts)):toEqual(1)
 		local judged = collection({ 1, 1, 1, 1 }, 0.2, 2)
 		judged.benchmarks[1].budget = { p95 = 1 }
-		expect(executeCollection(judged).results[1].status):toEqual "failed"
+		expect(executeCollection(judged).status):toEqual "failed"
 	end)
 
 	it("supplies collection yardstick to judges and baselines, and validates collection structure", function()
@@ -148,23 +148,21 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		local c1, c2 = assert(raw.results[1].comparison), assert(raw.results[2].comparison)
 		assert(c1.normalized and not c1.regressed and c2.regressed)
 		expect(c1.observed):toBeCloseTo(2, 1e-9)
-		expect(executeCollection(collection({ 1, 1, 1, 1 }, 5)).results[1].status):toEqual "passed"
+		expect(executeCollection(collection({ 1, 1, 1, 1 }, 5)).status):toEqual "passed"
 
 		local judged, drifting = 0, collection({ 1, 1, 3, 3 }, 0.2)
 		drifting.benchmarks[1].judge = function()
 			judged += 1
 			return nil
 		end
-		assert(executeCollection(drifting).results[1].status == "unsupported" and judged == 0)
+		assert(executeCollection(drifting).status == "unsupported" and judged == 0)
 
 		local refusing = collection({ 1, 1, 1, 1 }, 5)
 		refusing.benchmarks[2].judge = function(v)
 			assert(type(v.yardstickAfter) == "table")
 			return if #v.yardstickAfter == 2 then "own rule refused" else nil
 		end
-		local refused = executeCollection(refusing).results[1]
-		expect(refused.status):toEqual "failed"
-		expect(refused.failures[1].message):toContain "own rule refused"
+		failedWith(executeCollection(refusing), "own rule refused")
 
 		local owned = collection({ 1, 1, 1, 1 }, 0.2)
 		owned.benchmarks[1].yardstick = owned.yardstick
@@ -199,9 +197,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 		assert(#slower.invalid == 0 and held.normalized and not held.regressed)
 		expect(held.observed):toBeCloseTo(2, 1e-9)
 
-		local regressed = execute(measured(8, { 2, 2 }, 1)).results[1]
-		expect(regressed.status):toEqual "failed"
-		expect(regressed.failures[1].message):toContain "yardstick-normalized baseline"
+		failedWith(execute(measured(8, { 2, 2 }, 1)).results[1], "yardstick-normalized baseline")
 
 		local unnorm = measured(4, { 2, 2 }, 1)
 		assert(unnorm.baseline).yardstick = nil
@@ -262,13 +258,11 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 			end
 			return if peak > 5 then ("a sample reached %g"):format(peak) else nil
 		end)).results[1]
-		expect(refused.status):toEqual "failed"
-		expect(refused.failures[1].message):toContain "refused by its judge: a sample reached 9"
+		failedWith(refused, "refused by its judge: a sample reached 9")
 		local raising = execute(judged(function()
 			error "judge broke"
 		end)).results[1]
-		expect(raising.status):toEqual "failed"
-		expect(raising.failures[1].message):toContain "judge raised"
+		failedWith(raising, "judge raised")
 		local skipped, unstable = 0, spec(timeline(), { 1, 1, 1, 1, 1, 1, 9, 9 }, { maxSpread = 0.5 })
 		unstable.judge = function()
 			skipped += 1
@@ -349,9 +343,7 @@ describe("benchmark collections, normalization, judgment, hooks and heap", funct
 			unit = "kilobytes",
 		}
 		expect(execute(withHeap({ 100, 120 }, 50)).results[1].status):toEqual "passed"
-		local grew = execute(withHeap({ 100, 400 }, 50)).results[1]
-		expect(grew.status):toEqual "failed"
-		expect(grew.failures[1].message):toContain "heap grew 300 kilobytes"
+		failedWith(execute(withHeap({ 100, 400 }, 50)).results[1], "heap grew 300 kilobytes")
 		local unsup = execute(withHeap({}, nil)).results[1]
 		expect(unsup.status):toEqual "unsupported"
 		expect(unsup.missingCapabilities):toEqual { "measurement:heap_unsupported" }

@@ -6,36 +6,28 @@ local Host = require "./fake-host"
 local Verify = require "../src/core"
 local ReportModel = require "../src/core/report"
 local Kit = require "./lib/execution-fixture"
-local passing, failing, withPolicy, statusOf, hasFact, factDetail =
-	Kit.passing, Kit.failing, Kit.withPolicy, Kit.statusOf, Kit.hasFact, Kit.factDetail
+type Take = () -> Verify.PlanBatch?
+type Deliver = (number, Verify.BatchOutcome) -> ()
+
+local PLAN, QUEUE_PLAN, UNITS, failingUnit = Kit.PLAN, Kit.QUEUE_PLAN, Kit.UNITS, Kit.failingUnit
+local run, withPolicy, statusOf, hasFact, factDetail =
+	Kit.run, Kit.withPolicy, Kit.statusOf, Kit.hasFact, Kit.factDetail
 local function noop() end
 
-local UNITS: { [string]: Host.UnitRun } = {
-	["alpha/one"] = passing "alpha one",
-	["alpha/two"] = passing "alpha two",
-	["beta/one"] = passing "beta one",
-	["gamma/one"] = passing "gamma one",
-}
-local PLAN: Verify.PlanDraft = {
-	id = "example",
-	units = {
-		{ id = "alpha/one", locator = "alpha/one.verify.luau", group = "alpha" },
-		{ id = "alpha/two", locator = "alpha/two.verify.luau", group = "alpha" },
-		{ id = "beta/one", locator = "beta/one.verify.luau", group = "beta" },
-		{ id = "gamma/one", locator = "gamma/one.verify.luau", group = "gamma" },
-	},
-}
-local QUEUE_PLAN: Verify.PlanDraft = { id = "queued-example", units = {} }
-for _, entry in PLAN.units do
-	table.insert(QUEUE_PLAN.units, { id = entry.id, locator = entry.locator })
+local function note(list: { string }, text: string): () -> ()
+	return function()
+		table.insert(list, text)
+	end
+end
+
+local function raising(message: string): () -> ()
+	return function()
+		error(message, 0)
+	end
 end
 
 local function queued(host: Verify.Host): Verify.Host
-	host.runQueue = function(
-		_parallel: number,
-		take: () -> Verify.PlanBatch?,
-		deliver: (number, Verify.BatchOutcome) -> ()
-	)
+	host.runQueue = function(_parallel: number, take: Take, deliver: Deliver)
 		while true do
 			local batch = take()
 			if batch == nil then
@@ -50,11 +42,7 @@ end
 describe("queued execution", function()
 	it("preserves ordering, fail-fast, cancellation, deadlines, retries and rejects bad queue outcomes", function()
 		local revHost = queued(Host.create { units = UNITS })
-		revHost.runQueue = function(
-			_parallel: number,
-			take: () -> Verify.PlanBatch?,
-			deliver: (number, Verify.BatchOutcome) -> ()
-		)
+		revHost.runQueue = function(_parallel: number, take: Take, deliver: Deliver)
 			local pending: { Verify.PlanBatch } = {}
 			while true do
 				local batch = take()
@@ -68,14 +56,13 @@ describe("queued execution", function()
 			end
 		end
 		local actual = Verify.execute(QUEUE_PLAN, revHost, { batchCount = 4, parallel = 2 })
-		local expected = Verify.execute(QUEUE_PLAN, Host.create { units = UNITS }, { batchCount = 4, parallel = 1 })
+		local expected = run(QUEUE_PLAN, { units = UNITS }, { batchCount = 4, parallel = 1 })
 		expect(ReportModel.canonical(actual.report)):toEqual(ReportModel.canonical(expected.report))
 		for i, attempt in actual.attempts do
 			expect(attempt.batchIndex):toEqual(i)
 		end
 
-		local failUnits = table.clone(UNITS)
-		failUnits["alpha/one"] = failing "alpha one"
+		local failUnits = failingUnit "alpha/one"
 		local ff = Verify.execute(
 			withPolicy(QUEUE_PLAN, { failFast = true }),
 			queued(Host.create { units = failUnits }),
@@ -120,11 +107,7 @@ describe("queued execution", function()
 
 		local extraHost = queued(Host.create { units = UNITS })
 		local dispatch = assert(extraHost.runQueue)
-		extraHost.runQueue = function(
-			parallel: number,
-			take: () -> Verify.PlanBatch?,
-			deliver: (number, Verify.BatchOutcome) -> ()
-		)
+		extraHost.runQueue = function(parallel: number, take: Take, deliver: Deliver)
 			deliver(99, { status = "faulted", detail = "foreign outcome" })
 			dispatch(parallel, take, deliver)
 		end
@@ -143,7 +126,7 @@ end)
 
 describe("focused runs, equivalence and capability negotiation", function()
 	it("distinguishes focused vs complete runs and preserves equivalence across parallelism", function()
-		local focused = Verify.execute(PLAN, Host.create { units = UNITS }, { selection = { ids = { "beta/one" } } })
+		local focused = run(PLAN, { units = UNITS }, { selection = { ids = { "beta/one" } } })
 		assert(
 			not focused.provenance.complete
 				and focused.provenance.unitCount == 1
@@ -153,38 +136,33 @@ describe("focused runs, equivalence and capability negotiation", function()
 		)
 		expect(factDetail(focused, "focused-run")):toContain "is not the plan"
 
-		local whole = Verify.execute(PLAN, Host.create { units = UNITS })
+		local whole = run(PLAN, { units = UNITS })
 		assert(
 			whole.provenance.complete
 				and whole.provenance.unitCount == whole.provenance.planUnitCount
 				and not hasFact(whole, "focused-run")
 		)
 
-		local all = Verify.execute(
+		local all = run(
 			PLAN,
-			Host.create { units = UNITS },
+			{ units = UNITS },
 			{ selection = { ids = { "alpha/one", "alpha/two", "beta/one", "gamma/one" } } }
 		)
 		assert(all.provenance.complete and not hasFact(all, "focused-run"))
-		expect(
-			Verify.execute(PLAN, Host.create { units = UNITS }, { selection = { tags = { "slow" } } }).provenance.complete
-		):toEqual(false)
+		expect(run(PLAN, { units = UNITS }, { selection = { tags = { "slow" } } }).provenance.complete):toEqual(false)
 
 		for _, fails in { false, true } do
-			local units = table.clone(UNITS)
-			if fails then
-				units["beta/one"] = failing "beta one"
-			end
-			local serial = Verify.execute(PLAN, Host.create { units = units }, { batchCount = 1, parallel = 1 })
+			local units = if fails then failingUnit "beta/one" else UNITS
+			local serial = run(PLAN, { units = units }, { batchCount = 1, parallel = 1 })
 			assert(
 				serial.provenance.parallelism == 1
 					and serial.report.passed == (if fails then 3 else 4)
 					and serial.report.failed == (if fails then 1 else 0)
 			)
 			for count = 2, 5 do
-				local par = Verify.execute(
+				local par = run(
 					PLAN,
-					Host.create { units = units, maxParallelBatches = count, completionOrder = "reverse" },
+					{ units = units, maxParallelBatches = count, completionOrder = "reverse" },
 					{ batchCount = count, parallel = count }
 				)
 				expect(ReportModel.canonical(par.report)):toEqual(ReportModel.canonical(serial.report))
@@ -194,11 +172,7 @@ describe("focused runs, equivalence and capability negotiation", function()
 			end
 		end
 
-		local capped = Verify.execute(
-			PLAN,
-			Host.create { units = UNITS, maxParallelBatches = 2 },
-			{ batchCount = 4, parallel = 8 }
-		)
+		local capped = run(PLAN, { units = UNITS, maxParallelBatches = 2 }, { batchCount = 4, parallel = 8 })
 		assert(capped.provenance.parallelism == 2 and capped.report.passed == 4)
 	end)
 
@@ -221,20 +195,20 @@ describe("focused runs, equivalence and capability negotiation", function()
 				and #host.dispatched == 1
 		)
 
-		local declared = Verify.execute(PLAN, Host.create { units = UNITS, capabilities = { "in-memory", "worker" } })
+		local declared = run(PLAN, { units = UNITS, capabilities = { "in-memory", "worker" } })
 		expect(declared.capabilities):toEqual { "in-memory", "worker" }
 		expect(declared.report.capabilities):toEqual { "in-memory", "worker" }
 
 		local unservable = table.clone(PLAN)
 		unservable.requires = { "engine-datamodel" }
-		local unsup = Verify.execute(unservable, Host.create { units = UNITS })
+		local unsup = run(unservable, { units = UNITS })
 		assert(unsup.report.unsupported == 4 and unsup.report.passed == 0 and hasFact(unsup, "plan-capability-missing"))
 	end)
 end)
 
 describe("provenance, artifacts and fixtures", function()
 	it("stamps provenance, routes artifacts through sinks and attributes fake-host locators", function()
-		local exec = Verify.execute(PLAN, Host.create { units = UNITS })
+		local exec = run(PLAN, { units = UNITS })
 		local env = exec.report.environment
 		assert(
 			env["verify.plan"] == "example"
@@ -252,11 +226,11 @@ describe("provenance, artifacts and fixtures", function()
 			end,
 		}
 		local singlePlan: Verify.PlanDraft = { id = "p", units = { { id = "alpha/one", locator = "a.verify.luau" } } }
-		local routed = Verify.execute(singlePlan, Host.create { units = emitUnits, artifactPrefix = "store://" })
+		local routed = run(singlePlan, { units = emitUnits, artifactPrefix = "store://" })
 		local art = routed.report.results[1].artifacts[1]
 		assert(art.reference == "store://a.verify.luau::emits/trace.json" and art.mediaType == "application/json")
 
-		local refused = Verify.execute(singlePlan, Host.create { units = emitUnits, artifactFailsFor = "trace" })
+		local refused = run(singlePlan, { units = emitUnits, artifactFailsFor = "trace" })
 		assert(
 			refused.report.results[1].artifacts[1].reference == "trace.json"
 				and hasFact(refused, "artifact-sink-failed")
@@ -269,14 +243,11 @@ describe("provenance, artifacts and fixtures", function()
 				{ id = "alpha/two", locator = "alpha/two.verify.luau" },
 			},
 		}
-		local attr = Verify.execute(
-			attrPlan,
-			Host.create { units = {
-				["alpha/one"] = function(h)
-					h:case("runs", noop)
-				end,
-			} }
-		)
+		local attr = run(attrPlan, { units = {
+			["alpha/one"] = function(h)
+				h:case("runs", noop)
+			end,
+		} })
 		assert(
 			attr.report.results[1].source == "alpha/one.verify.luau"
 				and attr.report.results[2].source == "alpha/two.verify.luau"
@@ -288,28 +259,14 @@ describe("provenance, artifacts and fixtures", function()
 		"acquires and releases fixtures LIFO, aborts on setup failure and keeps releasing after cleanup failure",
 		function()
 			local order: { string } = {}
-			local ok = Verify.execute(PLAN, Host.create { units = UNITS }, {
-				fixtures = {
-					{
-						name = "outer",
-						acquire = function()
-							table.insert(order, "acquire outer")
-						end,
-						release = function()
-							table.insert(order, "release outer")
-						end,
-					},
-					{
-						name = "inner",
-						acquire = function()
-							table.insert(order, "acquire inner")
-						end,
-						release = function()
-							table.insert(order, "release inner")
-						end,
-					},
-				},
-			})
+			local function noted(name: string): Verify.Fixture
+				return {
+					name = name,
+					acquire = note(order, "acquire " .. name),
+					release = note(order, "release " .. name),
+				}
+			end
+			local ok = run(PLAN, { units = UNITS }, { fixtures = { noted "outer", noted "inner" } })
 			expect(order):toEqual { "acquire outer", "acquire inner", "release inner", "release outer" }
 			expect(ok.report.passed):toEqual(4)
 
@@ -323,12 +280,7 @@ describe("provenance, artifacts and fixtures", function()
 							released = true
 						end,
 					},
-					{
-						name = "broken",
-						acquire = function()
-							error("no environment", 0)
-						end,
-					},
+					{ name = "broken", acquire = raising "no environment" },
 				},
 			})
 			assert(#host.dispatched == 0 and released and hasFact(setupFail, "fixture-setup-failed"))
@@ -343,29 +295,11 @@ describe("provenance, artifacts and fixtures", function()
 			)
 
 			local releases: { string } = {}
-			local cleanFail = Verify.execute(PLAN, Host.create { units = UNITS }, {
+			local cleanFail = run(PLAN, { units = UNITS }, {
 				fixtures = {
-					{
-						name = "outer",
-						acquire = noop,
-						release = function()
-							table.insert(releases, "outer")
-						end,
-					},
-					{
-						name = "middle",
-						acquire = noop,
-						release = function()
-							error("release refused", 0)
-						end,
-					},
-					{
-						name = "inner",
-						acquire = noop,
-						release = function()
-							table.insert(releases, "inner")
-						end,
-					},
+					{ name = "outer", acquire = noop, release = note(releases, "outer") },
+					{ name = "middle", acquire = noop, release = raising "release refused" },
+					{ name = "inner", acquire = noop, release = note(releases, "inner") },
 				},
 			})
 			expect(releases):toEqual { "inner", "outer" }

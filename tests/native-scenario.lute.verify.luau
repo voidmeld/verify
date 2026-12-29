@@ -60,15 +60,9 @@ local function drive(own: (() -> ...unknown) -> (), directory: string): Lute.Stu
 			end
 			return answered(finished == true and ok == true, tostring(reply))
 		end,
-		play = function(): Lute.StudioResponse
-			return answered(true, "ok")
-		end,
-		capture = function(): Lute.StudioResponse
-			return answered(true, "captured")
-		end,
-		console = function(): Lute.StudioResponse
-			return answered(true, "")
-		end,
+		play = PF.const(answered(true, "ok")),
+		capture = PF.const(answered(true, "captured")),
+		console = PF.const(answered(true, "")),
 	}
 	local options = Conformance.options(directory)
 	options.now = scheduler.clock

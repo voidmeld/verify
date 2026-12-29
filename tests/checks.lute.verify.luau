@@ -23,11 +23,6 @@ end
 local function parse(source: string)
 	return parser.parse(source).root
 end
-local function ret(v: unknown): () -> unknown
-	return function()
-		return v
-	end
-end
 
 it("passes the complete maintained file list to one parallel lint invocation", function()
 	local lint, paths, cmds: { { string } } = require "../src/checks/lint-repository", {}, {}
@@ -161,7 +156,7 @@ end)
 
 fCase("checks public surface detects undocumented stale failed and nested exports", function(root)
 	local api, more = root .. "/api.md", root .. "/more.md"
-	local pkgs: { Surface.Package } = { { prefix = "Sample", entry = root .. "/init.luau", load = ret { run = noop } } }
+	local pkgs: { Surface.Package } = { { prefix = "Sample", entry = root .. "/init.luau", load = val { run = noop } } }
 	local function surf(docs: string | { string }): { string }
 		return Checks.publicSurface { docs = docs, packages = pkgs }
 	end
@@ -170,14 +165,14 @@ fCase("checks public surface detects undocumented stale failed and nested export
 	F.write(root, "api.md", "### `Sample.stale`\n")
 	local stale = #surf(api)
 	F.writeTree(root, { ["api.md"] = "### `Sample.run`\n", ["more.md"] = "### `Sample.stop`\n" })
-	pkgs[1].load = ret { run = noop, stop = noop }
+	pkgs[1].load = val { run = noop, stop = noop }
 	local pages = { api, more }
 	eq({ ok, stale, #surf(pages), (pcall(surf, {})) }, { 0, 2, 0, false })
 	eq(surf(api), { "Sample.stop is exported but undocumented" })
 	F.write(root, "more.md", "### `Sample.stop`\n### `Sample.run`\n")
 	eq(surf(pages), { `Sample.run is documented in {api} and {more}` })
 	F.write(root, "api.md", "`Sample.nested.call` `Sample.Item`\n")
-	pkgs[1].load = ret { nested = { call = noop } }
+	pkgs[1].load = val { nested = { call = noop } }
 	be(#Checks.publicSurface {
 		docs = api,
 		packages = pkgs,

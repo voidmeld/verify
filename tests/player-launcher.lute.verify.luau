@@ -13,7 +13,6 @@ local Verify = require "../src/core"
 local Player = require "../src/lute/player"
 local Channel = require "../src/roblox/report-channel"
 local fs = require "@std/fs"
-local Files = require "../src/lute/files"
 local Platform = require "../src/lute/platform"
 local system = require "@std/system"
 
@@ -30,13 +29,9 @@ local function reportBytes(runId: string): string
 	return table.concat(lines, "\n") .. "\n"
 end
 
-local function fixture(bytes: string): (Player.Backend, {
-	closed: boolean,
-	alive: boolean,
-	bytes: string,
-	cleanupFails: boolean,
-	address: string,
-})
+type State = { closed: boolean, alive: boolean, bytes: string, cleanupFails: boolean, address: string }
+
+local function fixture(bytes: string): (Player.Backend, State)
 	local state = { closed = false, alive = true, bytes = bytes, cleanupFails = false, address = "" }
 	local now = 0
 	local backend: Player.Backend = {
@@ -65,6 +60,31 @@ local function fixture(bytes: string): (Player.Backend, {
 	return backend, state
 end
 
+type Extra = { deadlineSeconds: number?, reportIntervalSeconds: number?, logPath: string? }
+
+local function run(backend: Player.Backend, readReport: Player.ReadReport?, extra: Extra?)
+	local settings: Extra = extra or {}
+	return Player.run {
+		placeId = 123,
+		runId = "new",
+		backend = backend,
+		readReport = readReport,
+		deadlineSeconds = settings.deadlineSeconds,
+		reportIntervalSeconds = settings.reportIntervalSeconds,
+		logPath = settings.logPath,
+	}
+end
+
+local function closesWith(status: string, bytes: string, prepare: ((State) -> ())?, deadlineSeconds: number?)
+	local backend, state = fixture(bytes)
+	if prepare ~= nil then
+		prepare(state)
+	end
+	local outcome = run(backend, nil, { deadlineSeconds = deadlineSeconds })
+	expect(outcome.status):toBe(status)
+	expect(state.closed):toBe(true)
+end
+
 describe("Player launcher", function()
 	it("uses the documented deep link and percent encodes launch data", function()
 		local address = Player.url(123, "run&+#")
@@ -86,7 +106,7 @@ describe("Player launcher", function()
 	end)
 	it("collects a bound report and closes its client", function()
 		local backend, state = fixture(reportBytes "new")
-		local outcome = Player.run { placeId = 123, runId = "new", backend = backend }
+		local outcome = run(backend)
 		expect(outcome.status):toBe "returned"
 		if outcome.status == "returned" then
 			expect(Verify.decode(outcome.report).passed):toBe(1)
@@ -94,27 +114,18 @@ describe("Player launcher", function()
 		expect(state.closed):toBe(true)
 	end)
 	it("rejects reports from another run and still closes", function()
-		local backend, state = fixture(reportBytes "old")
-		local outcome = Player.run { placeId = 123, runId = "new", backend = backend }
-		expect(outcome.status):toBe "faulted"
-		expect(state.closed):toBe(true)
+		closesWith("faulted", reportBytes "old")
 	end)
 	it("rejects conflicting reports instead of selecting a convenient success", function()
-		local bytes = reportBytes "new"
-		local backend, state = fixture(bytes .. "VERIFY_REPORT|{}\n")
-		expect(Player.run({ placeId = 123, runId = "new", backend = backend }).status):toBe "faulted"
-		expect(state.closed):toBe(true)
+		closesWith("faulted", reportBytes "new" .. "VERIFY_REPORT|{}\n")
 	end)
 	it("times out incomplete output and closes the client", function()
-		local backend, state = fixture "VERIFY_REPORT|chunk|1/2|partial\n"
-		expect(Player.run({ placeId = 123, runId = "new", backend = backend, deadlineSeconds = 1 }).status):toBe "timed_out"
-		expect(state.closed):toBe(true)
+		closesWith("timed_out", "VERIFY_REPORT|chunk|1/2|partial\n", nil, 1)
 	end)
 	it("fails if the client disappears before reporting", function()
-		local backend, state = fixture ""
-		state.alive = false
-		expect(Player.run({ placeId = 123, runId = "new", backend = backend }).status):toBe "faulted"
-		expect(state.closed):toBe(true)
+		closesWith("faulted", "", function(state)
+			state.alive = false
+		end)
 	end)
 	it("rejects a complete report delivered after the deadline", function()
 		local backend, state = fixture(reportBytes "new")
@@ -128,7 +139,8 @@ describe("Player launcher", function()
 			end
 			return session
 		end
-		expect(Player.run({ placeId = 123, runId = "new", backend = backend, deadlineSeconds = 1 }).status):toBe "timed_out"
+		local outcome = run(backend, nil, { deadlineSeconds = 1 })
+		expect(outcome.status):toBe "timed_out"
 		expect(state.closed):toBe(true)
 	end)
 	it("reports launch failure without inventing a session", function()
@@ -136,20 +148,17 @@ describe("Player launcher", function()
 		backend.launch = function(_address: string, _deadline: number): Player.Session
 			error("launch failed", 0)
 		end
-		expect(Player.run({ placeId = 123, runId = "new", backend = backend }).status):toBe "faulted"
+		expect(run(backend).status):toBe "faulted"
 		expect(state.closed):toBe(false)
 	end)
-	it("saves requested raw log evidence before cleanup", function()
+	it("saves requested raw log evidence before cleanup", function(_, context)
 		local bytes = reportBytes "new"
 		local backend, state = fixture(bytes)
-		local directory = Files.claimDirectory(Files.temporary "verify-player-test")
-		local path = directory .. "/host.log"
-		local result = Player.run { placeId = 123, runId = "new", backend = backend, logPath = path }
+		local path = temporary(context, "verify-player-test") .. "/host.log"
+		local result = run(backend, nil, { logPath = path })
 		expect(result.status):toBe "returned"
 		expect(fs.readFileToString(path)):toBe(bytes)
 		expect(state.closed):toBe(true)
-		fs.remove(path)
-		fs.removeDirectory(directory)
 	end)
 	it("tells an idle tray Player apart from a running one", function()
 		local listing = table.concat({
@@ -170,7 +179,7 @@ describe("Player launcher", function()
 	it("cleanup failure cannot turn into success", function()
 		local backend, state = fixture(reportBytes "new")
 		state.cleanupFails = true
-		expect(Player.run({ placeId = 123, runId = "new", backend = backend }).status):toBe "faulted"
+		expect(run(backend).status):toBe "faulted"
 	end)
 
 	it("refuses the reference launcher on Windows and reports the Player host unsupported", function(_, caseContext)
@@ -234,13 +243,7 @@ describe("Player report channel", function()
 		local entries, readReport = store()
 		entries.entries.new = Wire.encode(envelope "new")
 		entries.readyAfter = 3
-		local outcome = Player.run {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			readReport = readReport,
-			reportIntervalSeconds = 5,
-		}
+		local outcome = run(backend, readReport, { reportIntervalSeconds = 5 })
 		expect(outcome.status):toBe "returned"
 		if outcome.status == "returned" then
 			expect(Verify.decode(outcome.report).passed):toBe(1)
@@ -256,21 +259,16 @@ describe("Player report channel", function()
 		local backend, state = logless()
 		local entries, readReport = store()
 		entries.entries.new = envelope "new"
-		local outcome = Player.run { placeId = 123, runId = "new", backend = backend, readReport = readReport }
+		local outcome = run(backend, readReport)
 		expect(outcome.status):toBe "returned"
 		expect(state.closed):toBe(true)
 	end)
 	it("rejects a report bound to another run id and still closes", function()
 		local backend, state = logless()
 		local _, readReport = store()
-		local outcome = Player.run {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			readReport = function(_runId: string, deadline: number): unknown
-				return readReport("old", deadline) or Wire.encode(envelope "old")
-			end,
-		}
+		local outcome = run(backend, function(_runId: string, deadline: number): unknown
+			return readReport("old", deadline) or Wire.encode(envelope "old")
+		end)
 		expect(outcome.status):toBe "faulted"
 		expect(outcome.detail):toContain "run identity mismatch"
 		expect(state.closed):toBe(true)
@@ -279,29 +277,14 @@ describe("Player report channel", function()
 		local values: { unknown } = { "not json", "[]", { runId = "new", report = {} }, { report = {} }, 7 }
 		for _, value in values do
 			local backend, state = logless()
-			local outcome = Player.run {
-				placeId = 123,
-				runId = "new",
-				backend = backend,
-				readReport = function(): unknown
-					return value
-				end,
-			}
-			expect(outcome.status):toBe "faulted"
+			expect(run(backend, constant(value)).status):toBe "faulted"
 			expect(state.closed):toBe(true)
 		end
 	end)
 	it("times out cleanly when the channel never holds the report", function()
 		local backend, state = logless()
 		local entries, readReport = store()
-		local outcome = Player.run {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			readReport = readReport,
-			reportIntervalSeconds = 2,
-			deadlineSeconds = 10,
-		}
+		local outcome = run(backend, readReport, { reportIntervalSeconds = 2, deadlineSeconds = 10 })
 		expect(outcome.status):toBe "timed_out"
 		expect(outcome.detail):toContain "before its deadline"
 		expect(#entries.reads):toBe(5)
@@ -310,58 +293,35 @@ describe("Player report channel", function()
 	end)
 	it("rejects a report that the channel returns after the deadline", function()
 		local backend, state = logless()
-		local outcome = Player.run {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			deadlineSeconds = 1,
-			readReport = function(): unknown
-				backend.sleep(2)
-				return Wire.encode(envelope "new")
-			end,
-		}
+		local outcome = run(backend, function(): unknown
+			backend.sleep(2)
+			return Wire.encode(envelope "new")
+		end, { deadlineSeconds = 1 })
 		expect(outcome.status):toBe "timed_out"
 		expect(state.closed):toBe(true)
 	end)
 	it("faults when the channel raises or the Player exits before a report", function()
 		local backend, state = logless()
-		local raised = Player.run {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			readReport = function(): unknown
-				error("store unavailable", 0)
-			end,
-		}
+		local raised = run(backend, function(): unknown
+			error("store unavailable", 0)
+		end)
 		expect(raised.status):toBe "faulted"
 		expect(raised.detail):toContain "store unavailable"
 		expect(state.closed):toBe(true)
 		local exited, gone = logless()
 		gone.alive = false
 		local _, empty = store()
-		local outcome = Player.run { placeId = 123, runId = "new", backend = exited, readReport = empty }
+		local outcome = run(exited, empty)
 		expect(outcome.status):toBe "faulted"
 		expect(outcome.detail):toContain "exited without a complete report"
 	end)
 	it("refuses a log path or a bad interval with a report channel", function()
 		local backend = logless()
 		local _, readReport = store()
-		local withLog: Player.Options = {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			readReport = readReport,
-			logPath = "unused.log",
-		}
-		expect((pcall(Player.run, withLog))):toBe(false)
-		local stalled: Player.Options = {
-			placeId = 123,
-			runId = "new",
-			backend = backend,
-			readReport = readReport,
-			reportIntervalSeconds = 0,
-		}
-		expect((pcall(Player.run, stalled))):toBe(false)
+		local invalid: { Extra } = { { logPath = "unused.log" }, { reportIntervalSeconds = 0 } }
+		for _, extra in invalid do
+			expect({ extra, (pcall(run, backend, readReport, extra)) }):toEqual { extra, false }
+		end
 	end)
 end)
 

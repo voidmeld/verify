@@ -1,19 +1,13 @@
 --!strict
 
 local Test = require "./harness"
-local Lute = require "../src/lute"
+local PF = require "./lib/place-fixture"
 local Roblox = require "../src/roblox"
 local Frames = require "../src/roblox/datatypes/cframe"
 local Vectors = require "../src/roblox/datatypes/vector"
 
-local function fixture(own: (() -> ...unknown) -> ())
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	return bridge.placeEngine()
-end
-
 Test.it("attachment world transforms follow translated and rotated ancestral parts", function(own)
-	local engine = fixture(own)
+	local engine = PF.engine(own)
 	local frame, vector = engine.datatypes.CFrame, engine.datatypes.Vector3
 	local part = engine.newInstance "Part"
 	part.CFrame = frame.new(10, 20, 30) * frame.Angles(0, math.pi / 2, 0)
@@ -31,7 +25,7 @@ Test.it("attachment world transforms follow translated and rotated ancestral par
 end)
 
 Test.it("attachments on workspace terrain use world coordinates", function(own)
-	local engine = fixture(own)
+	local engine = PF.engine(own)
 	local workspace, vector = engine.service "Workspace", engine.datatypes.Vector3
 	local terrain = engine.newInstance("Terrain", true)
 	terrain.Parent = workspace
@@ -45,7 +39,7 @@ Test.it("attachments on workspace terrain use world coordinates", function(own)
 end)
 
 Test.it("nested and detached attachments use their nearest spatial ancestor", function(own)
-	local engine = fixture(own)
+	local engine = PF.engine(own)
 	local frame, vector = engine.datatypes.CFrame, engine.datatypes.Vector3
 	local model = engine.newInstance "Model"
 	model.WorldPivot = frame.new(10, 20, 30)
@@ -60,7 +54,7 @@ Test.it("nested and detached attachments use their nearest spatial ancestor", fu
 end)
 
 Test.it("world-space writes convert to local coordinates and retain rotation when moving", function(own)
-	local engine = fixture(own)
+	local engine = PF.engine(own)
 	local frame, vector = engine.datatypes.CFrame, engine.datatypes.Vector3
 	local part, attachment = engine.newInstance "Part", engine.newInstance "Attachment"
 	part.CFrame = frame.new(10, 20, 30) * frame.Angles(0, math.pi / 2, 0)
@@ -77,7 +71,7 @@ Test.it("world-space writes convert to local coordinates and retain rotation whe
 end)
 
 Test.it("prompt range uses the attachment world position instead of the origin", function(own)
-	local engine = fixture(own)
+	local engine = PF.engine(own)
 	local env, vector = engine.environment, engine.datatypes.Vector3
 	local player = engine.newInstance("Player", true)
 	local character = engine.newInstance "Model"
@@ -89,28 +83,21 @@ Test.it("prompt range uses the attachment world position instead of the origin",
 	attachment.Position, attachment.Parent = vector.new(0, 5, 0), part
 	local prompt = engine.newInstance "ProximityPrompt"
 	prompt.Enabled, prompt.MaxActivationDistance, prompt.Parent = true, 10, attachment
-	local shown = 0
-	env.event(prompt, "PromptShown"):Connect(function()
-		shown += 1
-	end)
-	local host = Roblox.promptHost.simulated(engine, {
-		player = player,
-		visible = function()
-			return true
-		end,
-	})
+	local bump, shown = PF.counter()
+	env.event(prompt, "PromptShown"):Connect(bump)
+	local host = Roblox.promptHost.simulated(engine, { player = player, visible = PF.const(true) })
 	own(function()
 		host:Disconnect()
 	end)
 	env.fire(engine.service "RunService", "Heartbeat", 0)
-	Test.expect(shown):toBe(0)
+	Test.expect(shown()):toBe(0)
 	root.Position = vector.new(0, 205, 0)
 	env.fire(engine.service "RunService", "Heartbeat", 0)
-	Test.expect(shown):toBe(1)
+	Test.expect(shown()):toBe(1)
 end)
 
 Test.it("a written position reads back exactly, whatever the position and rotation before", function(own)
-	local engine = fixture(own)
+	local engine = PF.engine(own)
 	local frame, vector = engine.datatypes.CFrame, engine.datatypes.Vector3
 	local random = engine.datatypes.Random.new(7)
 	local function point(): Vectors.Vector3Value

@@ -21,11 +21,16 @@ local AXIS_X: Point, AXIS_Y: Point, AXIS_Z: Point =
 local function unsupported(object: Instance, mechanism: string): never
 	error("unsupported_ui_layout: " .. object:GetFullName() .. " requires BillboardGui " .. mechanism, 0)
 end
-local function finite(v: number): boolean
-	return v == v and math.abs(v) < math.huge
+local function finite(...: number): boolean
+	for _, value in { ... } do
+		if value ~= value or math.abs(value) == math.huge then
+			return false
+		end
+	end
+	return true
 end
 local function point(v: Point): boolean
-	return finite(v.X) and finite(v.Y) and finite(v.Z)
+	return finite(v.X, v.Y, v.Z)
 end
 local function basis(v: Basis): boolean
 	return point(v.position) and point(v.right) and point(v.up) and point(v.back)
@@ -51,11 +56,9 @@ local function resolve(object: Instance, read: (Instance, string) -> unknown, ho
 	end
 	if
 		not basis(camera.basis)
-		or not finite(camera.viewport.X)
-		or not finite(camera.viewport.Y)
+		or not finite(camera.viewport.X, camera.viewport.Y, camera.fieldOfView)
 		or camera.viewport.X <= 0
 		or camera.viewport.Y <= 0
-		or not finite(camera.fieldOfView)
 		or camera.fieldOfView <= 0
 		or camera.fieldOfView >= 180
 	then
@@ -78,12 +81,8 @@ local function resolve(object: Instance, read: (Instance, string) -> unknown, ho
 	local onTop, light, maximum =
 		read(object, "AlwaysOnTop"), read(object, "LightInfluence"), read(object, "MaxDistance")
 	if
-		not finite(authored.X.Scale)
-		or not finite(authored.Y.Scale)
-		or not finite(authored.X.Offset)
-		or not finite(authored.Y.Offset)
-		or not finite(offset.X)
-		or not finite(offset.Y)
+		not finite(authored.X.Scale, authored.Y.Scale, authored.X.Offset, authored.Y.Offset)
+		or not finite(offset.X, offset.Y)
 		or not point(studs)
 		or not point(extents)
 		or not point(world)
@@ -118,15 +117,8 @@ local function resolve(object: Instance, read: (Instance, string) -> unknown, ho
 		Y = world.Y + worldExtents.Y * half(AXIS_Y),
 		Z = world.Z + worldExtents.Z * half(AXIS_Z),
 	}
-	local back = camera.basis.back
-	local depth = -(
-		(pos.X - eye.X) * back.X
-		+ (pos.Y - eye.Y) * back.Y
-		+ (pos.Z - eye.Z) * back.Z
-		+ dot(worldOffset, back)
-		+ studs.Z
-		+ extents.Z * half(back)
-	)
+	local back, away = camera.basis.back, { X = pos.X - eye.X, Y = pos.Y - eye.Y, Z = pos.Z - eye.Z }
+	local depth = -(dot(away, back) + dot(worldOffset, back) + studs.Z + extents.Z * half(back))
 	if depth <= 0 or maximum > 0 and depth > maximum then
 		return { x = 0, y = 0, width = 0, height = 0 }
 	end

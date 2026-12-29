@@ -23,8 +23,7 @@ export type FontConstructor = {
 
 local ENUMS = {}
 local BOLD = 600
-local fontEnums: { [unknown]: Enums } = {}
-Names.weak(fontEnums)
+local fontEnums = Names.weak<<unknown, Enums>>()
 
 local FontKind = Names.behavior("Font", { quoted = true })
 

@@ -52,9 +52,7 @@ describe("luminance planes", function()
 		local padded = Luma.plane(2, 2, buffer.fromstring "\1\2\99\3\4", 3)
 		expect(Luma.at(padded, 0, 1)):toBe(3)
 		expect(Luma.histogram(padded)[100]):toBe(0)
-		expect(function()
-			Luma.plane(2, 2, buffer.create(3))
-		end):toThrow "expected at least 4"
+		throws("expected at least 4", Luma.plane, 2, 2, buffer.create(3), nil)
 	end)
 
 	it("averages linear light in a patch, not encoded levels", function()

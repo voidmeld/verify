@@ -122,6 +122,22 @@ local function add(findings: { Finding }, code: string, elementId: string, detai
 	table.insert(findings, finding)
 end
 
+type Limits = (id: string, code: string, value: number?, limit: number?, format: string) -> ()
+
+local function limits(findings: { Finding }): (Limits, Limits)
+	local function above(id: string, code: string, value: number?, limit: number?, format: string)
+		if value ~= nil and limit ~= nil and exceeds(value, limit) then
+			add(findings, code, id, format:format(value, limit))
+		end
+	end
+	local function below(id: string, code: string, value: number?, limit: number?, format: string)
+		if value ~= nil and limit ~= nil and exceeds(limit, value) then
+			add(findings, code, id, format:format(value, limit))
+		end
+	end
+	return above, below
+end
+
 local function sort(findings: { Finding }): { Finding }
 	table.sort(findings, function(a: Finding, b: Finding): boolean
 		if a.elementId ~= b.elementId then
@@ -158,6 +174,7 @@ end
 
 local function auditScene3D(scene: Scene3DSample, config: Scene3DAuditConfig): { Finding }
 	local findings: { Finding } = {}
+	local above, below = limits(findings)
 	local drawcalls, triangles = 0, 0
 	local lowestId, lowestY = "", math.huge
 	for _, part in scene.parts do
@@ -183,22 +200,12 @@ local function auditScene3D(scene: Scene3DSample, config: Scene3DAuditConfig): {
 	local sunk = optional(config.maxSunkStuds, "scene maxSunkStuds")
 	if lowestY < math.huge then
 		local gap = lowestY - floorY
-		if floating ~= nil and exceeds(gap, floating) then
-			add(
-				findings,
-				"floating_subject",
-				lowestId,
-				("is %g studs above the floor, the limit is %g"):format(gap, floating)
-			)
-		elseif sunk ~= nil and exceeds(-gap, sunk) then
-			add(findings, "sunk_subject", lowestId, ("is %g studs below the floor, the limit is %g"):format(-gap, sunk))
-		end
+		above(lowestId, "floating_subject", gap, floating, "is %g studs above the floor, the limit is %g")
+		above(lowestId, "sunk_subject", -gap, sunk, "is %g studs below the floor, the limit is %g")
 	end
 
 	local function limit(code: string, value: number?, maximum: number?, unit: string)
-		if value ~= nil and maximum ~= nil and exceeds(value, maximum) then
-			add(findings, code, "scene", ("has %g %s, the limit is %g"):format(value, unit, maximum))
-		end
+		above("scene", code, value, maximum, "has %g " .. unit .. ", the limit is %g")
 	end
 	limit(
 		"interior_silhouette_hole",
@@ -229,21 +236,9 @@ local function auditScene3D(scene: Scene3DSample, config: Scene3DAuditConfig): {
 	local minimum = optional(config.minFrameHeightShare, "scene minFrameHeightShare")
 	local maximum = optional(config.maxFrameHeightShare, "scene maxFrameHeightShare")
 	assert(minimum == nil or maximum == nil or minimum <= maximum, "scene frame height limits must not cross")
-	if height ~= nil and minimum ~= nil and exceeds(minimum, height) then
-		add(
-			findings,
-			"frame_height_out_of_range",
-			"scene",
-			("fills %g of the frame height, the minimum is %g"):format(height, minimum)
-		)
-	elseif height ~= nil and maximum ~= nil and exceeds(height, maximum) then
-		add(
-			findings,
-			"frame_height_out_of_range",
-			"scene",
-			("fills %g of the frame height, the maximum is %g"):format(height, maximum)
-		)
-	end
+	local code = "frame_height_out_of_range"
+	below("scene", code, height, minimum, "fills %g of the frame height, the minimum is %g")
+	above("scene", code, height, maximum, "fills %g of the frame height, the maximum is %g")
 	return sort(findings)
 end
 
@@ -281,6 +276,7 @@ local function auditMotion(samples: { PoseFrame }, config: MotionAuditConfig): {
 	local seamLimit = optional(config.maxLoopSeamDistance, "motion maxLoopSeamDistance")
 	local peers = optional(config.phaseLockedPeers, "motion phaseLockedPeers") or 0
 	local findings: { Finding } = {}
+	local above = limits(findings)
 	local skates: { [string]: Peak } = {}
 	local steps: { [string]: Peak } = {}
 	local pops: { [string]: Peak } = {}
@@ -338,15 +334,8 @@ local function auditMotion(samples: { PoseFrame }, config: MotionAuditConfig): {
 	local first, last = samples[1], previous
 	if config.looping == true and seamLimit ~= nil and first ~= nil and last ~= nil then
 		local function seam(id: string, from: Vector3, to: Vector3)
-			local gap = distance(from, to)
-			if exceeds(gap, seamLimit) then
-				add(
-					findings,
-					"loop_seam_jump",
-					id,
-					("jumps %g studs at the loop seam, the limit is %g"):format(gap, seamLimit)
-				)
-			end
+			local format = "jumps %g studs at the loop seam, the limit is %g"
+			above(id, "loop_seam_jump", distance(from, to), seamLimit, format)
 		end
 		seam("root", first.rootPos, last.rootPos)
 		local ends = last.footPositions or {}
@@ -372,6 +361,7 @@ local function auditAudio(sounds: { SoundSample }, config: AudioAuditConfig): { 
 		finite(impact, "audio visualImpactSeconds")
 	end
 	local findings: { Finding } = {}
+	local above = limits(findings)
 	local audible = false
 	for _, sound in sounds do
 		local id = Shape.requiredString(sound.id, "sound id")
@@ -383,9 +373,7 @@ local function auditAudio(sounds: { SoundSample }, config: AudioAuditConfig): { 
 		if peak ~= nil then
 			assert(peak == -math.huge or Shape.finite(peak), id .. " peakDb must be a finite number or silence")
 			audible = audible or not exceeds(quietest, peak)
-			if exceeds(peak, loudest) then
-				add(findings, "audio_clipping", id, ("peaks at %g dB, the limit is %g dB"):format(peak, loudest))
-			end
+			above(id, "audio_clipping", peak, loudest, "peaks at %g dB, the limit is %g dB")
 		end
 		local started = sound.startedAtSeconds
 		if started ~= nil then
@@ -420,21 +408,13 @@ end
 
 local function auditReadability(sample: ReadabilitySample, config: ReadabilityAuditConfig): { Finding }
 	local findings: { Finding } = {}
+	local above, below = limits(findings)
 	local delta = math.abs(finite(sample.subjectLuma, "subjectLuma") - finite(sample.backdropLuma, "backdropLuma"))
 	local minimum = optional(config.minContrastDelta, "readability minContrastDelta")
-	if minimum ~= nil and exceeds(minimum, delta) then
-		add(
-			findings,
-			"low_value_separation",
-			"subject",
-			("differs from its backdrop by %g luma, the minimum is %g"):format(delta, minimum)
-		)
-	end
+	below("subject", "low_value_separation", delta, minimum, "differs from its backdrop by %g luma, the minimum is %g")
 	local function limit(code: string, value: number?, maximum: number?, label: string, unit: string)
 		local measured, allowed = optional(value, label .. "Share"), optional(maximum, label .. "Share limit")
-		if measured ~= nil and allowed ~= nil and exceeds(measured, allowed) then
-			add(findings, code, "frame", ("has %g of its pixels %s, the limit is %g"):format(measured, unit, allowed))
-		end
+		above("frame", code, measured, allowed, "has %g of its pixels " .. unit .. ", the limit is %g")
 	end
 	limit("crushed_blacks", sample.crushedBlackShare, config.maxCrushedBlackShare, "crushedBlack", "crushed to black")
 	limit("blown_whites", sample.blownWhiteShare, config.maxBlownWhiteShare, "blownWhite", "blown to white")

@@ -9,17 +9,19 @@ local UiProjection = require "./ui-projection"
 local PlaceRuntime = require "./place-runtime"
 local Datatypes = require "./datatypes"
 local ContentFakes = require "./content-fakes"
-local LocalizationFakes = require "./localization-fakes"
 local LogFakes = require "./log-fakes"
+local LocalizationFakes = require "./localization-fakes"
 local TextContent = require "./text-content"
 local AttachmentFakes = require "./attachment-fakes"
 local Scheduler = require "./scheduler"
 
 local MAX_LINES = 10_000
-local WEAK_K = { __mode = "ks" }
+local RUNAWAY =
+	"runaway_output: the place wrote more than %d lines in one frame, so it stopped; the last is %s from %s: %s"
 local TEXT_CLASSES = { "TextLabel", "TextButton", "TextBox" }
 local DEPENDENTS: { [string]: { string } } = { Text = { "ContentText" } }
 table.freeze(DEPENDENTS)
+
 local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 	GuiService = {
 		ViewportDisplaySize = Datatypes.Enum.DisplaySize.Medium,
@@ -35,6 +37,8 @@ local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 	ContentProvider = { RequestQueueSize = 0 },
 }
 
+type Instance = Environment.Instance
+type Member = { kind: string?, datatype: string? }
 export type Library = { typeName: (unknown) -> string, datatypes: Datatypes.Library }
 export type Options = {
 	scheduler: Scheduler.Scheduler?,
@@ -64,7 +68,7 @@ export type Faults = {
 }
 export type Tracking = {
 	created: { Environment.Object },
-	cloned: { { source: Environment.Instance, copy: Environment.Instance } },
+	cloned: { { source: Instance, copy: Instance } },
 	stop: () -> (),
 }
 export type Bridge = {
@@ -92,34 +96,29 @@ local function overlays(options: Options, unavailable: { string }): { [string]: 
 		end
 	end
 	if options.ui ~= false then
-		local names: { string } = {}
-		for name in UiFakes.classes do
-			names[#names + 1] = name
-		end
-		table.sort(names)
-		for _, name in names do
+		for name, class in UiFakes.classes do
 			if options.database:GetClass(name) ~= nil then
-				local spec = table.clone(UiFakes.classes[name])
+				local spec = table.clone(class)
 				spec.creatable = nil
 				result[name] = spec
 			else
 				unavailable[#unavailable + 1] = name
 			end
 		end
+		table.sort(unavailable)
 	end
-	if options.classes then
-		for name, spec in options.classes do
-			result[name] = spec
-		end
+	for name, spec in options.classes or {} do
+		result[name] = spec
 	end
 	return result
 end
 
 local function create(settings: Options): Bridge
 	local serviceClasses: { [string]: boolean } = {}
-	local resolveService: ((string) -> Environment.Instance)? = nil
-	local readLayout: ((Environment.Instance, string) -> unknown)? = nil
-	local readInteractable: ((Environment.Instance) -> unknown)?, nonInteractable: unknown = nil, nil
+	local resolveService: ((string) -> Instance)? = nil
+	local readLayout: ((Instance, string) -> unknown)? = nil
+	local env: Environment.Environment
+	local nonInteractable: unknown = nil
 	local computed: { [string]: Environment.Computed } = table.clone(settings.computed or {})
 	local function setDefault(key: string, entry: Environment.Computed)
 		if computed[key] == nil then
@@ -128,7 +127,7 @@ local function create(settings: Options): Bridge
 	end
 	setDefault("Attachment.WorldCFrame", { get = AttachmentFakes.worldFrame, writable = true })
 	setDefault("Attachment.WorldPosition", {
-		get = function(object: Environment.Instance): unknown
+		get = function(object: Instance): unknown
 			return AttachmentFakes.worldFrame(object).Position
 		end,
 		writable = true,
@@ -137,7 +136,7 @@ local function create(settings: Options): Bridge
 		for className, properties in UiLayout.MEASURED do
 			for _, property in properties do
 				setDefault(className .. "." .. property, {
-					get = function(object: Environment.Instance): unknown
+					get = function(object: Instance): unknown
 						return if readLayout then readLayout(object, property) else nil
 					end,
 					writable = true,
@@ -149,13 +148,13 @@ local function create(settings: Options): Bridge
 		local class = settings.database:GetClass(name)
 		if class and table.find(class.Tags, "Service") then
 			serviceClasses[name] = true
-			setDefault("DataModel." .. name, function(): Environment.Instance?
+			setDefault("DataModel." .. name, function(): Instance?
 				return if resolveService then resolveService(name) else nil
 			end)
 		end
 	end
 	if settings.ui ~= false then
-		local function contentText(object: Environment.Instance): string
+		local function contentText(object: Instance): string
 			local text = object.Text
 			assert(type(text) == "string", "text content requires a string")
 			return if object.RichText == true then TextContent.plain(text) else text
@@ -165,10 +164,10 @@ local function create(settings: Options): Bridge
 		end
 	end
 	setDefault("GuiObject.GuiState", {
-		get = function(object: Environment.Instance): unknown
-			local read, current: Environment.Instance? = readInteractable, object
-			while read and nonInteractable ~= nil and current do
-				if current:IsA "GuiObject" and read(current) == false then
+		get = function(object: Instance): unknown
+			local current: Instance? = object
+			while nonInteractable ~= nil and current do
+				if current:IsA "GuiObject" and env.propertyOf(current, "Interactable") == false then
 					return nonInteractable
 				end
 				current = current.Parent
@@ -198,7 +197,7 @@ local function create(settings: Options): Bridge
 		end
 		else supplied
 
-	local env = Reflection.create {
+	env = Reflection.create {
 		scheduler = settings.scheduler,
 		database = settings.database,
 		typeName = settings.typeName,
@@ -227,15 +226,12 @@ local function create(settings: Options): Bridge
 			return library.datatypes.Enum.GuiState.NonInteractable
 		end)
 		nonInteractable = if found then member else nil
-		readInteractable = function(object: Environment.Instance): unknown
-			return env.propertyOf(object, "Interactable")
-		end
 	end
 	local engine = Adapter.create(env, library)
 	local layoutOptions = if settings.layout then table.clone(settings.layout) else nil
 	if layoutOptions then
 		if layoutOptions.projection == nil then
-			layoutOptions.projection = UiProjection.fixture(env, function(): Environment.Instance?
+			layoutOptions.projection = UiProjection.fixture(env, function(): Instance?
 				local camera = if resolveService
 					then env.propertyOf(resolveService "Workspace", "CurrentCamera")
 					else nil
@@ -263,19 +259,14 @@ local function create(settings: Options): Bridge
 			stepStyles()
 			cached(step)
 		end
-		layout.flush = function(object: Environment.Instance)
+		layout.flush = function(object: Instance)
 			stepStyles()
 			cached(function()
 				flush(object)
 			end)
 		end
-		layout.objectsAtPosition = function(
-			root: Environment.Instance,
-			x: number,
-			y: number,
-			candidates: { Environment.Instance }?
-		): { Environment.Instance }
-			local result: { Environment.Instance } = {}
+		layout.objectsAtPosition = function(root, x, y, candidates)
+			local result: { Instance } = {}
 			cached(function()
 				result = objectsAtPosition(root, x, y, candidates)
 			end)
@@ -283,11 +274,11 @@ local function create(settings: Options): Bridge
 		end
 	end
 	if layout then
-		local refreshing, readAt: { [Environment.Instance]: number } = false, {}
-		setmetatable(readAt, WEAK_K)
+		local refreshing, readAt: { [Instance]: number } = false, {}
+		setmetatable(readAt, { __mode = "ks" })
 		local readTime, readX, readY, readRoots, readProjection: number? = 0, 0, 0, 0, nil
 		local geometry = assert(layoutOptions)
-		readLayout = function(object: Environment.Instance, property: string): unknown
+		readLayout = function(object: Instance, property: string): unknown
 			if not refreshing then
 				local revision, now, viewport, roots = env.revision(), env.now(), geometry.viewport(), geometry.roots()
 				local count = #roots
@@ -301,8 +292,8 @@ local function create(settings: Options): Bridge
 				then
 					table.clear(readAt)
 				end
-				local pending, matched: { Environment.Instance } = false, {}
-				local current: Environment.Instance? = object
+				local pending, matched: { Instance } = false, {}
+				local current: Instance? = object
 				while current do
 					for _, root in roots do
 						if root == current then
@@ -336,60 +327,50 @@ local function create(settings: Options): Bridge
 		if place then
 			return place
 		end
-		local services: { [string]: Environment.Instance }, diagnostics: { PlaceRuntime.Diagnostic } = {}, {}
+		local services: { [string]: Instance }, diagnostics: { PlaceRuntime.Diagnostic } = {}, {}
 		local recordedAt, recorded, recordLog: ((string, string) -> ())? = -1, 0, nil
 		local source = function(): string
 			return "fixture"
 		end
-		local game = env.createEngineInstance "DataModel"
-		local memberCache: { [string]: { [string]: { kind: string?, datatype: string? } } } = {}
-		local function member(className: string, property: string): (string?, string?)
-			local byClass = memberCache[className]
-			if byClass == nil then
-				byClass = {}
-				memberCache[className] = byClass
-			end
-			local cached = byClass[property]
-			if cached then
-				return cached.kind, cached.datatype
-			end
-			local kind: string?, datatype: string? = nil, nil
+		local game, scheduler = env.createEngineInstance "DataModel", env.scheduler
+		local memberCache: { [string]: Member } = {}
+		local function findMember(className: string, property: string): Member
 			local class = settings.database:GetClass(className)
 			while class do
 				local entry = class.Properties[property]
 				if entry then
-					kind, datatype = "property", entry.Datatype
-					break
+					return { kind = "property", datatype = entry.Datatype }
 				elseif class.Events and table.find(class.Events, property) then
-					kind = "event"
-					break
+					return { kind = "event" }
 				elseif class.Methods and table.find(class.Methods, property) then
-					kind = "method"
-					break
+					return { kind = "method" }
 				end
 				class = if class.Superclass then settings.database:GetClass(class.Superclass) else nil
 			end
-			byClass[property] = { kind = kind, datatype = datatype }
-			return kind, datatype
+			return {}
+		end
+		local function member(className: string, property: string): Member
+			local key = className .. "." .. property
+			local found = memberCache[key] or findMember(className, property)
+			memberCache[key] = found
+			return found
 		end
 		local value: PlaceRuntime.Engine = {
 			environment = env,
 			game = game,
-			newInstance = function(name: string, engineOwned: boolean?): Environment.Instance
+			newInstance = function(name: string, engineOwned: boolean?): Instance
 				return (if engineOwned then env.createEngineInstance else env.createInstance)(name)
 			end,
-			service = function(name: string): Environment.Instance
+			service = function(name: string): Instance
 				assert(serviceClasses[name], "not a reflected service: " .. name)
 				local existing = services[name]
 				if existing then
 					return existing
 				end
-				local object, defaults = env.createEngineInstance(name), SERVICE_DEFAULTS[name]
-				if defaults then
-					for property, default in defaults do
-						if member(name, property) == "property" and env.propertyOf(object, property) == nil then
-							env.poke(object, property, default)
-						end
+				local object = env.createEngineInstance(name)
+				for property, default in SERVICE_DEFAULTS[name] or {} do
+					if member(name, property).kind == "property" and env.propertyOf(object, property) == nil then
+						env.poke(object, property, default)
 					end
 				end
 				object.Parent, services[name] = game, object
@@ -402,7 +383,6 @@ local function create(settings: Options): Bridge
 				return source()
 			end,
 			record = function(kind: string, text: string, origin: string)
-				local scheduler = env.scheduler
 				if scheduler.halted() then
 					return
 				end
@@ -411,34 +391,26 @@ local function create(settings: Options): Bridge
 				end
 				recorded += 1
 				if recorded > MAX_LINES then
-					local message = ("runaway_output: the place wrote more than %d lines in one frame, so it stopped; the last is %s from %s: %s"):format(
-						MAX_LINES,
-						kind,
-						origin,
-						string.sub(text, 1, 200)
-					)
-					scheduler.halt(message)
-					diagnostics[#diagnostics + 1] = { kind = "error", text = message, source = origin }
-					return
+					text = RUNAWAY:format(MAX_LINES, kind, origin, string.sub(text, 1, 200))
+					kind = "error"
+					scheduler.halt(text)
 				end
 				diagnostics[#diagnostics + 1] = { kind = kind, text = text, source = origin }
-				if recordLog then
+				if recorded <= MAX_LINES and recordLog then
 					recordLog(kind, text)
 				end
 			end,
 			isInstance = Environment.isInstance,
-			datatypes = if settings.library then settings.library.datatypes else Datatypes,
+			datatypes = if library then library.datatypes else Datatypes,
 			typeName = settings.typeName,
 			diagnostics = diagnostics,
 			surface = {
 				services = serviceClasses,
 				memberKind = function(className: string, property: string): string?
-					local kind = member(className, property)
-					return kind
+					return member(className, property).kind
 				end,
 				memberType = function(className: string, property: string): string?
-					local _, datatype = member(className, property)
-					return datatype
+					return member(className, property).datatype
 				end,
 			},
 		}
@@ -480,12 +452,11 @@ local function create(settings: Options): Bridge
 			return env.observe(listener, nil)
 		end,
 		track = function(): Tracking
-			local created: { Environment.Object }, cloned: { { source: Environment.Instance, copy: Environment.Instance } } =
-				{}, {}
+			local created: { Environment.Object }, cloned: { { source: Instance, copy: Instance } } = {}, {}
 			local creating = env.onCreate(function(object: Environment.Object)
 				created[#created + 1] = object
 			end)
-			local cloning = env.onClone(function(source: Environment.Instance, copy: Environment.Instance)
+			local cloning = env.onClone(function(source: Instance, copy: Instance)
 				cloned[#cloned + 1] = { source = source, copy = copy }
 			end)
 			return {

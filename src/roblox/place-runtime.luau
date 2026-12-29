@@ -3,11 +3,8 @@ local Vm = require "./value"
 
 local Types = require "./place-types"
 local installServices = require "./place-services"
-local Scheduler = require "./scheduler"
+local installGlobals = require "./place-globals"
 local Environment = require "./environment"
-local Utf8Library = require "./utf8-library"
-local SeatGlobals = require "./seat-globals"
-local DateTime = require "./datatypes/datetime"
 
 export type Chunk = Types.Chunk
 export type Instance = Types.Instance
@@ -118,17 +115,18 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	local resolveInstanceRequire: (Instance, string) -> Vm.Value
 	local requireInstance: (unknown) -> Vm.Value
 
-	local function inherit(values: { [string]: unknown })
-		setmetatable(values, { __index = globals })
-	end
-
-	local function environmentFor(scriptInstance: Instance): { [string]: unknown }
+	local function inherited(): { [string]: unknown }
 		local environment: { [string]: unknown } = {}
-		inherit(environment)
-		environment.script = scriptInstance
+		setmetatable(environment, { __index = globals })
 		environment.getfenv = function(): unknown
 			return environment
 		end
+		return environment
+	end
+
+	local function environmentFor(scriptInstance: Instance): { [string]: unknown }
+		local environment = inherited()
+		environment.script = scriptInstance
 		environment.setfenv = function(_level: unknown, replacement: unknown): unknown
 			return replacement
 		end
@@ -150,12 +148,6 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	local requirePath: (string) -> Vm.Value
 
 	local active: { Entry } = {}
-	local function begin(entry: Entry, body: () -> ())
-		table.insert(active, entry)
-		body()
-		table.remove(active)
-	end
-
 	local function awaitEntry(entry: Entry): Vm.Value
 		if entry.status == "loading" then
 			if table.find(active, entry) then
@@ -185,55 +177,52 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		end
 	end
 
+	local function startInline(run: () -> ())
+		if scheduler.nested() then
+			scheduler.spawn(run)
+		else
+			run()
+		end
+	end
+
+	local function loadOnce<K>(
+		entries: { [K]: Entry },
+		key: K,
+		start: (run: () -> ()) -> (),
+		run: (entry: Entry) -> ()
+	): Vm.Value
+		local entry: Entry = { status = "loading", waiters = {}, value = nil, failure = nil }
+		entries[key] = entry
+		table.insert(active, entry)
+		start(function()
+			run(entry)
+		end)
+		table.remove(active)
+		return awaitEntry(entry)
+	end
+
 	function requirePath(path: string): Vm.Value
 		local cached = fileModules[path]
 		if cached ~= nil then
 			return awaitEntry(cached)
 		end
-		local environment: { [string]: unknown } = {}
-		inherit(environment)
-		environment.script = nil
-		environment.getfenv = function(): unknown
-			return environment
-		end
-		local entry: Entry = { status = "loading", waiters = {}, value = nil, failure = nil }
-		fileModules[path] = entry
-		local function run()
+		return loadOnce(fileModules, path, startInline, function(entry)
 			local ok, value = pcall(function(): Vm.Value
-				return load(path, environment)()
+				return load(path, inherited())()
 			end)
 			settle(entry, if ok then "done" else "failed", value)
-		end
-		begin(entry, function()
-			if scheduler.nested() then
-				scheduler.spawn(run)
-			else
-				run()
-			end
 		end)
-		return awaitEntry(entry)
 	end
 
 	function resolveInstanceRequire(scriptInstance: Instance, target: string): Vm.Value
-		local selfPath = string.match(target, "^@self/(.+)$")
-		local base: Instance? = nil
-		local rest: string? = nil
-		if selfPath ~= nil then
-			base = scriptInstance
-			rest = selfPath
-		else
-			local container = scriptInstance.Parent
-			local upward = string.match(target, "^%.%./(.+)$")
-			if upward ~= nil then
-				base = assert(container).Parent
-				rest = upward
-			else
-				local sibling = string.match(target, "^%./(.+)$")
-				if sibling ~= nil then
-					base = container
-					rest = sibling
-				end
-			end
+		local container = scriptInstance.Parent
+		local base: Instance?, rest: string? = scriptInstance, string.match(target, "^@self/(.+)$")
+		if rest == nil then
+			base, rest = container, string.match(target, "^%./(.+)$")
+		end
+		if rest == nil then
+			rest = string.match(target, "^%.%./(.+)$")
+			base = if rest then assert(container).Parent else nil
 		end
 		if base == nil then
 			return requireInstance(target)
@@ -279,37 +268,29 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 		if path == nil then
 			error(("place runtime has no source for %s"):format(object:GetFullName()), 2)
 		end
-		local entry: Entry = { status = "loading", waiters = {}, value = nil, failure = nil }
-		moduleCache[object] = entry
-		local function run()
+		local function start(run: () -> ())
+			if seat == nil then
+				startInline(run)
+				return
+			end
+			local scope = { context = seat.role, source = object:GetFullName() }
+			scheduler.scope(scope)
+			table.insert(moduleScopes, scope)
+			scheduler.spawnTagged(scope, run)
+		end
+		return loadOnce(moduleCache, object, start, function(entry)
 			local ok, value = pcall(function(): Vm.Value
 				return load(path, environmentFor(object))()
 			end)
-			local failure = "Requested module experienced an error while loading"
-			if not ok then
-				failure ..= ": " .. tostring(value)
+			if ok then
+				settle(entry, "done", value)
+				return
 			end
-			settle(entry, if ok then "done" else "failed", if ok then value else failure)
-			if not ok then
-				engine.record("error", tostring(value), path)
-			end
-		end
-		begin(entry, function()
-			if seat then
-				local scope = { context = seat.role, source = object:GetFullName() }
-				scheduler.scope(scope)
-				table.insert(moduleScopes, scope)
-				scheduler.spawnTagged(scope, run)
-			elseif scheduler.nested() then
-				scheduler.spawn(run)
-			else
-				run()
-			end
+			settle(entry, "failed", "Requested module experienced an error while loading: " .. tostring(value))
+			engine.record("error", tostring(value), path)
 		end)
-		return awaitEntry(entry)
 	end
 
-	runtime.localPlayer = nil
 	runtime.closeHandlers = {
 		function()
 			handlerErrors:Disconnect()
@@ -322,123 +303,11 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	local renderSteps: { [string]: (number) -> () } = {}
 	runtime.renderSteps = renderSteps
 	runtime.renderBindings = {}
-	runtime.tagAdded = {}
-	runtime.tagRemoved = {}
 	runtime.guidCount = 0
 
 	runtime.device, runtime.screenArea = installServices(engine, runtime, options, context, seat)
 
-	globals.game = engine.game
-	globals.workspace = engine.service "Workspace"
-	globals.Workspace = globals.workspace
-	globals.require = requireInstance
-	globals.Instance = {
-		new = function(className: string, parent: Instance?): unknown
-			local object = engine.newInstance(className)
-			if parent ~= nil then
-				object.Parent = parent
-			end
-			return object
-		end,
-		fromExisting = function(template: Instance): unknown
-			return template:Clone()
-		end,
-	}
-	local datatypeGlobals: unknown = engine.datatypes
-	assert(type(datatypeGlobals) == "table", "expected datatype globals")
-	for name, value in datatypeGlobals do
-		assert(type(name) == "string", "expected datatype global name")
-		globals[name] = value
-	end
-	globals.typeof = engine.typeName
-	local function logger(kind: string): (...unknown) -> ()
-		return function(...: unknown)
-			local parts: { string } = {}
-			for index = 1, select("#", ...) do
-				parts[#parts + 1] = tostring((select(index, ...)))
-			end
-			engine.record(kind, table.concat(parts, " "), engine.currentSource())
-			local stopped = scheduler.halted()
-			if stopped then
-				error(stopped, 0)
-			end
-		end
-	end
-	globals.print = logger "print"
-	globals.warn = logger "warn"
-	globals.task = {
-		wait = scheduler.wait,
-		spawn = scheduler.spawn,
-		defer = scheduler.defer,
-		delay = scheduler.delay,
-		cancel = scheduler.cancel,
-		synchronize = function() end,
-		desynchronize = function() end,
-	}
-	globals.wait = scheduler.wait
-	globals.spawn = scheduler.spawn
-	globals.delay = function(seconds: number, callback: Scheduler.Task)
-		return scheduler.delay(seconds, callback)
-	end
-	globals.tick = scheduler.clock
-	globals.time = scheduler.clock
-	globals.elapsedTime = scheduler.clock
-	local function wall(): number
-		return SeatGlobals.EPOCH + scheduler.clock()
-	end
-	globals.DateTime = table.freeze(DateTime.constructor(wall))
-	globals.os = {
-		clock = scheduler.clock,
-		time = function(): number
-			return math.floor(wall())
-		end,
-		date = os.date,
-		difftime = os.difftime,
-	}
-	globals.string = string
-	globals.table = table
-	globals.math = math
-	globals.coroutine = scheduler.coroutines
-	globals.bit32 = bit32
-	globals.utf8 = Utf8Library.create()
-	globals.buffer = buffer
-	local runtimeDebug: { [string]: unknown } = { info = debug.info, traceback = debug.traceback }
-	runtimeDebug.profilebegin = function(label: string)
-		assert(type(label) == "string", "profile label must be a string")
-	end
-	runtimeDebug.profileend = function() end
-	runtimeDebug.setmemorycategory = function(category: string)
-		assert(type(category) == "string", "memory category must be a string")
-	end
-	globals.debug = table.freeze(runtimeDebug)
-	globals.select = select
-	globals.pcall = pcall
-	globals.xpcall = xpcall
-	globals.error = error
-	globals.assert = assert
-	globals.type = function(value: unknown): string
-		local kind = type(value)
-		return if kind == "table" and engine.typeName(value) ~= "table" then "userdata" else kind
-	end
-	globals.tostring = tostring
-	globals.tonumber = tonumber
-	globals.pairs = pairs
-	globals.ipairs = ipairs
-	globals.next = next
-	globals.unpack = table.unpack
-	globals.setmetatable = setmetatable
-	globals.getmetatable = getmetatable
-	globals.rawget = rawget
-	globals.rawset = rawset
-	globals.rawequal = rawequal
-	globals.rawlen = rawlen
-	globals.newproxy = newproxy
-	globals.shared = {}
-	globals._G = {}
-	globals._VERSION = _VERSION
-	if seat then
-		SeatGlobals.install(globals, engine, seat)
-	end
+	installGlobals(globals, engine, requireInstance, seat)
 
 	runtime.globals = globals
 	runtime.requireInstance = requireInstance
@@ -545,14 +414,7 @@ local function create<B>(engine: Engine, mounted: Mounted, options: Options<B>, 
 	end
 	local client = options.client
 	if client then
-		assert(
-			client.viewport.x > 0 and client.viewport.x < math.huge,
-			"client viewport width must be positive and finite"
-		)
-		assert(
-			client.viewport.y > 0 and client.viewport.y < math.huge,
-			"client viewport height must be positive and finite"
-		)
+		Types.checkViewport("client viewport", client.viewport)
 		if seat == nil then
 			local players = engine.service "Players"
 			local player = engine.newInstance("Player", true)

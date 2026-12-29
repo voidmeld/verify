@@ -3,37 +3,27 @@
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
+local array = require("./brief").array
 local Fixture = require "./reflection-fixture"
+local interfaceClasses = require("./lib/bridge-fixture").interfaceClasses
 
 local Bridge = require "../src/roblox/fixture-bridge"
 local Environment = require "../src/roblox/environment"
 local Reflection = require "../src/roblox/reflection"
 local UiFakes = require "../src/roblox/ui-fakes"
 
-type ClassTable = { [string]: Reflection.Class }
-
 local property, class = Fixture.property, Fixture.class
 
 local function database(withMedia: boolean): Reflection.Database
-	local classes: ClassTable = {
-		Instance = class("Instance", nil, { property("Name", "String") }, { "NotCreatable" }),
-		DataModel = class("DataModel", "Instance", nil, { "NotCreatable" }),
-		Folder = class("Folder", "Instance"),
-		GuiObject = class(
-			"GuiObject",
-			"Instance",
-			{ property("Visible", "Bool"), property("Selectable", "Bool") },
-			{ "NotCreatable" }
-		),
-		Frame = class("Frame", "GuiObject"),
-		TextButton = class("TextButton", "GuiObject", { property("Text", "String") }),
-		TextBox = class("TextBox", "GuiObject", { property("Text", "String"), property("ClearTextOnFocus", "Bool") }),
-		GuiService = class("GuiService", "Instance", { property("SelectedObject", "Ref") }, { "Service" }),
-		TextService = class("TextService", "Instance", nil, { "Service" }),
-		StyleSheet = class("StyleSheet", "Instance"),
-		StyleLink = class("StyleLink", "Instance", { property("StyleSheet", "Ref") }),
-		StyleRule = class("StyleRule", "Instance", { property("Selector", "String") }),
-	}
+	local classes = interfaceClasses()
+	classes.DataModel = class("DataModel", "Instance", nil, { "NotCreatable" })
+	classes.TextButton = class("TextButton", "GuiObject", { property("Text", "String") })
+	classes.TextBox =
+		class("TextBox", "GuiObject", { property("Text", "String"), property("ClearTextOnFocus", "Bool") })
+	classes.TextService = class("TextService", "Instance", nil, { "Service" })
+	classes.StyleSheet = class("StyleSheet", "Instance")
+	classes.StyleLink = class("StyleLink", "Instance", { property("StyleSheet", "Ref") })
+	classes.StyleRule = class("StyleRule", "Instance", { property("Selector", "String") })
 	if withMedia then
 		classes.Path2D = class("Path2D", "Instance")
 		classes.VideoFrame = class("VideoFrame", "GuiObject")
@@ -47,8 +37,12 @@ local function create(withMedia: boolean, ui: UiFakes.Options?): Bridge.Bridge
 	return Bridge.create { database = database(withMedia), typeName = typeof, ui = ui }
 end
 
-local function succeeds(body: () -> ...unknown): boolean
-	return (pcall(body))
+local function succeeds<A...>(body: (A...) -> ...unknown, ...: A...): boolean
+	return (pcall(body, ...))
+end
+
+local function assign(object: Environment.Instance, property: string, value: unknown)
+	object[property] = value
 end
 
 local function call(
@@ -58,16 +52,6 @@ local function call(
 	...: unknown
 ): unknown
 	return (environment.method(object, name)(object, ...))
-end
-
-local function array(value: unknown): { unknown }
-	assert(type(value) == "table")
-	local values: { unknown } = {}
-	for index, item in value do
-		assert(type(index) == "number")
-		values[index] = item
-	end
-	return values
 end
 
 describe("generic fixture bridge", function()
@@ -95,10 +79,7 @@ describe("generic fixture bridge", function()
 	it("internal UI fakes preserve creation restrictions and explicit overrides", function()
 		local bridge = create(false, nil)
 		for _, name in { "GuiService", "TextService", "UserInputService" } do
-			expect(succeeds(function()
-				bridge.engine.new(name)
-				return nil
-			end)):toBe(false)
+			expect(succeeds(bridge.engine.new, name)):toBe(false)
 			expect(bridge.environment.createEngineInstance(name).ClassName):toBe(name)
 		end
 		bridge.close()
@@ -126,10 +107,7 @@ describe("generic fixture bridge", function()
 		local box = env.createInstance "TextBox"
 		call(env, box, "CaptureFocus")
 		expect((assert(bridge.ui)).focused() == box):toBe(true)
-		expect(succeeds(function(): unknown
-			box.Text = 3
-			return nil
-		end)):toBe(false)
+		expect(succeeds(assign, box, "Text", 3)):toBe(false)
 		bridge.close()
 	end)
 
@@ -137,9 +115,7 @@ describe("generic fixture bridge", function()
 		local bridge = create(false, nil)
 		expect(table.find(bridge.unavailable, "Path2D") ~= nil):toBe(true)
 		expect(table.find(bridge.unavailable, "VideoFrame") ~= nil):toBe(true)
-		expect(succeeds(function(): unknown
-			return bridge.environment.createInstance "Path2D"
-		end)):toBe(false)
+		expect(succeeds(bridge.environment.createInstance, "Path2D", nil)):toBe(false)
 		expect(bridge.environment.createInstance("TextBox").ClassName):toBe "TextBox"
 	end)
 
@@ -149,13 +125,8 @@ describe("generic fixture bridge", function()
 		local panel = env.createInstance("Frame", { Visible = false })
 		local box = env.createInstance("TextBox", { Parent = panel })
 		local service = env.createEngineInstance "GuiService"
-		expect(succeeds(function(): unknown
-			return call(env, box, "CaptureFocus")
-		end)):toBe(false)
-		expect(succeeds(function(): unknown
-			service.SelectedObject = box
-			return nil
-		end)):toBe(false)
+		expect(succeeds(call, env, box, "CaptureFocus")):toBe(false)
+		expect(succeeds(assign, service, "SelectedObject", box)):toBe(false)
 		expect(service.SelectedObject):toBe(nil)
 		panel.Visible = true
 		service.SelectedObject = box
@@ -219,10 +190,7 @@ describe("generic fixture bridge", function()
 		})
 		local hidden = kept.environment.createInstance("TextButton", { Visible = false })
 		local service = kept.environment.createEngineInstance "GuiService"
-		expect(succeeds(function(): unknown
-			service.SelectedObject = hidden
-			return nil
-		end)):toBe(false)
+		expect(succeeds(assign, service, "SelectedObject", hidden)):toBe(false)
 		expect(table.find(seen, "GuiService.SelectedObject") ~= nil):toBe(true)
 		local relaxed = create(true, {
 			validate = function(_className: string, property: string): boolean
@@ -233,14 +201,8 @@ describe("generic fixture bridge", function()
 		local other = relaxed.environment.createEngineInstance "GuiService"
 		other.SelectedObject = target
 		expect(other.SelectedObject == target):toBe(true)
-		expect(succeeds(function(): unknown
-			call(
-				relaxed.environment,
-				relaxed.environment.createInstance("TextBox", { Visible = false }),
-				"CaptureFocus"
-			)
-			return nil
-		end)):toBe(false)
+		local box = relaxed.environment.createInstance("TextBox", { Visible = false })
+		expect(succeeds(call, relaxed.environment, box, "CaptureFocus")):toBe(false)
 	end)
 
 	it("tracks created and cloned objects until stopped", function()
@@ -264,9 +226,7 @@ describe("generic fixture bridge", function()
 	it("measures text only through injected providers", function()
 		local refused = create(true, nil)
 		local service = refused.environment.createEngineInstance "TextService"
-		expect(succeeds(function(): unknown
-			return call(refused.environment, service, "GetTextSize", "abc", 10)
-		end)):toBe(false)
+		expect(succeeds(call, refused.environment, service, "GetTextSize", "abc", 10)):toBe(false)
 		local measuring = create(true, {
 			measureText = function(text: string, size: number): unknown
 				return #text * size
@@ -327,9 +287,7 @@ describe("generic fixture bridge", function()
 		end)
 		local object = env.createInstance "Folder"
 		local before = env.liveObjects()
-		expect(succeeds(function(): unknown
-			return object:Clone()
-		end)):toBe(false)
+		expect(succeeds(object.Clone, object)):toBe(false)
 		expect(env.liveObjects()):toBe(before)
 		connection:Disconnect()
 		expect(object:Clone() ~= nil):toBe(true)
@@ -340,14 +298,10 @@ describe("generic fixture bridge", function()
 		bridge.faults.inject("create", 1)
 		expect(bridge.faults.pending()):toBe(1)
 		expect(succeeds(bridge.faults.assertConsumed)):toBe(false)
-		expect(succeeds(function(): unknown
-			return bridge.environment.createInstance "Folder"
-		end)):toBe(false)
+		expect(succeeds(bridge.environment.createInstance, "Folder", nil)):toBe(false)
 		expect(bridge.faults.pending()):toBe(0)
 		expect(succeeds(bridge.faults.assertConsumed)):toBe(true)
-		expect(succeeds(function(): unknown
-			return bridge.environment.createInstance "Folder"
-		end)):toBe(true)
+		expect(succeeds(bridge.environment.createInstance, "Folder", nil)):toBe(true)
 		bridge.faults.inject("destroy", 2)
 		bridge.faults.clear()
 		expect(bridge.faults.pending()):toBe(0)
@@ -362,10 +316,7 @@ describe("generic fixture bridge", function()
 		label.Parent = folder
 		label.Text = "go"
 		bridge.faults.inject("setProperty", 1)
-		expect(succeeds(function(): unknown
-			label.Text = "stop"
-			return nil
-		end)):toBe(false)
+		expect(succeeds(assign, label, "Text", "stop")):toBe(false)
 		recording.stop()
 		label.Text = "unobserved"
 		local seen: { string } = {}
@@ -404,9 +355,7 @@ describe("generic fixture bridge", function()
 		expect(table.find(simulation.host.capabilities, "action:instance.create") ~= nil):toBe(true)
 		local object = bridge.engine.new "Folder"
 		expect(Environment.isInstance(object)):toBe(true)
-		expect(succeeds(function(): unknown
-			return bridge.engine.new "GuiObject"
-		end)):toBe(false)
+		expect(succeeds(bridge.engine.new, "GuiObject")):toBe(false)
 	end)
 end)
 

@@ -89,18 +89,16 @@ end
 UDimKind.fields.__index = function(_fields: Names.Fields, key: unknown): unknown
 	return Names.missing(UDimKind, key)
 end
-UDimKind.meta.__add = function(a: UDimValue, b: UDimValue): UDimValue
-	expect(b, UDimKind, "UDim", 2)
-	local as, ao = udimParts(a)
-	local bs, bo = udimParts(b)
-	return udim(as + bs, ao + bo)
+local function udimSum(sign: number)
+	return function(a: UDimValue, b: UDimValue): UDimValue
+		expect(b, UDimKind, "UDim", 2)
+		local as, ao = udimParts(a)
+		local bs, bo = udimParts(b)
+		return udim(as + sign * bs, ao + sign * bo)
+	end
 end
-UDimKind.meta.__sub = function(a: UDimValue, b: UDimValue): UDimValue
-	expect(b, UDimKind, "UDim", 2)
-	local as, ao = udimParts(a)
-	local bs, bo = udimParts(b)
-	return udim(as - bs, ao - bo)
-end
+UDimKind.meta.__add = udimSum(1)
+UDimKind.meta.__sub = udimSum(-1)
 UDimKind.meta.__unm = function(a: UDimValue): UDimValue
 	local s, o = udimParts(a)
 	return udim(-s, -o)
@@ -145,18 +143,16 @@ UDim2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
 	local method = udim2Methods[key]
 	return if method ~= nil then method else Names.invalid(key, "UDim2")
 end
-UDim2Kind.meta.__add = function(a: UDim2Value, b: UDim2Value): UDim2Value
-	expect(b, UDim2Kind, "UDim2", 2)
-	local axs, axo, ays, ayo = parts(a)
-	local bxs, bxo, bys, byo = parts(b)
-	return compose(axs + bxs, axo + bxo, ays + bys, ayo + byo)
+local function udim2Sum(sign: number)
+	return function(a: UDim2Value, b: UDim2Value): UDim2Value
+		expect(b, UDim2Kind, "UDim2", 2)
+		local axs, axo, ays, ayo = parts(a)
+		local bxs, bxo, bys, byo = parts(b)
+		return compose(axs + sign * bxs, axo + sign * bxo, ays + sign * bys, ayo + sign * byo)
+	end
 end
-UDim2Kind.meta.__sub = function(a: UDim2Value, b: UDim2Value): UDim2Value
-	expect(b, UDim2Kind, "UDim2", 2)
-	local axs, axo, ays, ayo = parts(a)
-	local bxs, bxo, bys, byo = parts(b)
-	return compose(axs - bxs, axo - bxo, ays - bys, ayo - byo)
-end
+UDim2Kind.meta.__add = udim2Sum(1)
+UDim2Kind.meta.__sub = udim2Sum(-1)
 UDim2Kind.meta.__unm = function(a: UDim2Value): UDim2Value
 	local xs, xo, ys, yo = parts(a)
 	return compose(-xs, -xo, -ys, -yo)
@@ -193,14 +189,6 @@ local UDim = {
 }
 
 local function newUDim2(first: unknown?, second: unknown?, third: unknown?, fourth: unknown?): UDim2Value
-	if
-		type(first) == "number"
-		and type(second) == "number"
-		and type(third) == "number"
-		and type(fourth) == "number"
-	then
-		return compose(first, second, third, fourth)
-	end
 	if Names.is(first, UDimKind) or Names.is(second, UDimKind) then
 		expect(first, UDimKind, "UDim", 1)
 		expect(second, UDimKind, "UDim", 2)

@@ -43,12 +43,20 @@ local function bounded(text: string, limit: number): (string, boolean)
 	return if #text <= limit then text else tail(text, limit), #text > limit
 end
 
-local function toSet(list: { string }): { [string]: boolean }
+local function toSet(list: { string }?): { [string]: boolean }
 	local set: { [string]: boolean } = {}
-	for _, item in list do
-		set[item] = true
+	if list ~= nil then
+		for _, item in list do
+			set[item] = true
+		end
 	end
 	return set
+end
+
+local function must(ok: boolean, msg: string, level: number?)
+	if not ok then
+		error(msg, level or 4)
+	end
 end
 
 local function missingFrom(wanted: { string }, present: { [string]: boolean }): { string }
@@ -387,6 +395,8 @@ local function refusedReuse(p: Producer, ctx: Context, reason: string): Built
 end
 
 return {
+	toSet = toSet,
+	must = must,
 	locator = locator,
 	bounded = bounded,
 	conclude = conclude,

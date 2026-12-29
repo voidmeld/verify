@@ -2,6 +2,8 @@
 
 local fs = require "@std/fs"
 local Test = require "./harness"
+local temporary = require "./temporary"
+local Core = require "../src/core"
 local Checkpoints = require "../src/lute/studio-checkpoints"
 local Lute = require "../src/lute"
 local Scenario = require "../src/lute/studio-scenario"
@@ -37,6 +39,16 @@ local function settings(self: Scripted.Fake, root: string): Scenario.RecordOptio
 	}
 end
 
+local function prepared(
+	context: Core.Context,
+	name: string,
+	states: { string }?
+): (Scenario.RecordOptions, string, Scripted.Fake)
+	local root = temporary(context, name)
+	local self = Scripted.fake(root, states or { Scripted.held "entry", Scripted.DONE })
+	return settings(self, root), root, self
+end
+
 local function readRun(path: string): { [string]: unknown }
 	return Wire.record(Wire.parse(fs.readFileToString(path)))
 end
@@ -67,6 +79,7 @@ end
 
 return {
 	settings = settings,
+	prepared = prepared,
 	readRun = readRun,
 	refusedRun = refusedRun,
 	driving = driving,

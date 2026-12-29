@@ -29,10 +29,6 @@ local function isInit(path: string): boolean
 	return string.match(path, "/init%.luau$") ~= nil
 end
 
-local function directoryOf(path: string): string
-	return assert((string.match(path, "^(.*)/[^/]+$")))
-end
-
 local function ascend(path: string): string
 	local parent = string.match(path, "^(.*)/[^/]+$")
 	return if parent ~= nil then parent else ""
@@ -42,8 +38,10 @@ local function join(base: string, tail: string): string
 	return if base == "" then tail else base .. "/" .. tail
 end
 
-local function collect(root: string): { { path: string, request: string } }
-	local found: { { path: string, request: string } } = {}
+type Site = { path: string, request: string }
+
+local function collect(root: string): { Site }
+	local found: { Site } = {}
 	local function walk(directory: string)
 		local entries = fs.listDirectory(directory)
 		table.sort(entries, function(left, right)
@@ -56,11 +54,10 @@ local function collect(root: string): { { path: string, request: string } }
 				walk(child)
 			elseif string.match(entry.name, "%.luau$") ~= nil then
 				local source = fs.readFileToString(child)
-				for request in string.gmatch(source, 'require%s*"([^"]+)"') do
-					table.insert(found, { path = child, request = request })
-				end
-				for request in string.gmatch(source, 'require%s*%(%s*"([^"]+)"') do
-					table.insert(found, { path = child, request = request })
+				for _, pattern in { 'require%s*"([^"]+)"', 'require%s*%(%s*"([^"]+)"' } do
+					for request in string.gmatch(source, pattern) do
+						table.insert(found, { path = child, request = request })
+					end
 				end
 			end
 		end
@@ -74,10 +71,10 @@ local function resolve(path: string, request: string): string?
 	local tail: string
 	local selfTail = string.match(request, "^@self/(.+)$")
 	if selfTail ~= nil then
-		base = directoryOf(path)
+		base = ascend(path)
 		tail = selfTail
 	elseif string.match(request, "^%.%.?/") ~= nil then
-		base = if isInit(path) then ascend(directoryOf(path)) else directoryOf(path)
+		base = if isInit(path) then ascend(ascend(path)) else ascend(path)
 		tail = request
 		while true do
 			local up = string.match(tail, "^%.%./(.+)$")
@@ -106,46 +103,34 @@ local function packageOf(path: string): string
 	return if package ~= nil then package else path
 end
 
+local function offences(refused: (site: Site) -> boolean): { string }
+	local found: { string } = {}
+	for _, site in collect "src" do
+		if ENGINE_MOUNTABLE[packageOf(site.path)] and refused(site) then
+			table.insert(found, site.path .. " requires " .. site.request)
+		end
+	end
+	return found
+end
+
 describe("module graph host neutrality", function()
 	it("engine-mountable packages name no alias other than @self", function()
-		local offences: { string } = {}
-		for _, site in collect "src" do
-			if not ENGINE_MOUNTABLE[packageOf(site.path)] then
-				continue
-			end
-			if string.sub(site.request, 1, 1) == "@" and string.match(site.request, "^@self/") == nil then
-				table.insert(offences, site.path .. " requires " .. site.request)
-			end
-		end
-		expect(offences):toEqual {}
+		expect(offences(function(site)
+			return string.sub(site.request, 1, 1) == "@" and string.match(site.request, "^@self/") == nil
+		end)):toEqual {}
 	end)
 
 	it("directory modules reach outward only through @self children", function()
-		local offences: { string } = {}
-		for _, site in collect "src" do
-			if not ENGINE_MOUNTABLE[packageOf(site.path)] or not isInit(site.path) then
-				continue
-			end
-			if string.match(site.request, "^@self/") == nil then
-				table.insert(offences, site.path .. " requires " .. site.request)
-			end
-		end
-		expect(offences):toEqual {}
+		expect(offences(function(site)
+			return isInit(site.path) and string.match(site.request, "^@self/") == nil
+		end)):toEqual {}
 	end)
 
 	it("every engine-mountable require resolves to a real module", function()
-		local unresolved: { string } = {}
-		for _, site in collect "src" do
-			if not ENGINE_MOUNTABLE[packageOf(site.path)] then
-				continue
-			end
-			if resolve(site.path, site.request) == nil then
-				table.insert(unresolved, site.path .. " requires " .. site.request)
-			end
-		end
-		expect(unresolved):toEqual {}
+		expect(offences(function(site)
+			return resolve(site.path, site.request) == nil
+		end)):toEqual {}
 	end)
-
 	it("the engine-mountable closure never escapes into a host-bound package", function()
 		local escapes: { string } = {}
 		local seen: { [string]: boolean } = {}

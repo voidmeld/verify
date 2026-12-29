@@ -74,6 +74,17 @@ describe("result transport", function()
 end)
 
 describe("segmented result transport", function()
+	local function refuses(reason: string, segments: { unknown })
+		local _, problem = Verify.reassembleSegments(segments)
+		expect((tostring(problem))):toContain(reason)
+	end
+
+	local function malformed(row: unknown)
+		local recovered, problem = Verify.reassembleSegments { row }
+		expect(recovered):toEqual(nil)
+		expect(problem):toEqual "a segment is malformed"
+	end
+
 	it("segments a small payload to one piece and a large one to several", function()
 		local one = Verify.segment("hello", 700)
 		expect(#one):toEqual(1)
@@ -124,33 +135,28 @@ describe("segmented result transport", function()
 		conflicting.payload = "zz"
 
 		conflicting.digest = Verify.segment("zz", 1000)[1].digest
-		local _, conflict = Verify.reassembleSegments { segments[1], conflicting, segments[2], segments[3] }
-		expect((tostring(conflict))):toContain "appears twice with different bytes"
+		refuses("appears twice with different bytes", { segments[1], conflicting, segments[2], segments[3] })
 	end)
 
 	it("names a missing segment instead of returning a truncated payload", function()
 		local segments = Verify.segment("abcdef", 2)
-		local _, problem = Verify.reassembleSegments { segments[1], segments[3] }
-		expect((tostring(problem))):toContain "segment 2 of 3 is missing"
+		refuses("segment 2 of 3 is missing", { segments[1], segments[3] })
 	end)
 
 	it("names a segment whose bytes do not match its own digest", function()
 		local segments = Verify.segment("abcdef", 2)
 		local corrupted = table.clone(segments[1])
 		corrupted.payload = "zz"
-		local _, problem = Verify.reassembleSegments { corrupted, segments[2], segments[3] }
-		expect((tostring(problem))):toContain "failed its own digest check"
+		refuses("failed its own digest check", { corrupted, segments[2], segments[3] })
 	end)
 
 	it("names segments that disagree about the whole payload", function()
 		local left = Verify.segment("abcdef", 2)
 		local right = Verify.segment("abcxyz", 2)
-		local _, digestProblem = Verify.reassembleSegments { left[1], right[2], left[3] }
-		expect((tostring(digestProblem))):toContain "disagree about the whole payload"
+		refuses("disagree about the whole payload", { left[1], right[2], left[3] })
 
 		local longer = Verify.segment("abcdefg", 2)
-		local _, countProblem = Verify.reassembleSegments { left[1], longer[1] }
-		expect((tostring(countProblem))):toContain "disagree about the total count"
+		refuses("disagree about the total count", { left[1], longer[1] })
 	end)
 
 	it("names an empty segment list", function()
@@ -165,11 +171,9 @@ describe("segmented result transport", function()
 		local recovered, problem = Verify.reassembleSegments(decoded)
 		expect(recovered):toEqual "decoded payload"
 		expect(problem):toEqual(nil)
-		local malformed: { unknown } = { false, "segment", {}, { count = "one" } }
-		for _, row in malformed do
-			local value, reason = Verify.reassembleSegments { row }
-			expect(value):toEqual(nil)
-			expect(reason):toEqual "a segment is malformed"
+		local rows: { unknown } = { false, "segment", {}, { count = "one" } }
+		for _, row in rows do
+			malformed(row)
 		end
 	end)
 
@@ -179,10 +183,7 @@ describe("segmented result transport", function()
 			invoked = true
 			error "segment metamethod must not run"
 		end
-		local wire = setmetatable(Verify.segment("payload", 64)[1], { __index = reject, __iter = reject })
-		local recovered, problem = Verify.reassembleSegments { wire }
-		expect(recovered):toEqual(nil)
-		expect(problem):toEqual "a segment is malformed"
+		malformed(setmetatable(Verify.segment("payload", 64)[1], { __index = reject, __iter = reject }))
 		expect(invoked):toEqual(false)
 	end)
 
@@ -200,18 +201,16 @@ describe("segmented result transport", function()
 			local original = wire[field]
 			local invalid = table.clone(wire)
 			invalid[field] = false
-			local value, reason = Verify.reassembleSegments { invalid }
-			expect(value):toEqual(nil)
-			expect(reason):toEqual "a segment is malformed"
+			malformed(invalid)
 			expect(invalid[field]):toEqual(false)
 			expect(wire[field]):toEqual(original)
 		end
 	end)
 
 	it("refuses a non-positive or fractional segment size", function()
-		expect((pcall(Verify.segment, "x", 0))):toEqual(false)
-		expect((pcall(Verify.segment, "x", -1))):toEqual(false)
-		expect((pcall(Verify.segment, "x", 1.5))):toEqual(false)
+		for _, size in { 0, -1, 1.5 } do
+			expect({ size, (pcall(Verify.segment, "x", size)) }):toEqual { size, false }
+		end
 	end)
 end)
 
@@ -231,19 +230,28 @@ describe("session framing", function()
 		end
 	end
 
-	it("keeps one isolated registry per source and merges them", function()
-		local session = Verify.createSession {
+	local function newSession(capabilities: { string }?, prefixCaseIds: boolean?): Verify.Session
+		return Verify.createSession {
 			executor = "test",
-			environment = { runtime = "test" },
-			capabilities = { "in-memory" },
+			environment = if capabilities then { runtime = "test" } else {},
+			capabilities = capabilities,
 			now = clock,
+			prefixCaseIds = prefixCaseIds,
 		}
-		session:open "first.verify.luau"
-		specFor "alpha"(session:harness())
+	end
+
+	local function addSource(session: Verify.Session, source: string, ...: (Verify.Harness) -> ())
+		session:open(source)
+		for _, register in { ... } do
+			register(session:harness())
+		end
 		session:close()
-		session:open "second.verify.luau"
-		specFor "beta"(session:harness())
-		session:close()
+	end
+
+	it("keeps one isolated registry per source and merges them", function()
+		local session = newSession { "in-memory" }
+		addSource(session, "first.verify.luau", specFor "alpha")
+		addSource(session, "second.verify.luau", specFor "beta")
 		local report = session:run()
 		expect(report.total):toEqual(2)
 		expect(report.results[1].source):toEqual "first.verify.luau"
@@ -252,16 +260,13 @@ describe("session framing", function()
 	end)
 
 	it("carries the declared capability set so unsupported is reachable", function()
-		local session = Verify.createSession {
-			executor = "test",
-			environment = { runtime = "test" },
-			capabilities = { "in-memory" },
-			now = clock,
-		}
-		session:open "source.verify.luau"
-		specFor("needs an engine", { "engine-datamodel" })(session:harness())
-		specFor("needs memory", { "in-memory" })(session:harness())
-		session:close()
+		local session = newSession { "in-memory" }
+		addSource(
+			session,
+			"source.verify.luau",
+			specFor("needs an engine", { "engine-datamodel" }),
+			specFor("needs memory", { "in-memory" })
+		)
 		local report = session:run()
 		expect(report.capabilities):toEqual { "in-memory" }
 		expect(report.unsupported):toEqual(1)
@@ -271,15 +276,8 @@ describe("session framing", function()
 
 	it("prefixes case ids only when the caller asks", function()
 		local function idFor(prefix: boolean): string
-			local session = Verify.createSession {
-				executor = "test",
-				environment = {},
-				now = clock,
-				prefixCaseIds = prefix,
-			}
-			session:open "source.verify.luau"
-			specFor "alpha"(session:harness())
-			session:close()
+			local session = newSession(nil, prefix)
+			addSource(session, "source.verify.luau", specFor "alpha")
 			return session:run().results[1].id
 		end
 		expect((idFor(false))):toEqual "alpha"
@@ -287,7 +285,7 @@ describe("session framing", function()
 	end)
 
 	it("turns a source that did not load into a named case", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
+		local session = newSession()
 		session:adoptReport(
 			"broken.verify.luau",
 			session:sourceReport("source:broken:load", "broken.verify.luau", "failed", "syntax error")
@@ -329,16 +327,13 @@ describe("session framing", function()
 	end)
 
 	it("refuses a mid-run reset and still runs the sources queued behind it", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
-		session:open "resetting.verify.luau"
-		local harness = session:harness()
-		harness:case("resets the ambient session", function()
-			session:reset()
+		local session = newSession()
+		addSource(session, "resetting.verify.luau", function(harness)
+			harness:case("resets the ambient session", function()
+				session:reset()
+			end)
 		end)
-		session:close()
-		session:open "queued.verify.luau"
-		specFor "beta"(session:harness())
-		session:close()
+		addSource(session, "queued.verify.luau", specFor "beta")
 		local report = session:run()
 		expect(report.total):toEqual(2)
 		expect(report.failed):toEqual(1)
@@ -349,22 +344,18 @@ describe("session framing", function()
 	end)
 
 	it("lets a case run an isolated nested session without losing the outer queue", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
+		local session = newSession()
 		session:open "nesting.verify.luau"
 		local harness = session:harness()
 		harness:case("runs and resets a session of its own", function(context)
 			local nested = Verify.createSession { executor = "nested", environment = {}, now = clock }
-			nested:open "nested.verify.luau"
-			specFor "gamma"(nested:harness())
-			nested:close()
+			addSource(nested, "nested.verify.luau", specFor "gamma")
 			local produced = nested:run()
 			nested:reset()
 			context:expect(produced.passed):toBe(1)
 		end)
 		session:close()
-		session:open "queued.verify.luau"
-		specFor "delta"(session:harness())
-		session:close()
+		addSource(session, "queued.verify.luau", specFor "delta")
 		local report = session:run()
 		expect(report.total):toEqual(2)
 		expect(report.passed):toEqual(2)
@@ -373,31 +364,27 @@ describe("session framing", function()
 	end)
 
 	it("refuses a re-entrant run of the same session", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
-		session:open "reentrant.verify.luau"
-		local harness = session:harness()
-		harness:case("runs the session it is running under", function()
-			session:run()
+		local session = newSession()
+		addSource(session, "reentrant.verify.luau", function(harness)
+			harness:case("runs the session it is running under", function()
+				session:run()
+			end)
 		end)
-		session:close()
 		local report = session:run()
 		expect(report.failed):toEqual(1)
 		expect(report.results[1].failures[1].message):toContain "run is already in progress"
 	end)
 
 	it("refuses a registration outside an open source", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
+		local session = newSession()
 		expect((pcall(function()
 			session:harness()
 		end))):toEqual(false)
 	end)
 
 	it("narrows a run through a selection predicate", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
-		session:open "source.verify.luau"
-		specFor "kept"(session:harness())
-		specFor "dropped"(session:harness())
-		session:close()
+		local session = newSession()
+		addSource(session, "source.verify.luau", specFor "kept", specFor "dropped")
 		session:setSelection {
 			predicate = function(subject: Verify.SelectionSubject): boolean
 				return subject.id == "kept"
@@ -410,18 +397,9 @@ describe("session framing", function()
 
 	it("hands a bare-id session's predicate the case source", function()
 		local function keptIdsFor(prefix: boolean): { string }
-			local session = Verify.createSession {
-				executor = "test",
-				environment = {},
-				now = clock,
-				prefixCaseIds = prefix,
-			}
-			session:open "suites/alpha.verify.luau"
-			specFor "kept"(session:harness())
-			session:close()
-			session:open "suites/beta.verify.luau"
-			specFor "dropped"(session:harness())
-			session:close()
+			local session = newSession(nil, prefix)
+			addSource(session, "suites/alpha.verify.luau", specFor "kept")
+			addSource(session, "suites/beta.verify.luau", specFor "dropped")
 			session:setSelection {
 				predicate = function(subject: Verify.SelectionSubject): boolean
 					return subject.source ~= nil and string.find(subject.source, "alpha", 1, true) ~= nil
@@ -438,7 +416,7 @@ describe("session framing", function()
 	end)
 
 	it("hands the predicate one subject carrying identity and attribution", function()
-		local session = Verify.createSession { executor = "test", environment = {}, now = clock }
+		local session = newSession()
 		session:open "suites/alpha.verify.luau"
 		local harness = session:harness()
 		harness:suite("outer", function()

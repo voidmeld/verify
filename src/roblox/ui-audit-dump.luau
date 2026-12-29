@@ -128,6 +128,9 @@ local function bool(v: unknown, label: string, def: boolean?): boolean
 	end
 	return if type(v) == "boolean" then v else fail(label, "must be a boolean")
 end
+local function flag(v: unknown, label: string): boolean
+	return bool(v, label)
+end
 local function opt<T>(v: unknown, label: string, parse: (unknown, string) -> T): T?
 	return if present(v) then parse(v, label) else nil
 end
@@ -175,32 +178,28 @@ end
 local function fields(v: unknown, prefix: string)
 	local raw = object(v, prefix)
 	local dot = if prefix == "" then "" else prefix .. "."
+	local function required<T>(parse: (unknown, string) -> T): (string) -> T
+		return function(k: string): T
+			return parse(raw[k], dot .. k)
+		end
+	end
+	local function optional<T>(parse: (unknown, string) -> T): (string) -> T?
+		return function(k: string): T?
+			return opt(raw[k], dot .. k, parse)
+		end
+	end
 	return {
 		raw = raw,
-		n = function(k: string): number
-			return num(raw[k], dot .. k)
-		end,
-		on = function(k: string): number?
-			return opt(raw[k], dot .. k, num)
-		end,
-		s = function(k: string): string
-			return str(raw[k], dot .. k)
-		end,
-		os = function(k: string): string?
-			return opt(raw[k], dot .. k, str)
-		end,
+		n = required(num),
+		on = optional(num),
+		s = required(str),
+		os = optional(str),
 		b = function(k: string, def: boolean?): boolean
 			return bool(raw[k], dot .. k, def)
 		end,
-		ob = function(k: string): boolean?
-			return if present(raw[k]) then bool(raw[k], dot .. k) else nil
-		end,
-		r = function(k: string): Rect
-			return rect(raw[k], dot .. k)
-		end,
-		oRect = function(k: string): Rect?
-			return opt(raw[k], dot .. k, rect)
-		end,
+		ob = optional(flag),
+		r = required(rect),
+		oRect = optional(rect),
 	}
 end
 
@@ -303,9 +302,7 @@ local function decode(value: unknown): Dump
 			local l = fields(e.raw.layout, w .. ".layout")
 			layout = { kind = l.s "kind", padding = l.on "padding", direction = l.os "direction" }
 		end
-		local imageValue: { transparency: number }? = if present(e.raw.image)
-			then { transparency = math.clamp(fields(e.raw.image, w .. ".image").n "transparency", 0, 1) }
-			else nil
+		local image = if present(e.raw.image) then fields(e.raw.image, w .. ".image").n "transparency" else nil
 		local parent = e.on "parent"
 		if parent ~= nil and (parent < 1 or parent >= i or parent % 1 ~= 0) then
 			fail(w .. ".parent", "must name an earlier element")
@@ -350,7 +347,7 @@ local function decode(value: unknown): Dump
 				color = color(bg.raw.color, w .. ".background.color"),
 				transparency = math.clamp(bg.n "transparency", 0, 1),
 			},
-			image = imageValue,
+			image = if image then { transparency = math.clamp(image, 0, 1) } else nil,
 			text = textValue,
 			focus = focus,
 			padding = opt(e.raw.padding, w .. ".padding", insets),
@@ -359,12 +356,11 @@ local function decode(value: unknown): Dump
 	end
 	local failures: { Failure }? = nil
 	if present(root.raw.failures) then
-		local list: { Failure } = {}
+		failures = {}
 		for i, item in array(root.raw.failures, "failures") do
 			local e = fields(item, ("failures[%d]"):format(i))
-			list[i] = { path = e.s "path", attribute = e.s "attribute", message = e.s "message" }
+			failures[i] = { path = e.s "path", attribute = e.s "attribute", message = e.s "message" }
 		end
-		failures = list
 	end
 	return {
 		schemaVersion = SCHEMA_VERSION,

@@ -3,26 +3,18 @@
 local Test = require "./harness"
 local Brief = require "./brief"
 local throws = Brief.throws
-local Client = require "./client-probe"
+local UF = require "./lib/ui-fixture"
 local it, expect = Test.it, Test.expect
 
-local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 
-local function fixture(caseContext: Core.Context)
-	local snapshot = Lute.fixture.load()
-	local library = Roblox.reflectionSnapshot.library(snapshot)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(snapshot, { layout = Client.layout(roots) })
-	caseContext:defer(function()
-		bridge.close()
-	end)
+local function fixture(own: UF.Own)
+	local bridge, roots = UF.layoutBridge(own)
+	local library = Roblox.reflectionSnapshot.library(Lute.fixture.load())
 	local env = bridge.environment
-	local root = env.createInstance(
-		"Frame",
-		{ Size = library.UDim2.fromOffset(200, 0), AutomaticSize = library.Enum.AutomaticSize.Y }
-	)
+	local size = library.UDim2.fromOffset(200, 0)
+	local root = env.createInstance("Frame", { Size = size, AutomaticSize = library.Enum.AutomaticSize.Y })
 	table.insert(roots, root)
 	local grid = env.createInstance("UIGridLayout", {
 		Parent = root,
@@ -30,12 +22,11 @@ local function fixture(caseContext: Core.Context)
 		CellPadding = library.UDim2.fromOffset(5, 10),
 		SortOrder = library.Enum.SortOrder.LayoutOrder,
 	})
-	return bridge, root, grid, library
+	return env, assert(bridge.layout), root, grid, library
 end
 
-it("grid reflows visible cells after removal, ordering and cell-size changes", function(_, caseContext)
-	local bridge, root, grid, library = fixture(caseContext)
-	local env, layout = bridge.environment, assert(bridge.layout)
+it("grid reflows visible cells after removal, ordering and cell-size changes", function(own)
+	local env, layout, root, grid, library = fixture(own)
 	local cells: { Roblox.Instance } = {}
 	for index = 1, 5 do
 		cells[index] = env.createInstance("Frame", { Parent = root, LayoutOrder = index })
@@ -57,9 +48,8 @@ it("grid reflows visible cells after removal, ordering and cell-size changes", f
 	expect(grid.AbsoluteCellCount):toEqual(library.Vector2.new(2, 2))
 end)
 
-it("default cell constraints and scale preserve grid geometry", function(_, caseContext)
-	local bridge, root, grid, library = fixture(caseContext)
-	local env, layout = bridge.environment, assert(bridge.layout)
+it("default cell constraints and scale preserve grid geometry", function(own)
+	local env, layout, root, grid, library = fixture(own)
 	local child = env.createInstance("Frame", { Parent = root })
 	layout.step()
 	local position, size = child.AbsolutePosition, child.AbsoluteSize
@@ -73,10 +63,9 @@ it("default cell constraints and scale preserve grid geometry", function(_, case
 	expect(grid.AbsoluteCellCount):toEqual(library.Vector2.new(1, 1))
 end)
 
-it("a grid that is not modeled withholds its size or its cells and nothing else", function(_, caseContext)
+it("a grid that is not modeled withholds its size or its cells and nothing else", function(own)
 	for _, scenario in { "scaled automatic axis", "negative cell" } do
-		local bridge, root, grid, library = fixture(caseContext)
-		local env = bridge.environment
+		local env, layout, root, grid, library = fixture(own)
 		local child = env.createInstance("Frame", { Parent = root })
 		if scenario == "scaled automatic axis" then
 			grid.CellSize = library.UDim2.new(0, 50, 1, 20)
@@ -84,7 +73,7 @@ it("a grid that is not modeled withholds its size or its cells and nothing else"
 			root.AutomaticSize = library.Enum.AutomaticSize.None
 			grid.CellSize = library.UDim2.fromOffset(-1, 20)
 		end
-		assert(bridge.layout).step()
+		layout.step()
 		throws("unsupported_ui_layout", env.propertyOf, child, "AbsoluteSize")
 		if scenario == "scaled automatic axis" then
 			throws("unsupported_ui_layout", env.propertyOf, root, "AbsoluteSize")
@@ -94,9 +83,8 @@ it("a grid that is not modeled withholds its size or its cells and nothing else"
 	end
 end)
 
-it("zero-width grid cells retain padding and reflow when their width grows", function(_, caseContext)
-	local bridge, root, grid, library = fixture(caseContext)
-	local env, layout = bridge.environment, assert(bridge.layout)
+it("zero-width grid cells retain padding and reflow when their width grows", function(own)
+	local env, layout, root, grid, library = fixture(own)
 	local children: { Roblox.Instance } = {}
 	for index = 1, 3 do
 		children[index] = env.createInstance("Frame", { Parent = root, LayoutOrder = index })

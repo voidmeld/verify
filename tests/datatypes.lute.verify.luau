@@ -3,6 +3,8 @@
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
+local PF = require "./lib/place-fixture"
+local ok, read, write, throws = PF.ok, PF.read, PF.write, PF.throws
 local fs = require "@std/fs"
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
@@ -26,11 +28,6 @@ local function recorded(): Recorded
 	return { engineVersion = version, results = results }
 end
 
-local function thrown(body: () -> unknown): string
-	local ok, problem = pcall(body)
-	return if ok then "" else tostring(problem)
-end
-
 local function library(): Roblox.DatatypeLibrary
 	return Roblox.reflectionSnapshot.library(Lute.fixture.load())
 end
@@ -50,20 +47,21 @@ end
 
 local NUMBER = "[-+]?%d+%.?%d*[eE]?[-+]?%d*"
 
+local function tokens(text: string): { string }
+	local found: { string } = {}
+	for token in string.gmatch(text, NUMBER) do
+		table.insert(found, token)
+	end
+	return found
+end
+
 local function close(expected: string, actual: string, tolerance: number?): boolean
 	if expected == actual then
 		return true
 	elseif tolerance == nil then
 		return false
 	end
-	local left: { string } = {}
-	local right: { string } = {}
-	for token in string.gmatch(expected, NUMBER) do
-		table.insert(left, token)
-	end
-	for token in string.gmatch(actual, NUMBER) do
-		table.insert(right, token)
-	end
+	local left, right = tokens(expected), tokens(actual)
 	local shape = (string.gsub(expected, NUMBER, "#"))
 	if shape ~= (string.gsub(actual, NUMBER, "#")) or #left ~= #right then
 		return false
@@ -139,10 +137,7 @@ describe("DateTime", function()
 		expect(epoch ~= later and epoch < later and later > same):toBe(true)
 		expect(later.UnixTimestamp):toBe(0)
 		expect(DateTime.fromUnixTimestamp(1.5).UnixTimestampMillis):toBe(1000)
-		expect(thrown(function(): unknown
-			epoch.UnixTimestamp = 1
-			return nil
-		end)):toContain "read-only"
+		throws("read-only", write, epoch, "UnixTimestamp", 1)
 	end)
 
 	it("round trips UTC instants across the epoch, leap days and supported year limits", function()
@@ -181,9 +176,9 @@ describe("DateTime", function()
 		expect(DateTime.fromUniversalTime(2024, 2, 29, 13, 5, 9, 7)):toEqual(value)
 		expect(DateTime.fromLocalTime(2024, 2, 29, 13, 5, 9, 7)):toEqual(value)
 		expect(DateTime.fromUniversalTime().UnixTimestampMillis):toBe(0)
-		expect((pcall(function(): unknown
+		expect(ok(function(): unknown
 			return DateTime.fromUniversalTime(1900, 2, 29)
-		end))):toBe(false)
+		end)):toBe(false)
 	end)
 
 	it("returns nil for malformed dates and rejects out-of-range timestamps", function()
@@ -207,64 +202,38 @@ end)
 describe("datatype values", function()
 	it("are userdata that Verify names like the engine does", function()
 		local types = library()
-		local values: { unknown } = {
-			types.Vector2.zero,
-			types.Vector3.one,
-			types.CFrame.new(),
-			types.Color3.new(),
-			types.UDim.new(),
-			types.UDim2.new(),
-			types.Rect.new(),
-			types.NumberRange.new(1),
-			types.NumberSequence.new(1),
-			types.ColorSequence.new(types.Color3.new()),
-			types.BrickColor.new(1),
-			types.Font.new "x",
-			types.TweenInfo.new(),
-			types.Content.none,
-			types.Enum.FontWeight.Bold,
-			types.Enum.FontWeight,
-			types.Enum,
+		local rows: { { unknown } } = {
+			{ types.Vector2.zero, "Vector2" },
+			{ types.Vector3.one, "Vector3" },
+			{ types.CFrame.new(), "CFrame" },
+			{ types.Color3.new(), "Color3" },
+			{ types.UDim.new(), "UDim" },
+			{ types.UDim2.new(), "UDim2" },
+			{ types.Rect.new(), "Rect" },
+			{ types.NumberRange.new(1), "NumberRange" },
+			{ types.NumberSequence.new(1), "NumberSequence" },
+			{ types.ColorSequence.new(types.Color3.new()), "ColorSequence" },
+			{ types.BrickColor.new(1), "BrickColor" },
+			{ types.Font.new "x", "Font" },
+			{ types.TweenInfo.new(), "TweenInfo" },
+			{ types.Content.none, "Content" },
+			{ types.Enum.FontWeight.Bold, "EnumItem" },
+			{ types.Enum.FontWeight, "Enum" },
+			{ types.Enum, "Enums" },
 		}
-		local names: { string } = {}
-		for _, value in values do
-			expect(type(value)):toBe "userdata"
-			table.insert(names, Roblox.typeName(value))
+		for _, row in rows do
+			expect({ type(row[1]), Roblox.typeName(row[1]) }):toEqual { "userdata", row[2] }
 		end
-		expect(names):toEqual {
-			"Vector2",
-			"Vector3",
-			"CFrame",
-			"Color3",
-			"UDim",
-			"UDim2",
-			"Rect",
-			"NumberRange",
-			"NumberSequence",
-			"ColorSequence",
-			"BrickColor",
-			"Font",
-			"TweenInfo",
-			"Content",
-			"EnumItem",
-			"Enum",
-			"Enums",
-		}
 		expect(types.typeof(5)):toBe "number"
 		expect(types.typeName {}):toBe(nil)
-		expect(thrown(function(): unknown
-			return (Lute.chunk.load("return table.clone(value)", { environment = { value = types.Vector2.zero } })())
-		end) ~= ""):toBe(true)
+		local clone = Lute.chunk.load("return table.clone(value)", { environment = { value = types.Vector2.zero } })
+		expect(ok(clone)):toBe(false)
 	end)
 
 	it("keep their constructors readonly, as one place shares them between its actors", function()
 		local globals = environment(library())
 		for _, name in { "Vector3", "CFrame", "Color3", "UDim2", "Font", "TweenInfo", "DateTime" } do
-			local write = Lute.chunk.load(name .. ".extra = 1", { environment = globals })
-			expect(thrown(function(): unknown
-				write()
-				return nil
-			end)):toContain "readonly"
+			throws("readonly", Lute.chunk.load(name .. ".extra = 1", { environment = globals }))
 		end
 	end)
 
@@ -277,9 +246,7 @@ describe("datatype values", function()
 		expect(rawequal(alignment, types.Enum.TextXAlignment.Center)):toBe(true)
 		expect(Roblox.reflectionSnapshot.library(snapshot) == types):toBe(true)
 		expect(types.Enum.TextXAlignment:FromValue(0)):toBe(types.Enum.TextXAlignment.Left)
-		expect(thrown(function(): unknown
-			return types.Enum.KeyCode
-		end)):toContain 'KeyCode is not a valid member of "Enum"'
+		throws('KeyCode is not a valid member of "Enum"', read, types.Enum, "KeyCode")
 	end)
 
 	it("keep the permissive default library and refuse catalog data it lacks", function()
@@ -287,12 +254,8 @@ describe("datatype values", function()
 		expect(tostring(types.Enum.Material.Plastic)):toBe "Enum.Material.Plastic"
 		expect(types.Enum.Material.Plastic == types.Enum.Material.Plastic):toBe(true)
 		expect(types.enumType(types.Enum.KeyCode.A)):toBe "KeyCode"
-		expect(thrown(function(): unknown
-			return types.BrickColor.new(1)
-		end)):toContain "requires a reflection snapshot with brickColors"
-		expect(thrown(function(): unknown
-			return types.Font.fromEnum(types.Enum.Font.Gotham)
-		end)):toContain "requires a reflection snapshot with fonts"
+		throws("requires a reflection snapshot with brickColors", types.BrickColor.new, 1)
+		throws("requires a reflection snapshot with fonts", types.Font.fromEnum, types.Enum.Font.Gotham)
 	end)
 
 	it("bind a library to a catalog that the caller supplies", function()

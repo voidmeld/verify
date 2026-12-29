@@ -96,13 +96,9 @@ describe("agent evaluation statistics", function()
 		local other = s.bootstrap { units = units, statistic = s.mean, resamples = 500, seed = 6 }
 		local c = s.bootstrap { units = { 2, 2, 2 }, statistic = s.mean, resamples = 50, seed = 1 }
 		local lo, hi = assert(a.lower), assert(a.upper)
-		expect({ a, a.estimate, lo < 0.5 and hi > 0.5, lo > 0.25 and hi < 0.75, a.valid }):toEqual {
-			b,
-			0.5,
-			true,
-			true,
-			500,
-		}
+		expect(a):toEqual(b)
+		expect({ a.estimate, a.valid }):toEqual { 0.5, 500 }
+		expect({ lo < 0.5 and hi > 0.5, lo > 0.25 and hi < 0.75 }):toEqual { true, true }
 		local none: { number } = {}
 		local emptyNil = s.bootstrap({ units = none, statistic = s.mean, seed = 1 }).estimate == nil
 		expect({ other.lower == lo and other.upper == hi, c.lower, c.upper, emptyNil }):toEqual { false, 2, 2, true }
@@ -123,11 +119,8 @@ describe("saved agent judgments", function()
 	it("judges captured screenshots once and reuses unchanged judgments", function()
 		local files, decoded, results = savedFixture()
 		local left, cmps = results[1], E.judge.comparisons(decoded, results)
-		expect({ #cmps, cmps[1].id, cmps[1].brief }):toEqual {
-			1,
-			"t/agent/seed-1/phone/treatment~baseline",
-			"Make a shop.",
-		}
+		expect(#cmps):toBe(1)
+		expect({ cmps[1].id, cmps[1].brief }):toEqual { "t/agent/seed-1/phone/treatment~baseline", "Make a shop." }
 		expect(cmps[1].deviceText):toBe "phone, 800x400 pixels at scale 1, touch"
 		local calls = 0
 		local opts: E.JudgeOptions = {
@@ -142,10 +135,8 @@ describe("saved agent judgments", function()
 						break
 					end
 				end
-				return {
-					text = F.verdict(if first == left.captures[1].path then "first" else "second"),
-					model = "judge",
-				}
+				local choice = if first == left.captures[1].path then "first" else "second"
+				return { text = F.verdict(choice), model = "judge" }
 			end,
 			transportName = "fake",
 			files = files,
@@ -156,13 +147,8 @@ describe("saved agent judgments", function()
 			seed = 9,
 		}
 		local first, again = E.judge.run(opts), E.judge.run(opts)
-		expect({ calls, first[1].winner, first[1].consistent, again[1].winner, #again[1].presentations }):toEqual {
-			2,
-			"treatment",
-			true,
-			"treatment",
-			2,
-		}
+		expect({ calls, first[1].winner, first[1].consistent }):toEqual { 2, "treatment", true }
+		expect({ again[1].winner, #again[1].presentations }):toEqual { "treatment", 2 }
 		for _, row in { { "codex:model-a:medium", 4 }, { "codex:model-b:high", 6 }, { "fake", 6 } } do
 			opts.transportName = tostring(row[1])
 			E.judge.run(opts)

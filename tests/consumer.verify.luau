@@ -87,63 +87,44 @@ describe("verify consumer lints", function()
 	end)
 end)
 
-local function treeOf(files: { [string]: string? }): (Consumer.ListDir, Consumer.ReadFile)
-	local children: { [string]: { Consumer.DirEntry } } = {}
-	local contents: { [string]: string } = {}
-
-	local function ensure(dir: string)
-		if children[dir] == nil then
-			children[dir] = {}
-		end
-	end
-
-	for path, body in files do
-		local segments: { string } = {}
-		for segment in string.gmatch(path, "[^/]+") do
-			table.insert(segments, segment)
-		end
-		local prefix = "."
-		ensure(prefix)
-		for index, segment in segments do
-			local child = prefix .. "/" .. segment
-			local isFile = index == #segments
-			ensure(prefix)
-			local already = false
-			for _, entry in children[prefix] do
-				if entry.name == segment then
-					already = true
+local function scanTree(
+	files: { [string]: string },
+	exempt: ((path: string) -> boolean)?,
+	isSpecification: ((path: string) -> boolean)?
+): Consumer.TreeReport
+	return Consumer.scanTree(".", {
+		ruleset = Consumer.roblox,
+		exempt = exempt,
+		isSpecification = isSpecification,
+		listDir = function(directory: string): { Consumer.DirEntry }
+			local kinds: { [string]: "file" | "dir" } = {}
+			for path in files do
+				local inside = string.sub("./" .. path, #directory + 2)
+				if "./" .. path == directory .. "/" .. inside then
+					local name, nested = string.match(inside, "^([^/]+)(/?)")
+					kinds[assert(name)] = if nested == "" then "file" else "dir"
 				end
 			end
-			if not already then
-				table.insert(children[prefix], { name = segment, type = if isFile then "file" else "dir" })
+			local entries: { Consumer.DirEntry } = {}
+			for name, kind in kinds do
+				table.insert(entries, { name = name, type = kind })
 			end
-			if isFile then
-				contents[child] = assert(body)
-			else
-				ensure(child)
-			end
-			prefix = child
-		end
-	end
-
-	local function listDir(path: string): { Consumer.DirEntry }
-		return children[path] or {}
-	end
-	local function readFile(path: string): string
-		return contents[path] or error("no such fixture file: " .. path, 2)
-	end
-	return listDir, readFile
+			return entries
+		end,
+		readFile = function(path: string): string
+			return files[string.sub(path, 3)] or error("no such fixture file: " .. path, 2)
+		end,
+	})
 end
 
 describe("verify consumer tree scan", function()
 	it("scans every discovered specification and every discovered path", function()
-		local listDir, readFile = treeOf {
+		local result = scanTree {
 			["src/alpha.verify.luau"] = "task.wait()\nreturn nil\n",
 			["src/module.luau"] = "return game\n",
 			["src/nested/other.roblox.verify.luau"] = "return game\n",
 			["manifest/leaked.verify.luau"] = "return nil\n",
 		}
-		local result = Consumer.scanTree(".", { ruleset = Consumer.roblox, listDir = listDir, readFile = readFile })
 
 		expect(#result.findings):toEqual(1)
 		expect(result.findings[1].code):toEqual "VRF001"
@@ -158,36 +139,28 @@ describe("verify consumer tree scan", function()
 	end)
 
 	it("skips an exempted subtree entirely", function()
-		local listDir, readFile = treeOf {
+		local result = scanTree({
 			["vendor/skip.verify.luau"] = "task.wait()\nreturn nil\n",
 			["src/alpha.verify.luau"] = "return nil\n",
-		}
-		local result = Consumer.scanTree(".", {
-			ruleset = Consumer.roblox,
-			listDir = listDir,
-			readFile = readFile,
-			exempt = function(path: string): boolean
-				return path == "./vendor"
-			end,
-		})
+		}, function(path)
+			return path == "./vendor"
+		end)
 		expect(#result.findings):toEqual(0)
 		expect(#result.productionFindings):toEqual(1)
 		expect(result.productionFindings[1].path):toEqual "./src/alpha.verify.luau"
 	end)
 
 	it("honors a custom specification test instead of the *.verify.luau default", function()
-		local listDir, readFile = treeOf {
-			["specs/alpha.verify.luau"] = "task.wait()\nreturn nil\n",
-			["other/other.verify.luau"] = "task.wait()\nreturn nil\n",
-		}
-		local result = Consumer.scanTree(".", {
-			ruleset = Consumer.roblox,
-			listDir = listDir,
-			readFile = readFile,
-			isSpecification = function(path: string): boolean
+		local result = scanTree(
+			{
+				["specs/alpha.verify.luau"] = "task.wait()\nreturn nil\n",
+				["other/other.verify.luau"] = "task.wait()\nreturn nil\n",
+			},
+			nil,
+			function(path)
 				return string.match(path, "^%./specs/") ~= nil
-			end,
-		})
+			end
+		)
 		expect(#result.findings):toEqual(1)
 		expect(result.findings[1].code):toEqual "VRF001"
 		expect(result.findings[1].path):toEqual "./specs/alpha.verify.luau"

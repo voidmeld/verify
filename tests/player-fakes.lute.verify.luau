@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
 local Lute = require "../src/lute"
 local Environment = require "../src/roblox/environment-types"
 
@@ -14,11 +15,12 @@ local function fixture(own: (() -> ...unknown) -> (), configured: boolean?)
 		end)
 	end
 	local players = engine.service "Players"
-	local first = engine.newInstance("Player", true)
-	first.Name, first.UserId, first.Parent = "First", 11, players
-	local second = engine.newInstance("Player", true)
-	second.Name, second.UserId, second.Parent = "Second", 22, players
-	return engine, players, first, second
+	local function join(name: string, userId: number): Environment.Instance
+		local player = engine.newInstance("Player", true)
+		player.Name, player.UserId, player.Parent = name, userId, players
+		return player
+	end
+	return engine, players, join("First", 11), join("Second", 22)
 end
 
 local function call(environment: Environment.Environment, object: unknown, name: string, ...: unknown): unknown
@@ -26,20 +28,10 @@ local function call(environment: Environment.Environment, object: unknown, name:
 	return (environment.method(service, name)(service, ...))
 end
 
-local function list(environment: Environment.Environment, object: unknown): { unknown }
-	local value = call(environment, object, "GetPlayers")
-	assert(type(value) == "table")
-	local out: { unknown } = {}
-	for _, entry in value do
-		out[#out + 1] = entry
-	end
-	return out
-end
-
 Test.describe("base Players simulation", function()
 	Test.it("lists the Player children", function(own)
 		local engine, players, first, second = fixture(own)
-		local listed = list(engine.environment, players)
+		local listed = Brief.array(call(engine.environment, players, "GetPlayers"))
 		Test.expect(#listed):toEqual(2)
 		Test.expect(listed[1]):toBe(first)
 		Test.expect(listed[2]):toBe(second)

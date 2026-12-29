@@ -7,84 +7,71 @@ local temporary = require "./temporary"
 
 local fs = require "@std/fs"
 local process = require "@std/process"
+local Bdd = require "../src/bdd"
 local Core = require "../src/core"
 local Files = require "../src/lute/files"
 local Platform = require "../src/lute/platform"
 local Wire = require "../src/lute/wire"
 
+local function slow(name: string, body: (root: string, own: Bdd.Own) -> ())
+	it(name, {
+		timeoutSeconds = 600,
+		run = function(own, context)
+			body(temporary(context, "verify-platform-tests"), own)
+		end,
+	})
+end
+
+local function simulate(output: string, caseIds: { string }?, requiredMedia: { string }?): Platform.Result
+	return Platform.run {
+		host = "simulator",
+		entry = "examples/platform-entry.luau",
+		caseIds = caseIds,
+		output = output,
+		deadlineSeconds = 300,
+		requiredMedia = requiredMedia,
+	}
+end
+
 describe("single platform execution", function()
-	it("simulator subprocess runs selected ordinary case and persists its report", {
-		timeoutSeconds = 600,
-		run = function(_, caseContext)
-			local root = temporary(caseContext, "verify-platform-tests")
-			local result = Platform.run {
-				host = "simulator",
-				entry = "examples/platform-entry.luau",
-				caseIds = { "instance-state" },
-				output = root,
-				deadlineSeconds = 300,
-			}
-			expect(result.report.passed):toEqual(1)
-			expect(result.report.results[1].id):toEqual "instance-state"
-			expect(Wire.decode(fs.readFileToString(result.reportPath)).passed):toEqual(1)
-		end,
-	})
-	it("unknown and empty explicit selection fail instead of running all cases", {
-		timeoutSeconds = 600,
-		run = function(_, caseContext)
-			local root = temporary(caseContext, "verify-platform-tests")
-			local selections: { { string } } = { { "missing" }, {} }
-			for _, ids in selections do
-				local result = Platform.run {
-					host = "simulator",
-					entry = "examples/platform-entry.luau",
-					caseIds = ids,
-					output = root,
-					deadlineSeconds = 300,
-				}
-				expect(result.report.failed):toEqual(1)
-				expect(result.report.passed):toEqual(0)
-			end
-		end,
-	})
-	it("required absent media adds a failure and updates the persisted summary", {
-		timeoutSeconds = 600,
-		run = function(_, caseContext)
-			local root = temporary(caseContext, "verify-platform-tests")
-			local result = Platform.run {
-				host = "simulator",
-				entry = "examples/platform-entry.luau",
-				output = root,
-				deadlineSeconds = 300,
-				requiredMedia = { "image/png" },
-			}
-			expect(result.report.passed):toEqual(1)
+	slow("simulator subprocess runs selected ordinary case and persists its report", function(root)
+		local result = simulate(root, { "instance-state" })
+		expect(result.report.passed):toEqual(1)
+		expect(result.report.results[1].id):toEqual "instance-state"
+		expect(Wire.decode(fs.readFileToString(result.reportPath)).passed):toEqual(1)
+	end)
+	slow("unknown and empty explicit selection fail instead of running all cases", function(root)
+		local selections: { { string } } = { { "missing" }, {} }
+		for _, ids in selections do
+			local result = simulate(root, ids)
 			expect(result.report.failed):toEqual(1)
-			expect(Wire.decode(fs.readFileToString(result.reportPath)).failed):toEqual(1)
-			local summary = fs.readFileToString(result.directory .. "/summary.txt")
-			expect(summary):toContain "required durable evidence missing"
-			expect(summary):toContain "1 failed"
-		end,
-	})
-	it("nonyielding simulator is killed by the parent deadline", {
-		timeoutSeconds = 600,
-		run = function(own, caseContext)
-			local root = temporary(caseContext, "verify-platform-tests")
-			local fixture = Files.claimDirectory(tostring(process.cwd()) .. "/.verify-platform-fixtures")
-			own(function()
-				fs.removeDirectory(fixture, { recursive = true })
-			end)
-			local entry = fixture .. "/spin.luau"
-			fs.writeStringToFile(
-				entry,
-				"return function() return { cases = { { id = 'spin', name = 'spin', run = function() while true do end end } }, now = os.clock, options = { executor = 'spin' } } end"
-			)
-			local result = Platform.run { host = "simulator", entry = entry, output = root, deadlineSeconds = 1 }
-			expect(result.report.timedOut):toEqual(1)
-			expect(Wire.decode(fs.readFileToString(result.reportPath)).timedOut):toEqual(1)
-			expect(fs.exists(result.directory .. "/summary.txt")):toEqual(true)
-		end,
-	})
+			expect(result.report.passed):toEqual(0)
+		end
+	end)
+	slow("required absent media adds a failure and updates the persisted summary", function(root)
+		local result = simulate(root, nil, { "image/png" })
+		expect(result.report.passed):toEqual(1)
+		expect(result.report.failed):toEqual(1)
+		expect(Wire.decode(fs.readFileToString(result.reportPath)).failed):toEqual(1)
+		local summary = fs.readFileToString(result.directory .. "/summary.txt")
+		expect(summary):toContain "required durable evidence missing"
+		expect(summary):toContain "1 failed"
+	end)
+	slow("nonyielding simulator is killed by the parent deadline", function(root, own)
+		local fixture = Files.claimDirectory(tostring(process.cwd()) .. "/.verify-platform-fixtures")
+		own(function()
+			fs.removeDirectory(fixture, { recursive = true })
+		end)
+		local entry = fixture .. "/spin.luau"
+		fs.writeStringToFile(
+			entry,
+			"return function() return { cases = { { id = 'spin', name = 'spin', run = function() while true do end end } }, now = os.clock, options = { executor = 'spin' } } end"
+		)
+		local result = Platform.run { host = "simulator", entry = entry, output = root, deadlineSeconds = 1 }
+		expect(result.report.timedOut):toEqual(1)
+		expect(Wire.decode(fs.readFileToString(result.reportPath)).timedOut):toEqual(1)
+		expect(fs.exists(result.directory .. "/summary.txt")):toEqual(true)
+	end)
 	it("runCases selects exactly requested cases and closes the host once", function()
 		local executed: { string } = {}
 		local closed = 0

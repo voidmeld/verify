@@ -5,6 +5,7 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local E = require "../src/agent-eval"
 local F = require "./agent-eval-fakes"
+local has = require("./lib/record").has
 local P = require("../src/lute").parse
 local W = require "../src/lute/wire"
 
@@ -71,22 +72,14 @@ describe("agent evaluation task model", function()
 		v.devices = { { id = "phone", width = 844, height = 390, scale = 3, input = { "touch" } } }
 		local d = assert(load(v, { a = task { budgets = { maxTurns = 5 } } }))
 		local f = d.tasks[1]
-		expect({ d.id, d.directory, #d.tasks, f.brief, f.briefText, f.starter }):toEqual {
-			"suite",
-			"/s",
-			1,
-			"/s/tasks/a/brief.md",
-			"brief a",
-			"/s/tasks/a/starter",
-		}
-		expect({
-			f.tier,
-			f.budgets.maxTurns,
-			f.budgets.wallSeconds,
-			f.devices[1].scale,
-			f.checks[1].required,
-			d.parallelism,
-		}):toEqual { "default", 5, 900, 3, true, 1 }
+		has(d, { id = "suite", directory = "/s", parallelism = 1 })
+		expect(#d.tasks):toBe(1)
+		has(
+			f,
+			{ brief = "/s/tasks/a/brief.md", briefText = "brief a", starter = "/s/tasks/a/starter", tier = "default" }
+		)
+		has(f.budgets, { maxTurns = 5, wallSeconds = 900 })
+		expect({ f.devices[1].scale, f.checks[1].required }):toEqual { 3, true }
 	end)
 
 	it("refuses malformed tasks with a named field", function()
@@ -125,28 +118,14 @@ describe("agent evaluation task model", function()
 		for i, s in specs do
 			ids[i] = s.id
 		end
-		local want = {
-			"a/left/agent/1",
-			"a/right/agent/1",
-			"b/left/agent/1",
-			"b/right/agent/1",
-			"a/right/agent/2",
-			"a/left/agent/2",
-			"b/right/agent/2",
-			"b/left/agent/2",
-		}
-		expect(ids):toEqual(want)
+		local want = "a/left/agent/1 a/right/agent/1 b/left/agent/1 b/right/agent/1"
+			.. " a/right/agent/2 a/left/agent/2 b/right/agent/2 b/left/agent/2"
+		expect(ids):toEqual(want:split " ")
 		local again, narrowed = E.plan(decoded, loader), E.plan(decoded, loader, { tasks = { "b" }, seeds = { 2 } })
-		expect({ specs[3].parent, specs[1].path, again[5].digest }):toEqual {
-			"a/left/agent/1",
-			"runs/a/left/agent/seed-1",
-			specs[5].digest,
-		}
-		expect({ specs[1].digest == specs[2].digest, #narrowed, narrowed[1].parent }):toEqual {
-			false,
-			2,
-			"a/right/agent/2",
-		}
+		expect(again[5].digest):toBe(specs[5].digest)
+		expect({ specs[3].parent, specs[1].path }):toEqual { "a/left/agent/1", "runs/a/left/agent/seed-1" }
+		expect({ #narrowed, narrowed[1].parent }):toEqual { 2, "a/right/agent/2" }
+		expect(specs[1].digest == specs[2].digest):toBe(false)
 		mem.files.write("/s/tasks/a/starter/file.txt", "y")
 		local rerun = E.plan(E.decodeSuite(P(mem.files.read "/s/eval.json"), "/s/eval.json", loader), loader)
 		expect({ rerun[1].digest == specs[1].digest, rerun[3].digest == specs[3].digest }):toEqual { false, false }
@@ -156,22 +135,9 @@ end)
 describe("agent evaluation transcripts", function()
 	it("parses a Claude Code stream with repeated message blocks, tools and a result", function()
 		local t = E.transcript.parseClaudeStream(F.stream { session = "s", turns = 3, output = 50, cost = 0.25 }, P)
-		expect({ t.status, t.subtype, t.turns, t.messages, t.usageSource, t.costUsd }):toEqual {
-			"success",
-			"success",
-			3,
-			3,
-			"result",
-			0.25,
-		}
-		expect({ t.toolCalls, t.startupSeconds, t.model, t.version, t.apiSeconds, t.result }):toEqual {
-			3,
-			0.5,
-			"claude-opus-5-5",
-			"9.9.9",
-			4.5,
-			"done",
-		}
+		has(t, { status = "success", subtype = "success", turns = 3, messages = 3, usageSource = "result" })
+		has(t, { costUsd = 0.25, toolCalls = 3, startupSeconds = 0.5, model = "claude-opus-5-5", version = "9.9.9" })
+		has(t, { apiSeconds = 4.5, result = "done" })
 		expect(t.usage):toEqual { input = 30, cacheCreation = 300, cacheRead = 3000, output = 150 }
 		expect({ t.toolNames, t.turnLatencies, t.turnIntervals }):toEqual { { Write = 3 }, { 2, 2, 2 }, { 2, 3, 3 } }
 		expect(t.mcpServers):toEqual { { name = "docs", status = "connected" } }
@@ -186,15 +152,8 @@ describe("agent evaluation transcripts", function()
 			'{"type":"assistant","parent_tool_use_id":"outer","message":{"id":"sub-1","content":[{"type":"tool_use","id":"inner","name":"Read","input":{}}],"usage":{"input_tokens":1,"output_tokens":7}}}'
 		)
 		local t = E.transcript.parseClaudeStream(lines, P)
-		expect({ t.status, t.usageSource, t.messages, t.subagentMessages, t.turns, t.malformed, t.toolCalls }):toEqual {
-			"incomplete",
-			"messages",
-			2,
-			1,
-			2,
-			1,
-			3,
-		}
+		has(t, { status = "incomplete", usageSource = "messages", messages = 2, subagentMessages = 1 })
+		has(t, { turns = 2, malformed = 1, toolCalls = 3 })
 		expect(t.usage):toEqual { input = 21, cacheCreation = 200, cacheRead = 2000, output = 87 }
 	end)
 
@@ -205,12 +164,9 @@ describe("agent evaluation transcripts", function()
 			P '{"claude-opus-5-5":{"inputTokens":5,"outputTokens":6,"cacheReadInputTokens":7,"cacheCreationInputTokens":8},"claude-haiku-5-5":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}'
 		lines[#lines] = F.line(nil, res)
 		local t = E.transcript.parseClaudeStream(lines, P)
-		expect({ t.usageSource, t.modelUsage["claude-haiku-5-5"].output, t.turnLatencies, t.toolSeconds == nil }):toEqual {
-			"models",
-			2,
-			{},
-			true,
-		}
+		has(t, { usageSource = "models", turnLatencies = {} })
+		expect(t.toolSeconds):toBe(nil)
+		expect(t.modelUsage["claude-haiku-5-5"].output):toBe(2)
 		expect(t.usage):toEqual { input = 6, cacheCreation = 8, cacheRead = 7, output = 8 }
 	end)
 

@@ -14,6 +14,17 @@ local function setT(env: Environment.Environment, r: Environment.Instance, p: st
 	invoke(env, r, "SetPropertyTransition", p, v)
 end
 
+local function attached()
+	local env = create()
+	return env, UI.attach(env)
+end
+
+local function styled()
+	local env, ui = attached()
+	local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
+	return env, ui, root, sheet, mk(env, "Frame", root)
+end
+
 describe("explicit UI fakes", function()
 	it("connects the original signal and rejects foreign or unregistered values", function()
 		local env, received = create(), 0
@@ -33,8 +44,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("GUI insets require an explicit provider and retain both current values", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local svc = env.createInstance "GuiService"
 		expect((pcall(invoke, env, svc, "GetGuiInset"))):toBe(false)
 		local tl, br = { X = 7, Y = 11 }, { X = 13, Y = 17 }
@@ -54,16 +64,14 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("scroll velocity resets without moving the canvas because the double has no momentum", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local frame, pos = env.createInstance "ScrollingFrame", { X = 0, Y = 40 }
 		frame.CanvasPosition = pos
 		expect({ (pcall(invoke, env, frame, "ResetScrollVelocity")), frame.CanvasPosition == pos }):toEqual { true, true }
 	end)
 
 	it("focus transfers and destruction cleans connections", function()
-		local env = create()
-		local ctrl = UI.attach(env)
+		local env, ctrl = attached()
 		local a, b = env.createInstance("TextBox", { Text = "before" }), env.createInstance "TextBox"
 		invoke(env, a, "CaptureFocus")
 		expect({ a.Text, invoke(env, a, "IsFocused") }):toEqual { "", true }
@@ -75,8 +83,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("hidden ancestor rejects focus and selection before mutation", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local panel = env.createInstance("Frame", { Visible = false })
 		local box, svc = mk(env, "TextBox", panel), env.createInstance "GuiService"
 		expect({
@@ -92,8 +99,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("measurement requires an explicit provider", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local svc = env.createInstance "TextService"
 		expect((pcall(invoke, env, svc, "GetTextSize", "x", 12))):toBe(false)
 		UI.attach(env, {
@@ -105,8 +111,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("style property and transition maps are copied", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local rule, vals: { [string]: unknown } = env.createInstance "StyleRule", { TextSize = 16 }
 		invoke(env, rule, "SetProperties", vals)
 		vals.TextSize = 30
@@ -124,10 +129,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("fires StyledPropertiesChanged on GuiObjects when a read styled property changes", function()
-		local env = create()
-		local ui = UI.attach(env)
-		local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
-		local lbl = mk(env, "Frame", root)
+		local env, ui, root, sheet, lbl = styled()
 		local pad = mk(env, "UIPadding", lbl)
 		local rule, inset =
 			mk(env, "StyleRule", sheet, { Selector = "Frame" }), mk(env, "StyleRule", sheet, { Selector = "UIPadding" })
@@ -154,10 +156,8 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("unstyled reads add no connections and still notice a later StyleLink", function()
-		local env = create()
-		local ui = UI.attach(env)
-		local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
-		local frame, rule = mk(env, "Frame", root), mk(env, "StyleRule", sheet, { Selector = "Frame" })
+		local env, ui, root, sheet, frame = styled()
+		local rule = mk(env, "StyleRule", sheet, { Selector = "Frame" })
 		set(env, rule, BT, 0.25)
 		local fires = 0
 		frame.StyledPropertiesChanged:Connect(function()
@@ -173,10 +173,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("native flat style cascade retains raw overrides and effective notifications", function()
-		local env = create()
-		local ui = UI.attach(env)
-		local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
-		local frame = mk(env, "Frame", root)
+		local env, ui, root, sheet, frame = styled()
 		sheet:SetAttribute("Alpha", 0.6)
 		sheet:SetAttribute("Alias", "$Alpha")
 		local rule = mk(env, "StyleRule", sheet, { Selector = "Frame", Priority = 10 })
@@ -224,10 +221,8 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("native selector lists match independently and validate every branch", function()
-		local env = create()
-		local ui = UI.attach(env)
-		local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
-		local frame, other = mk(env, "Frame", root), mk(env, "TextLabel", root)
+		local env, ui, root, sheet, frame = styled()
+		local other = mk(env, "TextLabel", root)
 		frame:AddTag "Hot"
 		mk(env, "StyleLink", root, { StyleSheet = sheet })
 		local rule = mk(env, "StyleRule", sheet, { Selector = "Frame, TextLabel", Priority = 10 })
@@ -249,10 +244,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("unsupported selectors only block properties that their rules can affect", function()
-		local env = create()
-		local ui = UI.attach(env)
-		local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
-		local frame = mk(env, "Frame", root)
+		local env, ui, root, sheet, frame = styled()
 		mk(env, "StyleLink", root, { StyleSheet = sheet })
 		local rule = mk(env, "StyleRule", sheet, { Selector = ".Card::UICorner" })
 		set(env, rule, "CornerRadius", "unmodeled")
@@ -275,10 +267,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("unsupported styling fails before exposing raw fallback", function()
-		local env = create()
-		local ui = UI.attach(env)
-		local root, sheet = env.createInstance "Folder", env.createInstance "StyleSheet"
-		local frame = mk(env, "Frame", root)
+		local env, ui, root, sheet, frame = styled()
 		mk(env, "StyleLink", root, { StyleSheet = sheet })
 		local rule = mk(env, "StyleRule", sheet, { Selector = "Frame:hover" })
 		set(env, rule, BT, 0.5)
@@ -297,8 +286,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("release emits submission state and media records explicit playback state", function()
-		local env = create()
-		local ctrl = UI.attach(env)
+		local env, ctrl = attached()
 		local box, submitted = env.createInstance "TextBox", false
 		local conn = env.event(box, "FocusLost"):Connect(function(v: unknown)
 			assert(type(v) == "boolean")
@@ -321,8 +309,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("style derivations copy lists and reject unrelated objects", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local sheet, base = env.createInstance "StyleSheet", env.createInstance "StyleSheet"
 		local vals = { base }
 		invoke(env, sheet, "SetDerives", vals)
@@ -338,8 +325,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("path storage copies arrays and instant page jumps emit state changes", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local path, vals: { unknown } = env.createInstance "Path2D", { "explicit-point" }
 		invoke(env, path, "SetControlPoints", vals)
 		table.clear(vals)
@@ -360,8 +346,7 @@ describe("explicit UI fakes", function()
 	end)
 
 	it("path and page refuse behavior until explicitly injected", function()
-		local env = create()
-		UI.attach(env)
+		local env = attached()
 		local path, page = env.createInstance "Path2D", env.createInstance "UIPageLayout"
 		expect({ (pcall(invoke, env, path, "GetLength")), (pcall(invoke, env, page, "Next")) }):toEqual { false, false }
 		env.fake("Path2D.GetLength", function(): number

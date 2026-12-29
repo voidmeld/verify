@@ -9,6 +9,8 @@ export type Pointer = { x: number, y: number, button: Button, down: boolean }
 export type Point = { x: number, y: number }
 export type Wheel = { x: number, y: number, delta: number }
 export type Touch = { id: number, x: number, y: number, phase: Phase }
+export type Finger = { x: number, y: number, down: boolean }
+export type Activations<T> = { [T]: { released: number, count: number } }
 export type Control = { button: string, down: boolean }
 export type Stick = { stick: string, x: number, y: number }
 export type Trigger = { trigger: string, value: number }
@@ -64,6 +66,19 @@ local function fields(value: unknown): { [string]: unknown }
 	end
 	return result
 end
+local function toSet<T>(list: { T }): { [T]: boolean }
+	local set: { [T]: boolean } = {}
+	for _, item in list do
+		set[item] = true
+	end
+	return set
+end
+local function countActivation<T>(activations: Activations<T>, target: T, now: number, window: number): number
+	local previous = activations[target]
+	local count = if previous and now - previous.released < window then previous.count + 1 else 0
+	activations[target] = { released = now, count = count }
+	return count
+end
 local function finite(value: unknown, label: string): number
 	assert(type(value) == "number" and value == value and math.abs(value) < math.huge, "invalid " .. label)
 	return value
@@ -72,12 +87,13 @@ local function flag(value: unknown, label: string): boolean
 	assert(type(value) == "boolean", "invalid " .. label)
 	return value
 end
-local function key(value: unknown): Key
+local parse = {}
+function parse.key(value: unknown): Key
 	local r = fields(value)
 	assert(type(r.code) == "string" and r.code ~= "" and type(r.down) == "boolean", "invalid key")
 	return { code = r.code, down = r.down }
 end
-local function pointer(value: unknown): Pointer
+function parse.pointer(value: unknown): Pointer
 	local r = fields(value)
 	local b = r.button
 	assert(b == "left" or b == "right" or b == "middle", "invalid pointer button")
@@ -88,21 +104,21 @@ local function pointer(value: unknown): Pointer
 		down = flag(r.down, "pointer state"),
 	}
 end
-local function text(value: unknown): string
+function parse.text(value: unknown): string
 	assert(type(value) == "string", "expected text")
 	return value
 end
-local function move(value: unknown): Point
+function parse.move(value: unknown): Point
 	local r = fields(value)
 	return { x = finite(r.x, "pointer x"), y = finite(r.y, "pointer y") }
 end
-local function wheel(value: unknown): Wheel
+function parse.wheel(value: unknown): Wheel
 	local r = fields(value)
 	local delta = finite(r.delta, "wheel delta")
 	assert(delta ~= 0, "a wheel needs a nonzero delta")
 	return { x = finite(r.x, "pointer x"), y = finite(r.y, "pointer y"), delta = delta }
 end
-local function touch(value: unknown): Touch
+function parse.touch(value: unknown): Touch
 	local r = fields(value)
 	local id, phase = finite(r.id, "touch id"), r.phase
 	assert(id >= 0 and id % 1 == 0 and id <= MAX_TOUCH_ID, "a touch id must be a nonnegative integer")
@@ -114,7 +130,11 @@ local function touch(value: unknown): Touch
 		phase = if phase == "begin" then "begin" elseif phase == "move" then "move" else "end",
 	}
 end
-local function gamepad(value: unknown): Control
+function parse.finger(value: unknown): Finger
+	local r = fields(value)
+	return { x = finite(r.x, "finger x"), y = finite(r.y, "finger y"), down = flag(r.down, "finger state") }
+end
+function parse.gamepad(value: unknown): Control
 	local r = fields(value)
 	local name = r.button
 	assert(
@@ -123,7 +143,7 @@ local function gamepad(value: unknown): Control
 	)
 	return { button = name, down = flag(r.down, "controller button state") }
 end
-local function stick(value: unknown): Stick
+function parse.stick(value: unknown): Stick
 	local r = fields(value)
 	local name = r.stick
 	assert(type(name) == "string" and Controls.STICKS[name], "a stick must be Thumbstick1 or Thumbstick2")
@@ -131,7 +151,7 @@ local function stick(value: unknown): Stick
 	assert(math.abs(x) <= 1 and math.abs(y) <= 1, "stick values must be between -1 and 1")
 	return { stick = name, x = x, y = y }
 end
-local function trigger(value: unknown): Trigger
+function parse.trigger(value: unknown): Trigger
 	local r = fields(value)
 	local name = r.trigger
 	assert(type(name) == "string" and Controls.TRIGGERS[name], "a trigger must be ButtonL2 or ButtonR2")
@@ -175,15 +195,7 @@ end
 return {
 	device = device,
 	fields = fields,
-	parse = {
-		key = key,
-		pointer = pointer,
-		text = text,
-		move = move,
-		wheel = wheel,
-		touch = touch,
-		gamepad = gamepad,
-		stick = stick,
-		trigger = trigger,
-	},
+	toSet = toSet,
+	countActivation = countActivation,
+	parse = parse,
 }

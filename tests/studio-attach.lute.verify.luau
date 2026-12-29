@@ -247,9 +247,7 @@ describe("attach to an open Studio", function()
 
 	it("enforces the run deadline across calls but allows cleanup", function()
 		local self = fake(ONE)
-		local s = attached(self, function(o)
-			o.runSeconds = 0.15
-		end)
+		local s = attached(self, { runSeconds = 0.15 })
 		expect(s.play(true).ok):toEqual(true)
 		self.clock.now += 0.25
 		local late = s.execute("Server", "return 1")
@@ -278,9 +276,7 @@ describe("attach to an open Studio", function()
 
 	it("returns a report of any size in segments and a small one in one segment", function()
 		local self = fake(ONE)
-		local s = attached(self, function(o)
-			o.callSeconds = 3
-		end)
+		local s = attached(self, { callSeconds = 3 })
 		local function segs(): number
 			local n = 0
 			for _, src in self.calls_by_source do

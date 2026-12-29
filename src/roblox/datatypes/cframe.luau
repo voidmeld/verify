@@ -10,6 +10,10 @@ local Vector3 = Vector.Vector3
 type Vector3Value = Vector.Vector3Value
 type Rotation = { number }
 
+type GetComponents = (
+	self: CFrameValue
+) -> (number, number, number, number, number, number, number, number, number, number, number, number)
+
 local CFrameValueFields: {
 	X: number,
 	Y: number,
@@ -22,9 +26,7 @@ local CFrameValueFields: {
 	XVector: Vector3Value,
 	YVector: Vector3Value,
 	ZVector: Vector3Value,
-	GetComponents: (
-		self: CFrameValue
-	) -> (number, number, number, number, number, number, number, number, number, number, number, number),
+	GetComponents: GetComponents,
 	Inverse: (self: CFrameValue) -> CFrameValue,
 	Lerp: (self: CFrameValue, goal: CFrameValue, alpha: number) -> CFrameValue,
 	Orthonormalize: (self: CFrameValue) -> CFrameValue,
@@ -188,16 +190,6 @@ local function axes(rx: number, ry: number, rz: number): (Rotation, Rotation, Ro
 	return { 1, 0, 0, 0, cx, -sx, 0, sx, cx }, { cy, 0, sy, 0, 1, 0, -sy, 0, cy }, { cz, -sz, 0, sz, cz, 0, 0, 0, 1 }
 end
 
-local function angles(rx: number, ry: number, rz: number): Rotation
-	local x, y, z = axes(rx, ry, rz)
-	return multiply(multiply(x, y), z)
-end
-
-local function orientation(rx: number, ry: number, rz: number): Rotation
-	local x, y, z = axes(rx, ry, rz)
-	return multiply(multiply(y, x), z)
-end
-
 local function cross(ax: number, ay: number, az: number, bx: number, by: number, bz: number): (number, number, number)
 	return f32(f32(ay * bz) - f32(az * by)), f32(f32(az * bx) - f32(ax * bz)), f32(f32(ax * by) - f32(ay * bx))
 end
@@ -240,48 +232,9 @@ local function fromMatrix(
 	return make(position.X, position.Y, position.Z, { right.X, up.X, z.X, right.Y, up.Y, z.Y, right.Z, up.Z, z.Z })
 end
 
-local function eulerXYZ(r: Rotation): (number, number, number)
-	local y = math.asin(math.clamp(r[3], -1, 1))
-	local x, z
-	if math.abs(r[3]) < 0.9999999 then
-		x = math.atan2(-r[6], r[9])
-		z = math.atan2(-r[2], r[1])
-	else
-		x = math.atan2(r[8], r[5])
-		z = 0
-	end
-	return f32(x), f32(y), f32(z)
-end
-
-local function eulerYXZ(r: Rotation): (number, number, number)
-	local x = math.asin(math.clamp(-r[6], -1, 1))
-	local y, z
-	if math.abs(r[6]) < 0.9999999 then
-		y = math.atan2(r[3], r[9])
-		z = math.atan2(r[4], r[5])
-	else
-		y = math.atan2(-r[7], r[1])
-		z = 0
-	end
-	return f32(x), f32(y), f32(z)
-end
-
 local methods: Methods = {}
 
-local function components(self: CFrameValue): (
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number,
-	number
-)
+local components: GetComponents = function(self)
 	local r = rotationOf(self)
 	return self.X, self.Y, self.Z, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]
 end
@@ -335,31 +288,58 @@ end)
 methods.ToObjectSpace = mapped(function(self: CFrameValue, value: unknown, index: number): unknown
 	return compose(inverse(self), expectFrame(value, index))
 end)
-methods.PointToWorldSpace = mapped(function(self: CFrameValue, value: unknown, index: number): unknown
-	local v = expectVector(value, index)
-	local x, y, z = rotate(rotationOf(self), v.X, v.Y, v.Z)
-	return Vector3.new(self.X + x, self.Y + y, self.Z + z)
+
+type Transform = (CFrameValue, Rotation, number, number, number) -> (number, number, number)
+local function mappedVectors(transform: Transform)
+	return mapped(function(self: CFrameValue, value: unknown, index: number): unknown
+		local v = expectVector(value, index)
+		return Vector3.new(transform(self, rotationOf(self), v.X, v.Y, v.Z))
+	end)
+end
+
+local function pointToWorld(frame: CFrameValue, r: Rotation, x: number, y: number, z: number): (number, number, number)
+	local dx, dy, dz = rotate(r, x, y, z)
+	return frame.X + dx, frame.Y + dy, frame.Z + dz
+end
+
+methods.PointToWorldSpace = mappedVectors(pointToWorld)
+methods.PointToObjectSpace = mappedVectors(function(self, r, x, y, z)
+	return unrotate(r, f32(x - self.X), f32(y - self.Y), f32(z - self.Z))
 end)
-methods.PointToObjectSpace = mapped(function(self: CFrameValue, value: unknown, index: number): unknown
-	local v = expectVector(value, index)
-	return Vector3.new(unrotate(rotationOf(self), f32(v.X - self.X), f32(v.Y - self.Y), f32(v.Z - self.Z)))
+methods.VectorToWorldSpace = mappedVectors(function(_self, r, x, y, z)
+	return rotate(r, x, y, z)
 end)
-methods.VectorToWorldSpace = mapped(function(self: CFrameValue, value: unknown, index: number): unknown
-	local v = expectVector(value, index)
-	return Vector3.new(rotate(rotationOf(self), v.X, v.Y, v.Z))
-end)
-methods.VectorToObjectSpace = mapped(function(self: CFrameValue, value: unknown, index: number): unknown
-	local v = expectVector(value, index)
-	return Vector3.new(unrotate(rotationOf(self), v.X, v.Y, v.Z))
+methods.VectorToObjectSpace = mappedVectors(function(_self, r, x, y, z)
+	return unrotate(r, x, y, z)
 end)
 
 function methods.ToEulerAnglesXYZ(self: CFrameValue): (number, number, number)
-	return eulerXYZ(rotationOf(self))
+	local r = rotationOf(self)
+	local y = math.asin(math.clamp(r[3], -1, 1))
+	local x, z
+	if math.abs(r[3]) < 0.9999999 then
+		x = math.atan2(-r[6], r[9])
+		z = math.atan2(-r[2], r[1])
+	else
+		x = math.atan2(r[8], r[5])
+		z = 0
+	end
+	return f32(x), f32(y), f32(z)
 end
 methods.toEulerAnglesXYZ = methods.ToEulerAnglesXYZ
 
 function methods.ToEulerAnglesYXZ(self: CFrameValue): (number, number, number)
-	return eulerYXZ(rotationOf(self))
+	local r = rotationOf(self)
+	local x = math.asin(math.clamp(-r[6], -1, 1))
+	local y, z
+	if math.abs(r[6]) < 0.9999999 then
+		y = math.atan2(r[3], r[9])
+		z = math.atan2(r[4], r[5])
+	else
+		y = math.atan2(-r[7], r[1])
+		z = 0
+	end
+	return f32(x), f32(y), f32(z)
 end
 methods.ToOrientation = methods.ToEulerAnglesYXZ
 
@@ -414,23 +394,20 @@ CFrameKind.meta.__mul = function(left: unknown, right: unknown): unknown
 		return compose(frame, expectFrame(right, 2))
 	elseif Vector.isVector3(right) then
 		local v = Vector.expect3(right, 2)
-		local x, y, z = rotate(rotationOf(frame), v.X, v.Y, v.Z)
-		return Vector3.new(frame.X + x, frame.Y + y, frame.Z + z)
+		return Vector3.new(pointToWorld(frame, rotationOf(frame), v.X, v.Y, v.Z))
 	end
 	return Names.arithmetic("mul", left, right)
 end
 
-CFrameKind.meta.__add = function(left: unknown, right: unknown): CFrameValue
-	local frame = expectFrame(left, 1)
-	local v = expectVector(right, 2)
-	return make(frame.X + v.X, frame.Y + v.Y, frame.Z + v.Z, rotationOf(frame))
+local function translation(sign: number)
+	return function(left: unknown, right: unknown): CFrameValue
+		local frame = expectFrame(left, 1)
+		local v = expectVector(right, 2)
+		return make(frame.X + sign * v.X, frame.Y + sign * v.Y, frame.Z + sign * v.Z, rotationOf(frame))
+	end
 end
-
-CFrameKind.meta.__sub = function(left: unknown, right: unknown): CFrameValue
-	local frame = expectFrame(left, 1)
-	local v = expectVector(right, 2)
-	return make(frame.X - v.X, frame.Y - v.Y, frame.Z - v.Z, rotationOf(frame))
-end
+CFrameKind.meta.__add = translation(1)
+CFrameKind.meta.__sub = translation(-1)
 
 CFrameKind.meta.__eq = function(a: CFrameValue, b: CFrameValue): boolean
 	if a.X ~= b.X or a.Y ~= b.Y or a.Z ~= b.Z then
@@ -479,21 +456,23 @@ local function new(...: unknown): CFrameValue
 	error("Invalid number of arguments: " .. count, 2)
 end
 
+local function fromAngles(rx: number, ry: number, rz: number): CFrameValue
+	local x, y, z = axes(rx, ry, rz)
+	return make(0, 0, 0, multiply(multiply(x, y), z))
+end
+
+local function fromOrientation(rx: number, ry: number, rz: number): CFrameValue
+	local x, y, z = axes(rx, ry, rz)
+	return make(0, 0, 0, multiply(multiply(y, x), z))
+end
+
 local CFrame = {
 	new = new,
 	identity = make(0, 0, 0, IDENTITY),
-	Angles = function(rx: number, ry: number, rz: number): CFrameValue
-		return make(0, 0, 0, angles(rx, ry, rz))
-	end,
-	fromEulerAnglesXYZ = function(rx: number, ry: number, rz: number): CFrameValue
-		return make(0, 0, 0, angles(rx, ry, rz))
-	end,
-	fromEulerAnglesYXZ = function(rx: number, ry: number, rz: number): CFrameValue
-		return make(0, 0, 0, orientation(rx, ry, rz))
-	end,
-	fromOrientation = function(rx: number, ry: number, rz: number): CFrameValue
-		return make(0, 0, 0, orientation(rx, ry, rz))
-	end,
+	Angles = fromAngles,
+	fromEulerAnglesXYZ = fromAngles,
+	fromEulerAnglesYXZ = fromOrientation,
+	fromOrientation = fromOrientation,
 	fromAxisAngle = function(axis: Vector3Value, angle: number): CFrameValue
 		return make(0, 0, 0, axisAngle(expectVector(axis, 1), angle))
 	end,

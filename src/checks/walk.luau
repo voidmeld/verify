@@ -1,6 +1,7 @@
 --!strict
 
 local fs = require "@std/fs"
+local CallScanner = require "./call-scanner"
 
 export type File = { path: string, contents: string }
 export type Skip = (relative: string, kind: string) -> boolean
@@ -64,17 +65,10 @@ local function filesSkipping(root: string, suffixes: { string }, skip: Skip): { 
 	return readAll(pathsSkipping(root, suffixes, skip))
 end
 
-local function lineOf(contents: string, offset: number): number
-	local line, cursor = 1, 1
-	while cursor < offset do
-		local found = string.find(contents, "\n", cursor, true)
-		if found == nil or found >= offset then
-			break
-		end
-		line += 1
-		cursor = found + 1
-	end
-	return line
-end
-
-return { paths = paths, pathsSkipping = pathsSkipping, files = files, filesSkipping = filesSkipping, lineOf = lineOf }
+return {
+	paths = paths,
+	pathsSkipping = pathsSkipping,
+	files = files,
+	filesSkipping = filesSkipping,
+	lineOf = CallScanner.lineOf,
+}

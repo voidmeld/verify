@@ -41,6 +41,7 @@ local HIERARCHY: { [string]: string } = {
 	Folder = " Folder Instance ",
 	PlayerGui = " PlayerGui BasePlayerGui Instance ",
 }
+local UNMEASURED: UI.Options = { measureBounds = false, measureText = false }
 local M = {
 	T = T,
 	O = O,
@@ -54,6 +55,7 @@ local M = {
 	WHITE = WHITE,
 	BLACK = BLACK,
 	EMPTY_TEXT = EMPTY_TEXT,
+	UNMEASURED = UNMEASURED,
 	callSvc = Lute.chunk.load "local s, m = ...; return s[m](s, select(3, ...))",
 	vecX = Lute.chunk.load "return (...).X",
 }

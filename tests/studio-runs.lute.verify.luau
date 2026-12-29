@@ -1,7 +1,7 @@
 --!strict
 
 local Test, Brief, temporary = require "./harness", require "./brief", require "./temporary"
-local constant = Brief.constant
+local constant, throws = Brief.constant, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local fs, luau, task = require "@std/fs", require "@std/luau", require "@std/task"
 local Shape, Lute = require "../src/core/shape", require "../src/lute"
@@ -102,9 +102,7 @@ describe("attach to an open Studio", function()
 			},
 			require = constant(nil),
 		}, { RunService = isServerService(true) })
-		local ok, err = pcall(eng.run, "Server", Detached.runnerSource "VerifyModules")
-		expect(ok):toBe(false)
-		expect(tostring(err)):toContain "was not delivered to the server"
+		throws("was not delivered to the server", eng.run, "Server", Detached.runnerSource "VerifyModules")
 	end)
 
 	it("raises the delivery error on a client and reports it through the delivery channel", function()
@@ -129,9 +127,7 @@ describe("attach to an open Studio", function()
 			{ task = waitless() },
 			{ RunService = isServerService(false), ReplicatedStorage = storage {} }
 		)
-		local ok, err = pcall(eng.run, "Client", Detached.runnerSource "VerifyModules")
-		expect(ok):toBe(false)
-		expect(tostring(err)):toContain "was not delivered to the client"
+		throws("was not delivered to the client", eng.run, "Client", Detached.runnerSource "VerifyModules")
 	end)
 
 	it("ends a multiplayer run at once with the first client delivery report", function()
@@ -215,9 +211,7 @@ describe("attach to an open Studio", function()
 				local reply, idx = base(m, code), tonumber(code:match "local I,R=(%d+)" or code:match "local I = (%d+)")
 				return if idx == c.i then (reply:gsub(c.p, c.r, 1)) else reply
 			end
-			local s = attached(self, function(o)
-				o.callSeconds = 2
-			end)
+			local s = attached(self, { callSeconds = 2 })
 			local res = s.report("Server", "return string.rep('x', 70000)", "run-1")
 			expect(res.report):toBeNil()
 			s.close()
@@ -228,15 +222,10 @@ describe("attach to an open Studio", function()
 	it("completes a run that outlasts the request timeout of the MCP server", function()
 		local self, body = fake(ONE), 'local runId = "run-1"; task.wait(0.9); return passingReport(runId)'
 		self.requestSeconds = 0.3
-		local direct = attached(self, function(o)
-			o.callSeconds = 3
-		end).execute("Server", body)
+		local direct = attached(self, { callSeconds = 3 }).execute("Server", body)
 		expect(direct.ok):toBe(false)
 		expect(direct.detail):toContain "Request timeout"
-		local began, res =
-			self.clock.now, attached(self, function(o)
-				o.callSeconds = 3
-			end).report("Server", body, "run-1")
+		local began, res = self.clock.now, attached(self, { callSeconds = 3 }).report("Server", body, "run-1")
 		expect({ res.problem, self.clock.now - began >= 0.9, assert(res.report).passed }):toEqual { nil, true, 1 }
 	end)
 
@@ -245,9 +234,7 @@ describe("attach to an open Studio", function()
 		own(function()
 			self.gate.open = true
 		end)
-		local res = attached(self, function(o)
-			o.runSeconds = 1.2
-		end).report("Server", body, "run-1")
+		local res = attached(self, { runSeconds = 1.2 }).report("Server", body, "run-1")
 		expect({ res.report, res.response.expired }):toEqual { nil, true }
 		expect(res.problem):toContain "deadline"
 		expect(Lute.studio.run({
@@ -263,9 +250,7 @@ describe("attach to an open Studio", function()
 		own(function()
 			self.gate.open = true
 		end)
-		local s, eng, polls = attached(self, function(o)
-			o.runSeconds = 3
-		end), self.engine, 0
+		local s, eng, polls = attached(self, { runSeconds = 3 }), self.engine, 0
 		self.engine = function(m, c)
 			polls += 1
 			if polls == 3 then

@@ -6,24 +6,23 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local fs = require "@std/fs"
 local system = require "@std/system"
 local task = require "@std/task"
+local temporary = require "./temporary"
 
 local Files = require "../src/lute/files"
 local Install = require "../src/lute/studio-install"
 
 describe("Roblox Studio installation", function()
-	it("picks the newest version directory that holds Studio on Windows", function(own)
-		local root = Files.claimDirectory ".lute/tmp/verify-studio-install"
-		own(function()
-			fs.removeDirectory(root, { recursive = true })
-		end)
+	it("picks the newest version directory that holds Studio on Windows", function(_, context)
+		local root = temporary(context, "verify-studio-install")
 		local versions = root .. "/Roblox/Versions"
-		Files.ensureDirectory(versions .. "/version-player")
-		fs.writeStringToFile(versions .. "/version-player/RobloxPlayerBeta.exe", "")
-		Files.ensureDirectory(versions .. "/version-old")
-		fs.writeStringToFile(versions .. "/version-old/RobloxStudioBeta.exe", "")
+		local function install(version: string, executable: string)
+			Files.ensureDirectory(versions .. "/" .. version)
+			fs.writeStringToFile(versions .. "/" .. version .. "/" .. executable, "")
+		end
+		install("version-player", "RobloxPlayerBeta.exe")
+		install("version-old", "RobloxStudioBeta.exe")
 		task.wait(1.1)
-		Files.ensureDirectory(versions .. "/version-new")
-		fs.writeStringToFile(versions .. "/version-new/RobloxStudioBeta.exe", "")
+		install("version-new", "RobloxStudioBeta.exe")
 		local found = Install.windows(root)
 		expect(found):toEqual {
 			studio = versions .. "/version-new/RobloxStudioBeta.exe",
@@ -31,11 +30,8 @@ describe("Roblox Studio installation", function()
 		}
 	end)
 
-	it("names what is missing instead of guessing a Studio", function(own)
-		local root = Files.claimDirectory ".lute/tmp/verify-studio-install"
-		own(function()
-			fs.removeDirectory(root, { recursive = true })
-		end)
+	it("names what is missing instead of guessing a Studio", function(_, context)
+		local root = temporary(context, "verify-studio-install")
 		local empty, why = Install.windows(root)
 		expect(empty):toBeNil()
 		expect(why):toContain "no RobloxStudioBeta.exe exists under"

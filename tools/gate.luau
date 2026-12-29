@@ -34,8 +34,23 @@ if #flags == 0 then
 	end
 end
 
-local function check(id: string, argv: { string }, tier: string): Gate.ProducerDraft
+local function check(id: string, tier: string, argv: { string }): Gate.ProducerDraft
 	return { id = id, kind = "command", argv = argv, tier = tier }
+end
+local function tool(id: string, program: string, ...: string): Gate.ProducerDraft
+	return check(id, "static", { "lute", "run", `tools/{program}.luau`, ... })
+end
+local function example(program: string, ...: string): Gate.ProducerDraft
+	return check("example-" .. program, "behavior", { "lute", "run", `examples/{program}.luau`, ... })
+end
+local function studio(id: string, ...: string): Gate.ProducerDraft
+	return {
+		id = id,
+		kind = "native",
+		argv = { "lute", "run", ... },
+		requires = { "native-studio" },
+		tier = "native",
+	}
 end
 
 local specs = require "../tests/manifest"
@@ -68,7 +83,6 @@ local placeTypes: { string } = {
 	"--base-luaurc=.luaurc",
 	"tests/place-types/scenario.luau",
 }
-local lint: { string } = { "lute", "run", "tools/lint.luau" }
 local format: { string } = { "stylua", "--check" }
 for _, source in SOURCES do
 	table.insert(lsp, source)
@@ -76,17 +90,17 @@ for _, source in SOURCES do
 end
 
 local producers: { Gate.ProducerDraft } = {
-	check("test-manifest", { "lute", "run", "tools/check-test-manifest.luau" }, "static"),
-	check("leakage", { "lute", "run", "tools/check-leakage.luau" }, "static"),
-	check("public-surface", { "lute", "run", "tools/check-public-surface.luau" }, "static"),
-	check("type-policy", { "lute", "run", "tools/check-no-any.luau" }, "static"),
-	check("format", format, "static"),
-	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "static"),
-	check("bloat", { "lute", "run", "tools/check-bloat.luau" }, "static"),
-	check("lint", lint, "static"),
-	check("types", lsp, "static"),
-	check("place-types", placeTypes, "static"),
-	check("test-bootstrap", { "lute", "run", "tools/check-test-bootstrap.luau" }, "behavior"),
+	tool("test-manifest", "check-test-manifest"),
+	tool("leakage", "check-leakage"),
+	tool("public-surface", "check-public-surface"),
+	tool("type-policy", "check-no-any"),
+	check("format", "static", format),
+	tool("agentic", "check-agentic"),
+	tool("bloat", "check-bloat"),
+	tool("lint", "lint"),
+	check("types", "static", lsp),
+	check("place-types", "static", placeTypes),
+	check("test-bootstrap", "behavior", { "lute", "run", "tools/check-test-bootstrap.luau" }),
 	{
 		id = "specs",
 		kind = "tests",
@@ -107,48 +121,26 @@ local producers: { Gate.ProducerDraft } = {
 		why = "heap measurements need a process that no other spec shares",
 		deadlineSeconds = 600,
 	},
-	check("example-experience", { "lute", "run", "examples/experience.luau" }, "behavior"),
-	check("example-attachments", { "lute", "run", "examples/attachments.luau" }, "behavior"),
-	check("example-quickstart", { "lute", "run", "examples/quickstart.luau" }, "behavior"),
-	check("example-evidence", { "lute", "run", "examples/evidence-provenance.luau" }, "behavior"),
-	check("example-multiplayer", { "lute", "run", "examples/multiplayer.luau", "simulator" }, "behavior"),
-	check("example-benchmark", { "lute", "run", "examples/benchmark.luau" }, "behavior"),
-	check("example-gate", { "lute", "run", "examples/gate.luau" }, "behavior"),
-	check("example-steps", { "lute", "run", "examples/steps.luau" }, "behavior"),
-	check("example-multiplayer-place", { "lute", "run", "examples/multiplayer-place.luau", "simulator" }, "behavior"),
-	check("example-place-boot", { "lute", "run", "examples/place-boot.luau" }, "behavior"),
-	check("example-simulated-players", { "lute", "run", "examples/simulated-players.luau" }, "behavior"),
-	check("example-studio-scenario", { "lute", "run", "examples/studio-scenario.luau" }, "behavior"),
-	check(
-		"consumer-diagnostics",
-		{ "lute", "run", "tools/verify-check.luau", "--ruleset", "roblox", "examples" },
-		"static"
-	),
-	check("boundary", { "lute", "run", "tools/check-boundary.luau" }, "static"),
-	check("dependencies", { "lute", "run", "tools/check-dependencies.luau" }, "static"),
-	check("provenance", { "lute", "run", "tools/check-provenance.luau" }, "static"),
-	check("comments", { "lute", "run", "tools/check-code-comments.luau" }, "static"),
-	{
-		id = "native-conformance",
-		kind = "native",
-		argv = { "lute", "run", "tools/native-conformance.luau" },
-		requires = { "native-studio" },
-		tier = "native",
-	},
-	{
-		id = "native-multiplayer",
-		kind = "native",
-		argv = { "lute", "run", "examples/multiplayer.luau" },
-		requires = { "native-studio" },
-		tier = "native",
-	},
-	{
-		id = "native-multiplayer-place",
-		kind = "native",
-		argv = { "lute", "run", "examples/multiplayer-place.luau", "studio" },
-		requires = { "native-studio" },
-		tier = "native",
-	},
+	example "experience",
+	example "attachments",
+	example "quickstart",
+	check("example-evidence", "behavior", { "lute", "run", "examples/evidence-provenance.luau" }),
+	example("multiplayer", "simulator"),
+	example "benchmark",
+	example "gate",
+	example "steps",
+	example("multiplayer-place", "simulator"),
+	example "place-boot",
+	example "simulated-players",
+	example "studio-scenario",
+	tool("consumer-diagnostics", "verify-check", "--ruleset", "roblox", "examples"),
+	tool("boundary", "check-boundary"),
+	tool("dependencies", "check-dependencies"),
+	tool("provenance", "check-provenance"),
+	tool("comments", "check-code-comments"),
+	studio("native-conformance", "tools/native-conformance.luau"),
+	studio("native-multiplayer", "examples/multiplayer.luau"),
+	studio("native-multiplayer-place", "examples/multiplayer-place.luau", "studio"),
 }
 
 local deferrals: { [string]: string } = {}
@@ -167,9 +159,9 @@ if process.env.CI == "true" then
 end
 
 if not native then
-	deferrals["native-conformance"] = "the portable gate does not run the reference Studio host; use --native"
-	deferrals["native-multiplayer-place"] = "the portable gate does not run the reference Studio host; use --native"
-	deferrals["native-multiplayer"] = "the portable gate does not run the reference Studio host; use --native"
+	for _, id in { "native-conformance", "native-multiplayer", "native-multiplayer-place" } do
+		deferrals[id] = "the portable gate does not run the reference Studio host; use --native"
+	end
 end
 
 local exitCode = GateRuntime.cli(

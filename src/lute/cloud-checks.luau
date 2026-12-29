@@ -53,14 +53,18 @@ local function plan(groups: { Group }, commit: string, limits: Limits): Plan
 	return { batches = batches, covered = covered, paths = paths }
 end
 
-local function observe(batch: Batch, report: Core.Report): Results
+local function partsOf(batch: Batch, report: Core.Report): ({ Core.Report }, { [string]: string })
 	local checked = Core.decode(report)
 	local env = checked.environment
 	assert(
 		checked.executor == "cloud" and env.commit == batch.commit and env.runId and env.runner,
 		"wrong cloud candidate"
 	)
-	local parts = Planner.split(checked, #batch.groups)
+	return Planner.split(checked, #batch.groups), env
+end
+
+local function observe(batch: Batch, report: Core.Report): Results
+	local parts, env = partsOf(batch, report)
 	local results: Results = {}
 	for index, group in batch.groups do
 		local part = parts[index]
@@ -139,13 +143,7 @@ local function serialize(registry: Registry): string
 end
 
 local function partitionReports(batch: Batch, report: Core.Report, covered: { [string]: { Group } }?): Partition
-	local checked = Core.decode(report)
-	local env = checked.environment
-	assert(
-		checked.executor == "cloud" and env.commit == batch.commit and env.runId and env.runner,
-		"wrong cloud candidate"
-	)
-	local parts = Planner.split(checked, #batch.groups)
+	local parts, env = partsOf(batch, report)
 	local valid: { [string]: Core.Report }, invalid: { [string]: string }, seen: { [string]: boolean } = {}, {}, {}
 	for index, group in batch.groups do
 		assert(not seen[group.id], "missing or duplicate cloud group " .. group.id)

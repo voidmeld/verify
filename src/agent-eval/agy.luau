@@ -157,9 +157,6 @@ local function parse(
 		lines,
 		decode,
 		function(t: Transcript.Transcript, event: unknown, at: number?)
-			if onEvent ~= nil then
-				onEvent(event)
-			end
 			local kind = textOf(field(event, "event"))
 			if kind == "init" then
 				local init = field(event, "init")
@@ -265,7 +262,8 @@ local function parse(
 				)
 				resultUsage = agyUsage(field(res, "usage"))
 			end
-		end
+		end,
+		onEvent
 	)
 	Transcript.applyUsage(transcript, nil, resultUsage, stepOrder, stepUsage)
 	transcript.turns = if transcript.messages > 0 then transcript.messages else (transcript.reportedTurns or 0)

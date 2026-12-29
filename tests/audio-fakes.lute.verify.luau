@@ -5,8 +5,7 @@ local it, expect = Test.it, Test.expect
 
 local Lute = require "../src/lute"
 local Environment = require "../src/roblox/environment"
-
-type Instance = Environment.Instance
+local field = require("./lib/record").field
 
 it("installs no operation observers for inactive built-in simulators", function()
 	local env = table.clone(Environment.create())
@@ -26,17 +25,6 @@ it("installs no operation observers for inactive built-in simulators", function(
 	Spatial.attach(env)
 	expect(observes):toBe(0)
 end)
-
-local function field(value: unknown, key: unknown): unknown
-	assert(type(value) == "table")
-	for name, item in value do
-		if name == key then
-			return item
-		end
-	end
-
-	return nil
-end
 
 it("sound methods preserve seeks and pauses and emit playback transitions", function()
 	local engine = Lute.fixture.bridge().placeEngine()
@@ -114,11 +102,15 @@ it("sound completion loops and destruction release clock subscriptions", functio
 	env.step(5)
 	expect(#env.errors):toBe(0)
 end)
-it("attenuation curves copy inputs, outputs and cloned emitters", function()
+local function attenuated()
 	local engine = Lute.fixture.bridge().placeEngine()
-	local emitter = engine.newInstance "AudioEmitter"
-	local set = engine.environment.method(emitter, "SetDistanceAttenuation")
-	local get = engine.environment.method(emitter, "GetDistanceAttenuation")
+	local env, emitter = engine.environment, engine.newInstance "AudioEmitter"
+	local set, get = env.method(emitter, "SetDistanceAttenuation"), env.method(emitter, "GetDistanceAttenuation")
+	return env, emitter, set, get
+end
+
+it("attenuation curves copy inputs, outputs and cloned emitters", function()
+	local env, emitter, set, get = attenuated()
 	expect(get(emitter)):toEqual {}
 	local curve = { [0] = 1, [10] = 0.5, [20] = 0 }
 	set(emitter, curve)
@@ -127,17 +119,14 @@ it("attenuation curves copy inputs, outputs and cloned emitters", function()
 	assert(type(returned) == "table")
 	table.clear(returned)
 	local copy = assert(emitter:Clone())
-	local getCopy = engine.environment.method(copy, "GetDistanceAttenuation")
+	local getCopy = env.method(copy, "GetDistanceAttenuation")
 	expect(field(getCopy(copy), 10)):toBe(0.5)
 	set(emitter, nil)
 	expect(get(emitter)):toEqual {}
 	expect(field(getCopy(copy), 10)):toBe(0.5)
 end)
 it("attenuation clamps numeric bounds and retains the curve on invalid keys", function()
-	local engine = Lute.fixture.bridge().placeEngine()
-	local emitter = engine.newInstance "AudioEmitter"
-	local set = engine.environment.method(emitter, "SetDistanceAttenuation")
-	local get = engine.environment.method(emitter, "GetDistanceAttenuation")
+	local _, emitter, set, get = attenuated()
 	set(emitter, { [-1] = 2, [10] = -1 })
 	expect(get(emitter)):toEqual { [0] = 1, [10] = 0 }
 	expect((pcall(set, emitter, { bad = 1 }))):toBe(false)

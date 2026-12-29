@@ -2,11 +2,12 @@
 
 local Test = require "./harness"
 local Brief = require "./brief"
-local failure, find = Brief.failure, Brief.find
+local failure, find, throws = Brief.failure, Brief.find, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
+local W = require "./lib/input-world"
 
 type Instance = Roblox.Instance
 
@@ -14,11 +15,15 @@ local function characterOf(place: Roblox.MultiplayerPlace, name: string): Instan
 	return find(place.server.engine.service "Workspace", name)
 end
 
+local function kill(place: Roblox.MultiplayerPlace, name: string)
+	place.server.run(function()
+		find(characterOf(place, name), "Humanoid").Health = 0
+	end)
+end
+
 local function caughtRefusal(place: Roblox.MultiplayerPlace)
 	local ada = place.client "client-1"
-	local remote = ada.engine.newInstance "RemoteEvent"
-	remote.Name, remote.Parent = "Mine", ada.engine.service "ReplicatedStorage"
-	pcall(ada.engine.environment.method(remote, "FireServer"), remote)
+	pcall(W.call, ada, W.mk(ada, "RemoteEvent", "Mine", W.rs(ada)), "FireServer")
 end
 
 describe("settling a multiplayer place", function()
@@ -32,12 +37,8 @@ describe("settling a multiplayer place", function()
 		local second = ada.player.Character
 		expect(second ~= nil and second ~= first):toBe(true)
 		expect(ada.engine.environment.isAlive(ada.engine.environment.assertInstance(second))):toBe(true)
-		place.server.run(function()
-			find(characterOf(place, "Ada"), "Humanoid").Health = 0
-		end)
-		expect(failure(function()
-			place.settle(0.5)
-		end)):toContain "client-1 waits for its respawn"
+		kill(place, "Ada")
+		throws("client-1 waits for its respawn", place.settle, 0.5)
 		place.settle()
 		expect(ada.player.Character == second):toBe(false)
 		expect(find(characterOf(place, "Ada"), "Humanoid").Health):toBe(100)
@@ -69,9 +70,7 @@ describe("settling a multiplayer place", function()
 		local place = boot(own, {})
 		place.server.engine.service("Players").RespawnTime = 1
 		for _, name in { "Ada", "Bo" } do
-			place.server.run(function()
-				find(characterOf(place, name), "Humanoid").Health = 0
-			end)
+			kill(place, name)
 		end
 		place.step()
 		place.disconnect "client-2"
@@ -117,8 +116,7 @@ describe("settling a multiplayer place", function()
 		})
 		local ada = place.client "client-1"
 		local panel = find(ada.playerGui, "Panel")
-		local own_screen = ada.engine.newInstance "ScreenGui"
-		own_screen.Name, own_screen.Parent = "Own", ada.playerGui
+		local own_screen = W.mk(ada, "ScreenGui", "Own", ada.playerGui)
 		place.respawn "client-1"
 		place.settle()
 		expect(find(ada.playerGui, "Panel")):toBe(panel)
@@ -145,18 +143,15 @@ describe("run and close of a multiplayer place", function()
 		local ada = place.client "client-1"
 		local scheduler = ada.engine.environment.scheduler
 		local ran = 0
-		ada.run(function()
+		local function startWork()
 			scheduler.delay(0.1, function()
 				ran += 1
 			end)
-		end)
+		end
+		ada.run(startWork)
 		place.sleep(0.2)
 		expect(ran):toBe(1)
-		ada.run(function()
-			scheduler.delay(0.1, function()
-				ran += 1
-			end)
-		end)
+		ada.run(startWork)
 		place.disconnect "client-1"
 		place.sleep(0.2)
 		expect(ran):toBe(1)
@@ -172,16 +167,14 @@ describe("run and close of a multiplayer place", function()
 				turns += 1
 			end
 		end
-		expect(failure(function()
-			ada.run(forever, 0.2)
-		end)):toContain "client-1 did not finish within 0.2 simulated seconds"
+		throws("client-1 did not finish within 0.2 simulated seconds", ada.run, forever, 0.2)
 		local before = turns
 		expect(before):toBeGreaterThan(1)
 		place.sleep(1)
 		expect(turns):toBe(before)
 		local bo = place.client "client-2"
 		bo.engine.environment.scheduler.delay(0.1, function()
-			bo.engine.environment.method(bo.player, "Kick")(bo.player)
+			W.call(bo, bo.player, "Kick")
 		end)
 		expect(failure(function()
 			bo.run(function()
@@ -202,11 +195,9 @@ describe("run and close of a multiplayer place", function()
 		local ada = place.client "client-1"
 		local ask = find(ada.engine.service "ReplicatedStorage", "Ask")
 		local function invoke(): unknown
-			return (ada.engine.environment.method(ask, "InvokeServer")(ask))
+			return (W.call(ada, ask, "InvokeServer"))
 		end
-		expect(failure(function()
-			invoke()
-		end)):toContain "outside_place: this call waits for the place, so make it inside run"
+		throws("outside_place: this call waits for the place, so make it inside run", invoke)
 		expect((ada.run(invoke))):toBe "Ada"
 	end)
 
@@ -258,8 +249,9 @@ describe("run and close of a multiplayer place", function()
 		for _, each in { true, false } do
 			local place = boot(own, {}, { layoutEachFrame = each })
 			local ada = place.client "client-1"
-			local screen, box = ada.engine.newInstance "ScreenGui", ada.engine.newInstance "Frame"
-			box.Parent, screen.Parent = screen, ada.playerGui
+			local screen = W.mk(ada, "ScreenGui")
+			local box = W.mk(ada, "Frame", nil, screen)
+			screen.Parent = ada.playerGui
 			place.step()
 			local seen: { unknown } = {}
 			ada.engine.environment.event(box, "Changed"):Connect(function(name)

@@ -5,6 +5,8 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local temporary = require "./temporary"
 
+local host = require("./lib/evidence-fixture").host
+
 local fs = require "@std/fs"
 local Core = require "../src/core"
 local Evidence = require "../src/lute/evidence"
@@ -20,18 +22,9 @@ local function report(reference: string): Core.Report
 	return harness:run {
 		executor = "fixture",
 		bind = function(): Core.CaseHost
-			return {
-				name = "fixture",
-				capabilities = { "capture" },
-				environment = {},
-				now = os.clock,
-				invoke = function(): unknown
-					return nil
-				end,
-				capture = function(): { Core.Artifact }
-					return { { name = "same", reference = reference, mediaType = "image/png" } }
-				end,
-			}
+			return host({ "capture" }, function(): { Core.Artifact }
+				return { { name = "same", reference = reference, mediaType = "image/png" } }
+			end)
 		end,
 	}
 end
@@ -49,8 +42,7 @@ describe("durable report evidence", function()
 		})
 		expect(#result.issues):toEqual(0)
 		expect(original.results[1].artifacts[1].reference):toEqual(source)
-		local evidence = result.report.results[1].evidence
-		assert(evidence)
+		local evidence = assert(result.report.results[1].evidence)
 		local first = evidence.checkpoints[1].artifacts[1].reference
 		local second = evidence.checkpoints[2].artifacts[1].reference
 		expect(first ~= second):toEqual(true)

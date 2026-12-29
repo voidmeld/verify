@@ -19,6 +19,14 @@ local IDLE, DONE, held = Scripted.IDLE, Scripted.DONE, Scripted.held
 local fake, session, options = Scripted.fake, Scripted.session, Scripted.options
 local labels, at = Scripted.labels, Scripted.at
 
+local function drive(self: Fake, root: string, clips: { Checkpoints.Clip }?): Checkpoints.Outcome
+	return Checkpoints.drive(session(self), options(self, root, clips))
+end
+
+local function receiptRun(receipt: Scenario.Receipt): { [string]: unknown }
+	return Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+end
+
 local function settings(self: Fake, root: string): Scenario.RecordOptions
 	return {
 		attach = {
@@ -60,7 +68,7 @@ describe("recorded Studio scenarios", function()
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(true)
 		expect(fs.readFileToString(root .. "/lock")):toBe "worker\n"
-		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+		local run = receiptRun(receipt)
 		expect(run.score):toBe(1)
 		expect(run.reset):toBe(true)
 		expect(run.stopped):toBe(true)
@@ -86,7 +94,7 @@ describe("recorded Studio scenarios", function()
 		local root = temporary(context, "verify-missing")
 		local receipt = Scenario.record(settings(fake(root, { DONE }), root))
 		expect(receipt.ok):toBe(false)
-		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+		local run = receiptRun(receipt)
 		expect(run.missingImages):toEqual { "entry" }
 		expect(run.unobserved):toEqual { "entry" }
 	end)
@@ -100,7 +108,7 @@ describe("recorded Studio scenarios", function()
 		end
 		local receipt = Scenario.record(config)
 		expect(receipt.ok):toBe(false)
-		local run = Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+		local run = receiptRun(receipt)
 		expect(#Wire.array(run.sealIssues)):toBe(1)
 		expect(Wire.decode(fs.readFileToString(root .. "/sample-1/evidence.json")).failed):toBe(1)
 	end)
@@ -147,7 +155,7 @@ describe("scenario viewport sweeps", function()
 		for index, name in { "desktop", "phone_portrait" } do
 			local entry = swept.entries[index]
 			expect({ entry.viewport, entry.runId, entry.ok }):toEqual { name, "visit-" .. name, true }
-			local run = Wire.record(Wire.parse(fs.readFileToString(assert(entry.receipt).path)))
+			local run = receiptRun(assert(entry.receipt))
 			expect(run.viewport):toBe(name)
 			expect(run.width):toBe(Viewport.profile(name).width)
 			local report = Wire.decode(fs.readFileToString(root .. "/visit-" .. name .. "/evidence.json"))
@@ -178,7 +186,7 @@ describe("scenario viewport sweeps", function()
 		local swept = Scenario.sweep(options)
 		expect(swept.ok):toBe(true)
 		expect(assert(shared).viewport):toBe(nil)
-		local run = Wire.record(Wire.parse(fs.readFileToString(assert(swept.entries[2].receipt).path)))
+		local run = receiptRun(assert(swept.entries[2].receipt))
 		expect(run.viewport):toBe "console"
 	end)
 
@@ -225,10 +233,7 @@ describe("checkpoint clips", function()
 		local root = temporary(caseContext, "verify-clips")
 		local self =
 			fake(root, { IDLE, held "strike", IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, DONE })
-		local outcome = Checkpoints.drive(
-			session(self),
-			options(self, root, { { from = "strike", leadSeconds = 1.5, tailSeconds = 2 } })
-		)
+		local outcome = drive(self, root, { { from = "strike", leadSeconds = 1.5, tailSeconds = 2 } })
 		expect(outcome.status):toBe "done"
 		expect(outcome.warnings):toEqual {}
 		expect(labels(self)):toEqual {
@@ -289,10 +294,7 @@ describe("checkpoint clips", function()
 				capture_warnings = { "duration limit reached" },
 			}
 		end
-		local outcome = Checkpoints.drive(
-			session(self),
-			options(self, root, { { from = "windup", to = "contact", leadSeconds = 0, tailSeconds = 0.75 } })
-		)
+		local outcome = drive(self, root, { { from = "windup", to = "contact", leadSeconds = 0, tailSeconds = 0.75 } })
 		expect(outcome.status):toBe "done"
 		expect(labels(self)):toEqual {
 			"play",
@@ -327,7 +329,7 @@ describe("checkpoint clips", function()
 		local root = temporary(caseContext, "verify-clips")
 		local self = fake(root, { held "strike", held "landing", DONE })
 		self.startReply = { status = "answered", detail = "video capture is unavailable" }
-		local outcome = Checkpoints.drive(session(self), options(self, root, { { from = "strike" } }))
+		local outcome = drive(self, root, { { from = "strike" } })
 		expect(outcome.status):toBe "done"
 		expect(#outcome.checkpoints):toBe(2)
 		expect(outcome.clips[1].status):toBe "failed"
@@ -342,10 +344,7 @@ describe("checkpoint clips", function()
 		self.stopText = function(): string
 			return '{"recording_id":"rec-9","status":"completed","artifacts":{}}'
 		end
-		local outcome = Checkpoints.drive(
-			session(self),
-			options(self, root, { { from = "strike", leadSeconds = 0, tailSeconds = 0 } })
-		)
+		local outcome = drive(self, root, { { from = "strike", leadSeconds = 0, tailSeconds = 0 } })
 		expect(outcome.status):toBe "done"
 		expect(outcome.clips[1].status):toBe "failed"
 		expect(outcome.clips[1].seconds):toBe(0)
@@ -355,13 +354,10 @@ describe("checkpoint clips", function()
 	it("stops an unfinished clip before Play stops and reports clips that never started", function(_, caseContext)
 		local root = temporary(caseContext, "verify-clips")
 		local self = fake(root, { held "windup", IDLE, DONE })
-		local outcome = Checkpoints.drive(
-			session(self),
-			options(self, root, {
-				{ from = "windup", to = "contact", leadSeconds = 0 },
-				{ from = "landing", name = "fall" },
-			})
-		)
+		local outcome = drive(self, root, {
+			{ from = "windup", to = "contact", leadSeconds = 0 },
+			{ from = "landing", name = "fall" },
+		})
 		expect(outcome.status):toBe "done"
 		expect(labels(self)):toEqual {
 			"play",
@@ -387,7 +383,7 @@ describe("checkpoint clips", function()
 	it("records nothing unless clips are requested", function(_, caseContext)
 		local root = temporary(caseContext, "verify-clips")
 		local self = fake(root, { held "strike", DONE })
-		local outcome = Checkpoints.drive(session(self), options(self, root, nil))
+		local outcome = drive(self, root, nil)
 		expect(outcome.status):toBe "done"
 		expect(outcome.clips):toEqual {}
 		expect(outcome.warnings):toEqual {}
@@ -397,20 +393,13 @@ describe("checkpoint clips", function()
 	it("refuses invalid clip requests before Play starts", function(_, caseContext)
 		local root = temporary(caseContext, "verify-clips")
 		local self = fake(root, { DONE })
-		local outcome = Checkpoints.drive(
-			session(self),
-			options(self, root, { { from = "strike" }, { from = "strike", name = "again" } })
-		)
+		local outcome = drive(self, root, { { from = "strike" }, { from = "strike", name = "again" } })
 		expect(outcome.status):toBe "faulted"
 		expect(outcome.detail):toBe "two clips start at checkpoint strike"
 		expect(at(self, "play")):toBeNil()
-		local negative =
-			Checkpoints.drive(session(self), options(self, root, { { from = "strike", tailSeconds = -1 } }))
+		local negative = drive(self, root, { { from = "strike", tailSeconds = -1 } })
 		expect(negative.detail):toBe "clip 1 needs finite, non-negative leadSeconds and tailSeconds"
-		local repeated = Checkpoints.drive(
-			session(self),
-			options(self, root, { { from = "strike", name = "Hit" }, { from = "fall", name = "hit" } })
-		)
+		local repeated = drive(self, root, { { from = "strike", name = "Hit" }, { from = "fall", name = "hit" } })
 		expect(repeated.detail):toBe "clip name hit is used twice, ignoring case"
 	end)
 

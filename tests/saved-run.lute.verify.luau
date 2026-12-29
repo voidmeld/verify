@@ -14,7 +14,7 @@ local Scenario = require "../src/lute/studio-scenario"
 local Scripted = require "./scripted-studio"
 local temporary = require "./temporary"
 
-local FINISHED = table.freeze { Scripted.held "entry", Scripted.DONE }
+local ENTRY, DONE = Scripted.held "entry", Scripted.DONE
 
 local function judging(ok: boolean?, fast: boolean?): (Checkpoints.Outcome, string) -> Scenario.Judgment
 	return function()
@@ -28,8 +28,7 @@ end
 
 describe("saved runs", function()
 	it("reads the checks, measurements and case of a run that can be judged", function(_, context)
-		local root = temporary(context, "verify-saved-run")
-		local config = Recorded.settings(Scripted.fake(root, table.clone(FINISHED)), root)
+		local config, root = Recorded.prepared(context, "verify-saved-run")
 		config.checks = Place.checks.define { reported = { "walks_fast" } }
 		config.device = "desktop"
 		config.case = { hour = 13 }
@@ -61,62 +60,45 @@ describe("saved runs", function()
 
 	it("refuses every receipt that is no evidence, from its file and in memory", function(_, context)
 		local root = temporary(context, "verify-saved-refusal")
-		local cases: {
-			{
-				states: { string },
-				judge: (Checkpoints.Outcome, string) -> Scenario.Judgment,
-				change: ((Scripted.Fake, Scenario.RecordOptions) -> ())?,
-				refusal: string,
-			}
-		} =
-			{
-				{
-					states = { Scripted.held "entry", Scripted.IDLE },
-					judge = judging(nil, false),
-					refusal = "the drive ended timed_out: the scenario did not finish before its deadline",
-				},
-				{
-					states = table.clone(FINISHED),
-					judge = judging(nil, false),
-					change = function(studio, config)
-						studio.errors.arm = "syntax error"
-						Recorded.driving(config, function(drive)
-							drive.arm = "arm"
-						end)
-					end,
-					refusal = "the drive ended faulted: arm: syntax error (answered)",
-				},
-				{ states = table.clone(FINISHED), judge = judging(), refusal = "nothing reported walks_fast" },
-				{
-					states = { Scripted.DONE },
-					judge = judging(nil, true),
-					refusal = "the run is no evidence: no frame was saved for entry",
-				},
-				{
-					states = { Scripted.DONE },
-					judge = judging(nil, false),
-					refusal = "the run is no evidence: no frame was saved for entry",
-				},
-				{
-					states = table.clone(FINISHED),
-					judge = judging(false, false),
-					refusal = "the run is no evidence: the judge rejected the run",
-				},
-			}
-		for index, case in cases do
-			local studio = Scripted.fake(root, case.states)
+		local count = 0
+		local function refused(
+			refusal: string,
+			states: { string },
+			judge: (Checkpoints.Outcome, string) -> Scenario.Judgment,
+			change: ((Scripted.Fake, Scenario.RecordOptions) -> ())?
+		)
+			count += 1
+			local studio = Scripted.fake(root, states)
 			local config = Recorded.settings(studio, root)
-			config.runId = "run-" .. index
+			config.runId = "run-" .. count
 			config.checks = Place.checks.define { reported = { "walks_fast" } }
-			config.judge = case.judge
-			if case.change ~= nil then
-				case.change(studio, config)
+			config.judge = judge
+			if change ~= nil then
+				change(studio, config)
 			end
 			local receipt = Scenario.record(config)
 			expect(receipt.ok):toBe(false)
-			expect(tostring(Place.runRecord.refusal(receipt))):toContain(case.refusal)
-			throws(case.refusal, Lute.scenario.readRun, receipt.path)
+			expect(tostring(Place.runRecord.refusal(receipt))):toContain(refusal)
+			throws(refusal, Lute.scenario.readRun, receipt.path)
 		end
+		local unfinished = "the drive ended timed_out: the scenario did not finish before its deadline"
+		refused(unfinished, { ENTRY, Scripted.IDLE }, judging(nil, false))
+		refused(
+			"the drive ended faulted: arm: syntax error (answered)",
+			{ ENTRY, DONE },
+			judging(nil, false),
+			function(studio, config)
+				studio.errors.arm = "syntax error"
+				Recorded.driving(config, function(drive)
+					drive.arm = "arm"
+				end)
+			end
+		)
+		refused("nothing reported walks_fast", { ENTRY, DONE }, judging())
+		for _, fast in { true, false } do
+			refused("the run is no evidence: no frame was saved for entry", { DONE }, judging(nil, fast))
+		end
+		refused("the run is no evidence: the judge rejected the run", { ENTRY, DONE }, judging(false, false))
 	end)
 
 	it("refuses a run that stopped, failed outside its checks or contradicts them", function(_, context)

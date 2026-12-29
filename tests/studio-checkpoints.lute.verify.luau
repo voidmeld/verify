@@ -94,6 +94,19 @@ local function options(extra: { [string]: unknown }?): Checkpoints.Options
 	return settings
 end
 
+local function virtualTime(settings: Checkpoints.Options, waits: { number }?)
+	local clock = 0
+	settings.now = function(): number
+		return clock
+	end
+	settings.wait = function(seconds: number)
+		clock += seconds
+		if waits ~= nil then
+			table.insert(waits, seconds)
+		end
+	end
+end
+
 local view: Scenario.Viewport = {
 	name = "portrait",
 	device = "compact",
@@ -302,15 +315,8 @@ describe("studio checkpoint drive", function()
 	it("times out when the scenario never finishes and still stops Play", function()
 		local self = fake({ "{}" }, { poll = failed "scenario_hold_refused" })
 		local settings = options()
-		local clock = 0
-		settings.deadlineSeconds = 60
-		settings.pollSeconds = 20
-		settings.now = function(): number
-			return clock
-		end
-		settings.wait = function(seconds: number)
-			clock += seconds
-		end
+		settings.deadlineSeconds, settings.pollSeconds = 60, 20
+		virtualTime(settings)
 		local outcome = Checkpoints.drive(self.session, settings)
 		expect(outcome.status):toBe "timed_out"
 		expect(outcome.detail):toBe "the scenario did not finish before its deadline; last poll: scenario_hold_refused (answered)"
@@ -347,16 +353,9 @@ describe("studio checkpoint drive", function()
 
 	it("polls every 0.15 seconds by default and respects an explicit pollSeconds override", function()
 		local waits: { number } = {}
-		local clock = 0
 		local settings = options()
 		settings.pollSeconds = nil
-		settings.now = function(): number
-			return clock
-		end
-		settings.wait = function(seconds: number)
-			table.insert(waits, seconds)
-			clock += seconds
-		end
+		virtualTime(settings, waits)
 		local outcome = Checkpoints.drive(fake({ "{}", "{}", '{"done":true}' }).session, settings)
 		expect(outcome.status):toBe "done"
 		expect(waits):toEqual { 0.15, 0.15 }

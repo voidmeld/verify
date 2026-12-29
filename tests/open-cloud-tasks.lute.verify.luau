@@ -170,18 +170,12 @@ describe("Open Cloud bundle host", function()
 				)),
 			}
 		end)
-		local batches: { Lute.CloudBatch } = {
-			{
-				commit = "rev",
-				groups = {
-					{
-						id = "fixture",
-						paths = { "sample.luau" },
-						proof = { source = "sample", ids = "case", seconds = 1, bytes = 1 },
-					},
-				},
-			},
+		local fixture: Lute.CloudGroup = {
+			id = "fixture",
+			paths = { "sample.luau" },
+			proof = { source = "sample", ids = "case", seconds = 1, bytes = 1 },
 		}
+		local batches: { Lute.CloudBatch } = { { commit = "rev", groups = { fixture } } }
 		local results = Lute.cloudChecks.dispatch(
 			run,
 			{ { placeId = "2", versionId = "3" } },
@@ -228,10 +222,7 @@ describe("Open Cloud bundle host", function()
 				table.insert(places, call.placeId)
 				return answer(200, { path = p, state = "QUEUED" })
 			end
-			return answer(
-				200,
-				{ path = p, state = "COMPLETE", output = { results = { report(id, "case", id ~= "r3") } } }
-			)
+			return complete({ report(id, "case", id ~= "r3") }, p)
 		end)
 		local results = run(work(6))
 		assert(
@@ -276,10 +267,7 @@ describe("Open Cloud bundle host", function()
 			elseif #times == 5 then
 				return answer(200, { path = pathFor(call), state = "FAILED", error = { code = "INTERNAL_ERROR" } })
 			end
-			return answer(
-				200,
-				{ path = pathFor(call), state = "COMPLETE", output = { results = { report("r1", "case", true) } } }
-			)
+			return complete({ report("r1", "case", true) }, pathFor(call))
 		end)
 		local res = run(work(1))[1]
 		expect(times):toEqual { 0, 1, 3, 3, 4, 5, 5 }
@@ -322,10 +310,7 @@ describe("Open Cloud bundle host", function()
 				blipped = true
 				return answer(500, { code = "INTERNAL", message = "unknown exception" })
 			end
-			return answer(
-				200,
-				{ path = pathFor(call), state = "COMPLETE", output = { results = { report("r1", "case", true) } } }
-			)
+			return complete({ report("r1", "case", true) }, pathFor(call))
 		end)
 		local rec = runBlip(timed)[1]
 		assert(

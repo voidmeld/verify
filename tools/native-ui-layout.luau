@@ -2,10 +2,9 @@
 
 require "./lib/native-part" "native-ui-layout"
 
-local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Files = require "../src/lute/files"
-local NativeCode = require "./lib/native-code"
+local NativeRunner = require "./lib/native-runner"
 local fixtures = {
 	{ name = "native projected layers", source = require "../tests/fixtures/ui-projected-layers" },
 	{ name = "native tween interpolation", source = require "../tests/fixtures/tween-interpolation" },
@@ -86,26 +85,14 @@ return function()
 			)
 		)
 	end
-	local result = Lute.studio.run {
+	local report = NativeRunner {
 		place = place,
-		worker = "tools/studio-worker.luau",
+		root = "VerifyUILayout",
+		executor = "native-ui-layout",
 		context = "Client",
 		device = "hd_1080",
 		deadlineSeconds = 420,
-		code = NativeCode("VerifyUILayout", [[
-local root = game:GetService("ReplicatedStorage").VerifyUILayout
-local Core = require(root.src.core)
-local Roblox = require(root.src.roblox)
-local harness = Core.createHarness { now = os.clock }
-]] .. table.concat(cases, "\n") .. [[
-return game:GetService("HttpService"):JSONEncode(Roblox.reportChannel.envelope(runId, harness:run {
-    executor = "native-ui-layout",
-    environment = { engineVersion = version() },
-}))
-]]),
+		cases = table.concat(cases, "\n"),
 	}
-	assert(result.status == "returned", result.detail)
-	local report = Core.decode(result.report)
-	print(Core.format(report))
 	assert(report.total == #fixtures and report.passed == #fixtures, "native UI layout conformance failed")
 end

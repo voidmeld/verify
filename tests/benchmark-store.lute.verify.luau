@@ -6,6 +6,8 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Benchmark = require "../src/benchmark"
 local Lute = require "../src/lute"
 local Verify = require "../src/core"
+local Kit = require "./lib/benchmark-fixture"
+local refuses = Kit.refuses
 
 local function stored(
 	name: string,
@@ -41,8 +43,12 @@ end
 
 local rule: Benchmark.CompareRule = { ratio = 1.5, floor = 0.5 }
 
-local function fails(callback: () -> ()): boolean
-	return not pcall(callback)
+local function expectMeasurements(run: Benchmark.Stored)
+	local names: { string } = {}
+	for _, measurement in run.measurements do
+		table.insert(names, measurement.name)
+	end
+	expect(names):toEqual { "scenario/cold", "scenario/steady", "single" }
 end
 
 local function specifications(samples: number): { Benchmark.Spec }
@@ -53,16 +59,12 @@ local function specifications(samples: number): { Benchmark.Spec }
 		end
 	end
 	local function specification(name: string, count: number): Benchmark.Spec
-		return {
-			name = name,
-			unit = "milliseconds",
-			warmup = 0,
-			samples = count,
-			environment = { observed = "lab" },
-			clock = function()
-				return tick
-			end,
-		}
+		local spec = Kit.lab(name, count)
+		spec.workload = nil
+		spec.clock = function()
+			return tick
+		end
+		return spec
 	end
 	local scenario = specification("scenario", samples)
 	scenario.phases = { { name = "cold", run = advance(4) }, { name = "steady", run = advance(1) } }
@@ -78,16 +80,11 @@ describe("stored benchmark runs", function()
 			table.insert(results, Benchmark.run(spec))
 		end
 		local run = Benchmark.store("candidate", results)
-		expect(#run.measurements):toEqual(3)
-		expect(run.measurements[1].name):toEqual "scenario/cold"
-		expect(run.measurements[2].name):toEqual "scenario/steady"
-		expect(run.measurements[3].name):toEqual "single"
+		expectMeasurements(run)
 		expect(run.measurements[1].environment):toEqual "lab"
 		local restored = Benchmark.decode(Lute.parse(Lute.encode(run)))
 		expect(restored):toEqual(run)
-		expect(fails(function()
-			Benchmark.store("empty", {})
-		end)):toEqual(true)
+		refuses(Benchmark.store, "empty", {})
 	end)
 
 	it("stores a gate report from its measurement evidence, phases included", function()
@@ -97,10 +94,7 @@ describe("stored benchmark runs", function()
 		end
 		local report = harness:run { executor = "bench-test" }
 		local run = Benchmark.storeReport("candidate", report)
-		expect(#run.measurements):toEqual(3)
-		expect(run.measurements[1].name):toEqual "scenario/cold"
-		expect(run.measurements[2].name):toEqual "scenario/steady"
-		expect(run.measurements[3].name):toEqual "single"
+		expectMeasurements(run)
 		expect(#run.measurements[1].samples):toEqual(3)
 		expect(run.measurements[3].environment):toEqual "lab"
 		expect(Benchmark.decode(Lute.parse(Lute.encode(run)))):toEqual(run)
@@ -113,9 +107,7 @@ describe("stored benchmark runs", function()
 		local harness = Verify.createHarness { now = os.clock }
 		harness:case("plain", function() end)
 		local report = harness:run { executor = "bench-test" }
-		expect(fails(function()
-			Benchmark.storeReport("candidate", report)
-		end)):toEqual(true)
+		refuses(Benchmark.storeReport, "candidate", report)
 		local measured = Verify.createHarness { now = os.clock }
 		local spec = specifications(1)[2]
 		spec.name = "one"
@@ -123,9 +115,7 @@ describe("stored benchmark runs", function()
 		measured:case(spec.name, Benchmark.case(spec))
 		local withMeasurement = measured:run { executor = "bench-test" }
 		expect(#Benchmark.storeReport("ok", withMeasurement).measurements):toEqual(1)
-		expect(fails(function()
-			Benchmark.storeReport(" ", withMeasurement)
-		end)):toEqual(true)
+		refuses(Benchmark.storeReport, " ", withMeasurement)
 	end)
 
 	it("refuses malformed stored runs", function()
@@ -133,26 +123,14 @@ describe("stored benchmark runs", function()
 		expect(Benchmark.decode(good).name):toEqual "run"
 		local future: Benchmark.Stored = table.clone(good)
 		future.schemaVersion = 2
-		expect(fails(function()
-			Benchmark.decode(future)
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.decode(stored("run", { a = { -1 } }))
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.decode(stored("run", { a = {} }))
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.decode(stored("run", {}))
-		end)):toEqual(true)
+		refuses(Benchmark.decode, future)
+		refuses(Benchmark.decode, stored("run", { a = { -1 } }))
+		refuses(Benchmark.decode, stored("run", { a = {} }))
+		refuses(Benchmark.decode, stored("run", {}))
 		local twice = stored("run", { a = { 1 } })
 		table.insert(twice.measurements, twice.measurements[1])
-		expect(fails(function()
-			Benchmark.decode(twice)
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.decode "text"
-		end)):toEqual(true)
+		refuses(Benchmark.decode, twice)
+		refuses(Benchmark.decode, "text")
 	end)
 end)
 
@@ -204,18 +182,16 @@ describe("comparing stored runs", function()
 
 	it("refuses a malformed rule or run", function()
 		local run = stored("a", { x = { 1 } })
-		expect(fails(function()
-			Benchmark.compare(run, run, { rule = { ratio = 0.9, floor = 0 } })
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.compare(run, run, { rule = { ratio = 1, floor = -1 } })
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.compare(run, run, { rule = { ratio = 1, floor = 0 }, rules = { x = { ratio = 0, floor = 0 } } })
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.compare(run, stored("b", {}), { rule = rule })
-		end)):toEqual(true)
+		local malformed: { Benchmark.CompareOptions } = {
+			{ rule = { ratio = 0.9, floor = 0 } },
+			{ rule = { ratio = 1, floor = -1 } },
+			{ rule = { ratio = 1, floor = 0 }, rules = { x = { ratio = 0, floor = 0 } } },
+		}
+		for index, options in malformed do
+			expect({ index, (pcall(Benchmark.compare, run, run, options)) }):toEqual { index, false }
+		end
+		local wellFormed: Benchmark.CompareOptions = { rule = rule }
+		refuses(Benchmark.compare, run, stored("b", {}), wellFormed)
 	end)
 end)
 
@@ -245,17 +221,11 @@ describe("noise across stored runs", function()
 
 	it("refuses too few runs, mixed units and a bad metric", function()
 		local one = stored("one", { a = { 1 } })
-		expect(fails(function()
-			Benchmark.spread({ one }, nil)
-		end)):toEqual(true)
-		expect(fails(function()
-			Benchmark.spread({ one, stored("two", { a = { 1 } }, "seconds") }, nil)
-		end)):toEqual(true)
-		expect(fails(function()
-			Lute.chunk.load('return Benchmark.spread(runs, { metric = "p10" })', {
-				environment = { Benchmark = Benchmark, runs = { one, one } },
-			})()
-		end)):toEqual(true)
+		refuses(Benchmark.spread, { one }, nil)
+		refuses(Benchmark.spread, { one, stored("two", { a = { 1 } }, "seconds") }, nil)
+		refuses(Lute.chunk.load('return Benchmark.spread(runs, { metric = "p10" })', {
+			environment = { Benchmark = Benchmark, runs = { one, one } },
+		}))
 	end)
 end)
 

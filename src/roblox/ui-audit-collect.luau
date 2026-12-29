@@ -61,12 +61,19 @@ end
 local function textOf(v: unknown): string?
 	return if type(v) == "string" then v else nil
 end
+local function filled(v: unknown): boolean
+	return type(v) == "string" and v ~= ""
+end
 local function enumName(v: unknown): string?
 	return textOf(read(v, "Name"))
 end
-local function children(object: unknown)
-	local ok, list = call(object, "GetChildren")
-	return if ok and type(list) == "table" then list else {}
+local function children(object: unknown, method: string?): { unknown }
+	local ok, list = call(object, method or "GetChildren")
+	local items: { unknown } = {}
+	for _, item in if ok and type(list) == "table" then list else {} do
+		table.insert(items, item)
+	end
+	return items
 end
 local function fullName(object: unknown): string
 	local ok, name = call(object, "GetFullName")
@@ -88,10 +95,9 @@ local function rendersSomething(object: unknown, depth: number): boolean
 		if read(object, "Visible") == false then
 			return false
 		end
-		local img = textOf(read(object, "Image"))
 		if
 			numberOf(read(object, "BackgroundTransparency"), 1) < 1
-			or (img ~= nil and img ~= "" and numberOf(read(object, "ImageTransparency"), 0) < 1)
+			or (filled(read(object, "Image")) and numberOf(read(object, "ImageTransparency"), 0) < 1)
 		then
 			return true
 		end
@@ -128,31 +134,23 @@ local function collect(options: Options?): Audit.Dump
 	local maxElements = given.maxElements or 5000
 	local defaultSelection = read(playerGui, "SelectionImageObject")
 
-	local roots: { unknown } = {}
-	if given.roots ~= nil then
-		roots = table.clone(given.roots)
-	else
-		for _, child in children(playerGui) do
-			if isA(child, "LayerCollector") then
-				table.insert(roots, child)
-			end
-		end
-		if #roots == 0 then
-			for _, child in children(service(game, "StarterGui")) do
-				if isA(child, "LayerCollector") then
-					table.insert(roots, child)
-				end
-			end
-		end
-		if given.world == true then
-			local ok, descendants = call(workspace, "GetDescendants")
-			if ok and type(descendants) == "table" then
-				for _, item in descendants do
-					if isA(item, "SurfaceGui") or isA(item, "BillboardGui") then
+	local roots: { unknown } = if given.roots ~= nil then table.clone(given.roots) else {}
+	if given.roots == nil then
+		local function addLayers(items: { unknown }, ...: string)
+			for _, item in items do
+				for _, class in { ... } do
+					if isA(item, class) then
 						table.insert(roots, item)
 					end
 				end
 			end
+		end
+		addLayers(children(playerGui), "LayerCollector")
+		if #roots == 0 then
+			addLayers(children(service(game, "StarterGui")), "LayerCollector")
+		end
+		if given.world == true then
+			addLayers(children(workspace, "GetDescendants"), "SurfaceGui", "BillboardGui")
 		end
 	end
 
@@ -166,6 +164,10 @@ local function collect(options: Options?): Audit.Dump
 		return if world
 			then { x = x, y = y, width = w, height = h }
 			else { x = x + insetLeft, y = y + insetTop, width = w, height = h }
+	end
+
+	local function areaOf(area: Audit.Rect?, root: unknown): Audit.Rect?
+		return area or (if root ~= nil then rectOf(root, false) else nil)
 	end
 
 	local function visit(
@@ -223,11 +225,8 @@ local function collect(options: Options?): Audit.Dump
 						table.insert(element.stops, string.lower(dir))
 					end
 				end
-				if isA(child, "ImageLabel") or isA(child, "ImageButton") then
-					local img = textOf(read(child, "Image"))
-					if img ~= nil and img ~= "" then
-						element.image = { transparency = clamp01(styled(child, "ImageTransparency"), 0) }
-					end
+				if (isA(child, "ImageLabel") or isA(child, "ImageButton")) and filled(read(child, "Image")) then
+					element.image = { transparency = clamp01(styled(child, "ImageTransparency"), 0) }
 				end
 				if isA(child, "TextLabel") or isA(child, "TextButton") or isA(child, "TextBox") then
 					local bx, by = vector(read(child, "TextBounds"))
@@ -253,19 +252,15 @@ local function collect(options: Options?): Audit.Dump
 					if sel == nil then
 						sel = defaultSelection
 					end
-					local hover, pressed, auto =
-						textOf(read(child, "HoverImage")),
-						textOf(read(child, "PressedImage")),
-						styled(child, "AutoButtonColor")
-					local stateStyled = given.stateStyled
+					local auto, stateStyled = styled(child, "AutoButtonColor"), given.stateStyled
 					element.focus = {
 						selectionImage = if sel == nil
 							then "default"
 							elseif rendersSomething(sel, 0) then "visible"
 							else "hidden",
 						autoButtonColor = if type(auto) == "boolean" then auto else nil,
-						hoverImage = hover ~= nil and hover ~= "",
-						pressedImage = pressed ~= nil and pressed ~= "",
+						hoverImage = filled(read(child, "HoverImage")),
+						pressedImage = filled(read(child, "PressedImage")),
 						stateStyled = stateStyled ~= nil and stateStyled(child) == true,
 					}
 				end
@@ -293,22 +288,15 @@ local function collect(options: Options?): Audit.Dump
 					right = offsetOf(styled(child, "PaddingRight"), owner.rect.width),
 					bottom = offsetOf(styled(child, "PaddingBottom"), owner.rect.height),
 				}
-			elseif parent ~= nil and isA(child, "UIListLayout") then
-				local owner, dir = elements[parent], enumName(read(child, "FillDirection"))
+			elseif parent ~= nil and (isA(child, "UIListLayout") or isA(child, "UIGridLayout")) then
+				local owner, direction = elements[parent], enumName(read(child, "FillDirection"))
+				local list = isA(child, "UIListLayout")
+				local padding = if list then styled(child, "Padding") else read(read(child, "CellPadding"), "X")
+				local extent = if list and direction ~= "Horizontal" then owner.rect.height else owner.rect.width
 				owner.layout = {
-					kind = "list",
-					padding = offsetOf(
-						styled(child, "Padding"),
-						if dir == "Horizontal" then owner.rect.width else owner.rect.height
-					),
-					direction = dir,
-				}
-			elseif parent ~= nil and isA(child, "UIGridLayout") then
-				local owner = elements[parent]
-				owner.layout = {
-					kind = "grid",
-					padding = offsetOf(read(read(child, "CellPadding"), "X"), owner.rect.width),
-					direction = enumName(read(child, "FillDirection")),
+					kind = if list then "list" else "grid",
+					padding = offsetOf(padding, extent),
+					direction = direction,
 				}
 			elseif not isA(child, "UIComponent") then
 				visit(child, rootIndex, world, parent, shown, clip, scrollClip, opacity)
@@ -357,28 +345,18 @@ local function collect(options: Options?): Audit.Dump
 
 	local failures: { Audit.Failure }? = nil
 	if given.failureAttributes ~= nil then
-		local list: { Audit.Failure } = {}
-		local attrs = given.failureAttributes
-		if #attrs > 0 then
-			local byRoot: { { unknown } } = {}
-			for i, root in roots do
-				local scanned: { unknown } = { root }
-				local _, desc = call(root, "GetDescendants")
-				if type(desc) == "table" then
-					for _, d in desc do
-						table.insert(scanned, d)
-					end
-				end
-				byRoot[i] = scanned
+		local list: { Audit.Failure }, scanned: { unknown } = {}, {}
+		for _, root in if #given.failureAttributes > 0 then roots else {} do
+			table.insert(scanned, root)
+			for _, descendant in children(root, "GetDescendants") do
+				table.insert(scanned, descendant)
 			end
-			for _, name in attrs do
-				for _, scanned in byRoot do
-					for _, inst in scanned do
-						local ok, val = call(inst, "GetAttribute", name)
-						if ok and val ~= nil then
-							table.insert(list, { path = fullName(inst), attribute = name, message = tostring(val) })
-						end
-					end
+		end
+		for _, name in given.failureAttributes do
+			for _, instance in scanned do
+				local ok, value = call(instance, "GetAttribute", name)
+				if ok and value ~= nil then
+					table.insert(list, { path = fullName(instance), attribute = name, message = tostring(value) })
 				end
 			end
 		end
@@ -392,14 +370,8 @@ local function collect(options: Options?): Audit.Dump
 			height = height,
 			scale = given.scale or 1,
 			guiInset = { left = insetLeft, top = insetTop, right = insetRight, bottom = insetBottom },
-			safeArea = if given.safeArea ~= nil
-				then given.safeArea
-				elseif given.safeAreaRoot ~= nil then rectOf(given.safeAreaRoot, false)
-				else nil,
-			topbarSafeArea = if given.topbarSafeArea ~= nil
-				then given.topbarSafeArea
-				elseif given.topbarSafeAreaRoot ~= nil then rectOf(given.topbarSafeAreaRoot, false)
-				else nil,
+			safeArea = areaOf(given.safeArea, given.safeAreaRoot),
+			topbarSafeArea = areaOf(given.topbarSafeArea, given.topbarSafeAreaRoot),
 			input = given.input or {},
 			device = given.device,
 		},

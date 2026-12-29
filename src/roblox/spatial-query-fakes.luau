@@ -19,8 +19,7 @@ type Filter = D.RaycastParamsValue | D.OverlapParamsValue
 type Result = { Instance: Inst, Position: Vec, Normal: Vec, Distance: number, Material: unknown }
 type Rules = { groups: { [string]: boolean }, masks: { [string]: { [string]: boolean } } }
 
-local resultKind, results: { [unknown]: Result }, V = Names.behavior "RaycastResult", {}, D.Vector3
-Names.weak(results)
+local resultKind, results, V = Names.behavior "RaycastResult", Names.weak<<unknown, Result>>(), D.Vector3
 local DEF_RAY, DEF_OVL, COLL_CLASSES = D.RaycastParams.new(), D.OverlapParams.new(), { "PhysicsService", "WorldRoot" }
 local attachRules = Hidden.registry<<Rules>>("collision groups", function(r: Rules): Rules
 	local masks: { [string]: { [string]: boolean } } = {}

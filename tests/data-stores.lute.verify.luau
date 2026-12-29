@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local printed = require("./lib/input-world").printed
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
@@ -113,17 +114,10 @@ describe("the data stores of a simulated place", function()
 			{ { "first", name = "second" }, { [1] = 1, [3] = 3 }, { [7] = 7 }, holed, sparse, math.nan, math.huge }
 		for _, value in values do
 			pcall(set, store, "key", value)
-			local ok, reason = pcall(function(): nil
-				place.step()
-				return nil
-			end)
-			expect(ok):toBe(false)
-			expect(tostring(reason)):toContain "server: unsupported_data_store_value: "
+			throws("server: unsupported_data_store_value: ", place.step, nil)
 		end
 		for _, member in { "ListKeysAsync", "GetVersionAsync", "OnUpdate" } do
-			local ok, reason = pcall(engine.environment.method(store, member), store, "key")
-			expect(ok):toBe(false)
-			expect(tostring(reason)):toContain("unsupported_method: DataStore." .. member)
+			throws("unsupported_method: DataStore." .. member, engine.environment.method(store, member), store, "key")
 		end
 	end)
 end)

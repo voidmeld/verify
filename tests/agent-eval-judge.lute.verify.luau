@@ -7,6 +7,7 @@ local describe, it, expect, throws = Test.describe, Test.it, Test.expect, Brief.
 local E = require "../src/agent-eval"
 local JudgeTypes = require "../src/agent-eval/judge"
 local F = require "./agent-eval-fakes"
+local has = require("./lib/record").has
 local P = require("../src/lute").parse
 local W = require "../src/lute/wire"
 
@@ -37,6 +38,25 @@ local function agyTool(name: string, params: { [string]: unknown }): string
 		event = "step_update",
 		step_update = { step_index = 1, state = "DONE", step_type = "tool", tool_name = name, tool_info = info },
 	}
+end
+
+local function ending(mode: string, stdout: string, code: number, message: string): E.Execution
+	return F.exec(stdout, mode ~= "not-started", mode == "timeout", if mode == "exit" then code else 0, message)
+end
+
+local function recorder(mem: F.Memory, answer: (directory: string) -> string)
+	local seen: { E.Command }, firsts: { string } = {}, {}
+	return seen,
+		firsts,
+		function(cmd: E.Command): E.Execution
+			seen[#seen + 1] = cmd
+			local dir = assert(cmd.cwd)
+			firsts[#firsts + 1] = mem.files.read(dir .. "/image-01.png")
+			expect(mem.files.read(dir .. "/prompt.md")):toContain "./image-02.png"
+			local schema = W.record(P(mem.files.read(dir .. "/schema.json")))
+			expect(W.record(W.record(schema.properties).criteria).required):toEqual { "fit" }
+			return F.exec(answer(dir))
+		end
 end
 
 describe("agent evaluation judge", function()
@@ -88,10 +108,8 @@ describe("agent evaluation judge", function()
 			seed = 3,
 		})
 		expect({ calls, b.status, b.scoreA, b.winner, b.consistent }):toEqual { 2, "judged", 0.5, "tie", false }
-		expect({ b.presentations[1].first ~= b.presentations[2].first, b.presentations[1].model }):toEqual {
-			true,
-			"judge",
-		}
+		expect(b.presentations[1].first ~= b.presentations[2].first):toBe(true)
+		expect(b.presentations[1].model):toBe "judge"
 		local pref: E.JudgeTransport = function(req)
 			return { text = verdict(if firstImg(req) == "/b.png" then "first" else "second") }
 		end
@@ -139,14 +157,8 @@ describe("agent evaluation judge", function()
 		end
 		local f = J.compare(cmp({ "/a.png" }, {}), { transport = never, decode = P, seed = 1 })
 		local e = J.compare(cmp({}, {}), { transport = never, decode = P, seed = 1 })
-		expect({ f.status, f.winner, f.scoreA, e.status, e.winner == nil, e.scoreA == nil }):toEqual {
-			"forfeit",
-			"treatment",
-			1,
-			"skipped",
-			true,
-			true,
-		}
+		has(f, { status = "forfeit", winner = "treatment", scoreA = 1 })
+		expect({ e.status, e.winner, e.scoreA }):toEqual { "skipped", nil, nil }
 	end)
 
 	it("sends base64 images to the Messages API and reads the text reply", function()
@@ -169,20 +181,12 @@ describe("agent evaluation judge", function()
 		}
 		local req: E.JudgeRequest = { system = "system text", parts = { { text = "look" }, { image = "/a.png" } } }
 		local ans, h = tr(req), sent[1].headers
-		expect({ ans.text, ans.model, sent[1].url, sent[1].method }):toEqual {
-			verdict "second",
-			"claude-opus-5-5",
-			"https://api.anthropic.com/v1/messages",
-			"POST",
-		}
+		has(ans, { text = verdict "second", model = "claude-opus-5-5" })
+		has(sent[1], { url = "https://api.anthropic.com/v1/messages", method = "POST" })
 		expect({ h["x-api-key"], h["anthropic-version"] }):toEqual { "test-key", "2023-06-01" }
 		local body = W.record(P(assert(sent[1].body)))
-		expect({ body.model, body.max_tokens, body.system, body.output_config }):toEqual {
-			"claude-opus-5-5",
-			16000,
-			"system text",
-			{ effort = "high" },
-		}
+		has(body, { model = "claude-opus-5-5", max_tokens = 16000, system = "system text" })
+		expect(body.output_config):toEqual { effort = "high" }
 		local content = W.array(W.record(W.array(body.messages)[1]).content)
 		local img = { type = "base64", media_type = "image/png", data = E.base64.encode(PNG) }
 		expect(content):toEqual { { type = "text", text = "look" }, { type = "image", source = img } }
@@ -210,22 +214,20 @@ describe("agent evaluation judge", function()
 		} { system = "system text", parts = { { text = "look" }, { image = "/runs/treatment/main.png" } } }
 		local prompt, argv = mem.files.read "/judge/request-1/prompt.md", seen[1].argv
 		expect({ ans.text, (mem.files.read "/judge/request-1/image-01.png") }):toEqual { verdict "tie", PNG }
-		expect({ seen[1].cwd, seen[1].input, prompt:find("treatment", 1, true) == nil }):toEqual {
-			"/judge/request-1",
-			"/judge/request-1/prompt.md",
-			true,
-		}
+		has(seen[1], { cwd = "/judge/request-1", input = "/judge/request-1/prompt.md" })
+		expect((prompt:find("treatment", 1, true))):toBe(nil)
 		expect(prompt):toContain "./image-01.png"
-		expect({ flag(argv, "--tools"), flag(argv, "--model"), flag(argv, "--effort"), flag(argv, "--setting-sources") }):toEqual {
-			"Read",
-			"claude-opus-5-5",
-			"medium",
-			"project",
-		}
+		expect({ flag(argv, "--tools"), flag(argv, "--model") }):toEqual { "Read", "claude-opus-5-5" }
+		expect({ flag(argv, "--effort"), flag(argv, "--setting-sources") }):toEqual { "medium", "project" }
 	end)
 
 	it("attaches neutral Codex images in both presentation orders with the rubric schema", function()
-		local mem, seen: { E.Command }, firsts: { string } = neutralFiles(), {}, {}
+		local mem = neutralFiles()
+		local seen, firsts, execute = recorder(mem, function(dir)
+			local okJson = enc { criteria = { fit = "tie" }, overall = "tie", confidence = 1, reasons = { "same" } }
+			mem.files.write(dir .. "/answer.json", okJson)
+			return '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
+		end)
 		expect({ J.DEFAULT_CODEX_MODEL, J.DEFAULT_AGY_MODEL }):toEqual { "gpt-6.3-astra", "gemini-4-neon-medium" }
 		local tr = J.codexCli {
 			files = mem.files,
@@ -236,28 +238,14 @@ describe("agent evaluation judge", function()
 			effort = "medium",
 			command = { "codex-fixture" },
 			deadlineSeconds = 23,
-			execute = function(cmd: E.Command): E.Execution
-				seen[#seen + 1] = cmd
-				local dir = assert(cmd.cwd)
-				firsts[#firsts + 1] = mem.files.read(dir .. "/image-01.png")
-				expect(mem.files.read(dir .. "/prompt.md")):toContain "./image-02.png"
-				local schema = W.record(P(mem.files.read(dir .. "/schema.json")))
-				expect(W.record(W.record(schema.properties).criteria).required):toEqual { "fit" }
-				local okJson = enc { criteria = { fit = "tie" }, overall = "tie", confidence = 1, reasons = { "same" } }
-				mem.files.write(dir .. "/answer.json", okJson)
-				return F.exec '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
-			end,
+			execute = execute,
 		}
 		local res = J.compare(AUTH, { transport = tr, decode = P, seed = 2, attempts = 1, rubric = FIT })
 		expect({ res.status, res.consistent, #seen, firsts[1] ~= firsts[2] }):toEqual { "judged", true, 2, true }
 		for _, cmd in seen do
 			local argv, joined, imgs: { string } = cmd.argv, table.concat(cmd.argv, " "), {}
-			expect({ joined:find("/author", 1, true) == nil, argv[1], flag(argv, "--sandbox"), cmd.deadlineSeconds }):toEqual {
-				true,
-				"codex-fixture",
-				"read-only",
-				23,
-			}
+			expect((joined:find("/author", 1, true))):toBe(nil)
+			expect({ argv[1], flag(argv, "--sandbox"), cmd.deadlineSeconds }):toEqual { "codex-fixture", "read-only", 23 }
 			expect(joined):toContain 'model_reasoning_effort="medium"'
 			for _, f in { "--ignore-user-config", "--ephemeral", "--output-schema", "--output-last-message" } do
 				expect(table.find(argv, f) ~= nil):toBe(true)
@@ -292,13 +280,7 @@ describe("agent evaluation judge", function()
 						)
 					end
 					local out = codexOut[mode] or '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
-					return F.exec(
-						out,
-						mode ~= "not-started",
-						mode == "timeout",
-						if mode == "exit" then 9 else 0,
-						"quota error"
-					)
+					return ending(mode, out, 9, "quota error")
 				end,
 			} { system = "judge", parts = {} }
 			if mode == "invalid" then
@@ -313,7 +295,16 @@ describe("agent evaluation judge", function()
 	end
 
 	it("runs Agy blind judge in neutral directories with structured output and parallel orders", function()
-		local mem, seen: { E.Command }, firsts: { string }, q: { () -> () } = neutralFiles(), {}, {}, {}
+		local mem, q: { () -> () } = neutralFiles(), {}
+		local seen, firsts, execute = recorder(mem, function(dir)
+			local so = { criteria = { fit = "tie" }, overall = "tie", confidence = 0.9, reasons = { "matched" } }
+			local result = { status = "SUCCESS", response = "concatenated", structured_output = so }
+			return table.concat({
+				'{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-medium"}}',
+				agyTool("read_file", { Path = dir .. "/image-01.png" }),
+				enc { event = "result", result = result },
+			}, "\n") .. "\n"
+		end)
 		local tr = J.agyCli {
 			files = mem.files,
 			directory = "/neutral-agy",
@@ -323,24 +314,7 @@ describe("agent evaluation judge", function()
 			effort = "medium",
 			command = { "agy-fixture" },
 			deadlineSeconds = 45,
-			execute = function(cmd: E.Command): E.Execution
-				seen[#seen + 1] = cmd
-				local dir = assert(cmd.cwd)
-				firsts[#firsts + 1] = mem.files.read(dir .. "/image-01.png")
-				expect(mem.files.read(dir .. "/prompt.md")):toContain "./image-02.png"
-				local schema = W.record(P(mem.files.read(dir .. "/schema.json")))
-				expect(W.record(W.record(schema.properties).criteria).required):toEqual { "fit" }
-				local so = { criteria = { fit = "tie" }, overall = "tie", confidence = 0.9, reasons = { "matched" } }
-				local lines = {
-					'{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-medium"}}',
-					agyTool("read_file", { Path = dir .. "/image-01.png" }),
-					enc {
-						event = "result",
-						result = { status = "SUCCESS", response = "concatenated", structured_output = so },
-					},
-				}
-				return F.exec(table.concat(lines, "\n") .. "\n")
-			end,
+			execute = execute,
 		}
 		local res = J.compare(AUTH, {
 			transport = tr,
@@ -361,13 +335,9 @@ describe("agent evaluation judge", function()
 		expect({ res.status, res.consistent, #seen, firsts[1] ~= firsts[2] }):toEqual { "judged", true, 2, true }
 		for _, cmd in seen do
 			local a = cmd.argv
-			expect({ a[1], flag(a, "--model"), flag(a, "--effort"), flag(a, "--json-schema"), cmd.deadlineSeconds }):toEqual {
-				"agy-fixture",
-				"gemini-4-neon-medium",
-				"medium",
-				"./schema.json",
-				45,
-			}
+			expect({ a[1], cmd.deadlineSeconds, flag(a, "--effort") }):toEqual { "agy-fixture", 45, "medium" }
+			expect(flag(a, "--model")):toBe "gemini-4-neon-medium"
+			expect(flag(a, "--json-schema")):toBe "./schema.json"
 			expect(table.find(a, "--disable-slash-commands") ~= nil):toBe(true)
 		end
 	end)
@@ -402,13 +372,7 @@ describe("agent evaluation judge", function()
 						elseif mode == "incomplete" then '{"event":"init","conversation_id":"c1","init":{}}\n'
 						elseif mode == "missing" then '{"event":"result","result":{"status":"SUCCESS","response":""}}\n'
 						else okRes
-					return F.exec(
-						out,
-						mode ~= "not-started",
-						mode == "timeout",
-						if mode == "exit" then 7 else 0,
-						"auth error"
-					)
+					return ending(mode, out, 7, "auth error")
 				end,
 			} { system = "judge", parts = {} }
 			expect({ reply.text == nil, reply.error ~= nil }):toEqual { true, true }
@@ -480,11 +444,9 @@ describe("agent evaluation judge", function()
 			seed = 3,
 			rubric = rubric,
 		})
-		expect({ j.status, seen[1].system:find("keeps the world in view", 1, true) ~= nil, j.criteria.identity ~= nil }):toEqual {
-			"judged",
-			true,
-			true,
-		}
+		expect(j.status):toBe "judged"
+		expect(seen[1].system):toContain "keeps the world in view"
+		expect(j.criteria.identity ~= nil):toBe(true)
 		expect(seen[1].criteria):toEqual { "attention", "identity" }
 		local bads: { { unknown } } = {
 			{ '{"criteria":[]}', "at least one criterion" },

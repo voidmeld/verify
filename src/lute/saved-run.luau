@@ -44,15 +44,26 @@ local function text(v: unknown): string?
 	return if type(v) == "string" then v else nil
 end
 
+local function names(fields: { [string]: unknown }, key: string, path: string): { string }
+	return if fields[key] == nil then {} else Shape.copyStrings(fields[key], key .. " in " .. path)
+end
+
+local function rows(raw: unknown, plural: string, path: string): { unknown }
+	if raw == nil then
+		return {}
+	elseif type(raw) ~= "table" then
+		error(plural .. " in " .. path .. " must be an array", 0)
+	end
+	local list: { unknown } = {}
+	for _, item in raw do
+		table.insert(list, item)
+	end
+	return list
+end
+
 local function readCheckpoints(raw: unknown, path: string): { Checkpoint }
 	local list: { Checkpoint } = {}
-	if raw == nil then
-		return list
-	end
-	if type(raw) ~= "table" then
-		error("checkpoints in " .. path .. " must be an array", 0)
-	end
-	for _, item in raw do
+	for _, item in rows(raw, "checkpoints", path) do
 		local row = Shape.record(item, "a checkpoint in " .. path)
 		local name = text(row.name)
 		if name == nil or name == "" then
@@ -80,13 +91,7 @@ end
 
 local function readRecordings(raw: unknown, path: string): { Recording }
 	local list: { Recording } = {}
-	if raw == nil then
-		return list
-	end
-	if type(raw) ~= "table" then
-		error("recordings in " .. path .. " must be an array", 0)
-	end
-	for _, item in raw do
+	for _, item in rows(raw, "recordings", path) do
 		local row = Shape.record(item, "a recording in " .. path)
 		local name, from, to, status = text(row.name), text(row.from), text(row.to), text(row.status)
 		if name == nil or from == nil or to == nil or status == nil then
@@ -113,24 +118,22 @@ local function read(path: string): Saved
 			case[tostring(k)] = tostring(v)
 		end
 	end
-	local rows: { Checks.Row } = {}
+	local checks: { Checks.Row } = {}
 	if type(fields.checks) == "table" then
 		for _, item in fields.checks do
 			local row = Shape.record(item, "a check in " .. path)
 			if type(row.name) ~= "string" or type(row.ok) ~= "boolean" then
 				error("a check in " .. path .. " has no name and verdict", 0)
 			end
-			rows[#rows + 1] = { name = row.name, ok = row.ok, detail = text(row.detail) or "" }
+			checks[#checks + 1] = { name = row.name, ok = row.ok, detail = text(row.detail) or "" }
 		end
 	end
 	local run = {
 		status = text(fields.status) or "without a status",
 		ok = fields.ok == true,
-		checks = rows,
-		unreported = if fields.unreported == nil
-			then {}
-			else Shape.copyStrings(fields.unreported, "unreported in " .. path),
-		unusable = if fields.unusable == nil then {} else Shape.copyStrings(fields.unusable, "unusable in " .. path),
+		checks = checks,
+		unreported = names(fields, "unreported", path),
+		unusable = names(fields, "unusable", path),
 		stage = text(fields.stage),
 		detail = text(fields.detail),
 		measurements = Metrics.decode(fields.measurements or {}),
@@ -149,12 +152,8 @@ local function read(path: string): Saved
 		case = case,
 		checkpoints = readCheckpoints(fields.checkpoints, path),
 		recordings = readRecordings(fields.recordings, path),
-		missingImages = if fields.missingImages == nil
-			then {}
-			else Shape.copyStrings(fields.missingImages, "missingImages in " .. path),
-		unobserved = if fields.unobserved == nil
-			then {}
-			else Shape.copyStrings(fields.unobserved, "unobserved in " .. path),
+		missingImages = names(fields, "missingImages", path),
+		unobserved = names(fields, "unobserved", path),
 		evidence = text(fields.evidence),
 		run = run,
 	}

@@ -1,5 +1,7 @@
 --!strict
 
+local createEscape = require "./scheduler-escape"
+
 export type Callback<A... = ...unknown, R... = ...unknown> = (A...) -> R...
 export type Task<A... = ...unknown, R... = ...unknown> = Callback<A..., R...> | thread
 
@@ -54,9 +56,21 @@ type Owner = { failures: { string }, notify: (string) -> (), closed: boolean }
 
 local WEAK_KEYS = table.freeze { __mode = "ks" }
 
-local OUTSIDE = table.freeze {}
-
 local function unowned() end
+
+local function filtered<T>(entries: { T }, keep: (T) -> boolean): { T }
+	local kept: { T } = {}
+	for _, entry in entries do
+		if keep(entry) then
+			table.insert(kept, entry)
+		end
+	end
+	return kept
+end
+
+local function threadOf<A..., R...>(callback: Task<A..., R...>): thread
+	return if type(callback) == "thread" then callback else coroutine.create(callback)
+end
 
 local function createGroup(options: { strict: boolean }?): Group
 	local strict = options ~= nil and options.strict
@@ -65,19 +79,11 @@ local function createGroup(options: { strict: boolean }?): Group
 	local arrivals: { thread } = {}
 	local running = 0
 	local timers: { Timer } = {}
-	local tags: { [thread]: unknown } = {}
+	local tags: { [thread]: unknown } = setmetatable({}, WEAK_KEYS)
 	local cleanups: { [thread]: () -> () } = {}
-	local owners: { [thread]: Owner } = {}
-	local scopes: { [unknown]: { [{}]: () -> () } } = {}
-	local retired: { [unknown]: boolean } = {}
-	setmetatable(tags, WEAK_KEYS)
-	setmetatable(owners, WEAK_KEYS)
-	setmetatable(scopes, WEAK_KEYS)
-	setmetatable(retired, WEAK_KEYS)
-	local carried: { [thread]: boolean } = {}
-	local requests: { [thread]: () -> unknown } = {}
-	setmetatable(carried, WEAK_KEYS)
-	setmetatable(requests, WEAK_KEYS)
+	local owners: { [thread]: Owner } = setmetatable({}, WEAK_KEYS)
+	local scopes: { [unknown]: { [{}]: () -> () } } = setmetatable({}, WEAK_KEYS)
+	local retired: { [unknown]: boolean } = setmetatable({}, WEAK_KEYS)
 	local active: unknown = nil
 	local current: thread? = nil
 	local stopped: string? = nil
@@ -97,10 +103,7 @@ local function createGroup(options: { strict: boolean }?): Group
 		local cleanup = cleanups[thread]
 		if cleanup then
 			cleanups[thread] = nil
-			local ok, failure = pcall(function(): unknown
-				cleanup()
-				return nil
-			end)
+			local ok, failure: unknown = pcall(cleanup)
 			if not ok then
 				record(owners[thread], tostring(failure))
 			end
@@ -136,51 +139,10 @@ local function createGroup(options: { strict: boolean }?): Group
 		end
 	end
 
-	local function outside(call: () -> unknown): unknown
-		local thread = coroutine.running()
-		if not carried[thread] and (current == nil or thread ~= current) or not coroutine.isyieldable() then
-			return call()
-		end
-		requests[thread] = call
-		local ok, value = coroutine.yield(OUTSIDE)
-		if not ok then
-			error(value, 0)
-		end
-		return value
-	end
-
-	local function carry(thread: thread, ...: unknown): ...unknown
-		local before = carried[thread]
-		carried[thread] = true
-		local results = pack(coroutine.resume(thread, ...))
-		while results[1] == true and results[2] == OUTSIDE do
-			results = pack(coroutine.resume(thread, pcall(outside, assert(requests[thread]))))
-		end
-		carried[thread] = before
-		return table.unpack(results, 1, results.n)
-	end
-
-	local function wrap<A..., R...>(callback: Callback<A..., R...>): (...unknown) -> ...unknown
-		local thread = coroutine.create(callback)
-		return function(...: unknown): ...unknown
-			local results = pack(carry(thread, ...))
-			if results[1] ~= true then
-				error(results[2], 2)
-			end
-			return table.unpack(results, 2, results.n)
-		end
-	end
-	local coroutines: { [string]: unknown } = {
-		close = coroutine.close,
-		create = coroutine.create,
-		isyieldable = coroutine.isyieldable,
-		resume = carry,
-		running = coroutine.running,
-		status = coroutine.status,
-		wrap = wrap,
-		yield = coroutine.yield,
-	}
-	table.freeze(coroutines)
+	local escape = createEscape(function(thread: thread): boolean
+		return thread == current
+	end)
+	local outside = escape.outside
 
 	local function run(thread: thread, ...: unknown): (boolean, unknown)
 		if discarded(thread) then
@@ -190,9 +152,9 @@ local function createGroup(options: { strict: boolean }?): Group
 		local previous, outer = active, current
 		active, current = tags[thread], thread
 		local ok, message = coroutine.resume(thread, ...)
-		while ok and message == OUTSIDE do
+		while ok and message == escape.request do
 			active, current = previous, outer
-			local done, value = pcall(outside, assert(requests[thread]))
+			local done, value = escape.answer(thread)
 			active, current = tags[thread], thread
 			ok, message = coroutine.resume(thread, done, value)
 		end
@@ -257,11 +219,7 @@ local function createGroup(options: { strict: boolean }?): Group
 			end
 			local outer = running
 			running = entry.depth
-			if entry.arguments.n == 0 then
-				start(entry.thread)
-			else
-				start(entry.thread, table.unpack(entry.arguments, 1, entry.arguments.n))
-			end
+			start(entry.thread, table.unpack(entry.arguments, 1, entry.arguments.n))
 			running = outer
 		end
 	end
@@ -328,8 +286,7 @@ local function createGroup(options: { strict: boolean }?): Group
 		return #ready + #arrivals + #timers
 	end
 
-	local members: { [Scheduler]: Owner } = {}
-	setmetatable(members, WEAK_KEYS)
+	local members: { [Scheduler]: Owner } = setmetatable({}, WEAK_KEYS)
 
 	local function createMember(): Scheduler
 		local failures: { string } = {}
@@ -351,7 +308,7 @@ local function createGroup(options: { strict: boolean }?): Group
 			pending = pending,
 			halt = halt,
 			failures = failures,
-			coroutines = coroutines,
+			coroutines = escape.coroutines,
 		}
 
 		function scheduler.expire()
@@ -378,7 +335,7 @@ local function createGroup(options: { strict: boolean }?): Group
 		end
 
 		function scheduler.spawn<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
-			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			local thread = threadOf(callback)
 			alive()
 			adopt(thread)
 			start(thread, ...)
@@ -394,7 +351,7 @@ local function createGroup(options: { strict: boolean }?): Group
 		end
 
 		function scheduler.defer<A..., R...>(callback: Task<A..., R...>, ...: A...): thread
-			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			local thread = threadOf(callback)
 			local depth = running + 1
 			if depth > MAX_DEFER_DEPTH then
 				error(("Maximum re-entrancy depth (%d) exceeded calling task.defer"):format(MAX_DEFER_DEPTH), 2)
@@ -406,7 +363,7 @@ local function createGroup(options: { strict: boolean }?): Group
 		end
 
 		function scheduler.delay<A..., R...>(seconds: number, callback: Task<A..., R...>, ...: A...): thread
-			local thread = if type(callback) == "thread" then callback else coroutine.create(callback)
+			local thread = threadOf(callback)
 			local arguments = pack(...)
 			admit()
 			adopt(thread)
@@ -451,20 +408,10 @@ local function createGroup(options: { strict: boolean }?): Group
 		function scheduler.cancel(thread: thread)
 			release(thread)
 			tags[thread] = nil
-			local keptReady: { Ready } = {}
-			for _, entry in ready do
-				if entry.thread ~= thread then
-					table.insert(keptReady, entry)
-				end
+			local function kept(entry: { thread: thread }): boolean
+				return entry.thread ~= thread
 			end
-			ready = keptReady
-			local keptTimers: { Timer } = {}
-			for _, timer in timers do
-				if timer.thread ~= thread then
-					table.insert(keptTimers, timer)
-				end
-			end
-			timers = keptTimers
+			ready, timers = filtered(ready, kept), filtered(timers, kept)
 			if coroutine.status(thread) == "suspended" then
 				coroutine.close(thread)
 			end
@@ -523,13 +470,9 @@ local function createGroup(options: { strict: boolean }?): Group
 		close = function(member: Scheduler)
 			local owner = assert(members[member], "scheduler belongs to another group")
 			owner.closed = true
-			local keep: { Timer } = {}
-			for _, timer in timers do
-				if not discarded(timer.thread) then
-					table.insert(keep, timer)
-				end
-			end
-			timers = keep
+			timers = filtered(timers, function(timer): boolean
+				return not discarded(timer.thread)
+			end)
 		end,
 	}
 end

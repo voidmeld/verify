@@ -112,25 +112,14 @@ local function report(
 	texts: { Core.Artifact }
 ): Core.Report
 	local captures: { [string]: { Core.Artifact } }, capabilities = {}, { "capture" }
-	local clipsByFrom: { [string]: { Checkpoints.ClipRecord } } = {}
-	for _, clip in outcome.clips do
-		if clip.path then
-			local list = clipsByFrom[clip.from] or {}
-			clipsByFrom[clip.from] = list
-			table.insert(list, clip)
-		end
-	end
 	for _, row in outcome.checkpoints do
 		local artifacts: { Core.Artifact }, img = {}, row.image
 		if img and img.reference ~= "" then
-			table.insert(artifacts, {
-				name = if img.mediaType == "image/png" then "frame.png" else "frame.jpg",
-				mediaType = img.mediaType,
-				reference = img.reference,
-			})
+			local name = if img.mediaType == "image/png" then "frame.png" else "frame.jpg"
+			table.insert(artifacts, { name = name, mediaType = img.mediaType, reference = img.reference })
 		end
-		for _, clip in clipsByFrom[row.name] or {} do
-			if clip.path then
+		for _, clip in outcome.clips do
+			if clip.path and clip.from == row.name then
 				table.insert(artifacts, { name = clip.name .. ".mp4", mediaType = "video/mp4", reference = clip.path })
 				if #capabilities == 1 then
 					table.insert(capabilities, "video")
@@ -166,18 +155,13 @@ local function report(
 	})
 	local files: { Core.Artifact } = {}
 	result.results[1].artifacts = files
-	if outcome.result and outcome.result ~= "" then
-		table.insert(
-			files,
-			{ name = "result.json", mediaType = "application/json", reference = run.directory .. "/result.json" }
-		)
+	local function attachText(name: string, mediaType: string, text: string?)
+		if text and text ~= "" then
+			table.insert(files, { name = name, mediaType = mediaType, reference = run.directory .. "/" .. name })
+		end
 	end
-	if outcome.console and outcome.console ~= "" then
-		table.insert(
-			files,
-			{ name = "console.txt", mediaType = "text/plain", reference = run.directory .. "/console.txt" }
-		)
-	end
+	attachText("result.json", "application/json", outcome.result)
+	attachText("console.txt", "text/plain", outcome.console)
 	table.move(texts, 1, #texts, #files + 1, files)
 	return result
 end
@@ -238,16 +222,8 @@ local function saveDrive(dir: string, outcome: Checkpoints.Outcome): ({ { [strin
 			table.insert(files, { name = "observation-" .. name, mediaType = "text/plain", reference = target })
 			path = target
 		end
-		local row: { [string]: unknown } = {
-			name = obs.name,
-			context = obs.context,
-			at = obs.at,
-			status = obs.status,
-			installedAt = obs.installedAt,
-			readAt = obs.readAt,
-			detail = obs.detail,
-			path = path,
-		}
+		local row = Shape.record(obs, "observation " .. obs.name)
+		row.text, row.path = nil, path
 		table.insert(rows, row)
 	end
 	return rows, files
@@ -340,21 +316,16 @@ local function judged(run: Run, outcome: Checkpoints.Outcome, reasons: Reasons):
 end
 
 local function requiredFrames(run: Run, outcome: Checkpoints.Outcome): { string }
-	local names: { string }, listed: { [string]: boolean } = {}, {}
-	local function add(name: string)
-		if not listed[name] then
-			listed[name] = true
-			table.insert(names, name)
-		end
-	end
-	for _, n in run.settings.expected or {} do
-		add(n)
-	end
-	for _, n in run.requiredImages or {} do
-		add(n)
-	end
+	local names: { string }, reached: { string } = {}, {}
 	for _, row in outcome.checkpoints do
-		add(row.name)
+		table.insert(reached, row.name)
+	end
+	for _, source in { run.settings.expected or {}, run.requiredImages or {}, reached } do
+		for _, name in source do
+			if not table.find(names, name) then
+				table.insert(names, name)
+			end
+		end
 	end
 	return names
 end

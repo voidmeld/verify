@@ -2,7 +2,7 @@
 
 local Test = require "./harness"
 local Brief = require "./brief"
-local failure, find = Brief.failure, Brief.find
+local failure, find, throws = Brief.failure, Brief.find, Brief.throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local boot = require "./multiplayer-fixture"
 local W = require "./lib/input-world"
@@ -94,12 +94,10 @@ describe("lifecycle of a multiplayer place", function()
 			expect(back.engine == bo.engine):toBe(false)
 			expect(printed(place, "client-2")):toEqual { "count 1", "count 1" }
 			expect(back.serverPlayer:GetAttribute "Visits"):toBe(1)
-			expect(failure(function()
-				place.rejoin "client-2"
-			end)):toContain "client-2 is already connected"
-			expect(failure(function()
+			throws("client-2 is already connected", place.rejoin, "client-2", nil)
+			throws("userId 1 is already connected", function()
 				place.join { name = "Ada again", userId = 1 }
-			end)):toContain "userId 1 is already connected"
+			end)
 		end
 	)
 
@@ -234,13 +232,13 @@ describe("lifecycle of a multiplayer place", function()
 		local place = boot(own, { ["server/roll.server.luau"] = ROLL }, { keepLines = true })
 		local bo = place.client "client-2"
 		place.server.run(function()
-			place.server.engine.environment.method(bo.serverPlayer, "Kick")(bo.serverPlayer, "bye")
+			W.call(place.server, bo.serverPlayer, "Kick", "bye")
 		end)
 		place.step()
 		expect(#place.clients()):toBe(1)
 		local ada = place.client "client-1"
 		ada.engine.environment.scheduler.spawn(function()
-			ada.engine.environment.method(ada.player, "Kick")(ada.player)
+			W.call(ada, ada.player, "Kick")
 		end)
 		place.step()
 		expect(#place.clients()):toBe(0)

@@ -60,7 +60,7 @@ local function fixture(root: string): (Lute.ScenarioBatchOptions, Scripted.Fake)
 			local reply = if code:find(":Invoke", 1, true)
 				then Wire.encode { run = id, console = model .. "-error-" .. id }
 				else "open|" .. id
-			return { status = "answered", result = Scripted.text(reply) }
+			return Scripted.answered(reply)
 		end
 		return nil
 	end
@@ -131,7 +131,7 @@ for _, failure in { "lost", "reset", "poll", "console" } do
 			local respond = assert(fake.respond)
 			fake.respond = function(code: string, model: string): Lute.StudioExchange?
 				if code:find('"one"', 1, true) and code:find(":Invoke", 1, true) then
-					return { status = "answered", result = Scripted.text '{"run":"two","console":"wrong"}' }
+					return Scripted.answered '{"run":"two","console":"wrong"}'
 				end
 				return respond(code, model)
 			end

@@ -47,20 +47,8 @@ local scalars: { [string]: string } = {
 	time = "Time",
 	weight = "Weight",
 }
-local scalarTypes: { [string]: string } = {
-	time = "number",
-	weight = "number",
-	canCollide = "boolean",
-	canQuery = "boolean",
-	loop = "boolean",
-	hasSkinnedMesh = "boolean",
-}
-local maps: { [string]: string } = {
-	colorMap = "ColorMapContent",
-	normalMap = "NormalMapContent",
-	metalnessMap = "MetalnessMapContent",
-	roughnessMap = "RoughnessMapContent",
-}
+local NUMBERS, FLAGS = { "time", "weight" }, { "canCollide", "canQuery", "loop", "hasSkinnedMesh" }
+local MAPS = { "colorMap", "normalMap", "metalnessMap", "roughnessMap" }
 local enums: { [string]: { string } } = {
 	material = { "Material", "Material" },
 	collisionFidelity = { "CollisionFidelity", "CollisionFidelity" },
@@ -192,7 +180,10 @@ local function validate(v: unknown): Capture
 					elseif enums[k] then
 						text(it)
 					elseif scalars[k] then
-						local exp = scalarTypes[k] or "string"
+						local exp = if table.find(NUMBERS, k)
+							then "number"
+							elseif table.find(FLAGS, k) then "boolean"
+							else "string"
 						assert(type(it) == exp, "invalid content field: " .. k)
 						assert(
 							exp ~= "number" or (type(it) == "number" and it * 0 == 0),
@@ -242,18 +233,12 @@ local function attach(env: Environment.Environment, value: unknown, library: Dat
 					elseif frames[k] then
 						env.poke(obj, text(frames[k]), types.CFrame.new(table.unpack(nums(it, 12))))
 					elseif scalars[k] then
-						if maps[k] then
-							env.poke(
-								obj,
-								maps[k],
-								if it == "" then types.Content.none else types.Content.fromUri(text(it))
-							)
+						if table.find(MAPS, k) then
+							local map = if it == "" then types.Content.none else types.Content.fromUri(text(it))
+							env.poke(obj, scalars[k] .. "Content", map)
 						else
-							env.poke(
-								obj,
-								if k == "textureId" and n.className == "SpecialMesh" then "TextureId" else scalars[k],
-								it
-							)
+							local lowercase = k == "textureId" and n.className == "SpecialMesh"
+							env.poke(obj, if lowercase then "TextureId" else scalars[k], it)
 						end
 					elseif enums[k] then
 						env.poke(obj, enums[k][1], types.Enum[enums[k][2]][text(it)])

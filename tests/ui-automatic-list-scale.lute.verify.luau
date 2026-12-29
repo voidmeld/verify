@@ -8,77 +8,56 @@ local probe = [==[
 local pg = game.Players.LocalPlayer:WaitForChild("PlayerGui")
 local g = Instance.new("ScreenGui"); g.Parent = pg
 local function frame(props, parent) local f = Instance.new("Frame"); for k, v in props do f[k] = v end; f.Parent = parent; return f end
-local function list(parent, horizontal, gap)
-	local l = Instance.new("UIListLayout")
-	l.FillDirection = if horizontal then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
-	l.Padding = UDim.new(0, gap or 0)
-	l.Parent = parent
-end
-local function check(name, parent, size, kids)
-	task.wait(); task.wait()
-	assert(parent.AbsoluteSize == size, name .. " parent " .. tostring(parent.AbsoluteSize))
-	for index, expected in kids do
-		local child = expected[1]
-		assert(child.AbsoluteSize == expected[2], name .. " child " .. index .. " size " .. tostring(child.AbsoluteSize))
-		assert(child.AbsolutePosition - parent.AbsolutePosition == expected[3], name .. " child " .. index .. " at " .. tostring(child.AbsolutePosition - parent.AbsolutePosition))
+local function case(name, mode, base, direction, want, kids, options)
+	options = options or {}
+	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
+	local host = if options.host then frame({ Size = options.host }, root) else root
+	local p = frame({ Size = base, AutomaticSize = Enum.AutomaticSize[mode] }, host)
+	if options.padded then
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft, pad.PaddingRight, pad.Parent = UDim.new(0, 10), UDim.new(0, 20), p
 	end
-end
-do
-	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
-	local p = frame({ Size = UDim2.fromOffset(0, 50), AutomaticSize = Enum.AutomaticSize.X }, root)
-	list(p, true)
-	local a = frame({ Size = UDim2.fromOffset(100, 20) }, p)
-	local b = frame({ Size = UDim2.new(0.25, 0, 0, 10) }, p)
-	local c = frame({ Size = UDim2.new(0.25, 10, 0, 10) }, p)
-	check("two scales", p, Vector2.new(310, 50), { { a, Vector2.new(100, 20), Vector2.new(0, 0) }, { b, Vector2.new(77.5, 10), Vector2.new(100, 0) }, { c, Vector2.new(87.5, 10), Vector2.new(177.5, 0) } })
+	if direction then
+		local l = Instance.new("UIListLayout")
+		l.FillDirection, l.Padding, l.Parent = Enum.FillDirection[direction], UDim.new(0, options.gap or 0), p
+	end
+	local made = {}
+	for index, kid in kids do made[index] = frame({ Size = kid[1], Position = kid[4] or UDim2.new() }, p) end
+	task.wait(); task.wait()
+	assert(p.AbsoluteSize == want, name .. " parent " .. tostring(p.AbsoluteSize))
+	for index, kid in kids do
+		local size, at = made[index].AbsoluteSize, made[index].AbsolutePosition - p.AbsolutePosition
+		assert(size == kid[2], name .. " child " .. index .. " size " .. tostring(size))
+		assert(at == kid[3], name .. " child " .. index .. " at " .. tostring(at))
+	end
 	root:Destroy()
 end
-do
-	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
-	local p = frame({ Size = UDim2.fromOffset(0, 50), AutomaticSize = Enum.AutomaticSize.X }, root)
-	local pad = Instance.new("UIPadding"); pad.PaddingLeft = UDim.new(0, 10); pad.PaddingRight = UDim.new(0, 20); pad.Parent = p
-	list(p, true, 5)
-	local a = frame({ Size = UDim2.fromOffset(100, 20) }, p)
-	local b = frame({ Size = UDim2.new(0.5, 0, 0, 10) }, p)
-	check("padding and gap", p, Vector2.new(320, 50), { { a, Vector2.new(100, 20), Vector2.new(10, 0) }, { b, Vector2.new(145, 10), Vector2.new(115, 0) } })
-	root:Destroy()
-end
-do
-	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
-	local mid = frame({ Size = UDim2.fromOffset(200, 100) }, root)
-	local p = frame({ Size = UDim2.fromOffset(0, 50), AutomaticSize = Enum.AutomaticSize.X }, mid)
-	list(p, true)
-	local a = frame({ Size = UDim2.fromOffset(100, 20) }, p)
-	local b = frame({ Size = UDim2.new(0.5, 0, 0, 10) }, p)
-	check("narrow parent", p, Vector2.new(200, 50), { { a, Vector2.new(100, 20), Vector2.new(0, 0) }, { b, Vector2.new(100, 10), Vector2.new(100, 0) } })
-	root:Destroy()
-end
-do
-	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
-	local p = frame({ Size = UDim2.fromOffset(60, 50), AutomaticSize = Enum.AutomaticSize.X }, root)
-	list(p, true)
-	local a = frame({ Size = UDim2.fromOffset(100, 20) }, p)
-	local b = frame({ Size = UDim2.new(0.5, 0, 0, 10) }, p)
-	check("authored base", p, Vector2.new(300, 50), { { a, Vector2.new(100, 20), Vector2.new(0, 0) }, { b, Vector2.new(150, 10), Vector2.new(100, 0) } })
-	root:Destroy()
-end
-do
-	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
-	local p = frame({ Size = UDim2.fromOffset(50, 0), AutomaticSize = Enum.AutomaticSize.Y }, root)
-	list(p, false)
-	local a = frame({ Size = UDim2.fromOffset(20, 100) }, p)
-	local b = frame({ Size = UDim2.new(0, 10, 0.5, 0) }, p)
-	check("vertical", p, Vector2.new(50, 250), { { a, Vector2.new(20, 100), Vector2.new(0, 0) }, { b, Vector2.new(10, 125), Vector2.new(0, 100) } })
-	root:Destroy()
-end
-do
-	local root = frame({ Size = UDim2.fromOffset(400, 300) }, g)
-	local p = frame({ Size = UDim2.fromOffset(50, 0), AutomaticSize = Enum.AutomaticSize.Y }, root)
-	local a = frame({ Size = UDim2.fromOffset(20, 120) }, p)
-	local b = frame({ Size = UDim2.new(0, 10, 0.5, 0), Position = UDim2.fromOffset(25, 0) }, p)
-	check("free scale child", p, Vector2.new(50, 120), { { a, Vector2.new(20, 120), Vector2.new(0, 0) }, { b, Vector2.new(10, 60), Vector2.new(25, 0) } })
-	root:Destroy()
-end
+local v2, wide, half = Vector2.new, UDim2.fromOffset(100, 20), UDim2.new(0.5, 0, 0, 10)
+case("two scales", "X", UDim2.fromOffset(0, 50), "Horizontal", v2(310, 50), {
+	{ wide, v2(100, 20), v2(0, 0) },
+	{ UDim2.new(0.25, 0, 0, 10), v2(77.5, 10), v2(100, 0) },
+	{ UDim2.new(0.25, 10, 0, 10), v2(87.5, 10), v2(177.5, 0) },
+})
+case("padding and gap", "X", UDim2.fromOffset(0, 50), "Horizontal", v2(320, 50), {
+	{ wide, v2(100, 20), v2(10, 0) },
+	{ half, v2(145, 10), v2(115, 0) },
+}, { padded = true, gap = 5 })
+case("narrow parent", "X", UDim2.fromOffset(0, 50), "Horizontal", v2(200, 50), {
+	{ wide, v2(100, 20), v2(0, 0) },
+	{ half, v2(100, 10), v2(100, 0) },
+}, { host = UDim2.fromOffset(200, 100) })
+case("authored base", "X", UDim2.fromOffset(60, 50), "Horizontal", v2(300, 50), {
+	{ wide, v2(100, 20), v2(0, 0) },
+	{ half, v2(150, 10), v2(100, 0) },
+})
+case("vertical", "Y", UDim2.fromOffset(50, 0), "Vertical", v2(50, 250), {
+	{ UDim2.fromOffset(20, 100), v2(20, 100), v2(0, 0) },
+	{ UDim2.new(0, 10, 0.5, 0), v2(10, 125), v2(0, 100) },
+})
+case("free scale child", "Y", UDim2.fromOffset(50, 0), nil, v2(50, 120), {
+	{ UDim2.fromOffset(20, 120), v2(20, 120), v2(0, 0) },
+	{ UDim2.new(0, 10, 0.5, 0), v2(10, 60), v2(25, 0), UDim2.fromOffset(25, 0) },
+})
 g:Destroy()
 return true
 ]==]

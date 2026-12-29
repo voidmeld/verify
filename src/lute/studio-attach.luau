@@ -5,33 +5,18 @@ local task = require "@std/task"
 local Core = require "../core"
 local Shape = require "../core/shape"
 local ProgressChannel = require "../roblox/progress-channel"
-local Permission = require "./authorization"
 local Files = require "./files"
 local Bridge = require "./place-bridge"
 local Common = require "./studio-common"
+local Dispatch = require "./studio-dispatch"
 local Detached = require "./studio-detached"
 local Install = require "./studio-install"
 local Logs = require "./studio-logs"
-local Mcp = require "./studio-mcp"
 local Progress = require "./studio-progress"
 local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
-export type StudioInfo = { id: string, name: string, file: string? }
-export type Request = {
-	tool: string,
-	argumentsJson: string,
-	fields: { [string]: unknown },
-	studioId: string?,
-	bytes: string,
-	digest: string,
-}
-export type Authorization = Permission.Authorization
-export type Transport = {
-	call: (tool: string, argumentsJson: string, deadline: number, replaySafe: boolean?) -> Mcp.Exchange,
-	close: () -> (),
-	reset: (() -> ())?,
-}
+export type StudioInfo = Dispatch.StudioInfo
 export type Options = {
 	authorize: (Request) -> Authorization,
 	studioId: string?,
@@ -55,18 +40,10 @@ export type RefusalKind =
 	| "ambiguous"
 	| "session_lost"
 export type Refusal = { kind: RefusalKind, detail: string, candidates: { StudioInfo }? }
-export type Response = {
-	ok: boolean,
-	delivery: "unsent" | "possibly_sent" | "answered",
-	refused: boolean,
-	expired: boolean,
-	sessionLost: boolean?,
-	detail: string?,
-	result: unknown?,
-	text: string?,
-	artifact: Reply.Image?,
-	video: Reply.Video?,
-}
+export type Request = Dispatch.Request
+export type Authorization = Dispatch.Authorization
+export type Transport = Dispatch.Transport
+export type Response = Dispatch.Response
 export type ReportResponse = { response: Response, report: Core.Report?, problem: string? }
 export type CaptureOptions = { argumentsJson: string?, directory: string?, stem: string? }
 export type VideoSave = { directory: string, stem: string }
@@ -105,72 +82,24 @@ export type SessionRun = {
 
 local DATAMODELS: { [string]: boolean } = { Edit = true, Server = true, Client = true }
 local digest, describe, fault = Detached.digest, Common.describe, Common.fault
-
-local function failReply(
-	delivery: "unsent" | "possibly_sent" | "answered",
-	detail: string,
-	refused: boolean?,
-	expired: boolean?,
-	sessionLost: boolean?
-): Response
-	return {
-		ok = false,
-		delivery = delivery,
-		refused = refused == true,
-		expired = expired == true,
-		sessionLost = sessionLost,
-		detail = detail,
-	}
-end
-
-local function unsent(detail: string, refused: boolean?, expired: boolean?): Response
-	return failReply("unsent", detail, refused, expired)
-end
+local unsent = Dispatch.unsent
 
 local function refusalOf(kind: RefusalKind, detail: string, candidates: { StudioInfo }?): Refusal
 	return { kind = kind, detail = detail, candidates = candidates }
 end
 
-local function mcpTransport(executable: string, directory: string): Transport
-	local conn = Mcp.connect(executable, directory, math.huge)
-	return {
-		call = function(tool, argumentsJson, deadline, replaySafe)
-			local ex = conn.callRaw(tool, argumentsJson, deadline, replaySafe)
-			return if ex.lost == true
-				then { status = ex.status, detail = "session_lost: " .. (ex.detail or Mcp.EXITED), lost = true }
-				else ex
-		end,
-		close = conn.close,
-		reset = conn.reset,
-	}
+local function detachedReply(r: Response): Detached.Reply
+	return { ok = r.ok, text = r.text, detail = r.detail, lost = r.sessionLost == true, expired = r.expired }
 end
 
-local function discovered(text: string): { StudioInfo }
-	local seen: { [string]: StudioInfo } = {}
-	local function visit(value: unknown)
-		if type(value) ~= "table" then
-			return
-		end
-		local fields = Wire.record(value)
-		local id, name, file = fields.id, fields.name, fields.file
-		if type(id) == "string" and type(name) == "string" then
-			seen[id] = if type(file) == "string" and file ~= ""
-				then { id = id, name = file, file = file }
-				else { id = id, name = name }
-		end
-		for _, child in value do
-			visit(child)
-		end
+local function keep<Saved>(r: Response, directory: string, save: () -> Saved): Saved?
+	Files.ensureDirectory(directory)
+	local saved, item = pcall(save)
+	if saved then
+		return item
 	end
-	visit(Wire.parse(text))
-	local studios: { StudioInfo } = {}
-	for _, s in seen do
-		table.insert(studios, s)
-	end
-	table.sort(studios, function(a: StudioInfo, b: StudioInfo)
-		return a.id < b.id
-	end)
-	return studios
+	r.ok, r.detail = false, tostring(item)
+	return nil
 end
 
 local function attach(options: Options): (Session?, Refusal?)
@@ -199,106 +128,43 @@ local function attach(options: Options): (Session?, Refusal?)
 		exe = installed.mcp
 	end
 	local transport = options.transport
-		or mcpTransport(
+		or Dispatch.connect(
 			Shape.checkedString(exe),
 			options.directory or Files.claimDirectory(Files.temporary "verify-attach")
 		)
 	local clock = options.now or os.clock
 	local runDeadline = clock() + runSecs
-	local studio: StudioInfo?, playing: boolean?, closed: Cleanup? = nil, priorMode == "play", nil
-
+	local playing: boolean?, closed: Cleanup? = priorMode == "play", nil
+	local channel: Dispatch.Channel = {
+		transport = transport,
+		authorize = options.authorize,
+		callSeconds = callSecs,
+		cleanupSeconds = cleanSecs,
+		runDeadline = runDeadline,
+		now = clock,
+	}
 	local function dispatch(tool: string, argumentsJson: string, cleaning: boolean, replaySafe: boolean?): Response
-		local record = Common.parseRecord(argumentsJson)
-		if record == nil then
-			return unsent "request arguments are not a JSON object"
-		end
-		local target = studio
-		if tool ~= "list_roblox_studios" and (target == nil or record.studio_id ~= target.id) then
-			return unsent "request does not target the attached Studio"
-		end
-		local now = clock()
-		if not cleaning and now >= runDeadline then
-			return unsent("run deadline expired before " .. tool, false, true)
-		end
-		local limit = if cleaning then now + cleanSecs else math.min(now + callSecs, runDeadline)
-		local bytes = '{"name":' .. json.serialize(tool) .. ',"arguments":' .. argumentsJson .. "}"
-		local asked, verdict = pcall(options.authorize, {
-			tool = tool,
-			argumentsJson = argumentsJson,
-			fields = record,
-			studioId = if target ~= nil then target.id else nil,
-			bytes = bytes,
-			digest = digest(bytes),
-		})
-		if not asked then
-			return unsent("authorize raised: " .. tostring(verdict), true)
-		elseif type(verdict) ~= "table" or verdict.ok ~= true then
-			return unsent(
-				if type(verdict) == "table" and verdict.reason ~= nil then verdict.reason else "request refused",
-				true
-			)
-		end
-		local slot: { done: boolean, exchange: Mcp.Exchange? } = { done = false, exchange = nil }
-		task.spawn(function()
-			local sent, val = pcall(transport.call, tool, argumentsJson, limit, replaySafe)
-			slot.exchange = if sent
-				then val
-				else { status = "unanswered", detail = "transport raised: " .. tostring(val) }
-			slot.done = true
-		end)
-		while not slot.done and clock() < limit do
-			task.wait(0.005)
-		end
-		local ex = slot.exchange
-		if not slot.done or ex == nil then
-			pcall(transport.reset or transport.close)
-			return failReply(
-				"possibly_sent",
-				tool .. " exceeded its deadline; the request may have been applied",
-				false,
-				true
-			)
-		elseif ex.status == "unsent" then
-			return failReply("unsent", ex.detail or "request was not sent", false, false, ex.lost == true)
-		elseif ex.status == "unanswered" then
-			return failReply(
-				"possibly_sent",
-				(ex.detail or "no answer") .. "; the request may have been applied",
-				false,
-				ex.lost ~= true and clock() >= limit,
-				ex.lost == true
-			)
-		elseif ex.detail ~= nil then
-			return failReply("answered", ex.detail)
-		end
-		local parsed, text = pcall(Reply.texts, ex.result)
-		local flagged = type(ex.result) == "table" and Wire.record(ex.result).isError == true
-		return {
-			ok = parsed and not flagged,
-			delivery = "answered",
-			refused = false,
-			expired = false,
-			detail = if not parsed then tostring(text) elseif flagged then text else nil,
-			result = ex.result,
-			text = if parsed then text else nil,
-		}
+		return Dispatch.send(channel, tool, argumentsJson, cleaning, replaySafe)
+	end
+
+	local function abandon(kind: RefusalKind, detail: string, candidates: { StudioInfo }?): (Session?, Refusal?)
+		pcall(transport.close)
+		return nil, refusalOf(kind, detail, candidates)
 	end
 
 	local listReply = dispatch("list_roblox_studios", "{}", false)
 	if not listReply.ok then
-		pcall(transport.close)
 		local kind: RefusalKind = if listReply.refused
 			then "refused"
 			elseif listReply.sessionLost == true then "session_lost"
 			elseif listReply.delivery == "unsent" then "unsent"
 			elseif listReply.delivery == "possibly_sent" then "possibly_sent"
 			else "failed"
-		return nil, refusalOf(kind, listReply.detail or "Studio listing failed")
+		return abandon(kind, listReply.detail or "Studio listing failed")
 	end
-	local parsed, studios = pcall(discovered, listReply.text or "")
+	local parsed, studios = pcall(Dispatch.discovered, listReply.text or "")
 	if not parsed then
-		pcall(transport.close)
-		return nil, refusalOf("failed", "Studio listing was unreadable: " .. tostring(studios))
+		return abandon("failed", "Studio listing was unreadable: " .. tostring(studios))
 	end
 	local matches: { StudioInfo } = {}
 	for _, c in studios do
@@ -306,20 +172,14 @@ local function attach(options: Options): (Session?, Refusal?)
 			table.insert(matches, c)
 		end
 	end
-	if #matches ~= 1 then
-		pcall(transport.close)
-		local empty = #matches == 0
-		return nil,
-			refusalOf(
-				if empty then "absent" else "ambiguous",
-				if empty
-					then "no open Studio matches the requested target"
-					else ("%d open Studios match the requested target; refusing to choose"):format(#matches),
-				if empty then studios else matches
-			)
+	if #matches == 0 then
+		return abandon("absent", "no open Studio matches the requested target", studios)
+	elseif #matches > 1 then
+		local detail = ("%d open Studios match the requested target; refusing to choose"):format(#matches)
+		return abandon("ambiguous", detail, matches)
 	end
 	local selected = matches[1]
-	studio = selected
+	channel.studioId = selected.id
 	local idPrefix = '{"studio_id":' .. json.serialize(selected.id)
 
 	local function argsFor(extra: string): string
@@ -362,14 +222,11 @@ local function attach(options: Options): (Session?, Refusal?)
 			)
 		end
 		local r = dispatch("screen_capture", args, false)
-		if r.ok and settings.directory ~= nil then
-			Files.ensureDirectory(settings.directory)
-			local saved, img = pcall(Reply.saveCapture, r.result, settings.directory, settings.stem or "capture")
-			if saved then
-				r.artifact = img
-			else
-				r.ok, r.detail = false, tostring(img)
-			end
+		local directory = settings.directory
+		if r.ok and directory ~= nil then
+			r.artifact = keep(r, directory, function(): Reply.Image
+				return Reply.saveCapture(r.result, directory, settings.stem or "capture")
+			end)
 		end
 		return r
 	end
@@ -377,13 +234,9 @@ local function attach(options: Options): (Session?, Refusal?)
 	local function video(start: boolean, save: VideoSave?): Response
 		local r = dispatch("video_capture", argsFor(',"datamodel_type":"Client","is_start":' .. tostring(start)), false)
 		if r.ok and not start and save ~= nil then
-			Files.ensureDirectory(save.directory)
-			local saved, clip = pcall(Reply.saveVideo, r.text or "", save.directory, save.stem)
-			if saved then
-				r.video = clip
-			else
-				r.ok, r.detail = false, tostring(clip)
-			end
+			r.video = keep(r, save.directory, function(): Reply.Video
+				return Reply.saveVideo(r.text or "", save.directory, save.stem)
+			end)
 		end
 		return r
 	end
@@ -398,14 +251,13 @@ local function attach(options: Options): (Session?, Refusal?)
 		local last: Response? = nil
 		local outcome = Detached.run {
 			input = function(tool: string, actions: unknown): Detached.Reply
-				local r =
-					dispatch(tool, argsFor(',"datamodel_type":"Client","actions":' .. Wire.encode(actions)), false)
-				return { ok = r.ok, detail = r.detail, lost = r.sessionLost == true, expired = r.expired }
+				local args = argsFor(',"datamodel_type":"Client","actions":' .. Wire.encode(actions))
+				return detachedReply(dispatch(tool, args, false))
 			end,
 			execute = function(model: string, source: string, replaySafe: boolean?): Detached.Reply
 				local r = execute(model, source, replaySafe)
 				last = r
-				return { ok = r.ok, text = r.text, detail = r.detail, lost = r.sessionLost == true, expired = r.expired }
+				return detachedReply(r)
 			end,
 			datamodel = datamodel,
 			code = code,
@@ -423,19 +275,17 @@ local function attach(options: Options): (Session?, Refusal?)
 			if r.delivery == "unsent" and not r.refused then
 				r.delivery = "possibly_sent"
 			end
-			return { response = r, report = nil, problem = outcome.detail }
+			return { response = r, problem = outcome.detail }
 		end
 		r.ok, r.detail, r.text = true, nil, outcome.text
 		local okReport, found = pcall(Reply.report, outcome.text or "", runId)
 		if not okReport then
-			return { response = r, report = nil, problem = tostring(found) }
+			return { response = r, problem = tostring(found) }
 		elseif found == nil then
-			return {
-				response = r,
-				problem = "engine did not return the run-bound report envelope: " .. (outcome.text or ""):sub(1, 1000),
-			}
+			local answer = (outcome.text or ""):sub(1, 1000)
+			return { response = r, problem = "engine did not return the run-bound report envelope: " .. answer }
 		end
-		return { response = r, report = found, problem = nil }
+		return { response = r, report = found }
 	end
 
 	local function close(): Cleanup
@@ -629,6 +479,6 @@ return {
 	runSession = runSession,
 	run = run,
 	digest = digest,
-	transport = mcpTransport,
-	discovered = discovered,
+	transport = Dispatch.connect,
+	discovered = Dispatch.discovered,
 }

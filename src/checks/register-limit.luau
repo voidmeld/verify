@@ -12,19 +12,10 @@ export type Config = {
 
 local UNOPTIMIZED = "--!optimize 0\n"
 
-local function matchesAny(name: string, patterns: { string }): boolean
-	for _, pattern in patterns do
-		if string.match(name, pattern) ~= nil then
-			return true
-		end
-	end
-	return false
-end
-
 local function shipped(config: Config, host: SourceScan.Host): { string }
 	local out: { string } = {}
 	for _, path in SourceScan.collect(config.roots, host, "") do
-		if matchesAny(path, config.include) and not matchesAny(path, config.exclude) then
+		if SourceScan.matchesAny(path, config.include) and not SourceScan.matchesAny(path, config.exclude) then
 			out[#out + 1] = path
 		end
 	end

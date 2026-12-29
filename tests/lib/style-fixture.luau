@@ -1,6 +1,7 @@
 --!strict
 
 local Brief = require "../brief"
+local expect = require("../harness").expect
 
 local constant = Brief.constant
 
@@ -50,6 +51,16 @@ local function fixture(own: (() -> ...unknown) -> (), shared: boolean?)
 	local function set(object: Roblox.Instance, name: string, value: unknown)
 		env.method(object, "SetProperty")(object, name, value)
 	end
+	local function resize(rule: Roblox.Instance, width: number, height: number)
+		set(rule, "Size", types.UDim2.fromOffset(width, height))
+	end
+	local function sized(object: Roblox.Instance, width: number, height: number)
+		expect(object.AbsoluteSize):toEqual(types.Vector2.new(width, height))
+	end
+	local function lays(object: Roblox.Instance, width: number, height: number)
+		layout.step()
+		sized(object, width, height)
+	end
 	local container = if shared then env.createInstance "Folder" else nil
 	if container then
 		table.insert(roots, container)
@@ -59,7 +70,7 @@ local function fixture(own: (() -> ...unknown) -> (), shared: boolean?)
 		local frame = env.createInstance("Frame", { Parent = root })
 		local sheet = env.createInstance "StyleSheet"
 		local rule = env.createInstance("StyleRule", { Parent = sheet, Selector = "Frame" })
-		set(rule, "Size", types.UDim2.fromOffset(200, 100))
+		resize(rule, 200, 100)
 		local link = env.createInstance("StyleLink", { Parent = root, StyleSheet = sheet })
 		if container == nil then
 			table.insert(roots, root)
@@ -81,6 +92,9 @@ local function fixture(own: (() -> ...unknown) -> (), shared: boolean?)
 		types = types,
 		mount = mount,
 		set = set,
+		resize = resize,
+		sized = sized,
+		lays = lays,
 		settle = settle,
 		reads = reads,
 		layoutReads = layoutReads,

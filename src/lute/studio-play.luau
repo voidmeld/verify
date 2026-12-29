@@ -56,7 +56,6 @@ local function new(session: Session, options: Options)
 			outcome.detail, playing = describe("start play", started), started.delivery == "possibly_sent"
 			return false
 		end
-
 		return true
 	end
 	local function stop(outcome: Result)

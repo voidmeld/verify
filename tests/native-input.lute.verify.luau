@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
@@ -103,15 +104,9 @@ describe("native input module", function()
 	end)
 
 	it("explains itself in headless Lute, where no engine exists", function()
-		local ok, reason = pcall(function(): unknown
-			return NativeInput.native()
-		end)
-		expect(ok):toBe(false)
-		expect(tostring(reason)):toContain "virtual input requires a Roblox engine"
+		throws("virtual input requires a Roblox engine", NativeInput.native, nil)
 		local target = { AbsolutePosition = { X = 0, Y = 0 }, AbsoluteSize = { X = 1, Y = 1 } }
-		local centered, problem = pcall(NativeInput.screenCenter, target)
-		expect(centered):toBe(false)
-		expect(tostring(problem)):toContain "a GUI target requires a Roblox engine"
+		throws("a GUI target requires a Roblox engine", NativeInput.screenCenter, target)
 	end)
 
 	it("reads the game of the client that calls it, also when clients share a frame", function(own)

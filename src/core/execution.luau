@@ -1,31 +1,17 @@
 --!strict
 local Capability = require "./capability"
+local Dispatch = require "./dispatch"
 local Harness = require "./harness"
 local Plan = require "./plan"
 local ReportModel = require "./report"
 local Types = require "./types"
 local Shape = require "./shape"
 
-type BatchOutcome = Types.BatchOutcome
-type BatchStatus = Types.BatchStatus
-type PlanBatch = Types.PlanBatch
 type PlanUnit = Types.PlanUnit
-type Report = Types.Report
 
 local SCHEMA_VERSION = 1
 
-export type Host = {
-	name: string,
-	capabilities: { string },
-	environment: { [string]: string },
-	now: () -> number,
-	maxParallelBatches: number?,
-	runBatch: (batch: PlanBatch) -> BatchOutcome,
-	runBatches: ((batches: { PlanBatch }, deliver: (index: number, outcome: BatchOutcome) -> ()) -> ())?,
-	runQueue: ((parallel: number, take: () -> PlanBatch?, deliver: (index: number, outcome: BatchOutcome) -> ()) -> ())?,
-	artifact: ((unitId: string, artifact: Types.Artifact) -> Types.Artifact)?,
-	cancelled: (() -> boolean)?,
-}
+export type Host = Dispatch.Host
 export type Fixture = { name: string, acquire: () -> (), release: (() -> ())? }
 export type Options = {
 	fixtures: { Fixture }?,
@@ -34,6 +20,8 @@ export type Options = {
 	selection: Types.PlanSelection?,
 	batching: Types.BatchingMode?,
 }
+type SyntheticStatus = "failed" | "skipped" | "unsupported" | "timed_out" | "cancelled"
+type Why = { source: string?, message: string?, skipReason: string?, missing: { string }? }
 export type Account = { ran: { string }, unsupported: { [string]: { string } }, notRun: { string }, complete: boolean }
 
 local FAILING_FACTS: { [string]: boolean } = {
@@ -43,8 +31,6 @@ local FAILING_FACTS: { [string]: boolean } = {
 	["attempt-disagreement"] = true,
 	["no-cases"] = true,
 }
-local VALID_STATUS: { [string]: BatchStatus } =
-	{ returned = "returned", faulted = "faulted", timed_out = "timed_out", cancelled = "cancelled" }
 local STOP_FACT: { [string]: string } =
 	{ cancelled = "cancelled", ["run-deadline"] = "run-deadline-exceeded", ["fail-fast"] = "fail-fast-stopped" }
 local ensure = Shape.ensure
@@ -60,27 +46,6 @@ local function checkedHost(host: Host): Host
 		3
 	)
 	return host
-end
-
-local function normalize(outcome: unknown): BatchOutcome
-	if type(outcome) ~= "table" then
-		return { status = "faulted", detail = "the host returned no batch outcome" }
-	end
-	local c = Shape.plainRecord(outcome)
-	if c == nil then
-		return { status = "faulted", detail = "the host must return a plain batch outcome" }
-	end
-	local st = if type(c.status) == "string" then VALID_STATUS[c.status] else nil
-	if st == nil then
-		return { status = "faulted", detail = "the host returned an unknown batch status" }
-	elseif c.detail ~= nil and type(c.detail) ~= "string" then
-		return { status = "faulted", detail = "the host returned an invalid batch detail" }
-	end
-	return { status = st, detail = c.detail, report = c.report }
-end
-
-local function hasFailure(r: Report): boolean
-	return r.failed + r.timedOut + r.cancelled > 0
 end
 
 local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, options: Options?): Types.ExecutionReport
@@ -103,54 +68,27 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 	env["verify.planSchema"], env["verify.planDigest"] = tostring(selected.schemaVersion), digest
 
 	local payloads: { Types.ShardPayload } = {}
-	local function pushSynthetic(
-		pid: string,
-		id: string,
-		name: string,
-		status: "failed" | "skipped" | "unsupported" | "timed_out" | "cancelled",
-		source: string?,
-		phase: Types.FailurePhase?,
-		msg: string?,
-		skipReason: string?,
-		missing: { string }?
-	)
+	local function synthesize(payload: string, id: string, name: string, status: SyntheticStatus, why: Why)
 		payloads[#payloads + 1] = {
-			id = pid,
+			id = payload,
 			report = Harness.syntheticReport {
 				executor = adapter.name,
 				environment = env,
 				capabilities = declared,
 				id = id,
-				source = source,
+				source = why.source,
 				name = name,
 				status = status,
-				phase = phase,
-				message = msg,
-				skipReason = skipReason,
-				missingCapabilities = missing,
+				phase = if why.message ~= nil then "executor" else nil,
+				message = why.message,
+				skipReason = why.skipReason,
+				missingCapabilities = why.missing,
 			},
 		}
 	end
-	local function unitReport(
-		u: PlanUnit,
-		suffix: string,
-		status: "failed" | "skipped" | "unsupported" | "timed_out" | "cancelled",
-		phase: Types.FailurePhase?,
-		msg: string?,
-		skipReason: string?,
-		missing: { string }?
-	)
-		pushSynthetic(
-			("payload-%d"):format(#payloads + 1),
-			("unit:%s:%s"):format(u.id, suffix),
-			u.id,
-			status,
-			u.locator,
-			phase,
-			msg,
-			skipReason,
-			missing
-		)
+	local function unitReport(u: PlanUnit, suffix: string, status: SyntheticStatus, why: Why)
+		why.source = u.locator
+		synthesize(("payload-%d"):format(#payloads + 1), ("unit:%s:%s"):format(u.id, suffix), u.id, status, why)
 	end
 
 	if not complete then
@@ -175,7 +113,7 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 			runnable[#runnable + 1] = u
 		else
 			unsupIds[#unsupIds + 1] = u.id
-			unitReport(u, "unsupported", "unsupported", nil, nil, nil, neg.missing)
+			unitReport(u, "unsupported", "unsupported", { missing = neg.missing })
 		end
 	end
 	if #unsupIds > 0 then
@@ -233,228 +171,16 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 		acquired[#acquired + 1] = fx
 	end
 
-	local attempts: { Types.AttemptRecord }, batchRecords: { Types.BatchRecord } = {}, {}
-	local adopted: { [number]: Report }, lastDetail: { [number]: string } = {}, {}
-	local lastStatus: { [number]: BatchStatus }, attemptCount: { [number]: number } = {}, {}
-	local producedReports: { [number]: { Report } }, dispatched: { [number]: boolean } = {}, {}
-	local stopped: string? = if fixtureFailure ~= nil
-		then ("fixture %s did not acquire"):format(fixtureFailure)
-		else nil
-	local stopKind = if fixtureFailure ~= nil then "fixture" else ""
-	local runStarted = adapter.now()
-
-	local function recordAttempt(b: PlanBatch, att: number, raw: unknown, elapsed: number, pre: Report?): BatchStatus
-		local out = normalize(raw)
-		local st: BatchStatus, det: string?, rep: Report? = out.status, out.detail, pre
-		if rep == nil then
-			if out.report ~= nil then
-				local ok, val = pcall(ReportModel.decode, out.report)
-				if ok then
-					rep = val
-				elseif st == "returned" then
-					st, det = "faulted", "undecodable batch report: " .. tostring(val)
-				end
-			elseif st == "returned" then
-				st, det = "faulted", "the host reported a returned batch with no report"
-			end
-		end
-		if rep ~= nil then
-			local list = producedReports[b.index]
-			if list == nil then
-				list = {}
-				producedReports[b.index] = list
-			end
-			list[#list + 1] = rep
-			if st == "returned" then
-				adopted[b.index] = rep
-			end
-		end
-		attempts[#attempts + 1] = {
-			batchId = b.id,
-			batchIndex = b.index,
-			attempt = att,
-			status = st,
-			detail = det,
-			produced = rep ~= nil,
-			verdictDigest = if rep ~= nil then ReportModel.verdictDigest(rep) else nil,
-			durationMicros = Shape.micros(elapsed),
-			adopted = false,
-		}
-		attemptCount[b.index], lastStatus[b.index] = att, st
-		lastDetail[b.index], dispatched[b.index] = det or tostring(st), true
-		return st
-	end
-
-	local function reportDups(dups: { string })
-		if #dups > 0 then
-			fact(
-				"duplicate-batch-outcome",
-				table.concat(dups, ","),
-				"the host delivered more than one outcome for a batch; the last one was kept"
-			)
-		end
-	end
-	local function recordMissing(b: PlanBatch, att: number, ok: boolean, thrown: unknown, kind: string, elapsed: number)
-		local reason = if ok
-			then "the host delivered no outcome for this batch"
-			else ("the host raised during %s dispatch: %s"):format(kind, tostring(thrown))
-		fact("missing-batch-outcome", b.id, reason)
-		recordAttempt(b, att, { status = "faulted", detail = reason }, elapsed, nil)
-	end
-	local function shouldStop(): string?
-		if adapter.cancelled ~= nil then
-			local ok, ans = pcall(adapter.cancelled)
-			if ok and ans == true then
-				stopKind = "cancelled"
-				return "the host cancelled the run"
-			end
-		end
-		local limit = policy.runDeadlineSeconds
-		if limit ~= nil and adapter.now() - runStarted >= limit then
-			stopKind = "run-deadline"
-			return ("the run deadline of %s second(s) elapsed"):format(tostring(limit))
-		end
-		return nil
-	end
-
-	local function runChunk(chunk: { PlanBatch }, att: number)
-		local runBatches = adapter.runBatches
-		if #chunk == 1 or runBatches == nil then
-			for _, b in chunk do
-				local t0 = adapter.now()
-				local ok, val = pcall(adapter.runBatch, b)
-				local out: unknown = if ok
-					then val
-					else { status = "faulted", detail = "the host raised while running a batch: " .. tostring(val) }
-				recordAttempt(b, att, out, adapter.now() - t0, nil)
-			end
-			return
-		end
-		local col: { [number]: unknown }, dups: { string }, t0 = {}, {}, adapter.now()
-		local ok, thrown: unknown = pcall(runBatches, chunk, function(i: number, out: unknown)
-			if col[i] ~= nil then
-				dups[#dups + 1] = tostring(i)
-			end
-			col[i] = out
-		end)
-		local elapsed = adapter.now() - t0
-		reportDups(dups)
-		for _, b in chunk do
-			if col[b.index] == nil then
-				recordMissing(b, att, ok, thrown, "parallel", elapsed)
-			else
-				recordAttempt(b, att, col[b.index], elapsed, nil)
-			end
-		end
-	end
-
-	local function runQueued(chunk: { PlanBatch }, att: number)
-		local dispatch, cursor = assert(adapter.runQueue), 1
-		local started: { [number]: number }, dups: { string } = {}, {}
-		local outcomes: { [number]: { outcome: BatchOutcome, elapsed: number, decoded: Report? } } = {}
-		local function take(): PlanBatch?
-			if stopped ~= nil or cursor > #chunk then
-				return nil
-			end
-			stopped = shouldStop()
-			if type(stopped) == "string" then
-				return nil
-			end
-			local src = chunk[cursor]
-			cursor += 1
-			started[src.index] = adapter.now()
-			local dl = policy.runDeadlineSeconds
-			if dl == nil then
-				return src
-			end
-			local b = table.clone(src)
-			local rem = math.max(0, dl - (adapter.now() - runStarted))
-			b.deadlineSeconds = math.min(b.deadlineSeconds or rem, rem)
-			return b
-		end
-		local function deliver(i: number, out: BatchOutcome)
-			local began = started[i]
-			if began == nil then
-				fact(
-					"unexpected-batch-outcome",
-					tostring(i),
-					"the host returned a batch it did not take from the queue"
-				)
-				return
-			end
-			if outcomes[i] ~= nil then
-				dups[#dups + 1] = tostring(i)
-			end
-			local dec: Report? = nil
-			if policy.failFast and stopped == nil and out.status == "returned" and out.report ~= nil then
-				local ok, rep = pcall(ReportModel.decode, out.report)
-				if ok then
-					dec = rep
-					if hasFailure(rep) then
-						stopKind, stopped = "fail-fast", ("fail-fast stopped the run after batch-%d"):format(i)
-					end
-				end
-			end
-			outcomes[i] = { outcome = out, elapsed = adapter.now() - began, decoded = dec }
-		end
-		local ok, thrown = pcall(function(): boolean
-			dispatch(math.min(parallel, #chunk), take, deliver)
-			return true
-		end)
-		reportDups(dups)
-		for _, b in chunk do
-			local res, began = outcomes[b.index], started[b.index]
-			if res ~= nil then
-				recordAttempt(b, att, res.outcome, res.elapsed, res.decoded)
-			elseif began ~= nil or stopped == nil then
-				recordMissing(b, att, ok, thrown, "queued", if began then adapter.now() - began else 0)
-			end
-		end
-	end
-
-	local queue: { number } = {}
-	for _, b in batches do
-		if #b.units > 0 then
-			queue[#queue + 1] = b.index
-		end
-	end
-	local attempt = 1
-	while #queue > 0 and stopped == nil do
-		local retryQueue: { number }, cursor = {}, 1
-		while cursor <= #queue and stopped == nil do
-			stopped = shouldStop()
-			if type(stopped) == "string" then
-				break
-			end
-			local chunk: { PlanBatch }, queued = {}, adapter.runQueue ~= nil and parallel > 1
-			while cursor <= #queue and (queued or #chunk < parallel) do
-				chunk[#chunk + 1] = batches[queue[cursor]]
-				cursor += 1
-			end
-			if queued then
-				runQueued(chunk, attempt)
-			else
-				runChunk(chunk, attempt)
-			end
-			for _, b in chunk do
-				local st, rep = lastStatus[b.index], adopted[b.index]
-				if
-					st ~= "returned"
-					and attempt < policy.retry.maxAttempts
-					and table.find(policy.retry.on, st) ~= nil
-				then
-					retryQueue[#retryQueue + 1] = b.index
-				end
-				if policy.failFast and rep ~= nil and hasFailure(rep) then
-					stopKind, stopped = "fail-fast", ("fail-fast stopped the run after %s"):format(b.id)
-				end
-			end
-		end
-		if stopped ~= nil or #retryQueue == 0 or attempt >= policy.retry.maxAttempts then
-			break
-		end
-		queue, attempt = retryQueue, attempt + 1
-	end
+	local run = Dispatch.run {
+		host = adapter,
+		policy = policy,
+		batches = batches,
+		parallel = parallel,
+		fact = fact,
+		stopped = if fixtureFailure ~= nil then ("fixture %s did not acquire"):format(fixtureFailure) else nil,
+	}
+	local attempts, stopped, stopKind = run.attempts, run.stopped, run.stopKind
+	local batchRecords: { Types.BatchRecord } = {}
 
 	for i = #acquired, 1, -1 do
 		local fx = acquired[i]
@@ -467,55 +193,47 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 	end
 
 	for _, b in batches do
-		local i, ids: { string } = b.index, {}
+		local state, ids: { string } = run.states[b.index], {}
 		for _, u in b.units do
 			ids[#ids + 1] = u.id
 		end
-		local rec: Types.BatchRecord = {
+		batchRecords[#batchRecords + 1] = {
 			id = b.id,
-			index = i,
+			index = b.index,
 			units = ids,
-			dispatched = dispatched[i] == true,
-			attempts = attemptCount[i] or 0,
-			outcome = lastStatus[i],
-			reason = lastDetail[i],
+			dispatched = state ~= nil,
+			attempts = if state ~= nil then state.attempts else 0,
+			outcome = if state ~= nil then state.status else nil,
+			reason = if state ~= nil then state.detail else nil,
 		}
-		batchRecords[#batchRecords + 1] = rec
-		local prod = producedReports[i]
-		if
-			prod ~= nil
-			and #prod > 1
-			and ReportModel.verdictDigest(prod[1]) ~= ReportModel.verdictDigest(prod[#prod])
-		then
+		if state == nil then
+			continue
+		end
+		local reports, adopted = state.reports, state.adopted
+		local first, last = reports[1], reports[#reports]
+		if #reports > 1 and ReportModel.verdictDigest(first) ~= ReportModel.verdictDigest(last) then
 			fact(
 				"attempt-disagreement",
 				b.id,
 				("%d attempts produced different verdicts for %s: every attempt is retained below"):format(
-					#prod,
-					table.concat(ReportModel.verdictDifferences(prod[1], prod[#prod]), ", ")
+					#reports,
+					table.concat(ReportModel.verdictDifferences(first, last), ", ")
 				)
 			)
 		end
-		if (attemptCount[i] or 0) > 1 then
+		if state.attempts > 1 then
 			fact(
 				"retry-performed",
 				b.id,
 				("%d attempts were made under the plan's infrastructure retry policy; no correctness verdict was retried"):format(
-					attemptCount[i]
+					state.attempts
 				)
 			)
 		end
-		local rep = adopted[i]
-		if rep ~= nil then
-			for pos = #attempts, 1, -1 do
-				local c = attempts[pos]
-				if c.batchIndex == i and c.produced and c.status == "returned" then
-					c.adopted = true
-					break
-				end
-			end
+		if adopted ~= nil and state.record ~= nil then
+			state.record.adopted = true
 			if adapter.artifact ~= nil then
-				for _, res in rep.results do
+				for _, res in adopted.results do
 					for ai, art in res.artifacts do
 						local ok, repArt = pcall(adapter.artifact, res.id, art)
 						if ok and type(repArt) == "table" then
@@ -526,17 +244,18 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 					end
 				end
 			end
-			payloads[#payloads + 1] = { id = b.id, report = rep }
-		elseif #b.units > 0 and rec.dispatched then
-			local st, det = lastStatus[i], lastDetail[i]
+			payloads[#payloads + 1] = { id = b.id, report = adopted }
+		else
+			local st, det = state.status, state.detail
 			fact("batch-not-returned", b.id, ("%s: %s"):format(tostring(st), det))
-			local suf = if st == "timed_out" then "timed-out" elseif st == "cancelled" then "cancelled" else "faulted"
-			local ust: "failed" | "timed_out" | "cancelled" = if st == "timed_out"
-				then "timed_out"
-				elseif st == "cancelled" then "cancelled"
-				else "failed"
+			local suffix: string, status: SyntheticStatus = "faulted", "failed"
+			if st == "timed_out" then
+				suffix, status = "timed-out", st
+			elseif st == "cancelled" then
+				suffix, status = st, st
+			end
 			for _, u in b.units do
-				unitReport(u, suf, ust, "executor", det)
+				unitReport(u, suffix, status, { message = det })
 			end
 		end
 	end
@@ -546,16 +265,15 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 			fact(STOP_FACT[stopKind], selected.id, stopped)
 		end
 		for _, b in batches do
-			if dispatched[b.index] == true then
+			if run.states[b.index] ~= nil then
 				continue
 			end
 			for _, u in b.units do
-				if stopKind == "run-deadline" then
-					unitReport(u, "not-dispatched", "timed_out", "executor", stopped)
-				elseif stopKind == "fail-fast" then
-					unitReport(u, "not-dispatched", "skipped", nil, nil, stopped)
+				if stopKind == "fail-fast" then
+					unitReport(u, "not-dispatched", "skipped", { skipReason = stopped })
 				else
-					unitReport(u, "not-dispatched", "cancelled", "executor", stopped)
+					local status: SyntheticStatus = if stopKind == "run-deadline" then "timed_out" else "cancelled"
+					unitReport(u, "not-dispatched", status, { message = stopped })
 				end
 			end
 		end
@@ -568,15 +286,8 @@ local function execute(planDraft: Types.PlanDraft | Types.Plan, host: Host, opti
 	local payloadCount = #payloads
 	for i, entry in facts do
 		if entry.severity == "failure" then
-			pushSynthetic(
-				("fact-%d"):format(i),
-				("execution:%s:%s"):format(entry.code, entry.subject),
-				entry.code,
-				"failed",
-				nil,
-				"executor",
-				entry.detail
-			)
+			local id = ("execution:%s:%s"):format(entry.code, entry.subject)
+			synthesize(("fact-%d"):format(i), id, entry.code, "failed", { message = entry.detail })
 		end
 	end
 	return {

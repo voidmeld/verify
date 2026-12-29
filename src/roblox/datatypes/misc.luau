@@ -81,29 +81,20 @@ local function checkItem(value: unknown, family: string, position: number): Enum
 	return Enum.itemValue(value)
 end
 
+local TWEEN_INFO_FIELDS: { [unknown]: number } =
+	{ Time = 1, EasingStyle = 2, EasingDirection = 3, RepeatCount = 4, Reverses = 5, DelayTime = 6 }
 TweenInfoKind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "Time" then
-		return fields[1]
-	elseif key == "EasingStyle" then
-		return fields[2]
-	elseif key == "EasingDirection" then
-		return fields[3]
-	elseif key == "RepeatCount" then
-		return fields[4]
-	elseif key == "Reverses" then
-		return fields[5]
-	elseif key == "DelayTime" then
-		return fields[6]
-	end
-	return Names.missing(TweenInfoKind, key)
+	local position = TWEEN_INFO_FIELDS[key]
+	return if position ~= nil then fields[position] else Names.missing(TweenInfoKind, key)
 end
 TweenInfoKind.meta.__eq = function(a: TweenInfoValue, b: TweenInfoValue): boolean
-	return a.Time == b.Time
-		and a.EasingStyle == b.EasingStyle
-		and a.EasingDirection == b.EasingDirection
-		and a.RepeatCount == b.RepeatCount
-		and a.Reverses == b.Reverses
-		and a.DelayTime == b.DelayTime
+	local left, right = Names.fields(a), Names.fields(b)
+	for _, position in TWEEN_INFO_FIELDS do
+		if left[position] ~= right[position] then
+			return false
+		end
+	end
+	return true
 end
 TweenInfoKind.meta.__tostring = function(a: TweenInfoValue): string
 	return ("Time:%s DelayTime:%s RepeatCount:%d Reverses:%s EasingDirection:%s EasingStyle:%s"):format(

@@ -50,22 +50,20 @@ it("model scaling distinguishes constraint geometry from motor transforms and li
 	local engine = Lute.fixture.bridge().placeEngine()
 	local types = engine.datatypes
 	local model = engine.newInstance "Model"
-	local attachment = engine.newInstance "Attachment"
-	attachment.CFrame, attachment.Parent = types.CFrame.new(1, 2, 3), model
-	local motor = engine.newInstance "Motor6D"
-	motor.C0, motor.Transform, motor.Parent = types.CFrame.new(1, 2, 3), types.CFrame.new(3, 4, 5), model
-	local light = engine.newInstance "PointLight"
-	light.Range, light.Parent = 7, model
-	local animation = engine.newInstance "AnimationConstraint"
-	animation.Transform, animation.Parent = types.CFrame.new(1, 2, 3), model
-	animation.MaxForce, animation.MaxTorque = 6, 7
+	local function make(class: string, properties: { [unknown]: unknown }): Roblox.Instance
+		properties.Parent = model
+		return engine.environment.createInstance(class, properties)
+	end
+	local frame, vector = types.CFrame.new, types.Vector3.new
+	local attachment = make("Attachment", { CFrame = frame(1, 2, 3) })
+	local motor = make("Motor6D", { C0 = frame(1, 2, 3), Transform = frame(3, 4, 5) })
+	local light = make("PointLight", { Range = 7 })
+	local animation = make("AnimationConstraint", { Transform = frame(1, 2, 3), MaxForce = 6, MaxTorque = 7 })
 	animation.LinearStrength, animation.AngularDamping = 5, 2
-	local mesh = engine.newInstance "SpecialMesh"
-	mesh.MeshType, mesh.Scale, mesh.Parent = types.Enum.MeshType.FileMesh, types.Vector3.new(2, 3, 4), model
-	local humanoid = engine.newInstance "Humanoid"
-	humanoid.WalkSpeed, humanoid.JumpPower, humanoid.Parent = 16, 50, model
-	local emitter = engine.newInstance "ParticleEmitter"
-	emitter.Size, emitter.Speed, emitter.Parent = types.NumberSequence.new(2), types.NumberRange.new(2, 4), model
+	local mesh = make("SpecialMesh", { MeshType = types.Enum.MeshType.FileMesh, Scale = vector(2, 3, 4) })
+	local humanoid = make("Humanoid", { WalkSpeed = 16, JumpPower = 50 })
+	local sizes, speeds = types.NumberSequence.new, types.NumberRange.new
+	local emitter = make("ParticleEmitter", { Size = sizes(2), Speed = speeds(2, 4) })
 	scale(engine.environment, model, 2)
 	expect(attachment.CFrame):toBe(types.CFrame.new(2, 4, 6))
 	expect(motor.C0):toBe(types.CFrame.new(2, 4, 6))
@@ -81,11 +79,8 @@ it("model scaling distinguishes constraint geometry from motor transforms and li
 	expect(math.abs((asNumber(humanoid.JumpPower)) - 70.71067810058594) < 0.00001):toBe(true)
 	expect(emitter.Size):toBe(types.NumberSequence.new(4))
 	expect(emitter.Speed):toBe(types.NumberRange.new(4, 8))
-	local constraint = engine.newInstance "HingeConstraint"
-	constraint.Parent = model
-	expect((pcall(function()
-		scale(engine.environment, model, 4)
-	end))):toBe(false)
+	make("HingeConstraint", {})
+	expect((pcall(scale, engine.environment, model, 4))):toBe(false)
 	expect(factor(engine.environment, model)):toBe(2)
 	expect(attachment.CFrame):toBe(types.CFrame.new(2, 4, 6))
 end)

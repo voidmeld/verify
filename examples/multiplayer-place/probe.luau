@@ -1,4 +1,5 @@
 --!strict
+--!nolint DeprecatedApi
 
 local Core = require "../../src/core"
 
@@ -36,6 +37,12 @@ local function show(value: unknown): string
 		keys[i] = parts[key]
 	end
 	return "{" .. table.concat(keys, ", ") .. "}"
+end
+
+local function make(class: string, name: string, parent: unknown)
+	local item = getfenv(0).Instance.new(class)
+	item.Name, item.Parent = name, parent
+	return item
 end
 
 local operation = Core.operation {
@@ -164,6 +171,14 @@ local function invoke(needle: string, fn: (...unknown) -> unknown, ...: unknown)
 	return { ok, if ok then answer else (string.find(tostring(answer), needle, 1, true) ~= nil) }
 end
 
-local M = { show = show, operation = operation, endpoint = endpoint, dropped = dropped, names = names, copies = copies }
+local M = {
+	show = show,
+	make = make,
+	operation = operation,
+	endpoint = endpoint,
+	dropped = dropped,
+	names = names,
+	copies = copies,
+}
 M.journal, M.journaled, M.write, M.drain, M.invoke = journal, journaled, write, drain, invoke
 return M

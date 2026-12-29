@@ -36,13 +36,21 @@ local function levels(values: { number }): { buffer }
 	return frames
 end
 
-local function clip(take: string, index: string, status: string?): Lute.StitchClip
+local function clip(
+	take: string,
+	index: string,
+	status: string?,
+	startedAt: number?,
+	stoppedAt: number?
+): Lute.StitchClip
 	return {
 		name = take .. index,
 		from = ("%s_%s_from"):format(take, index),
 		to = ("%s_%s_to"):format(take, index),
 		status = status or "completed",
 		path = ("%s-%s.mp4"):format(take, index),
+		startedAt = startedAt,
+		stoppedAt = stoppedAt,
 	}
 end
 
@@ -79,32 +87,11 @@ describe("clip stitcher", function()
 	end)
 
 	it("plans seams, pauses and sound over a take", function()
-		local first, second = table.clone(clip("walk", "01")), table.clone(clip("walk", "02"))
 		local take: Lute.StitchTake = {
 			name = "walk",
 			segments = {
-				{
-					index = 1,
-					clip = {
-						name = first.name,
-						from = first.from,
-						to = first.to,
-						status = "completed",
-						path = first.path,
-						stoppedAt = 10,
-					},
-				},
-				{
-					index = 2,
-					clip = {
-						name = second.name,
-						from = second.from,
-						to = second.to,
-						status = "completed",
-						path = second.path,
-						startedAt = 12,
-					},
-				},
+				{ index = 1, clip = clip("walk", "01", nil, nil, 10) },
+				{ index = 2, clip = clip("walk", "02", nil, 12) },
 			},
 		}
 		local plan, problems = Stitcher.plan(take, {

@@ -42,8 +42,7 @@ end
 local function constructor<T>(name: string, enums: Enum.Enums, make: (Names.Behavior, Names.Fields) -> T): () -> T
 	local kind = Names.behavior(name)
 	local storage = {}
-	local states: { [unknown]: State } = {}
-	Names.weak(states)
+	local states = Names.weak<<unknown, State>>()
 	local function state(value: unknown): State
 		return states[value]
 	end

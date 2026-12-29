@@ -69,129 +69,86 @@ local function pack(faces: { [string]: json.Object }): string
 	return json.serialize(json.object { faces = packed, vectors = vectors })
 end
 
-local function encodeVector(vec: json.Array): string
-	local n = #vec
-	if n == 0 then
-		local b = buffer.create(5)
-		buffer.writeu8(b, 0, 3)
-		buffer.writeu32(b, 1, 0)
+local function chunk(tag: number, count: number, bytes: number): buffer
+	local b = buffer.create(5 + bytes)
+	buffer.writeu8(b, 0, tag)
+	buffer.writeu32(b, 1, count)
+	return b
+end
+
+local function encodeNumbers(values: { number }): string
+	local n, whole, close = #values, true, #values > 2
+	for i, v in values do
+		whole = whole and v % 1 == 0 and v >= -32768 and v <= 32767
+		local step = v - (values[i - 1] or v)
+		close = close and step >= -128 and step <= 127
+	end
+	if whole and close then
+		local b = chunk(6, n, 2 + (n - 1))
+		buffer.writei16(b, 5, values[1])
+		for i = 2, n do
+			buffer.writei8(b, 7 + (i - 2), values[i] - values[i - 1])
+		end
 		return buffer.tostring(b)
 	end
-	local first = vec[1]
-	if type(first) == "number" then
-		local allI16 = true
-		local allNum = true
-		for i = 1, n do
-			local v = vec[i]
-			if type(v) ~= "number" then
-				allNum = false
-				allI16 = false
-				break
-			elseif v % 1 ~= 0 or v < -32768 or v > 32767 then
-				allI16 = false
-			end
-		end
-		if allI16 then
-			local allDeltaI8 = n > 2
-			local prev = first
-			if allDeltaI8 then
-				for i = 2, n do
-					local v = vec[i]
-					assert(type(v) == "number")
-					local d = v - prev
-					if d < -128 or d > 127 then
-						allDeltaI8 = false
-						break
-					end
-					prev = v
-				end
-			end
-			if allDeltaI8 then
-				local b = buffer.create(7 + (n - 1))
-				buffer.writeu8(b, 0, 6)
-				buffer.writeu32(b, 1, n)
-				buffer.writei16(b, 5, first)
-				prev = first
-				for i = 2, n do
-					local v = vec[i]
-					assert(type(v) == "number")
-					buffer.writei8(b, 7 + (i - 2), v - prev)
-					prev = v
-				end
-				return buffer.tostring(b)
-			end
-			local b = buffer.create(5 + n * 2)
-			buffer.writeu8(b, 0, 3)
-			buffer.writeu32(b, 1, n)
-			for i = 1, n do
-				local v = vec[i]
-				assert(type(v) == "number")
-				buffer.writei16(b, 5 + (i - 1) * 2, v)
-			end
-			return buffer.tostring(b)
-		elseif allNum then
-			local b = buffer.create(5 + n * 8)
-			buffer.writeu8(b, 0, 4)
-			buffer.writeu32(b, 1, n)
-			for i = 1, n do
-				local v = vec[i]
-				assert(type(v) == "number")
-				buffer.writef64(b, 5 + (i - 1) * 8, v)
-			end
-			return buffer.tostring(b)
-		end
-	elseif type(first) == "string" then
-		local total = 5
-		local allStr = true
-		for i = 1, n do
-			local v = vec[i]
-			if type(v) ~= "string" then
-				allStr = false
-				break
-			end
-			total += 2 + #v
-		end
-		if allStr then
-			local b = buffer.create(total)
-			buffer.writeu8(b, 0, 1)
-			buffer.writeu32(b, 1, n)
-			local at = 5
-			for i = 1, n do
-				local v = vec[i]
-				assert(type(v) == "string")
-				buffer.writeu16(b, at, #v)
-				buffer.writestring(b, at + 2, v)
-				at += 2 + #v
-			end
-			return buffer.tostring(b)
-		end
-	elseif type(first) == "table" then
-		local allPairs = true
-		for i = 1, n do
-			local p = json.asArray(vec[i])
-			if p == nil or #p ~= 2 or type(p[1]) ~= "number" or type(p[2]) ~= "number" then
-				allPairs = false
-				break
-			end
-		end
-		if allPairs then
-			local b = buffer.create(5 + n * 4)
-			buffer.writeu8(b, 0, 2)
-			buffer.writeu32(b, 1, n)
-			for i = 1, n do
-				local p = assert(json.asArray(vec[i]))
-				local a, c = p[1], p[2]
-				assert(type(a) == "number" and type(c) == "number")
-				buffer.writeu16(b, 5 + (i - 1) * 4, a)
-				buffer.writeu16(b, 5 + (i - 1) * 4 + 2, c)
-			end
-			return buffer.tostring(b)
+	local b = chunk(if whole then 3 else 4, n, n * (if whole then 2 else 8))
+	for i, v in values do
+		if whole then
+			buffer.writei16(b, 5 + (i - 1) * 2, v)
+		else
+			buffer.writef64(b, 5 + (i - 1) * 8, v)
 		end
 	end
+	return buffer.tostring(b)
+end
+
+local function encodeStrings(values: { string }): string
+	local total = 0
+	for _, v in values do
+		total += 2 + #v
+	end
+	local b, at = chunk(1, #values, total), 5
+	for _, v in values do
+		buffer.writeu16(b, at, #v)
+		buffer.writestring(b, at + 2, v)
+		at += 2 + #v
+	end
+	return buffer.tostring(b)
+end
+
+local function encodePairs(values: { { number } }): string
+	local b = chunk(2, #values, #values * 4)
+	for i, pair in values do
+		buffer.writeu16(b, 5 + (i - 1) * 4, pair[1])
+		buffer.writeu16(b, 5 + (i - 1) * 4 + 2, pair[2])
+	end
+	return buffer.tostring(b)
+end
+
+local function encodeVector(vec: json.Array): string
+	local numbers: { number }, strings: { string }, pairs: { { number } } = {}, {}, {}
+	for _, value in vec do
+		local pair = json.asArray(value)
+		if type(value) == "number" then
+			table.insert(numbers, value)
+		elseif type(value) == "string" then
+			table.insert(strings, value)
+		elseif pair ~= nil and #pair == 2 then
+			local first, second = pair[1], pair[2]
+			if type(first) == "number" and type(second) == "number" then
+				table.insert(pairs, { first, second })
+			end
+		end
+	end
+	if #numbers == #vec then
+		return encodeNumbers(numbers)
+	elseif #strings == #vec then
+		return encodeStrings(strings)
+	elseif #pairs == #vec then
+		return encodePairs(pairs)
+	end
 	local encoded = json.serialize(vec)
-	local b = buffer.create(5 + #encoded)
-	buffer.writeu8(b, 0, 5)
-	buffer.writeu32(b, 1, #encoded)
+	local b = chunk(5, #encoded, #encoded)
 	buffer.writestring(b, 5, encoded)
 	return buffer.tostring(b)
 end

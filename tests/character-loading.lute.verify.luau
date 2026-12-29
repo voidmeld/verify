@@ -3,10 +3,12 @@
 local Test = require "./harness"
 local PF = require "./lib/place-fixture"
 local Brief = require "./brief"
-local constant = Brief.constant
+local constant, throws = Brief.constant, Brief.throws
 local Lute = require "../src/lute"
 local Roblox = require "../src/roblox"
 local Environment = require "../src/roblox/environment"
+
+local function noop() end
 
 local function fixture(own: (() -> ...unknown) -> ())
 	local bridge = Lute.fixture.bridge()
@@ -52,9 +54,7 @@ Test.it("loads and replaces a connected player character at its selected spawn",
 	Test.expect(first.Parent):toBeNil()
 	Test.expect(events):toEqual { "added", "removing", "added" }
 	player.Parent = nil
-	Test.expect(function()
-		load(player)
-	end):toThrow "character loading requires a connected player"
+	throws("character loading requires a connected player", load, player)
 end)
 
 Test.it("clones the configured starter character and refuses a malformed template", function(own)
@@ -72,9 +72,7 @@ Test.it("clones the configured starter character and refuses a malformed templat
 	Test.expect(character:FindFirstChild "CustomRig" ~= nil):toBe(true)
 	Test.expect(template.Parent):toBe(engine.service "StarterPlayer")
 	root:Destroy()
-	Test.expect(function()
-		load(player)
-	end):toThrow "character requires HumanoidRootPart"
+	throws("character requires HumanoidRootPart", load, player)
 end)
 
 Test.it("place boot preserves a character loaded during player admission", function(own)
@@ -131,9 +129,7 @@ Test.it("fixed simulation respects cadence, priority, disconnect and disabled wo
 	local engine, runtime = fixture(own)
 	local run = engine.service "RunService"
 	local bind = engine.environment.method(run, "BindToSimulation")
-	Test.expect(function()
-		bind(run, function() end)
-	end):toThrow "requires fixed simulation"
+	throws("requires fixed simulation", bind, run, noop)
 	engine.environment.poke(
 		engine.service "Workspace",
 		"UseFixedSimulation",
@@ -156,15 +152,9 @@ Test.it("fixed simulation respects cadence, priority, disconnect and disabled wo
 	table.clear(events)
 	runtime.step(1 / 30)
 	Test.expect(events):toEqual { "fast:1", "early:2", "fast:1" }
-	Test.expect(function()
-		bind(run, function() end, engine.datatypes.Enum.KeyCode.A)
-	end):toThrow "StepFrequency"
-	Test.expect(function()
-		bind(run, callback "invalid", {}, 10)
-	end):toThrow "StepFrequency"
-	Test.expect(function()
-		bind(run, function() end, nil, 0.5)
-	end):toThrow "finite integer"
+	throws("StepFrequency", bind, run, noop, engine.datatypes.Enum.KeyCode.A)
+	throws("StepFrequency", bind, run, callback "invalid", {}, 10)
+	throws("finite integer", bind, run, noop, nil, 0.5)
 end)
 
 Test.it("R15 replacement preserves placement and retargets existing joints", function(own)
@@ -187,12 +177,8 @@ Test.it("R15 replacement preserves placement and retargets existing joints", fun
 	Test.expect(joint.Part1):toBe(replacement)
 	Test.expect(replace(humanoid, engine.datatypes.Enum.BodyPartR15.LeftHand, replacement)):toBe(false)
 	Test.expect(replace(humanoid, engine.datatypes.Enum.BodyPartR15.Unknown, replacement)):toBe(false)
-	Test.expect(function()
-		replace(humanoid, engine.datatypes.Enum.KeyCode.A, replacement)
-	end):toThrow "BodyPartR15"
-	Test.expect(function()
-		replace(humanoid, {}, replacement)
-	end):toThrow "BodyPartR15"
+	throws("BodyPartR15", replace, humanoid, engine.datatypes.Enum.KeyCode.A, replacement)
+	throws("BodyPartR15", replace, humanoid, {}, replacement)
 end)
 
 return nil

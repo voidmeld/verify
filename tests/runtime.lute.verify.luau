@@ -187,8 +187,7 @@ describe("worker host", function()
 			return runBatch(batch)
 		end
 		local delivered: { [number]: string } = {}
-		local first = batchOf("one", "a")
-		local second = batchOf("two", "b")
+		local first, second = batchOf("one", "a"), batchOf("two", "b")
 		second.index = 2
 		(assert(host.runBatches))({ first, second }, function(index: number, outcome: Verify.BatchOutcome)
 			delivered[index] = outcome.status

@@ -21,6 +21,30 @@ export type Item = { object: Instance, rectangle: Rectangle, index: number }
 export type Result = { items: { Item }, width: number, height: number }
 type Flex = { basis: number, value: number, grow: number, shrink: number, minimum: number, maximum: number }
 
+local function byOrder(order: string, orderOf: (Instance) -> number): (Item, Item) -> boolean
+	return function(left: Item, right: Item): boolean
+		if order == "LayoutOrder" then
+			local a, b = orderOf(left.object), orderOf(right.object)
+			return if a == b then left.index < right.index else a < b
+		end
+		local a, b = tostring(left.object.Name), tostring(right.object.Name)
+		return if a == b then left.index < right.index else a < b
+	end
+end
+
+local function spread(flex: string, count: number, room: number): (number?, number)
+	local spaces = if flex == "SpaceBetween"
+		then count - 1
+		elseif flex == "SpaceAround" then count
+		elseif flex == "SpaceEvenly" then count + 1
+		else nil
+	if spaces == nil then
+		return nil, 0
+	end
+	local gap = if spaces > 0 then room / spaces else 0
+	return gap, if flex == "SpaceAround" then gap / 2 elseif flex == "SpaceEvenly" then gap else 0
+end
+
 local function alignment(value: string, available: number, used: number): number
 	return if value == "Center"
 		then (available - used) / 2
@@ -106,6 +130,12 @@ local function measure(
 		return (if horiz then mn.X else mn.Y) * content.scale, (if horiz then mx.X else mx.Y) * content.scale
 	end
 	local horizontal = enum(list, "FillDirection", "Vertical") == "Horizontal"
+	local function oriented(first: number, second: number): (number, number)
+		if horizontal then
+			return first, second
+		end
+		return second, first
+	end
 	local crossFlex = enum(list, if horizontal then "VerticalFlex" else "HorizontalFlex", "None")
 	local listAlign = enum(list, "ItemLineAlignment", "Automatic")
 	local wrapped = read(list, "Wraps") == true
@@ -133,15 +163,12 @@ local function measure(
 			table.insert(items, { object = child, rectangle = rect, index = index })
 		end
 	end
-	local order = enum(list, "SortOrder", "Name")
-	table.sort(items, function(left: Item, right: Item): boolean
-		if order == "LayoutOrder" then
-			local a, b = num(left.object, "LayoutOrder"), num(right.object, "LayoutOrder")
-			return if a == b then left.index < right.index else a < b
-		end
-		local a, b = tostring(left.object.Name), tostring(right.object.Name)
-		return if a == b then left.index < right.index else a < b
-	end)
+	table.sort(
+		items,
+		byOrder(enum(list, "SortOrder", "Name"), function(object)
+			return num(object, "LayoutOrder")
+		end)
+	)
 	local mainFlex = enum(list, if horizontal then "HorizontalFlex" else "VerticalFlex", "None")
 	local mainAlignment = enum(
 		list,
@@ -153,8 +180,7 @@ local function measure(
 		if horizontal then "VerticalAlignment" else "HorizontalAlignment",
 		if horizontal then "Top" else "Left"
 	)
-	local available = if horizontal then content.width else content.height
-	local availableCross = if horizontal then content.height else content.width
+	local available, availableCross = oriented(content.width, content.height)
 	local padding = Values.dimension(read(list, "Padding"))
 	local gap = padding.Scale * available + padding.Offset * content.scale
 	local crossGap = padding.Scale * availableCross + padding.Offset * content.scale
@@ -185,6 +211,18 @@ local function measure(
 		end
 		return main, main / ratio
 	end
+	local function dominatesMain(aspect: Instance): boolean?
+		if enum(aspect, "AspectType", "FitWithinMaxSize") ~= "ScaleWithParentSize" then
+			return nil
+		end
+		return (enum(aspect, "DominantAxis", "Width") == "Width") == horizontal
+	end
+	local function ratio(child: Instance?, mode: string, side: string): number
+		return if mode == "Fill" or mode == side
+			then 1
+			elseif mode == "Custom" and child then num(child, side .. "Ratio")
+			else 0
+	end
 	local function measureLine(lineItems: { Item }, lineAvailCross: number): (number, number)
 		local lineGap, gaps = gap, math.max(0, #lineItems - 1) * gap
 		local flex: { Flex }, cross = {}, 0
@@ -209,10 +247,7 @@ local function measure(
 					basis = math.clamp((aspectSize(item.object, maxMain, extent, item.rectangle.scale)), mn, mx)
 				end
 				local limit = aspectSize(item.object, maxMain, extent, item.rectangle.scale)
-				if
-					enum(aspect, "AspectType", "FitWithinMaxSize") == "ScaleWithParentSize"
-					and (enum(aspect, "DominantAxis", "Width") == "Width") ~= horizontal
-				then
+				if dominatesMain(aspect) == false then
 					mn, mx, basis = limit, limit, limit
 				else
 					mx = math.min(mx, limit)
@@ -224,14 +259,8 @@ local function measure(
 				value = basis,
 				minimum = mn,
 				maximum = mx,
-				grow = if mode == "Fill" or mode == "Grow"
-					then 1
-					elseif mode == "Custom" and child then num(child, "GrowRatio")
-					else 0,
-				shrink = if mode == "Fill" or mode == "Shrink"
-					then 1
-					elseif mode == "Custom" and child then num(child, "ShrinkRatio")
-					else 0,
+				grow = ratio(child, mode, "Grow"),
+				shrink = ratio(child, mode, "Shrink"),
 			}
 		end
 		local changed = distribute(flex, flexAvailable - gaps)
@@ -257,23 +286,12 @@ local function measure(
 			main += item.value
 		end
 		local cursor = alignment(mainAlignment, available, main)
-		if
-			(mainFlex == "SpaceBetween" or mainFlex == "SpaceAround" or mainFlex == "SpaceEvenly")
-			and not changed
-			and #lineItems > 0
-		then
-			local spaces = if mainFlex == "SpaceBetween"
-				then #lineItems - 1
-				elseif mainFlex == "SpaceAround" then #lineItems
-				else #lineItems + 1
+		local spreadGap, spreadStart = spread(mainFlex, #lineItems, math.max(0, available - main + gaps))
+		if spreadGap and not changed and #lineItems > 0 then
 			if main > available then
 				cursor = if mainFlex == "SpaceBetween" then 0 else (available - main) / 2
 			else
-				lineGap = if spaces > 0 then math.max(0, available - main + gaps) / spaces else 0
-				cursor = if mainFlex == "SpaceAround"
-					then lineGap / 2
-					elseif mainFlex == "SpaceEvenly" then lineGap
-					else 0
+				lineGap, cursor = spreadGap, spreadStart
 			end
 		end
 		local alignments: { string } = {}
@@ -290,15 +308,11 @@ local function measure(
 			end
 			local mainExtent
 			mainExtent, extent = aspectSize(item.object, flex[i].value, extent, rect.scale)
-			local mainDominant = aspect ~= nil
-				and enum(aspect, "AspectType", "FitWithinMaxSize") == "ScaleWithParentSize"
-				and (enum(aspect, "DominantAxis", "Width") == "Width") == horizontal
-			if align == "Stretch" and not mainDominant then
+			if align == "Stretch" and not (aspect and dominatesMain(aspect)) then
 				local mn, mx = bounds(item.object, not horizontal)
 				extent = math.clamp(extent, mn, mx)
 			end
-			rect.width = if horizontal then mainExtent else extent
-			rect.height = if horizontal then extent else mainExtent
+			rect.width, rect.height = oriented(mainExtent, extent)
 			alignments[i] = align
 			if crossFlex ~= "Fill" then
 				line = math.max(line, extent)
@@ -314,15 +328,16 @@ local function measure(
 			local offset = if enabled
 				then lineOffset + alignment(alignments[i], line, extent)
 				else alignment(crossAlignment, lineAvailCross, extent)
-			rect.x = content.x + (if horizontal then cursor else offset)
-			rect.y = content.y + (if horizontal then offset else cursor)
+			local offsetX, offsetY = oriented(cursor, offset)
+			rect.x, rect.y = content.x + offsetX, content.y + offsetY
 			cursor += flex[i].value + lineGap
 		end
 		return main, line
 	end
 	if not wrapped then
 		local main, cross = measureLine(items, availableCross)
-		return { items = items, width = if horizontal then main else cross, height = if horizontal then cross else main }
+		local width, height = oriented(main, cross)
+		return { items = items, width = width, height = height }
 	end
 	type Line = { items: { Item }, main: number, cross: number }
 	local lines: { Line }, current: Line = {}, { items = {}, main = 0, cross = 0 }
@@ -331,19 +346,15 @@ local function measure(
 		local align = lineAlignOf(item.object:FindFirstChildWhichIsA "UIFlexItem")
 		if
 			aspect
-			and enum(aspect, "AspectType", "FitWithinMaxSize") == "ScaleWithParentSize"
-			and (enum(aspect, "DominantAxis", "Width") == "Width") == horizontal
+			and dominatesMain(aspect)
 			and (align == "Stretch" or (align == "Automatic" and crossFlex == "Fill"))
 		then
 			local main = aspectSize(item.object, math.huge, availableCross, item.rectangle.scale)
 			local mn, mx = bounds(item.object, horizontal)
-			local adjMain, adjCross =
-				aspectSize(item.object, math.clamp(main, mn, mx), availableCross, item.rectangle.scale)
-			item.rectangle.width = if horizontal then adjMain else adjCross
-			item.rectangle.height = if horizontal then adjCross else adjMain
+			item.rectangle.width, item.rectangle.height =
+				oriented(aspectSize(item.object, math.clamp(main, mn, mx), availableCross, item.rectangle.scale))
 		end
-		local main = if horizontal then item.rectangle.width else item.rectangle.height
-		local cross = if horizontal then item.rectangle.height else item.rectangle.width
+		local main, cross = oriented(item.rectangle.width, item.rectangle.height)
 		if #current.items > 0 and current.main + gap + main > available then
 			table.insert(lines, current)
 			current = { items = {}, main = 0, cross = 0 }
@@ -370,27 +381,22 @@ local function measure(
 	end
 	extra = math.max(0, availableCross - total)
 	local cursor, lineGap = alignment(crossAlignment, availableCross, total), crossGap
-	if crossFlex == "SpaceBetween" or crossFlex == "SpaceAround" or crossFlex == "SpaceEvenly" then
-		local spaces = if crossFlex == "SpaceBetween"
-			then #lines - 1
-			elseif crossFlex == "SpaceAround" then #lines
-			else #lines + 1
-		lineGap = if spaces > 0 then (extra + math.max(0, #lines - 1) * crossGap) / spaces else 0
-		cursor = if crossFlex == "SpaceAround" then lineGap / 2 elseif crossFlex == "SpaceEvenly" then lineGap else 0
+	local spreadGap, spreadStart = spread(crossFlex, #lines, extra + math.max(0, #lines - 1) * crossGap)
+	if spreadGap then
+		lineGap, cursor = spreadGap, spreadStart
 	elseif crossFlex == "Fill" then
 		cursor = 0
 	end
 	for _, line in lines do
 		for _, item in line.items do
-			if horizontal then
-				item.rectangle.y += cursor
-			else
-				item.rectangle.x += cursor
-			end
+			local offsetX, offsetY = oriented(0, cursor)
+			item.rectangle.x += offsetX
+			item.rectangle.y += offsetY
 		end
 		cursor += line.cross + lineGap
 	end
-	return { items = items, width = if horizontal then main else total, height = if horizontal then total else main }
+	local width, height = oriented(main, total)
+	return { items = items, width = width, height = height }
 end
 
-return table.freeze { measure = measure }
+return table.freeze { measure = measure, byOrder = byOrder, alignment = alignment }

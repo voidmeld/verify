@@ -7,12 +7,7 @@ export type Connection = {
 	close: () -> (),
 	alive: () -> boolean,
 }
-export type Recovering = {
-	callRaw: (name: string, argumentsJson: string, deadline: number, replaySafe: boolean?) -> Exchange,
-	close: () -> (),
-	alive: () -> boolean,
-	reset: () -> (),
-}
+export type Recovering = Connection & { reset: () -> () }
 export type Deps = { open: (deadline: number) -> Connection, now: () -> number, wait: (seconds: number) -> () }
 
 local function wrap(initial: Connection?, deps: Deps): Recovering

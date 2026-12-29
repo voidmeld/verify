@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -15,12 +16,6 @@ local MODEL = table.concat({
 	'<Item class="StringValue"><Properties><string name="Name"></string></Properties></Item>\r\n',
 	"</Item>\r\n</roblox>\r\n",
 }, "")
-
-local function failure(text: string): string
-	local ok, problem: unknown = pcall(Lute.model.read, text)
-	assert(not ok, "the read must fail")
-	return tostring(problem)
-end
 
 describe("model files", function()
 	it("reads instances with names, paths and typed property values", function()
@@ -51,11 +46,11 @@ describe("model files", function()
 	end)
 
 	it("refuses a document that is not a well-formed Roblox file", function()
-		expect(failure "<model></model>"):toContain "not a Roblox XML model or place"
-		expect(failure '<roblox><Item class="Folder"></roblox>'):toContain "mismatched closing tag"
-		expect(failure "<roblox><Item>"):toContain "unclosed element"
-		expect(failure "<roblox><![CDATA[x</roblox>"):toContain "unterminated CDATA section"
-		expect(failure "plain text"):toContain "no root element"
+		throws("not a Roblox XML model or place", Lute.model.read, "<model></model>")
+		throws("mismatched closing tag", Lute.model.read, '<roblox><Item class="Folder"></roblox>')
+		throws("unclosed element", Lute.model.read, "<roblox><Item>")
+		throws("unterminated CDATA section", Lute.model.read, "<roblox><![CDATA[x</roblox>")
+		throws("no root element", Lute.model.read, "plain text")
 	end)
 end)
 

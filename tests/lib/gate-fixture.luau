@@ -89,16 +89,15 @@ function M.ex(c: number, out: string?, err: string?, to: boolean?, log: string?,
 		report = rpt,
 	}
 end
-function M.rpt(cases: { { name: string, pass: boolean } }, src: string?): Verify.Report
+local function ticking(): () -> number
 	local clk = 0
-	local h = Verify.createHarness {
-		now = function()
-			clk += 0.001
-			return clk
-		end,
-		source = src,
-		prefixIds = false,
-	}
+	return function()
+		clk += 0.001
+		return clk
+	end
+end
+function M.rpt(cases: { { name: string, pass: boolean } }, src: string?): Verify.Report
+	local h = Verify.createHarness { now = ticking(), source = src, prefixIds = false }
 	for _, e in cases do
 		h:case(e.name, function(ctx)
 			ctx:expect(e.pass):toBe(true)
@@ -110,14 +109,7 @@ function M.passRpt(name: string, src: string?): Verify.Report
 	return M.rpt({ { name = name, pass = true } }, src)
 end
 function M.src(names: { string }, sel: Verify.Selection?, src: string?): Verify.Report
-	local clk = 0
-	local h = Verify.createHarness {
-		now = function()
-			clk += 0.001
-			return clk
-		end,
-		prefixIds = false,
-	}
+	local h = Verify.createHarness { now = ticking(), prefixIds = false }
 	for _, n in names do
 		h:case(n, { id = n, run = function() end })
 	end

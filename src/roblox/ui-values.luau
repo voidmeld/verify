@@ -12,6 +12,20 @@ export type Font = { Family: string, Weight: unknown, Style: unknown }
 export type TextShape = { whole: boolean, ink: number }
 export type TextParameters =
 	{ Text: string, Size: number, Font: Font, Width: number, RichText: boolean?, Gui: boolean? }
+export type Measure = (parameters: TextParameters, unwrappedWidth: number?) -> (unknown, ...TextShape)
+export type MeasureLineHeight = (parameters: TextParameters, lines: number, spacing: number) -> number
+export type Truncate = (
+	parameters: TextParameters,
+	mode: string,
+	lines: number,
+	wrapped: boolean
+) -> (number?, ...number?)
+
+local function weak<K, V>(): { [K]: V }
+	local values: { [K]: V } = {}
+	setmetatable(values, { __mode = "ks" })
+	return values
+end
 
 local function number(value: unknown): number
 	assert(type(value) == "number", "expected a number")
@@ -54,6 +68,7 @@ local function enumName(value: unknown, family: string): string
 end
 
 return {
+	weak = weak,
 	number = number,
 	string = string,
 	vector = vector,

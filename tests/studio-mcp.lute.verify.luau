@@ -6,6 +6,7 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local fs = require "@std/fs"
 local process = require "@std/process"
 local system = require "@std/system"
+local Core = require "../src/core"
 local Attach = require "../src/lute/studio-attach"
 local Mcp = require "../src/lute/studio-mcp"
 local temporary = require "./temporary"
@@ -37,15 +38,20 @@ local function open(root: string): Mcp.Connection
 	return Mcp.connect(childOf(root), root .. "/child", math.huge)
 end
 
+local function posix(name: string, body: (Core.Context) -> ())
+	it(name, function(_, context)
+		if not system.win32 then
+			body(context)
+		end
+	end)
+end
+
 local function soon(): number
 	return os.clock() + 120
 end
 
 describe("a held write to the Studio MCP child", function()
-	it("ends at once when the child exits, and the next call starts a new child", function(_, context)
-		if system.win32 then
-			return
-		end
+	posix("ends at once when the child exits, and the next call starts a new child", function(context)
 		local connection = open(temporary(context, "verify-mcp-writes"))
 		local ready = connection.callRaw("exit_early", "{}", soon())
 		local began = os.clock()
@@ -60,10 +66,7 @@ describe("a held write to the Studio MCP child", function()
 		expect(after.status == "answered"):toBeTrueWith(after.detail or after.status)
 	end)
 
-	it("is possibly sent when the deadline cuts it off, and the next call starts a new child", function(_, context)
-		if system.win32 then
-			return
-		end
+	posix("is possibly sent when the deadline cuts it off, and the next call starts a new child", function(context)
 		local connection = open(temporary(context, "verify-mcp-writes"))
 		local ready = connection.callRaw("stop_reading", "{}", soon())
 		local limit = 1
@@ -81,10 +84,7 @@ describe("a held write to the Studio MCP child", function()
 		expect(after.status == "answered"):toBeTrueWith(after.detail or after.status)
 	end)
 
-	it("reports an exited child although another process keeps the write open until its deadline", function(_, context)
-		if system.win32 then
-			return
-		end
+	posix("reports an exited child although another process keeps the write open until its deadline", function(context)
 		local root = temporary(context, "verify-mcp-orphan")
 		local connection = open(root)
 		context:defer(connection.close)
@@ -97,10 +97,7 @@ describe("a held write to the Studio MCP child", function()
 		expect(after.status == "answered"):toBeTrueWith(after.detail or after.status)
 	end)
 
-	it("sends nothing after the deadline and keeps the child", function(_, context)
-		if system.win32 then
-			return
-		end
+	posix("sends nothing after the deadline and keeps the child", function(context)
 		local root = temporary(context, "verify-mcp-deadline")
 		local connection = open(root)
 		context:defer(connection.close)
@@ -114,10 +111,7 @@ describe("a held write to the Studio MCP child", function()
 		expect(fs.exists(root .. "/child/reconnect-2")):toBe(false)
 	end)
 
-	it("reports a lost session, not an expired deadline, to the attached caller", function(_, context)
-		if system.win32 then
-			return
-		end
+	posix("reports a lost session, not an expired deadline, to the attached caller", function(context)
 		local root = temporary(context, "verify-mcp-lost")
 		local session, refusal = Attach.attach {
 			studioId = "studio-a",
@@ -143,10 +137,7 @@ describe("a held write to the Studio MCP child", function()
 		expect(held.detail):toContain("session_lost: " .. Mcp.EXITED)
 	end)
 
-	it("is unsent when the pipe cannot be opened, so the call moves to a new child", function(_, context)
-		if system.win32 then
-			return
-		end
+	posix("is unsent when the pipe cannot be opened, so the call moves to a new child", function(context)
 		local root = temporary(context, "verify-mcp-unopened")
 		local connection = open(root)
 		local ready = connection.callRaw("echo", "{}", soon())

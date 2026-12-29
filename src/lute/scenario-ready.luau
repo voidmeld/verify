@@ -50,41 +50,25 @@ end
 
 local function inspectRun(saved: SavedRun.Saved, contract: Contract, findings: { Finding })
 	local vp = saved.viewport
+	local function flag(code: string, subject: string?, detail: string)
+		add(findings, code, vp, subject, detail)
+	end
 	if contract.requireOk ~= false and saved.run.ok ~= true then
-		add(findings, "run-failed", vp, saved.path, saved.run.detail or "run did not pass")
+		flag("run-failed", saved.path, saved.run.detail or "run did not pass")
 	end
-	if contract.expectedScenarioId ~= nil and saved.scenarioId ~= contract.expectedScenarioId then
-		add(
-			findings,
-			"scenario-mismatch",
-			vp,
-			saved.path,
-			("got %s, expected %s"):format(tostring(saved.scenarioId), contract.expectedScenarioId)
-		)
+	local function expectSame(code: string, actual: string?, expected: string?)
+		if expected ~= nil and actual ~= expected then
+			flag(code, saved.path, ("got %s, expected %s"):format(tostring(actual), expected))
+		end
 	end
-	if contract.expectedCommit ~= nil and saved.commit ~= contract.expectedCommit then
-		add(
-			findings,
-			"commit-mismatch",
-			vp,
-			saved.path,
-			("got %s, expected %s"):format(tostring(saved.commit), contract.expectedCommit)
-		)
-	end
-	if contract.expectedTree ~= nil and saved.tree ~= contract.expectedTree then
-		add(
-			findings,
-			"tree-mismatch",
-			vp,
-			saved.path,
-			("got %s, expected %s"):format(tostring(saved.tree), contract.expectedTree)
-		)
-	end
+	expectSame("scenario-mismatch", saved.scenarioId, contract.expectedScenarioId)
+	expectSame("commit-mismatch", saved.commit, contract.expectedCommit)
+	expectSame("tree-mismatch", saved.tree, contract.expectedTree)
 	for _, name in saved.missingImages do
-		add(findings, "missing-image", vp, name, "receipt reports missing image")
+		flag("missing-image", name, "receipt reports missing image")
 	end
 	for _, name in saved.unobserved do
-		add(findings, "unobserved", vp, name, "receipt reports unobserved checkpoint")
+		flag("unobserved", name, "receipt reports unobserved checkpoint")
 	end
 
 	local expectedSize: Size? = if contract.viewportSizes ~= nil and vp ~= nil then contract.viewportSizes[vp] else nil
@@ -92,22 +76,20 @@ local function inspectRun(saved: SavedRun.Saved, contract: Contract, findings: {
 	for _, cp in saved.checkpoints do
 		checkpointsByName[cp.name] = cp
 		if cp.late == true then
-			add(findings, "late-checkpoint", vp, cp.name, "checkpoint hold ended before release")
+			flag("late-checkpoint", cp.name, "checkpoint hold ended before release")
 		end
 		local image = cp.image
 		if image ~= nil and image.reference ~= "" then
 			local ok, bytes = pcall(fs.readFileToString, image.reference)
 			if not ok then
-				add(findings, "missing-file", vp, cp.name, "image unreadable: " .. image.reference)
+				flag("missing-file", cp.name, "image unreadable: " .. image.reference)
 			elseif Image.mediaType(bytes) == nil then
-				add(findings, "invalid-image", vp, cp.name, "file is not a recognized image: " .. image.reference)
+				flag("invalid-image", cp.name, "file is not a recognized image: " .. image.reference)
 			elseif expectedSize ~= nil then
 				local width, height = Image.size(bytes)
 				if width ~= expectedSize.width or height ~= expectedSize.height then
-					add(
-						findings,
+					flag(
 						"viewport-size",
-						vp,
 						cp.name,
 						("got %sx%s, expected %dx%d (%s)"):format(
 							tostring(width),
@@ -124,7 +106,7 @@ local function inspectRun(saved: SavedRun.Saved, contract: Contract, findings: {
 	for _, name in contract.requiredCheckpoints or {} do
 		local cp = checkpointsByName[name]
 		if cp == nil or cp.image == nil or cp.image.reference == "" then
-			add(findings, "missing-checkpoint", vp, name, "required checkpoint image was not recorded")
+			flag("missing-checkpoint", name, "required checkpoint image was not recorded")
 		end
 	end
 
@@ -135,18 +117,16 @@ local function inspectRun(saved: SavedRun.Saved, contract: Contract, findings: {
 	for _, name in contract.requiredClips or {} do
 		local rec = clipsByName[name]
 		if rec == nil then
-			add(findings, "missing-clip", vp, name, "required clip was not recorded")
+			flag("missing-clip", name, "required clip was not recorded")
 		elseif rec.status ~= "completed" then
-			add(findings, "clip-incomplete", vp, name, "clip status is " .. rec.status)
+			flag("clip-incomplete", name, "clip status is " .. rec.status)
 		elseif rec.path == nil or rec.path == "" then
-			add(findings, "missing-file", vp, name, "clip has no file path")
+			flag("missing-file", name, "clip has no file path")
 		elseif not nonemptyFile(rec.path) then
-			add(findings, "missing-file", vp, name, "clip file missing or empty: " .. rec.path)
+			flag("missing-file", name, "clip file missing or empty: " .. rec.path)
 		elseif contract.minClipSeconds ~= nil and (rec.seconds == nil or rec.seconds < contract.minClipSeconds) then
-			add(
-				findings,
+			flag(
 				"clip-short",
-				vp,
 				name,
 				("clip duration %s s below %.2f s floor"):format(tostring(rec.seconds), contract.minClipSeconds)
 			)
@@ -160,25 +140,25 @@ local function inspectRun(saved: SavedRun.Saved, contract: Contract, findings: {
 	for _, name in contract.requiredChecks or {} do
 		local row = checksByName[name]
 		if row == nil then
-			add(findings, "missing-check", vp, name, "required check was not recorded")
+			flag("missing-check", name, "required check was not recorded")
 		elseif not row.ok then
-			add(findings, "failed-check", vp, name, if row.detail ~= "" then row.detail else "check failed")
+			flag("failed-check", name, if row.detail ~= "" then row.detail else "check failed")
 		end
 	end
 
 	if contract.limits ~= nil then
 		local judged = Metrics.report(saved.run.measurements, contract.limits)
 		for _, failure in judged.failures do
-			add(findings, "metric-limit", vp, saved.scenarioId, failure)
+			flag("metric-limit", saved.scenarioId, failure)
 		end
 	end
 
 	if contract.requireEvidence == true then
 		local evidence = saved.evidence
 		if evidence == nil or evidence == "" then
-			add(findings, "missing-evidence", vp, saved.path, "receipt has no evidence report path")
+			flag("missing-evidence", saved.path, "receipt has no evidence report path")
 		elseif not nonemptyFile(evidence) then
-			add(findings, "missing-evidence", vp, evidence, "evidence report missing or empty")
+			flag("missing-evidence", evidence, "evidence report missing or empty")
 		end
 	end
 end

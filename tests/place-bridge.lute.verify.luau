@@ -55,6 +55,17 @@ local function fake(handler: (string) -> (boolean, string), inline: boolean?): (
 	return execute, contexts
 end
 
+local function replies(name: string, inline: boolean, context: string, ok: boolean, text: string)
+	it(name, function()
+		local execute = fake(function(): (boolean, string)
+			return ok, text
+		end, inline)
+		local outcome = Bridge.call { execute = execute, context = context, text = "{}" }
+		expect(outcome.ok):toBe(ok)
+		expect(outcome.text):toBe(text)
+	end)
+end
+
 describe("place bridge", function()
 	it("sends a request to the chosen context and joins every segment of the reply", function()
 		local long = string.rep("x", Bridge.SEGMENT_BYTES + 5)
@@ -79,33 +90,15 @@ describe("place bridge", function()
 		expect(#contexts):toBe(1)
 	end)
 
-	it("reads a multi-segment reply after an answered request call", function()
-		local long = string.rep("y", Bridge.SEGMENT_BYTES + 5)
-		local execute = fake(function(): (boolean, string)
-			return true, long
-		end, true)
-		local outcome = Bridge.call { execute = execute, context = "Server", text = "{}" }
-		expect(outcome.ok):toBe(true)
-		expect(outcome.text):toBe(long)
-	end)
-
-	it("reports an inline module error with its message", function()
-		local execute = fake(function(): (boolean, string)
-			return false, "probe exploded"
-		end, true)
-		local outcome = Bridge.call { execute = execute, context = "Client", text = "{}" }
-		expect(outcome.ok):toBe(false)
-		expect(outcome.text):toBe "probe exploded"
-	end)
-
-	it("reports a module error with its message", function()
-		local execute = fake(function(): (boolean, string)
-			return false, "probe exploded"
-		end)
-		local outcome = Bridge.call { execute = execute, context = "Server", text = "{}" }
-		expect(outcome.ok):toBe(false)
-		expect(outcome.text):toBe "probe exploded"
-	end)
+	replies(
+		"reads a multi-segment reply after an answered request call",
+		true,
+		"Server",
+		true,
+		string.rep("y", Bridge.SEGMENT_BYTES + 5)
+	)
+	replies("reports an inline module error with its message", true, "Client", false, "probe exploded")
+	replies("reports a module error with its message", false, "Server", false, "probe exploded")
 
 	it("fails when the place has no bridge", function()
 		local outcome = Bridge.call {

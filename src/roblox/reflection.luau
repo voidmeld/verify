@@ -1,4 +1,5 @@
 --!strict
+local Names = require "./datatypes/names"
 local Environment = require "./environment"
 local Classes = require "./environment-classes"
 local Scheduler = require "./scheduler"
@@ -43,17 +44,7 @@ local ENUM_TYPES: { [string]: string } = {}
 local function isClass(v: unknown, exp: string): boolean
 	return v == nil or (Environment.isInstance(v) and Environment.assertInstance(v):IsA(exp))
 end
-local NUMERIC = {
-	float = true,
-	double = true,
-	int = true,
-	int64 = true,
-	number = true,
-	Float32 = true,
-	Float64 = true,
-	Int32 = true,
-	Int64 = true,
-}
+local NUMERIC = Names.setOf "float double int int64 number Float32 Float64 Int32 Int64"
 
 local function mergeMap<V>(base: { [string]: V }?, extra: { [string]: V }?): { [string]: V }
 	local out: { [string]: V } = if base then table.clone(base) else {}

@@ -93,8 +93,11 @@ local Vector3int16ValueMeta: {
 
 export type Vector3int16Value = typeof(setmetatable(Vector3int16ValueFields, Vector3int16ValueMeta))
 
-type Components = { X: number, Y: number, Z: number?, [unknown]: unknown }
 type Methods = { [unknown]: unknown }
+type Build<V> = (x: number, y: number, z: number) -> V
+type Expect<V> = (value: unknown, position: number) -> V
+type Combine = (number, number) -> number
+type Scalars = "none" | "right" | "both"
 
 local DEFAULT_EPSILON = 1e-5
 
@@ -130,18 +133,22 @@ local function make3(x: number, y: number, z: number): Vector3Value
 	return Names.make(Vector3Kind, { X = f32(x), Y = f32(y), Z = f32(z) })
 end
 
-local function xy(value: unknown): (number, number)
-	local f = Names.fields(value)
-	local x, y = f.X, f.Y
-	assert(type(x) == "number" and type(y) == "number")
-	return x, y
+local function makeInt2(x: number, y: number): Vector2int16Value
+	return Names.make(Vector2int16Kind, { X = Float.int16(x), Y = Float.int16(y) })
 end
 
-local function xyz(value: unknown): (number, number, number)
-	local f = Names.fields(value)
-	local x, y, z = f.X, f.Y, f.Z
-	assert(type(x) == "number" and type(y) == "number" and type(z) == "number")
-	return x, y, z
+local function makeInt3(x: number, y: number, z: number): Vector3int16Value
+	return Names.make(Vector3int16Kind, { X = Float.int16(x), Y = Float.int16(y), Z = Float.int16(z) })
+end
+
+local function components(value: unknown): (number, number, number)
+	local fields = Names.fields(value)
+	local x, y, z = fields.X, fields.Y, rawget(fields, "Z")
+	assert(type(x) == "number" and type(y) == "number")
+	if type(z) == "number" then
+		return x, y, z
+	end
+	return x, y, 0
 end
 
 local function expect2(value: unknown, position: number): Vector2Value
@@ -158,47 +165,49 @@ local function expect3(value: unknown, position: number): Vector3Value
 	return cast3(value)
 end
 
-local methods2: Methods = {}
-local methods3: Methods = {}
-
 local function lerp(a: number, b: number, alpha: number): number
 	return a + f32(f32(b - a) * alpha)
 end
 
-local function each2(v: Vector2Value, map: (number) -> number): Vector2Value
-	return make2(map(v.X), map(v.Y))
-end
-
-local function each3(v: Vector3Value, map: (number) -> number): Vector3Value
-	return make3(map(v.X), map(v.Y), map(v.Z))
-end
-
-local function fold2(v: Vector2Value, others: { unknown }, pick: (number, number) -> number): Vector2Value
-	local x, y = v.X, v.Y
-	for index, other in others do
-		local vector = expect2(other, index + 1)
-		x = pick(x, vector.X)
-		y = pick(y, vector.Y)
+local function sharedMethods<V>(build: Build<V>, expect: Expect<V>): Methods
+	local methods: Methods = {
+		Lerp = function(self: V, goal: unknown, alpha: number): V
+			local bx, by, bz = components(expect(goal, 1))
+			local ax, ay, az = components(self)
+			local t = f32(alpha)
+			return build(lerp(ax, bx, t), lerp(ay, by, t), lerp(az, bz, t))
+		end,
+		FuzzyEq = function(self: V, other: unknown, epsilon: number?): boolean
+			local bx, by, bz = components(expect(other, 1))
+			local ax, ay, az = components(self)
+			local limit = checkEpsilon(epsilon)
+			return fuzzy(ax, bx, limit) and fuzzy(ay, by, limit) and fuzzy(az, bz, limit)
+		end,
+	}
+	local unary: { [string]: (number) -> number } =
+		{ Abs = math.abs, Ceil = math.ceil, Floor = math.floor, Sign = sign }
+	for name, map in unary do
+		methods[name] = function(self: V): V
+			local x, y, z = components(self)
+			return build(map(x), map(y), map(z))
+		end
 	end
-	return make2(x, y)
-end
-
-local function fold3(v: Vector3Value, others: { unknown }, pick: (number, number) -> number): Vector3Value
-	local x, y, z = v.X, v.Y, v.Z
-	for index, other in others do
-		local vector = expect3(other, index + 1)
-		x = pick(x, vector.X)
-		y = pick(y, vector.Y)
-		z = pick(z, vector.Z)
+	local extrema: { [string]: Combine } = { Max = math.max, Min = math.min }
+	for name, pick in extrema do
+		methods[name] = function(self: V, ...: unknown): V
+			local x, y, z = components(self)
+			for index, other in { ... } do
+				local ox: number, oy: number, oz: number = components(expect(other, index + 1))
+				x, y, z = pick(x, ox), pick(y, oy), pick(z, oz)
+			end
+			return build(x, y, z)
+		end
 	end
-	return make3(x, y, z)
+	return methods
 end
 
-function methods2.Lerp(self: Vector2Value, goal: unknown, alpha: number): Vector2Value
-	local target = expect2(goal, 1)
-	local t = f32(alpha)
-	return make2(lerp(self.X, target.X, t), lerp(self.Y, target.Y, t))
-end
+local methods2 = sharedMethods(make2, expect2)
+local methods3 = sharedMethods(make3, expect3)
 
 function methods2.Dot(self: Vector2Value, other: unknown): number
 	local vector = expect2(other, 1)
@@ -210,45 +219,10 @@ function methods2.Cross(self: Vector2Value, other: unknown): number
 	return f32(self.X * vector.Y - self.Y * vector.X)
 end
 
-local function componentMethods<V>(
-	methods: Methods,
-	each: (V, (number) -> number) -> V,
-	fold: (V, { unknown }, (number, number) -> number) -> V
-)
-	local unary: { [string]: (number) -> number } =
-		{ Abs = math.abs, Ceil = math.ceil, Floor = math.floor, Sign = sign }
-	for name, map in unary do
-		methods[name] = function(value: V): V
-			return each(value, map)
-		end
-	end
-	local extrema: { [string]: (number, number) -> number } = { Max = math.max, Min = math.min }
-	for name, pick in extrema do
-		methods[name] = function(value: V, ...: unknown): V
-			return fold(value, { ... }, pick)
-		end
-	end
-end
-
-componentMethods(methods2, each2, fold2)
-componentMethods(methods3, each3, fold3)
-
 function methods2.Angle(self: Vector2Value, other: unknown, isSigned: boolean?): number
 	local vector = expect2(other, 1)
 	local angle = math.atan2(self.X * vector.Y - self.Y * vector.X, self.X * vector.X + self.Y * vector.Y)
 	return f32(if isSigned then angle else math.abs(angle))
-end
-
-function methods2.FuzzyEq(self: Vector2Value, other: unknown, epsilon: number?): boolean
-	local vector = expect2(other, 1)
-	local limit = checkEpsilon(epsilon)
-	return fuzzy(self.X, vector.X, limit) and fuzzy(self.Y, vector.Y, limit)
-end
-
-function methods3.Lerp(self: Vector3Value, goal: unknown, alpha: number): Vector3Value
-	local target = expect3(goal, 1)
-	local t = f32(alpha)
-	return make3(lerp(self.X, target.X, t), lerp(self.Y, target.Y, t), lerp(self.Z, target.Z, t))
 end
 
 function methods3.Dot(self: Vector3Value, other: unknown): number
@@ -274,97 +248,34 @@ function methods3.Angle(self: Vector3Value, other: unknown, axis: unknown?): num
 	return f32(angle)
 end
 
-function methods3.FuzzyEq(self: Vector3Value, other: unknown, epsilon: number?): boolean
-	local v = expect3(other, 1)
-	local limit = checkEpsilon(epsilon)
-	return fuzzy(self.X, v.X, limit) and fuzzy(self.Y, v.Y, limit) and fuzzy(self.Z, v.Z, limit)
-end
-
-Vector2Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "x" then
-		return fields.X
-	elseif key == "y" then
-		return fields.Y
+local function reader<V>(kind: Names.Behavior, methods: Methods, build: Build<V>)
+	local axes: { [unknown]: string } = { x = "X", y = "Y" }
+	if kind == Vector3Kind then
+		axes.z = "Z"
 	end
-	local method = methods2[key]
-	if method ~= nil then
-		return method
-	elseif key == "Magnitude" then
-		local x, y = xy(fields)
-		return f32(math.sqrt(x * x + y * y))
-	elseif key == "Unit" then
-		local x, y = xy(fields)
-		local inverse = f32(1 / f32(math.sqrt(x * x + y * y)))
-		return make2(x * inverse, y * inverse)
-	end
-	return Names.invalid(key, "Vector2")
-end
-
-Vector3Kind.fields.__index = function(fields: Names.Fields, key: unknown): unknown
-	if key == "x" then
-		return fields.X
-	elseif key == "y" then
-		return fields.Y
-	elseif key == "z" then
-		return fields.Z
-	end
-	local method = methods3[key]
-	if method ~= nil then
-		return method
-	elseif key == "Magnitude" then
-		local x, y, z = xyz(fields)
-		return f32(math.sqrt(x * x + y * y + z * z))
-	elseif key == "Unit" then
-		local x, y, z = xyz(fields)
-		local inverse = f32(1 / f32(math.sqrt(x * x + y * y + z * z)))
-		return make3(x * inverse, y * inverse, z * inverse)
-	end
-	return Names.invalid(key, "Vector3")
-end
-
-type Combine = (number, number) -> number
-
-local function combine2(name: string, combine: Combine, scalars: boolean, leftScalars: boolean)
-	return function(left: unknown, right: unknown): Vector2Value
-		local leftIs, rightIs = Names.is(left, Vector2Kind), Names.is(right, Vector2Kind)
-		if leftIs and rightIs then
-			local ax, ay = xy(left)
-			local bx, by = xy(right)
-			return make2(combine(ax, bx), combine(ay, by))
-		elseif leftIs and scalars and type(right) == "number" then
-			local ax, ay = xy(left)
-			local s = f32(right)
-			return make2(combine(ax, s), combine(ay, s))
-		elseif rightIs and leftScalars and type(left) == "number" then
-			local s = f32(left)
-			local bx, by = xy(right)
-			return make2(combine(s, bx), combine(s, by))
-		elseif leftIs and not scalars then
-			return Names.argument(2, "Vector2", right)
+	return function(fields: Names.Fields, key: unknown): unknown
+		local axis = axes[key]
+		if axis ~= nil then
+			return fields[axis]
 		end
-		return Names.arithmetic(name, left, right)
+		local method = methods[key]
+		if method ~= nil then
+			return method
+		elseif key == "Magnitude" or key == "Unit" then
+			local x, y, z = components(fields)
+			local magnitude = f32(math.sqrt(x * x + y * y + z * z))
+			if key == "Magnitude" then
+				return magnitude
+			end
+			local inverse = f32(1 / magnitude)
+			return build(x * inverse, y * inverse, z * inverse)
+		end
+		return Names.invalid(key, kind.name)
 	end
 end
 
-local function combine3(name: string, combine: Combine, scalars: boolean, leftScalars: boolean)
-	return function(left: unknown, right: unknown): Vector3Value
-		local leftIs, rightIs = Names.is(left, Vector3Kind), Names.is(right, Vector3Kind)
-		if leftIs and rightIs then
-			local ax, ay, az = xyz(left)
-			local bx, by, bz = xyz(right)
-			return make3(combine(ax, bx), combine(ay, by), combine(az, bz))
-		elseif leftIs and scalars and type(right) == "number" then
-			local ax, ay, az = xyz(left)
-			local s = f32(right)
-			return make3(combine(ax, s), combine(ay, s), combine(az, s))
-		elseif rightIs and leftScalars and type(left) == "number" then
-			local s = f32(left)
-			local bx, by, bz = xyz(right)
-			return make3(combine(s, bx), combine(s, by), combine(s, bz))
-		end
-		return Names.arithmetic(name, left, right)
-	end
-end
+Vector2Kind.fields.__index = reader(Vector2Kind, methods2, make2)
+Vector3Kind.fields.__index = reader(Vector3Kind, methods3, make3)
 
 local function add(a: number, b: number): number
 	return a + b
@@ -382,159 +293,67 @@ local function floorDivide(a: number, b: number): number
 	return math.floor(f32(a / b))
 end
 
-Vector2Kind.meta.__add = combine2("add", add, false, false)
-Vector2Kind.meta.__sub = combine2("sub", subtract, false, false)
-Vector2Kind.meta.__mul = combine2("mul", multiply, true, true)
-Vector2Kind.meta.__div = combine2("div", divide, true, true)
-Vector2Kind.meta.__idiv = combine2("idiv", floorDivide, true, false)
-Vector2Kind.meta.__unm = function(v: Vector2Value): Vector2Value
-	return make2(-v.X, -v.Y)
+local function operators<V>(kind: Names.Behavior, build: Build<V>)
+	local integral = kind.quoted
+	local function operator(name: string, combine: Combine, scalars: Scalars, namesArgument: boolean)
+		kind.meta["__" .. name] = function(left: unknown, right: unknown): V
+			local leftIs, rightIs = Names.is(left, kind), Names.is(right, kind)
+			if leftIs and rightIs then
+				local ax, ay, az = components(left)
+				local bx, by, bz = components(right)
+				return build(combine(ax, bx), combine(ay, by), combine(az, bz))
+			elseif leftIs and scalars ~= "none" and type(right) == "number" then
+				local x, y, z = components(left)
+				local scalar = if integral then right else f32(right)
+				return build(combine(x, scalar), combine(y, scalar), combine(z, scalar))
+			elseif rightIs and scalars == "both" and type(left) == "number" then
+				local x, y, z = components(right)
+				local scalar = f32(left)
+				return build(combine(scalar, x), combine(scalar, y), combine(scalar, z))
+			elseif leftIs and namesArgument then
+				return Names.argument(2, kind.name, right)
+			end
+			return Names.arithmetic(name, left, right)
+		end
+	end
+	local sides: Scalars = if integral then "right" else "both"
+	operator("add", add, "none", kind ~= Vector3Kind)
+	operator("sub", subtract, "none", kind ~= Vector3Kind)
+	operator("mul", multiply, sides, integral)
+	operator("div", divide, sides, integral)
+	if not integral then
+		operator("idiv", floorDivide, "right", false)
+	end
+	kind.meta.__unm = function(value: unknown): V
+		local x, y, z = components(value)
+		return build(-x, -y, -z)
+	end
+	kind.meta.__eq = function(left: unknown, right: unknown): boolean
+		if not Names.is(left, kind) or not Names.is(right, kind) then
+			return false
+		end
+		local ax, ay, az = components(left)
+		local bx, by, bz = components(right)
+		return ax == bx and ay == by and az == bz
+	end
 end
-Vector2Kind.meta.__eq = function(a: Vector2Value, b: Vector2Value): boolean
-	return a.X == b.X and a.Y == b.Y
-end
+
+operators(Vector2Kind, make2)
+operators(Vector3Kind, make3)
+operators(Vector2int16Kind, makeInt2)
+operators(Vector3int16Kind, makeInt3)
+
 Vector2Kind.meta.__tostring = function(v: Vector2Value): string
 	return Float.general(v.X, 9, true) .. ", " .. Float.general(v.Y, 9, true)
-end
-
-local function fastMake3(x: number, y: number, z: number): Vector3Value
-	return make3(x, y, z)
-end
-
-Vector3Kind.meta.__add = function(left: unknown, right: unknown): Vector3Value
-	if
-		type(left) == "userdata"
-		and getmetatable(left) == Vector3Kind
-		and type(right) == "userdata"
-		and getmetatable(right) == Vector3Kind
-	then
-		local ax, ay, az = xyz(left)
-		local bx, by, bz = xyz(right)
-		return fastMake3(ax + bx, ay + by, az + bz)
-	end
-	return Names.arithmetic("add", left, right)
-end
-Vector3Kind.meta.__sub = function(left: unknown, right: unknown): Vector3Value
-	if
-		type(left) == "userdata"
-		and getmetatable(left) == Vector3Kind
-		and type(right) == "userdata"
-		and getmetatable(right) == Vector3Kind
-	then
-		local ax, ay, az = xyz(left)
-		local bx, by, bz = xyz(right)
-		return fastMake3(ax - bx, ay - by, az - bz)
-	end
-	return Names.arithmetic("sub", left, right)
-end
-Vector3Kind.meta.__mul = function(left: unknown, right: unknown): Vector3Value
-	local leftIs = type(left) == "userdata" and getmetatable(left) == Vector3Kind
-	local rightIs = type(right) == "userdata" and getmetatable(right) == Vector3Kind
-	if leftIs and type(right) == "number" then
-		local ax, ay, az = xyz(left)
-		local s = f32(right)
-		return fastMake3(ax * s, ay * s, az * s)
-	elseif leftIs and rightIs then
-		local ax, ay, az = xyz(left)
-		local bx, by, bz = xyz(right)
-		return fastMake3(ax * bx, ay * by, az * bz)
-	elseif rightIs and type(left) == "number" then
-		local s = f32(left)
-		local bx, by, bz = xyz(right)
-		return fastMake3(s * bx, s * by, s * bz)
-	end
-	return Names.arithmetic("mul", left, right)
-end
-Vector3Kind.meta.__div = combine3("div", divide, true, true)
-Vector3Kind.meta.__idiv = combine3("idiv", floorDivide, true, false)
-Vector3Kind.meta.__unm = function(v: Vector3Value): Vector3Value
-	return make3(-v.X, -v.Y, -v.Z)
-end
-Vector3Kind.meta.__eq = function(a: Vector3Value, b: Vector3Value): boolean
-	return a.X == b.X and a.Y == b.Y and a.Z == b.Z
 end
 Vector3Kind.meta.__tostring = function(v: Vector3Value): string
 	return Float.shortest(v.X) .. ", " .. Float.shortest(v.Y) .. ", " .. Float.shortest(v.Z)
 end
-
-local function makeInt2(x: number, y: number): Vector2int16Value
-	return Names.make(Vector2int16Kind, { X = Float.int16(x), Y = Float.int16(y) })
+Vector2int16Kind.meta.__tostring = function(v: Vector2int16Value): string
+	return ("%d, %d"):format(v.X, v.Y)
 end
-
-local function makeInt3(x: number, y: number, z: number): Vector3int16Value
-	return Names.make(Vector3int16Kind, { X = Float.int16(x), Y = Float.int16(y), Z = Float.int16(z) })
-end
-
-local function components(value: unknown): Components
-	local fields = Names.fields(value)
-	local x, y, z = fields.X, fields.Y, fields.Z
-	assert(type(x) == "number" and type(y) == "number")
-	return { X = x, Y = y, Z = if type(z) == "number" then z else nil }
-end
-
-local function integer(
-	owner: string,
-	kind: Names.Behavior,
-	build: (Components) -> unknown,
-	operation: string,
-	combine: Combine,
-	scalars: boolean
-)
-	return function(left: unknown, right: unknown): unknown
-		if not Names.is(left, kind) then
-			return Names.arithmetic(operation, left, right)
-		end
-		local a = components(left)
-		if Names.is(right, kind) then
-			local b = components(right)
-			return build {
-				X = combine(a.X, b.X),
-				Y = combine(a.Y, b.Y),
-				Z = if a.Z ~= nil then combine(a.Z, b.Z or 0) else nil,
-			}
-		elseif scalars and type(right) == "number" then
-			return build {
-				X = combine(a.X, right),
-				Y = combine(a.Y, right),
-				Z = if a.Z ~= nil then combine(a.Z, right) else nil,
-			}
-		end
-		return Names.argument(2, owner, right)
-	end
-end
-
-local function build2(components: Components): unknown
-	return makeInt2(components.X, components.Y)
-end
-
-local function build3(components: Components): unknown
-	return makeInt3(components.X, components.Y, components.Z or 0)
-end
-
-for _, entry in
-	{
-		{ owner = "Vector2int16", kind = Vector2int16Kind, build = build2 },
-		{ owner = "Vector3int16", kind = Vector3int16Kind, build = build3 },
-	}
-do
-	local kind = entry.kind
-	local metatable = kind.meta
-	metatable.__add = integer(entry.owner, kind, entry.build, "add", add, false)
-	metatable.__sub = integer(entry.owner, kind, entry.build, "sub", subtract, false)
-	metatable.__mul = integer(entry.owner, kind, entry.build, "mul", multiply, true)
-	metatable.__div = integer(entry.owner, kind, entry.build, "div", divide, true)
-	metatable.__unm = function(value: unknown): unknown
-		local v = components(value)
-		return entry.build { X = -v.X, Y = -v.Y, Z = if v.Z ~= nil then -v.Z else nil }
-	end
-	metatable.__eq = function(left: unknown, right: unknown): boolean
-		local a, b = components(left), components(right)
-		return a.X == b.X and a.Y == b.Y and a.Z == b.Z
-	end
-	metatable.__tostring = function(value: unknown): string
-		local v = components(value)
-		return if v.Z ~= nil then ("%d, %d, %d"):format(v.X, v.Y, v.Z) else ("%d, %d"):format(v.X, v.Y)
-	end
+Vector3int16Kind.meta.__tostring = function(v: Vector3int16Value): string
+	return ("%d, %d, %d"):format(v.X, v.Y, v.Z)
 end
 
 local Vector2 = {

@@ -4,6 +4,9 @@ local Benchmark = require "../../src/benchmark"
 
 local Verify = require "../../src/core"
 
+local Test = require "../harness"
+local expect = Test.expect
+
 export type Timeline = { now: number, calls: number }
 
 export type Extra = {
@@ -13,6 +16,7 @@ export type Extra = {
 	acceptedBaselines: { string }?,
 	yardstick: Benchmark.Yardstick?,
 	deadlineSeconds: number?,
+	host: Benchmark.Host?,
 	budget: { p50: number?, p95: number?, p99: number?, maximum: number? }?,
 }
 
@@ -49,6 +53,7 @@ local function spec(line: Timeline, durations: { number }, extra: Extra?): Bench
 		acceptedBaselines = more.acceptedBaselines,
 		yardstick = more.yardstick,
 		deadlineSeconds = more.deadlineSeconds,
+		host = more.host,
 	}
 	return result
 end
@@ -71,4 +76,34 @@ local function makeBaseline(value: number?, tolerance: number?, yardstick: numbe
 	}
 end
 
-return { timeline = timeline, frozen = frozen, spec = spec, execute = execute, makeBaseline = makeBaseline }
+local function lab(name: string, samples: number, warmup: number?, scope: Benchmark.WarmupScope?): Benchmark.Spec
+	return {
+		name = name,
+		unit = "milliseconds",
+		warmup = warmup or 0,
+		warmupScope = scope,
+		samples = samples,
+		environment = { observed = "lab" },
+		workload = function() end,
+	}
+end
+
+local function refuses<A...>(callback: (A...) -> ...unknown, ...: A...)
+	expect((pcall(callback, ...))):toBe(false)
+end
+
+local function failedWith(result: Verify.CaseResult, needle: string)
+	expect(result.status):toEqual "failed"
+	expect(result.failures[1].message):toContain(needle)
+end
+
+return {
+	timeline = timeline,
+	frozen = frozen,
+	spec = spec,
+	execute = execute,
+	makeBaseline = makeBaseline,
+	lab = lab,
+	refuses = refuses,
+	failedWith = failedWith,
+}

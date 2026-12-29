@@ -1,18 +1,13 @@
 --!strict
 
 local Test = require "./harness"
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Rows = require "../src/scenario/reported-rows"
 local Scenario = require "../src/scenario"
 
 local Checks, Metrics = Scenario.checks, Scenario.metrics
-
-local function refusal(work: () -> ()): string
-	local ok, reason: unknown = pcall(work)
-	expect(ok):toBe(false)
-	return tostring(reason)
-end
 
 local function rowOf(verdict: Scenario.CheckVerdict, name: string): Scenario.CheckRow
 	for _, row in verdict.rows do
@@ -85,30 +80,21 @@ describe("metric limits in both directions", function()
 		expect(Metrics.report(Metrics.reduceAll({ gap = samples }, { gap = 9999 }), { gap = { over = 0 } }).ok):toBe(
 			true
 		)
-		expect(refusal(function()
-			Metrics.reduce(samples, math.nan)
-		end)):toContain "finite"
+		throws("finite", Metrics.reduce, samples, math.nan)
 	end)
 
 	it("refuses the same limits as a declaration", function()
 		local typo: { [string]: number } = { maximum = 3 }
-		expect(refusal(function()
-			Metrics.report({}, { gap = typo })
-		end)):toContain "metric gap has an unknown limit maximum"
-		expect(refusal(function()
-			Metrics.report({}, { gap = { min = 2, max = 1 } })
-		end)):toContain "metric gap has a min above its max"
-		expect(refusal(function()
-			Metrics.judge("gap", Metrics.reduce { 1 }, { count = 1.5 })
-		end)):toContain "metric gap count must be a whole number"
+		throws("metric gap has an unknown limit maximum", Metrics.report, {}, { gap = typo })
+		throws("metric gap has a min above its max", Metrics.report, {}, { gap = { min = 2, max = 1 } })
+		local fraction: Scenario.MetricLimit = { count = 1.5 }
+		throws("metric gap count must be a whole number", Metrics.judge, "gap", Metrics.reduce { 1 }, fraction)
 	end)
 
 	it("decodes published summaries and refuses a malformed one", function()
 		local decoded = Metrics.decode(Metrics.reduceAll { hits = { 2 } })
 		expect(decoded.hits.min):toBe(2)
-		expect(refusal(function()
-			Metrics.decode { hits = { count = 1 } }
-		end)):toContain "hits is not a metric summary"
+		throws("hits is not a metric summary", Metrics.decode, { hits = { count = 1 } })
 	end)
 end)
 
@@ -226,28 +212,17 @@ describe("declared scenario checks", function()
 	end)
 
 	it("refuses a declaration that could never fail or that has a mistyped limit", function()
-		expect(refusal(function()
-			Checks.define { limits = { idle = {} } }
-		end)):toContain "check idle has no limits"
-		expect(refusal(function()
-			Checks.define {}
-		end)):toContain "at least one check"
-		expect(refusal(function()
-			Checks.define { reported = { "a", "a" } }
-		end)):toContain "twice"
-		expect(refusal(function()
-			Checks.define { limits = { gap = { studs = { min = 2, max = 1 } } } }
-		end)):toContain "min above its max"
-		expect(refusal(function()
-			Checks.define { limits = { gap = { studs = { max = math.nan } } } }
-		end)):toContain "finite"
-		expect(refusal(function()
-			Checks.define { limits = { gap = { studs = { count = 1.5 } } } }
-		end)):toContain "whole number"
+		local function refused(reason: string, declaration: Scenario.CheckDeclaration)
+			throws(reason, Checks.define, declaration)
+		end
+		refused("check idle has no limits", { limits = { idle = {} } })
+		refused("at least one check", {})
+		refused("twice", { reported = { "a", "a" } })
+		refused("min above its max", { limits = { gap = { studs = { min = 2, max = 1 } } } })
+		refused("finite", { limits = { gap = { studs = { max = math.nan } } } })
+		refused("whole number", { limits = { gap = { studs = { count = 1.5 } } } })
 		local typo: { [string]: number } = { maximum = 3 }
-		expect(refusal(function()
-			Checks.define { limits = { gap = { studs = typo } } }
-		end)):toContain "unknown limit maximum"
+		refused("unknown limit maximum", { limits = { gap = { studs = typo } } })
 	end)
 end)
 

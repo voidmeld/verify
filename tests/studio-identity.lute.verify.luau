@@ -2,6 +2,7 @@
 
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local throws = require("./brief").throws
 local Lute = require "../src/lute"
 local Identity = require "../src/lute/studio-identity"
 describe("Studio place identity", function()
@@ -48,25 +49,22 @@ describe("Studio place identity", function()
 			{ placeId = "1", universeId = 2 },
 		}
 		for _, value in inputs do
-			local ok = pcall(Identity.read, value)
-			expect(ok):toBe(false)
+			expect((pcall(Identity.read, value))):toBe(false)
 		end
 	end)
 	it("refuses identity mutation on a borrowed Studio", function()
-		local ok, problem = pcall(function()
+		throws("launched disposable", function()
 			Lute.studio.run {
 				identity = { placeId = 123, universeId = 456 },
 				attach = {
 					studioId = "never-open",
-					authorize = function()
+					authorize = function(): Lute.StudioAuthorization
 						return { ok = false, reason = "No action" }
 					end,
 				},
 				code = "return nil",
 			}
 		end)
-		expect(ok):toBe(false)
-		expect(string.find(tostring(problem), "launched disposable", 1, true) ~= nil):toBe(true)
 	end)
 end)
 

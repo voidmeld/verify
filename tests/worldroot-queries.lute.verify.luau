@@ -1,156 +1,83 @@
 --!strict
 
 local Test = require "./harness"
+local Brief = require "./brief"
 local describe, it, expect = Test.describe, Test.it, Test.expect
-local Lute = require "../src/lute"
 local F = require "./lib/place-fixture"
+local Q = require "./lib/query-world"
 local D = require "../src/roblox/datatypes"
 local E = require "../src/roblox/environment"
 local Frames = require "../src/roblox/datatypes/cframe"
 local Vectors = require "../src/roblox/datatypes/vector"
-type Instance = E.Instance
-type Vector = D.Vector3Value
-local V, CF, cast, overlap, close = D.Vector3, D.CFrame, F.cast, F.overlap, F.near
-local refused = F.refused
+local V, CF, close, throws = D.Vector3, D.CFrame, F.near, Brief.throws
 
-for _, method in
-	{
-		"Raycast",
-		"Blockcast",
-		"Spherecast",
-		"Shapecast",
-		"GetPartBoundsInBox",
-		"GetPartBoundsInRadius",
-		"GetPartsInPart",
+local function probe(source: E.Instance, radius: number, direction: D.Vector3Value?): Q.Probe
+	return {
+		source = source,
+		frame = Frames.expect(source.CFrame, 1),
+		size = Vectors.expect3(source.Size, 1),
+		radius = radius,
+		direction = direction,
 	}
-do
+end
+
+for _, method in Q.METHODS do
 	it(method .. " respects collision groups and isolates nested WorldModels", function()
-		local engine = Lute.fixture.bridge().placeEngine()
-		local world = engine.service "Workspace"
-		local physics = engine.service "PhysicsService"
-		local register = engine.environment.method(physics, "RegisterCollisionGroup")
-		local set = engine.environment.method(physics, "CollisionGroupSetCollidable")
-		register(physics, "Sensor")
-		register(physics, "Hidden")
-		set(physics, "Sensor", "Hidden", false)
-		local target = engine.newInstance "Part"
-		target.CFrame, target.Size, target.CollisionGroup, target.Parent = CF.identity, V.one * 2, "Hidden", world
-		local source = engine.newInstance "Part"
-		source.CFrame, source.Size, source.Parent = CF.new(0, 10, 0), V.one, world
-		local model = engine.newInstance "WorldModel"
-		model.Parent = world
-		local nested = engine.newInstance "Part"
-		nested.CFrame, nested.Size, nested.Parent = CF.new(0, 5, 0), V.one * 2, model
-		local rayParams, overlapParams = D.RaycastParams.new(), D.OverlapParams.new()
-		rayParams.CollisionGroup, overlapParams.CollisionGroup = "Sensor", "Sensor"
-		rayParams.ExcludeInstances, overlapParams.ExcludeInstances = { source }, { source }
+		local w = Q.open()
+		local set = w.registerGroups()
+		local target = w.part(V.one * 2)
+		target.CollisionGroup = "Hidden"
+		local source = w.part(V.one, CF.new(0, 10, 0))
+		local model = w.engine.newInstance "WorldModel"
+		model.Parent = w.world
+		local nested = w.part(V.one * 2, CF.new(0, 5, 0), model)
+		local params = if Q.isCast(method) then D.RaycastParams.new() else D.OverlapParams.new()
+		params.CollisionGroup, params.ExcludeInstances = "Sensor", { source }
+		local shape = probe(source, 1, V.new(0, -20, 0))
+		if not Q.isCast(method) then
+			shape.frame = CF.identity
+		end
 		local function query(): number
-			local direction = V.new(0, -20, 0)
-			if method == "Raycast" then
-				return if cast(engine.environment, world, "Raycast")(world, V.new(0, 10, 0), direction, rayParams)
-					then 1
-					else 0
-			elseif method == "Blockcast" then
-				return if cast(engine.environment, world, "Blockcast")(
-						world,
-						CF.new(0, 10, 0),
-						V.one,
-						direction,
-						rayParams
-					)
-					then 1
-					else 0
-			elseif method == "Spherecast" then
-				return if cast(engine.environment, world, "Spherecast")(
-						world,
-						V.new(0, 10, 0),
-						1,
-						direction,
-						rayParams
-					)
-					then 1
-					else 0
-			elseif method == "Shapecast" then
-				return if cast(engine.environment, world, "Shapecast")(world, source, direction, rayParams)
-					then 1
-					else 0
-			elseif method == "GetPartBoundsInBox" then
-				return #overlap(engine.environment, world, "GetPartBoundsInBox")(
-					world,
-					CF.identity,
-					V.one,
-					overlapParams
-				)
-			elseif method == "GetPartBoundsInRadius" then
-				return #overlap(engine.environment, world, "GetPartBoundsInRadius")(world, V.zero, 1, overlapParams)
+			if Q.isCast(method) then
+				return if w.cast(method, Q.arguments(method, shape, params)) then 1 else 0
+			elseif method == "GetPartsInPart" then
+				source.CFrame = CF.identity
 			end
-			source.CFrame = CF.identity
-			return #overlap(engine.environment, world, "GetPartsInPart")(world, source, overlapParams)
+			return #w.overlap(method, Q.arguments(method, shape, params))
 		end
 		expect(query()):toBe(0)
-		set(physics, "Hidden", "Sensor", true)
+		set("Hidden", "Sensor", true)
 		expect(query()):toBe(1)
-		set(physics, "Sensor", "Hidden", false)
-		rayParams.BruteForceAllSlow, overlapParams.BruteForceAllSlow = true, true
+		set("Sensor", "Hidden", false)
+		params.BruteForceAllSlow = true
 		expect(query()):toBe(1)
-		rayParams.BruteForceAllSlow, overlapParams.BruteForceAllSlow = false, false
-		rayParams.CollisionGroup, overlapParams.CollisionGroup = "Unregistered", "Unregistered"
+		params.BruteForceAllSlow, params.CollisionGroup = false, "Unregistered"
 		expect(query()):toBe(1)
-		local nestedRay = cast(engine.environment, model, "Raycast")
+		local nestedRay = F.cast(w.env, model, "Raycast")
 		expect(assert(nestedRay(model, V.new(0, 10, 0), V.new(0, -20, 0))).Instance):toBe(nested)
-		local independent = Lute.fixture.bridge().placeEngine()
-		local otherPhysics = independent.service "PhysicsService"
-		expect(independent.environment.method(otherPhysics, "IsCollisionGroupRegistered")(otherPhysics, "Hidden")):toBe(
-			false
-		)
+		local independent = Q.open()
+		local physics = independent.engine.service "PhysicsService"
+		expect(independent.env.method(physics, "IsCollisionGroupRegistered")(physics, "Hidden")):toBe(false)
 	end)
 end
 
-for _, method in { "Raycast", "Blockcast", "Spherecast", "Shapecast" } do
+for _, method in Q.CASTS do
 	describe(method, function()
 		local function fixture()
-			local engine = Lute.fixture.bridge().placeEngine()
-			local world = engine.service "Workspace"
-			local folder = engine.newInstance "Folder"
-			folder.Parent = world
-			local target = engine.newInstance "Part"
-			target.Size, target.CFrame, target.Parent = V.new(10, 2, 10), CF.new(0, 0, 0), folder
-			local source = engine.newInstance "Part"
-			source.Size, source.CFrame, source.Parent = V.new(2, 2, 2), CF.new(0, 10, 0), world
-			local function query(params: D.RaycastParamsValue?, direction: Vector?): F.Hit?
-				local d = direction or V.new(0, -20, 0)
-				if method == "Raycast" then
-					return cast(engine.environment, world, "Raycast")(
-						world,
-						Frames.expect(source.CFrame, 1).Position,
-						d,
-						params
-					)
-				elseif method == "Blockcast" then
-					return cast(engine.environment, world, "Blockcast")(
-						world,
-						Frames.expect(source.CFrame, 1),
-						Vectors.expect3(source.Size, 1),
-						d,
-						params
-					)
-				elseif method == "Spherecast" then
-					return cast(engine.environment, world, "Spherecast")(
-						world,
-						Frames.expect(source.CFrame, 1).Position,
-						1,
-						d,
-						params
-					)
-				end
-				return cast(engine.environment, world, "Shapecast")(world, source, d, params)
+			local w = Q.open()
+			local folder = w.engine.newInstance "Folder"
+			folder.Parent = w.world
+			local target = w.part(V.new(10, 2, 10), CF.new(0, 0, 0), folder)
+			local source = w.part(V.new(2, 2, 2), CF.new(0, 10, 0))
+			local function query(params: D.RaycastParamsValue?, direction: D.Vector3Value?): F.Hit?
+				return w.cast(method, Q.arguments(method, probe(source, 1, direction or V.new(0, -20, 0)), params))
 			end
 			local params = D.RaycastParams.new()
 			params.ExcludeInstances = { source }
-			return engine, world, target, source, folder, query, params
+			return target, source, folder, query, params, w.engine
 		end
 		it("returns nearest rotated surface geometry and material without moving the source", function()
-			local engine, _, target, source, _, query, params = fixture()
+			local target, source, _, query, params, engine = fixture()
 			target.CFrame = CF.Angles(0, 0, math.pi / 6)
 			target.Material = engine.datatypes.Enum.Material.Wood
 			local hit = assert(query(params))
@@ -167,7 +94,7 @@ for _, method in { "Raycast", "Blockcast", "Spherecast", "Shapecast" } do
 			expect(source.CFrame):toEqual(CF.new(0, 10, 0))
 		end)
 		it("honors descendant filters, empty inclusion, exclusions, and query flags", function()
-			local engine, _, target, _, folder, query, params = fixture()
+			local target, _, folder, query, params, engine = fixture()
 			params.FilterType = engine.datatypes.Enum.RaycastFilterType.Include
 			params.FilterDescendantsInstances = { folder }
 			expect(assert(query(params)).Instance):toBe(target)
@@ -191,7 +118,7 @@ for _, method in { "Raycast", "Blockcast", "Spherecast", "Shapecast" } do
 			expect(assert(query(params)).Instance):toBe(target)
 		end)
 		it("misses short, zero and outward sweeps and skips initial intersections", function()
-			local _, _, _, source, _, query, params = fixture()
+			local _, source, _, query, params = fixture()
 			expect(query(params, V.zero)):toBe(nil)
 			expect(query(params, V.new(0, -2, 0))):toBe(nil)
 			expect(query(params, V.new(0, 20, 0))):toBe(nil)
@@ -199,67 +126,38 @@ for _, method in { "Raycast", "Blockcast", "Spherecast", "Shapecast" } do
 			expect(query(params)):toBe(nil)
 		end)
 		it("refuses unsupported content, expansion and excessive distance", function()
-			local _, _, target, _, _, query, params = fixture()
+			local target, _, _, query, params = fixture()
 			target.Shape = D.Enum.PartType.Ball
-			refused(function()
-				query(params)
-			end, "unsupported_content")
+			throws("unsupported_content", query, params, nil)
 			target.Shape = D.Enum.PartType.Block
 			params.Margin = 0.1
-			refused(function()
-				query(params)
-			end, "unsupported")
+			throws("unsupported", query, params, nil)
 			params.Margin, params.SizeGradient = 0, 0.5
-			refused(function()
-				query(params)
-			end, "unsupported")
+			throws("unsupported", query, params, nil)
 			params.SizeGradient = 0
-			refused(function()
-				query(params, V.new(0, -20000, 0))
-			end, "maximum distance")
-			refused(function()
-				query(params, V.new(0, math.sqrt(-1), 0))
-			end, "finite")
+			throws("maximum distance", query, params, V.new(0, -20000, 0))
+			throws("finite", query, params, V.new(0, math.sqrt(-1), 0))
 		end)
 	end)
 end
 
-for _, method in { "GetPartBoundsInBox", "GetPartBoundsInRadius", "GetPartsInPart" } do
+for _, method in Q.OVERLAPS do
 	describe(method, function()
 		local function fixture()
-			local engine = Lute.fixture.bridge().placeEngine()
-			local world = engine.service "Workspace"
-			local source = engine.newInstance "Part"
-			source.Size, source.CFrame, source.Parent = V.new(4, 4, 4), CF.identity, world
-			local folder = engine.newInstance "Folder"
-			folder.Parent = world
-			local target = engine.newInstance "Part"
-			target.Size, target.CFrame, target.Parent =
-				V.new(8, 1, 1), CF.new(4, 0, 0) * CF.Angles(0, 0, math.pi / 2), folder
-			local function query(params: D.OverlapParamsValue?): { Instance }
-				if method == "GetPartBoundsInBox" then
-					return overlap(engine.environment, world, "GetPartBoundsInBox")(
-						world,
-						Frames.expect(source.CFrame, 1),
-						Vectors.expect3(source.Size, 1),
-						params
-					)
-				elseif method == "GetPartBoundsInRadius" then
-					return overlap(engine.environment, world, "GetPartBoundsInRadius")(
-						world,
-						Frames.expect(source.CFrame, 1).Position,
-						2,
-						params
-					)
-				end
-				return overlap(engine.environment, world, "GetPartsInPart")(world, source, params)
+			local w = Q.open()
+			local source = w.part(V.new(4, 4, 4))
+			local folder = w.engine.newInstance "Folder"
+			folder.Parent = w.world
+			local target = w.part(V.new(8, 1, 1), CF.new(4, 0, 0) * CF.Angles(0, 0, math.pi / 2), folder)
+			local function query(params: D.OverlapParamsValue?): { E.Instance }
+				return w.overlap(method, Q.arguments(method, probe(source, 2), params))
 			end
 			local params = D.OverlapParams.new()
 			params.ExcludeInstances = { source }
-			return engine, world, source, target, folder, query, params
+			return target, folder, query, params, w
 		end
 		it("uses rotated target bounds rather than enclosing world axes and finds later movement", function()
-			local _, _, _, target, _, query, params = fixture()
+			local target, _, query, params = fixture()
 			expect(#query(params)):toBe(0)
 			target.CFrame = CF.new(4, 0, 0)
 			expect(query(params)):toEqual { target }
@@ -267,7 +165,7 @@ for _, method in { "GetPartBoundsInBox", "GetPartBoundsInRadius", "GetPartsInPar
 			expect(#query(params)):toBe(0)
 		end)
 		it("honors descendant filters and CanQuery CanCollide CanTouch", function()
-			local _, _, _, target, folder, query, params = fixture()
+			local target, folder, query, params = fixture()
 			target.CFrame = CF.identity
 			params.FilterType, params.FilterDescendantsInstances = D.Enum.RaycastFilterType.Include, { folder }
 			expect(query(params)):toEqual { target }
@@ -290,10 +188,9 @@ for _, method in { "GetPartBoundsInBox", "GetPartBoundsInRadius", "GetPartsInPar
 			expect(query(params)):toEqual { target }
 		end)
 		it("limits matching results, zero means unlimited, and excludes its source", function()
-			local engine, _, _, target, folder, query, params = fixture()
+			local target, folder, query, params, w = fixture()
 			target.CFrame = CF.identity
-			local second = engine.newInstance "Part"
-			second.Size, second.CFrame, second.Parent = V.one, CF.identity, folder
+			w.part(V.one, CF.identity, folder)
 			expect(#query(params)):toBe(2)
 			params.MaxParts = 1
 			expect(#query(params)):toBe(1)
@@ -301,15 +198,11 @@ for _, method in { "GetPartBoundsInBox", "GetPartBoundsInRadius", "GetPartsInPar
 			expect(#query(params)):toBe(2)
 		end)
 		it("refuses unsupported tolerance and invalid limits", function()
-			local _, _, _, _, _, query, params = fixture()
+			local _, _, query, params = fixture()
 			params.Tolerance = 0.01
-			refused(function()
-				query(params)
-			end, "unsupported")
+			throws("unsupported", query, params)
 			params.Tolerance, params.MaxParts = 0, -1
-			refused(function()
-				query(params)
-			end, "MaxParts")
+			throws("MaxParts", query, params)
 		end)
 	end)
 end

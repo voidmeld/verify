@@ -45,38 +45,20 @@ local function snap(v: unknown): unknown
 end
 local DEF_CODEC: Codec = { encode = snap, decode = snap }
 
-local create: Operations.Operation<Creation, nil> = Operations.operation {
-	kind = "action",
-	name = "instance.create",
-	output = nothing,
-	input = function(v: unknown): Creation
-		local r = rec(v)
-		return { id = str(r.id), className = str(r.className), parent = optStr(r.parent) }
-	end,
-}
-local parent: Operations.Operation<Parent, nil> = Operations.operation {
-	kind = "action",
-	name = "instance.parent",
-	output = nothing,
-	input = function(v: unknown): Parent
-		local r = rec(v)
-		return { id = str(r.id), parent = optStr(r.parent) }
-	end,
-}
-local destroy: Operations.Operation<string, nil> =
-	Operations.operation<<string, nil>> { kind = "action", name = "instance.destroy", input = str, output = nothing }
-local setProperty: Operations.Operation<Write, nil> = Operations.operation<<Write, nil>> {
-	kind = "action",
-	name = "instance.setProperty",
-	input = write,
-	output = nothing,
-}
-local setAttribute: Operations.Operation<Write, nil> = Operations.operation<<Write, nil>> {
-	kind = "action",
-	name = "instance.setAttribute",
-	input = write,
-	output = nothing,
-}
+local function action<T>(name: string, input: (unknown) -> T): Operations.Operation<T, nil>
+	return Operations.operation<<T, nil>> { kind = "action", name = name, input = input, output = nothing }
+end
+local create = action("instance.create", function(v: unknown): Creation
+	local r = rec(v)
+	return { id = str(r.id), className = str(r.className), parent = optStr(r.parent) }
+end)
+local parent = action("instance.parent", function(v: unknown): Parent
+	local r = rec(v)
+	return { id = str(r.id), parent = optStr(r.parent) }
+end)
+local destroy = action("instance.destroy", str)
+local setProperty = action("instance.setProperty", write)
+local setAttribute = action("instance.setAttribute", write)
 local inspect: Operations.Operation<string, View> = Operations.operation {
 	kind = "query",
 	name = "instance.inspect",
