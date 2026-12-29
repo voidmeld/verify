@@ -21,6 +21,8 @@ export type Policy = {
 export type Finding = { path: string, line: number, rule: string, detail: string }
 export type Tree = { path: string, lines: number, ceiling: number }
 export type Report = { findings: { Finding }, trees: { Tree }, files: number, lines: number }
+export type CachedFile = { key: string, binary: boolean, lines: number, findings: { Finding } }
+export type Cache = { policy: string, entries: { [string]: CachedFile } }
 
 local MAGIC = "[%^%$%(%)%%%.%[%]%+%-%?]"
 local DATE = "%f[%d](%d%d%d%d%-(%d%d)%-(%d%d))%f[%D]"
@@ -120,69 +122,128 @@ local function sortedKeys(map: { [string]: number }): { string }
 	return keys
 end
 
-function Bloat.audit(policy: Policy, paths: { string }, read: (path: string) -> string): Report
+local function encode(value: unknown, out: { string })
+	if type(value) ~= "table" then
+		local text = if type(value) == "number" then ("%.17g"):format(value) else tostring(value)
+		table.insert(out, `{type(value)}{#text}:{text}`)
+		return
+	end
+	local keys: { string }, entries: { [string]: unknown } = {}, {}
+	for key, entry in value do
+		local name = `{type(key)}:{key}`
+		table.insert(keys, name)
+		entries[name] = entry
+	end
+	table.sort(keys)
+	table.insert(out, `table{#keys}:`)
+	for _, name in keys do
+		table.insert(out, `{#name}:{name}=`)
+		encode(entries[name], out)
+	end
+end
+
+function Bloat.fingerprint(policy: Policy): string
+	local out: { string } = { "v1:" }
+	encode(policy, out)
+	return table.concat(out, ";")
+end
+
+local function sizeFinding(policy: Policy, path: string, count: number): (string?, string)
+	local ceiling: number? = nil
+	for _, rule in policy.files do
+		if Bloat.matches(path, rule.match) then
+			ceiling = rule.lines
+			break
+		end
+	end
+	local ratchet = policy.ratchets[path]
+	if ratchet == nil then
+		if ceiling and count > ceiling then
+			return "file-ceiling", `{count} lines exceed {ceiling}; split or shorten the file`
+		end
+	elseif count > ratchet then
+		return "ratchet-growth", `{count} lines exceed the recorded {ratchet}; remove {count - ratchet}`
+	elseif ceiling and count <= ceiling then
+		return "ratchet-stale", `{count} lines fit the ceiling of {ceiling}; delete the ratchet`
+	elseif count < ratchet then
+		return "ratchet-stale", `{count} lines are below the recorded {ratchet}; record {count}`
+	end
+	return nil, ""
+end
+
+local function auditFile(policy: Policy, path: string, text: string, key: string): CachedFile
+	local file: CachedFile = { key = key, binary = text:find("\0", 1, true) ~= nil, lines = 0, findings = {} }
+	if file.binary then
+		return file
+	end
+	local function flag(line: number, rule: string, detail: string)
+		table.insert(file.findings, { path = path, line = line, rule = rule, detail = detail })
+	end
+	local lines = sourceLines(text)
+	file.lines = #lines
+	local rule, detail = sizeFinding(policy, path, #lines)
+	if rule then
+		flag(1, rule, detail)
+	end
+	local literals, dates = policy.literals, policy.dates
+	if
+		literals
+		and #lines >= literals.minLines
+		and matchesOne(path, literals.match)
+		and not matchesOne(path, literals.exempt)
+	then
+		local share = Bloat.literalShare(text)
+		if share > literals.share then
+			local measured =
+				`{math.round(share * 100)}% of lines spell out table literals, over {literals.share * 100}%`
+			flag(1, "literal-share", measured .. "; build rows with a typed positional constructor or codec")
+		end
+	end
+	if dates and matchesOne(path, dates.match) and not matchesOne(path, dates.exempt) then
+		local dated = datedLines(lines)
+		for index = 1, #lines do
+			if dated[index] then
+				flag(index, "dated-entry", `{dated[index]}; state current behaviour and move history out`)
+			end
+		end
+	end
+	return file
+end
+
+function Bloat.auditCached(
+	policy: Policy,
+	paths: { string },
+	read: (path: string) -> string,
+	keyOf: ((path: string) -> string?)?,
+	cache: Cache?
+): (Report, Cache)
 	local report: Report = { findings = {}, trees = {}, files = 0, lines = 0 }
 	local function flag(path: string, line: number, rule: string, detail: string)
 		table.insert(report.findings, { path = path, line = line, rule = rule, detail = detail })
 	end
-	local function checkSize(path: string, count: number)
-		local ceiling: number? = nil
-		for _, rule in policy.files do
-			if Bloat.matches(path, rule.match) then
-				ceiling = rule.lines
-				break
-			end
-		end
-		local ratchet = policy.ratchets[path]
-		if ratchet == nil then
-			if ceiling and count > ceiling then
-				flag(path, 1, "file-ceiling", `{count} lines exceed {ceiling}; split or shorten the file`)
-			end
-		elseif count > ratchet then
-			flag(path, 1, "ratchet-growth", `{count} lines exceed the recorded {ratchet}; remove {count - ratchet}`)
-		elseif ceiling and count <= ceiling then
-			flag(path, 1, "ratchet-stale", `{count} lines fit the ceiling of {ceiling}; delete the ratchet`)
-		elseif count < ratchet then
-			flag(path, 1, "ratchet-stale", `{count} lines are below the recorded {ratchet}; record {count}`)
-		end
-	end
-
+	local fingerprint = Bloat.fingerprint(policy)
+	local prior: { [string]: CachedFile } = if cache and cache.policy == fingerprint then cache.entries else {}
+	local entries: { [string]: CachedFile } = {}
 	local sorted = table.clone(paths)
 	table.sort(sorted)
-	local counts: { [string]: number } = {}
+	local counts: { [string]: number }, seen: { [string]: boolean } = {}, {}
 	for _, path in sorted do
-		if counts[path] or matchesOne(path, policy.exclude) then
+		if seen[path] or matchesOne(path, policy.exclude) then
 			continue
 		end
-		local text = read(path)
-		if text:find("\0", 1, true) then
-			continue
+		seen[path] = true
+		local key = if keyOf then keyOf(path) else nil
+		local hit: CachedFile? = if key then prior[path] else nil
+		local file = if hit and hit.key == key then hit else auditFile(policy, path, read(path), key or "")
+		if key then
+			entries[path] = file
 		end
-		local lines = sourceLines(text)
-		counts[path] = #lines
-		report.files += 1
-		report.lines += #lines
-		checkSize(path, #lines)
-		local literals, dates = policy.literals, policy.dates
-		if
-			literals
-			and #lines >= literals.minLines
-			and matchesOne(path, literals.match)
-			and not matchesOne(path, literals.exempt)
-		then
-			local share = Bloat.literalShare(text)
-			if share > literals.share then
-				local detail =
-					`{math.round(share * 100)}% of lines spell out table literals, over {literals.share * 100}%`
-				flag(path, 1, "literal-share", detail .. "; build rows with a typed positional constructor or codec")
-			end
-		end
-		if dates and matchesOne(path, dates.match) and not matchesOne(path, dates.exempt) then
-			local dated = datedLines(lines)
-			for index = 1, #lines do
-				if dated[index] then
-					flag(path, index, "dated-entry", `{dated[index]}; state current behaviour and move history out`)
-				end
+		if not file.binary then
+			counts[path] = file.lines
+			report.files += 1
+			report.lines += file.lines
+			for _, finding in file.findings do
+				table.insert(report.findings, table.clone(finding))
 			end
 		end
 	end
@@ -207,7 +268,11 @@ function Bloat.audit(policy: Policy, paths: { string }, read: (path: string) -> 
 			flag(prefix, 1, "tree-ceiling", `{total} lines exceed {ceiling}; remove {total - ceiling} from the tree`)
 		end
 	end
-	return report
+	return report, { policy = fingerprint, entries = entries }
+end
+
+function Bloat.audit(policy: Policy, paths: { string }, read: (path: string) -> string): Report
+	return (Bloat.auditCached(policy, paths, read))
 end
 
 local function fields(value: unknown, name: string, allowed: { string }): { [string]: unknown }

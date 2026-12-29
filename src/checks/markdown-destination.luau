@@ -31,6 +31,17 @@ local function slug(text: string): string
 	)
 end
 
+local function explicit(line: string, found: { [string]: boolean })
+	local prose = line:gsub("`[^`]*`", ""):gsub("<!%-%-.-%-%->", "")
+	for attributes in prose:gmatch "<[aA](%s[^>]*)>" do
+		for name, _, value in attributes:gmatch "%s(%a+)%s*=%s*([\"'])(.-)%2" do
+			if value and value ~= "" and (name:lower() == "id" or name:lower() == "name") then
+				found[value:lower()] = true
+			end
+		end
+	end
+end
+
 local function anchors(path: string, cache: { [string]: { [string]: boolean } }): { [string]: boolean }
 	if cache[path] ~= nil then
 		return cache[path]
@@ -42,6 +53,7 @@ local function anchors(path: string, cache: { [string]: { [string]: boolean } })
 		if string.match(line, "^%s*```") or string.match(line, "^%s*~~~") then
 			fenced = not fenced
 		elseif not fenced then
+			explicit(line, found)
 			local heading = string.match(line, "^%s*#+%s+(.+)%s*$")
 			if heading ~= nil then
 				local base = slug((string.gsub(heading, "%s+#+%s*$", "")))

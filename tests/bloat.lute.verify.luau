@@ -6,8 +6,10 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local fs = require "@std/fs"
 local process = require "@std/process"
 local Checks = require "../src/checks"
+local Bloat = require "../src/checks/bloat"
+local Destination = require "../src/checks/markdown-destination"
 
-local Bloat, Temporary = Checks.bloat, Checks.temporaryDirectory
+local Temporary = Checks.temporaryDirectory
 local scratch = tostring(process.cwd()) .. "/.lute/tmp"
 
 local function rows(count: number, line: string): string
@@ -136,6 +138,87 @@ describe("bloat check", function()
 		expect(audit(policy, { ["docs/log.md"] = "# Log\n\n- 2026-01-02: moved\n" })):toEqual {
 			"docs/log.md:3 dated-entry 2026-01-02",
 		}
+	end)
+
+	it("reuses cached files only while the policy and the content key stay the same", function()
+		local base = {
+			exclude = { "vendor/" },
+			files = { { match = "**/*.luau", lines = 3 } },
+			ratchets = { ["legacy.luau"] = 5 },
+			trees = { ["."] = 15, docs = 4 },
+			dates = { match = { "docs/" } },
+		}
+		local files: { [string]: string } = {
+			["ok.luau"] = rows(2, "x()"),
+			["big.luau"] = rows(4, "x()"),
+			["legacy.luau"] = rows(5, "x()"),
+			["docs/a.md"] = "Note 2026-01-02\n",
+			["bin.dat"] = "\0" .. rows(10, "x"),
+			["vendor/x.luau"] = rows(20, "x()"),
+		}
+		local function run(value: unknown, prior: Bloat.Cache?): (Bloat.Cache, { string })
+			local policy, paths: { string }, reads: { string } = Bloat.policy(value), {}, {}
+			for path in files do
+				table.insert(paths, path)
+			end
+			local report, cache = Bloat.auditCached(policy, paths, function(path)
+				table.insert(reads, path)
+				return files[path]
+			end, function(path)
+				return files[path]
+			end, prior)
+			expect(report):toEqual(Bloat.audit(policy, paths, function(path)
+				return files[path]
+			end))
+			for _, finding in report.findings do
+				finding.detail = "changed by the caller"
+			end
+			return cache, reads
+		end
+		local first, cold = run(base)
+		local second, warm = run(base, first)
+		files["ok.luau"] = rows(4, "x()")
+		local third, edited = run(base, second)
+		files["legacy.luau"] = nil
+		local fourth, removed = run(base, third)
+		local tighter = table.clone(base)
+		tighter.files = { { match = "**/*.luau", lines = 2 } }
+		local fifth, changed = run(tighter, fourth)
+		expect({ #cold, #warm, #removed, #changed }):toEqual { 5, 0, 0, 4 }
+		expect(edited):toEqual { "ok.luau" }
+		expect(fourth.entries["legacy.luau"]):toBe(nil)
+		expect(fifth.policy == fourth.policy):toBe(false)
+	end)
+
+	it("resolves explicit HTML anchors beside headings and ignores examples", function()
+		Temporary.run(scratch, "anchors", function(root)
+			local page = root .. "/page.md"
+			fs.writeStringToFile(
+				page,
+				table.concat({
+					'# <a id="Start"></a>First steps',
+					"<a class='x' name='legacy-name'></a> <A ID = \"upper\">text</A>",
+					'`<a id="inline"></a>` <!-- <a id="hidden"></a> --> <a data-id="data"></a> <abbr id="other">',
+					"```html",
+					'<a id="fenced"></a>',
+					"```",
+				}, "\n")
+			)
+			local cache: { [string]: { [string]: boolean } } = {}
+			local resolved: { string } = {}
+			for _, fragment in
+				string.split("start Start first-steps legacy-name upper inline hidden data other fenced missing", " ")
+			do
+				local ok = pcall(Destination.check, page, "#" .. fragment, cache, function()
+					return true
+				end)
+				if ok then
+					table.insert(resolved, fragment)
+				end
+			end
+			expect(resolved):toEqual { "start", "Start", "first-steps", "legacy-name", "upper" }
+			return true
+		end)
 	end)
 
 	it("refuses a policy that is empty, misspelled or out of range", function()
