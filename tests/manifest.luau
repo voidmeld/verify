@@ -41,6 +41,7 @@ return table.freeze {
 	"tests/count-baseline.lute.verify.luau",
 	"tests/data-stores.lute.verify.luau",
 	"tests/datatypes.lute.verify.luau",
+	"tests/design-targets.lute.verify.luau",
 	"tests/device-fakes.lute.verify.luau",
 	"tests/device-profiles.lute.verify.luau",
 	"tests/engine-content.lute.verify.luau",

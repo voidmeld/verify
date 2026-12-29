@@ -16,6 +16,7 @@ Use sessions, plans and host adapters to coordinate sources or collect observati
 | Encode bytes or read XML | [Codecs](api/codec.md#codecs) |
 | Judge observations that a host collected | [Host observations](api/core.md#host-observations) |
 | Prove that evidence is current, intact, reviewed and complete | [Evidence provenance](api/evidence.md#evidence-provenance) |
+| Compare captures with design targets | [`Evidence.design`](api/evidence.md#evidencedesign) |
 | Plan captures or move reports from a native host | [Host adapters](api/lute.md#host-adapters) |
 | Drive, record or measure a Studio scenario | [Scenarios](api/scenario.md#scenarios) |
 | Run several simulated clients against one authority | [`SimulatedPlayers.run`](api/simulated-players.md#simulatedplayersrun) |

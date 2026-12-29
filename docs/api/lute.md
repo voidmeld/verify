@@ -207,6 +207,17 @@ Joins the segments of a take that was longer than one recording. Segments run be
 - Each part records its `seam` in the joined clip and the `pause` that the recorder left out. A stitched clip is not one continuous recording, so say so in the review.
 - `StitchEncoder` is `{ command, framesPerSecond? (30), video?, audio?, seconds? }`. `command` must accept FFmpeg arguments. Verify ships no encoder. `stitch` raises on an existing output, a failure or an empty result.
 
+### `Lute.designCompare`
+
+Source: [src/lute/design-compare.luau](../../src/lute/design-compare.luau).
+`plan(manifest, options) -> DesignSheetPlan`; `run(plan, runner?) -> DesignSheetOutcome`; `SCHEMA`
+
+Builds one comparison image for each entry of an [`Evidence.design`](evidence.md#evidencedesign) manifest that has a target.
+- `DesignCompareOptions` is `{ command, directory, height? (1080), cellWidth? (320), cellHeight? (180), frames? (8) }`. `command` must accept FFmpeg arguments. Verify ships no encoder.
+- A still puts actual on the left and target on the right. A clip samples both files at the same times over the actual duration, with actual in the top row and target below. A strip cannot prove motion or sound.
+- `skipped` names entries with a target that cannot be compared, such as a clip without a duration. Entries without a target get no sheet.
+- `run` calls `runner(sheet) -> (ok, detail?)`. The default runner creates the directory, never overwrites a sheet and allows 120 seconds. `ok` needs at least one sheet, no failure and nothing skipped.
+
 ### `Lute.scenario`
 
 Source: [src/lute/studio-scenario.luau](../../src/lute/studio-scenario.luau).

@@ -78,3 +78,18 @@ Refuses a capture that no judge should spend time on. Run it after [`Lute.scenar
 - `PrejudgePolicy` is `{ commit, views, clipBlock? (16), bandShare? (0.6), bandHalfWidth?, snap?, zeroCounts?, requiredPresent?, allowNoFrames? }`. Each path must name one view. A clip may lose up to one encoder block per side.
 - `snap` finds a camera cut in the last `tailFrames` (12) of a clip: a mean luma step of at least `minimumStep` (16) and `medianRatio` (6) times the median step.
 - A count in `zeroCounts` that nobody took fails, as does a nonzero one. `ok` states that the capture is fit to judge. It never states quality.
+
+### `Evidence.design`
+
+Source: [src/evidence/design.luau](../../src/evidence/design.luau).
+`auditLayout(elements, config) -> { DesignLayoutFinding }`; `buildPacket(runId, commit, artifacts, options?) -> { manifest, markdown }`; `SCHEMA`
+
+Checks captured layouts and binds each capture to its design target, so that a judge can compare the two.
+- `DesignLayoutConfig` is `{ viewport, safeTop? (0), safeBottom? (0), minTouchPx? (48), maxOverlapPx? (1) }`. Sizes are pixels. `DesignLayoutElement` is `{ id, kind?, rect, parentRect?, interactive?, textTruncated?, clipped?, visible? }`.
+- Findings carry `clipped`, `text_truncated`, `safe_area_overlap`, `touch_target_small`, `collapsed_bounds` or `sibling_overlap`. All are errors, except that a non-interactive element in a safe area is a warning. Elements with `visible = false` are skipped. Siblings are interactive elements with equal `parentRect`. Non-finite rectangles raise.
+- `DesignArtifact` is `{ spec, actualPath, stripPath?, audioObserved?, durationSeconds?, elements? }`. `spec` is `{ document, space ("2d"|"3d"), id, kind ("still"|"clip"), view?, sequence?, audio?, targetPath?, note? }`.
+- `options.layouts` maps a view name to its config. `options.layout` serves every other view.
+- Each manifest entry holds `actual`, `target?`, `problems` and `layout` (`{ audited, clean, errors, warnings, findings }`). `clean` needs an audit without errors. Without `elements`, nothing is audited.
+- Problems are `actual_missing`, `target_missing`, `audio_missing`, `audio_on_still`, `duration_invalid`, `layout_unconfigured` and `duplicate_capture`. Any problem or layout error sets `ok = false`. `ok` never states visual quality, and Verify does not open the named files.
+
+Render the comparison sheets with [`Lute.designCompare`](lute.md#lutedesigncompare).

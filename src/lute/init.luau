@@ -32,6 +32,7 @@ local Bounded = require "@self/bounded"
 local ScenarioBatchRunner = require "@self/scenario-batch"
 local Scenario = require "@self/studio-scenario"
 local ClipStitcher = require "@self/clip-stitcher"
+local DesignCompare = require "@self/design-compare"
 local MultiRunner = require "@self/multi-runner"
 
 export type CloudGroup = CloudChecks.Group
@@ -117,6 +118,11 @@ export type StitchTake = ClipStitcher.Take
 export type StitchProbe = ClipStitcher.Probe
 export type StitchPlan = ClipStitcher.Plan
 export type StitchEncoder = ClipStitcher.Encoder
+export type DesignCompareOptions = DesignCompare.Options
+export type DesignSheet = DesignCompare.Sheet
+export type DesignSheetPlan = DesignCompare.Plan
+export type DesignSheetRunner = DesignCompare.Runner
+export type DesignSheetOutcome = DesignCompare.Outcome
 export type MultiScenario = MultiRunner.Scenario
 export type MultiRunOptions = MultiRunner.Options
 export type MultiRunOutcome = MultiRunner.Outcome
@@ -135,6 +141,7 @@ return {
 	fixture = Fixture,
 	frames = Frames,
 	clipStitcher = ClipStitcher,
+	designCompare = DesignCompare,
 	multiRunner = MultiRunner,
 	chunk = Chunk,
 	loader = Loader,
