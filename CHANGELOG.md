@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.29.0
+
+- Added `Evidence.design`, which audits captured 2D layouts and binds still, clip and audio captures to their design targets in one JSON manifest and Markdown brief.
+- Added `Lute.designCompare`, which plans and renders side-by-side sheets for stills and time-aligned strips for clips through a caller encoder.
+
 ## 0.28.0
 
 - Added `Lute.scenario.batch`, which runs multiple same-view Roblox Studio scenarios inside a single Play session with run-scoped harness cleanup, camera restoration, automatic recovery on drive or reset failures, and independent compliant receipts per scenario. All existing single-scenario APIs and receipt formats remain unchanged.
