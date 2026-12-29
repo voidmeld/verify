@@ -1,10 +1,11 @@
 --!strict
 
 local Shape = require "../core/shape"
+local Audits = require "./design-audits"
 
 export type TargetKind = "still" | "clip"
 export type Space = "2d" | "3d"
-export type Severity = "error" | "warn"
+export type Severity = Audits.Severity
 export type DesignCaptureSpec = {
 	read document: string,
 	read space: Space,
@@ -34,7 +35,12 @@ export type LayoutAuditConfig = {
 	read minTouchPx: number?,
 	read maxOverlapPx: number?,
 }
-export type LayoutFinding = { code: string, elementId: string, detail: string, severity: Severity }
+export type LayoutFinding = Audits.Finding
+export type AuditInput<Sample, Config> = {
+	read sample: Sample?,
+	read config: Config?,
+	read findings: { Audits.Finding }?,
+}
 export type CaptureArtifact = {
 	read spec: DesignCaptureSpec,
 	read actualPath: string,
@@ -42,19 +48,17 @@ export type CaptureArtifact = {
 	read audioObserved: boolean?,
 	read durationSeconds: number?,
 	read elements: { LayoutElement }?,
+	read scene3d: AuditInput<Audits.Scene3DSample, Audits.Scene3DAuditConfig>?,
+	read motion: AuditInput<{ Audits.PoseFrame }, Audits.MotionAuditConfig>?,
+	read audio: AuditInput<{ Audits.SoundSample }, Audits.AudioAuditConfig>?,
+	read readability: AuditInput<Audits.ReadabilitySample, Audits.ReadabilityAuditConfig>?,
 }
 export type PacketOptions = {
 	read layout: LayoutAuditConfig?,
 	read layouts: { read [string]: LayoutAuditConfig }?,
 }
 export type Problem = { code: string, detail: string }
-export type LayoutSummary = {
-	audited: boolean,
-	clean: boolean,
-	errors: number,
-	warnings: number,
-	findings: { LayoutFinding },
-}
+export type LayoutSummary = Audits.Summary
 export type Entry = {
 	document: string,
 	space: Space,
@@ -65,6 +69,10 @@ export type Entry = {
 	actual: { path: string, stripPath: string?, durationSeconds: number?, audioObserved: boolean? },
 	target: { kind: TargetKind, path: string, audio: boolean?, note: string? }?,
 	layout: LayoutSummary,
+	scene3d: Audits.Summary?,
+	motion: Audits.Summary?,
+	audio: Audits.Summary?,
+	readability: Audits.Summary?,
 	problems: { Problem },
 }
 export type Manifest = { schema: string, runId: string, commit: string, ok: boolean, entries: { Entry } }
@@ -185,37 +193,65 @@ local function auditLayout(elements: { LayoutElement }, config: LayoutAuditConfi
 			table.insert(controls, element)
 		end
 	end
-	table.sort(findings, function(a: LayoutFinding, b: LayoutFinding): boolean
-		if a.elementId ~= b.elementId then
-			return a.elementId < b.elementId
-		end
-		return if a.code ~= b.code then a.code < b.code else a.detail < b.detail
-	end)
-	return findings
+	return Audits.sort(findings)
+end
+
+local function unaudited(): Audits.Summary
+	return { audited = false, clean = false, errors = 0, warnings = 0, findings = {} }
 end
 
 local function summarize(artifact: CaptureArtifact, options: PacketOptions, problems: { Problem }): LayoutSummary
 	local view, layouts = artifact.spec.view, options.layouts
 	local own = if view ~= nil and layouts ~= nil then layouts[view] else nil
 	local config = own or options.layout
-	local summary: LayoutSummary = { audited = false, clean = false, errors = 0, warnings = 0, findings = {} }
+	local summary = unaudited()
 	if artifact.elements == nil then
 		return summary
 	elseif config == nil then
 		table.insert(problems, { code = "layout_unconfigured", detail = "has elements but no layout config" })
 		return summary
 	end
-	summary.audited = true
-	summary.findings = auditLayout(artifact.elements, config)
-	for _, finding in summary.findings do
-		if finding.severity == "error" then
-			summary.errors += 1
-		else
-			summary.warnings += 1
+	return Audits.summarize(auditLayout(artifact.elements, config))
+end
+
+local function inspect<Sample, Config>(
+	domain: string,
+	input: AuditInput<Sample, Config>?,
+	audit: (Sample, Config) -> { Audits.Finding },
+	problems: { Problem }
+): Audits.Summary?
+	if input == nil then
+		return nil
+	end
+	local sample, config = input.sample, input.config
+	local findings: { Audits.Finding } = if input.findings ~= nil then table.clone(input.findings) else {}
+	if sample ~= nil and config ~= nil then
+		local found = audit(sample, config)
+		table.move(found, 1, #found, #findings + 1, findings)
+	elseif sample ~= nil or config ~= nil or input.findings == nil then
+		table.insert(problems, {
+			code = domain .. "_unconfigured",
+			detail = ("needs both a %s sample and its config, or finished findings"):format(domain),
+		})
+		if input.findings == nil then
+			return unaudited()
 		end
 	end
-	summary.clean = summary.errors == 0
-	return summary
+	return Audits.summarize(Audits.sort(findings))
+end
+
+local function domains(entry: Entry): { { name: string, summary: Audits.Summary } }
+	local out: { { name: string, summary: Audits.Summary } } = {}
+	local function include(name: string, summary: Audits.Summary?)
+		if summary ~= nil then
+			table.insert(out, { name = name, summary = summary })
+		end
+	end
+	include("scene3d", entry.scene3d)
+	include("motion", entry.motion)
+	include("audio", entry.audio)
+	include("readability", entry.readability)
+	return out
 end
 
 local function bind(artifact: CaptureArtifact, options: PacketOptions): Entry
@@ -238,6 +274,10 @@ local function bind(artifact: CaptureArtifact, options: PacketOptions): Entry
 		problem("duration_invalid", ("runs %s seconds"):format(tostring(duration)))
 		duration = nil
 	end
+	local motion = artifact.motion
+	if motion ~= nil and motion.sample ~= nil and #motion.sample == 0 then
+		problem("motion_empty", "has a motion sample without frames")
+	end
 	local target = spec.targetPath
 	if target ~= nil and string.find(target, "%S") == nil then
 		problem("target_missing", "names an empty target path")
@@ -258,6 +298,10 @@ local function bind(artifact: CaptureArtifact, options: PacketOptions): Entry
 		},
 		target = if target ~= nil then { kind = kind, path = target, audio = spec.audio, note = spec.note } else nil,
 		layout = summarize(artifact, options, problems),
+		scene3d = inspect("scene3d", artifact.scene3d, Audits.auditScene3D, problems),
+		motion = inspect("motion", motion, Audits.auditMotion, problems),
+		audio = inspect("audio", artifact.audio, Audits.auditAudio, problems),
+		readability = inspect("readability", artifact.readability, Audits.auditReadability, problems),
 		problems = problems,
 	}
 end
@@ -266,7 +310,7 @@ local function text(value: string?): string
 	return if value == nil or value == "" then "-" else (string.gsub(string.gsub(value, "%s+", " "), "|", "\\|"))
 end
 
-local function layoutCell(layout: LayoutSummary): string
+local function auditCell(layout: Audits.Summary): string
 	if not layout.audited then
 		return "not audited"
 	elseif #layout.findings == 0 then
@@ -279,7 +323,19 @@ local function layoutCell(layout: LayoutSummary): string
 	return ("%d errors, %d warnings: %s"):format(layout.errors, layout.warnings, table.concat(codes, "; "))
 end
 
+local function domainCell(entry: Entry): string
+	local cells: { string } = {}
+	for index, domain in domains(entry) do
+		cells[index] = ("%s: %s"):format(domain.name, auditCell(domain.summary))
+	end
+	return text(table.concat(cells, "; "))
+end
+
 local function render(manifest: Manifest): string
+	local wide = false
+	for _, entry in manifest.entries do
+		wide = wide or #domains(entry) > 0
+	end
 	local lines = {
 		"# Design comparison",
 		"",
@@ -291,27 +347,12 @@ local function render(manifest: Manifest): string
 		"",
 		"Compare each actual with its target. Step through clips in order and listen when the target has audio.",
 		"",
-		"| Document | Id | View | Kind | Actual | Target | Strip | Layout |",
-		"| --- | --- | --- | --- | --- | --- | --- | --- |",
+		"| Document | Id | View | Kind | Actual | Target | Strip | Layout |" .. (if wide then " Audits |" else ""),
+		"| --- | --- | --- | --- | --- | --- | --- | --- |" .. (if wide then " --- |" else ""),
 	}
 	local details: { string } = {}
-	for _, entry in manifest.entries do
-		local target = entry.target
-		table.insert(lines, "| " .. table.concat({
-			text(entry.document),
-			text(entry.id),
-			text(entry.view),
-			if entry.kind == "clip" and target ~= nil and target.audio == true then "clip + audio" else entry.kind,
-			text(entry.actual.path),
-			text(if target ~= nil then target.path else nil),
-			text(entry.actual.stripPath),
-			text(layoutCell(entry.layout)),
-		}, " | ") .. " |")
-		local name = ("%s/%s (%s)"):format(text(entry.document), text(entry.id), text(entry.view))
-		for _, problem in entry.problems do
-			table.insert(details, ("- %s [%s] %s"):format(name, problem.code, text(problem.detail)))
-		end
-		for _, finding in entry.layout.findings do
+	local function describe(name: string, summary: Audits.Summary)
+		for _, finding in summary.findings do
 			table.insert(
 				details,
 				("- %s [%s] %s: %s %s"):format(
@@ -322,6 +363,27 @@ local function render(manifest: Manifest): string
 					text(finding.detail)
 				)
 			)
+		end
+	end
+	for _, entry in manifest.entries do
+		local target = entry.target
+		table.insert(lines, "| " .. table.concat({
+			text(entry.document),
+			text(entry.id),
+			text(entry.view),
+			if entry.kind == "clip" and target ~= nil and target.audio == true then "clip + audio" else entry.kind,
+			text(entry.actual.path),
+			text(if target ~= nil then target.path else nil),
+			text(entry.actual.stripPath),
+			text(auditCell(entry.layout)),
+		}, " | ") .. " |" .. (if wide then (" %s |"):format(domainCell(entry)) else ""))
+		local name = ("%s/%s (%s)"):format(text(entry.document), text(entry.id), text(entry.view))
+		for _, problem in entry.problems do
+			table.insert(details, ("- %s [%s] %s"):format(name, problem.code, text(problem.detail)))
+		end
+		describe(name, entry.layout)
+		for _, domain in domains(entry) do
+			describe(name, domain.summary)
 		end
 		if target ~= nil and target.note ~= nil then
 			table.insert(details, ("- %s note: %s"):format(name, text(target.note)))
@@ -361,8 +423,19 @@ local function buildPacket(
 		seen[key] = true
 		manifest.entries[index] = entry
 		manifest.ok = manifest.ok and #entry.problems == 0 and entry.layout.errors == 0
+		for _, domain in domains(entry) do
+			manifest.ok = manifest.ok and domain.summary.errors == 0
+		end
 	end
 	return { manifest = manifest, markdown = render(manifest) }
 end
 
-return table.freeze { SCHEMA = SCHEMA, auditLayout = auditLayout, buildPacket = buildPacket }
+return table.freeze {
+	SCHEMA = SCHEMA,
+	auditAudio = Audits.auditAudio,
+	auditLayout = auditLayout,
+	auditMotion = Audits.auditMotion,
+	auditReadability = Audits.auditReadability,
+	auditScene3D = Audits.auditScene3D,
+	buildPacket = buildPacket,
+}
