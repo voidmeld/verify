@@ -3,59 +3,18 @@
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
-local Lute = require "../src/lute"
-local Overlay = require "../examples/multiplayer-place/overlay"
-local Roblox = require "../src/roblox"
 local Environment = require "../src/roblox/environment"
 
 local FRAME_SECONDS = 1 / 60
-
-local function boot(
-	own: (() -> ...unknown) -> (),
-	sources: { [string]: string },
-	tree: { [string]: unknown },
-	options: { frames: number?, settleEarly: boolean? }
-)
-	local files = table.clone(sources)
-	local root = table.clone(tree)
-	root["$className"] = "DataModel"
-	files["place.project.json"] = Lute.encode { name = "SettlePlace", tree = root }
-	local overlay = Overlay(files)
-	local host = overlay.host
-	local bridge = Lute.fixture.bridge()
-	own(bridge.close)
-	local report = Roblox.bootPlace({
-		projectPath = "place.project.json",
-		identity = { universeId = 0, placeId = 0, placeVersion = 0 },
-		subject = { name = "Runner", userId = 4, jobId = "settle-place" },
-		aliases = {},
-		firstViewport = { x = 800, y = 600 },
-		finalViewport = { x = 800, y = 600 },
-		frames = options.frames,
-		frameSeconds = FRAME_SECONDS,
-		settleEarly = options.settleEarly,
-		engineProvidedInput = false,
-	}, {
-		newEngine = bridge.placeEngine,
-		host = host,
-		cache = Roblox.createPlaceCache(host),
-		files = overlay.files,
-	})
-	own(function()
-		for index = #report.runtime.closeHandlers, 1, -1 do
-			report.runtime.closeHandlers[index]()
-		end
-	end)
-	return report
-end
+local boot = require("./lib/place-fixture").boot
 
 describe("place boot settleEarly", function()
 	it("stops early on a quiescent place and keeps the full budget when disabled", function(own)
-		local early = boot(own, {}, {}, { settleEarly = true })
+		local early = boot(own, {}, {}, { frameSeconds = FRAME_SECONDS, settleEarly = true })
 		expect(early.engine.environment.scheduler.clock()):toBeCloseTo(11 * FRAME_SECONDS)
-		local full = boot(own, {}, {}, {})
+		local full = boot(own, {}, {}, { frameSeconds = FRAME_SECONDS })
 		expect(full.engine.environment.scheduler.clock()):toBeCloseTo(249 * FRAME_SECONDS)
-		local explicit = boot(own, {}, {}, { frames = 5 })
+		local explicit = boot(own, {}, {}, { frameSeconds = FRAME_SECONDS, frames = 5 })
 		expect(explicit.engine.environment.scheduler.clock()):toBeCloseTo(14 * FRAME_SECONDS)
 	end)
 
@@ -78,7 +37,7 @@ describe("place boot settleEarly", function()
 			}, "\n"),
 		}
 		local tree = { ServerScriptService = { Main = { ["$path"] = "main.server.luau" } } }
-		local report = boot(own, sources, tree, { settleEarly = true })
+		local report = boot(own, sources, tree, { frameSeconds = FRAME_SECONDS, settleEarly = true })
 		expect(report.diagnostics):toEqual {}
 		expect(Environment.read(report.runtime.globals.shared, "ticks")):toBe(12)
 		expect(Environment.read(report.runtime.globals.shared, "delayed")):toBe(true)
@@ -97,7 +56,7 @@ describe("place boot settleEarly", function()
 			}, "\n"),
 		}
 		local tree = { ServerScriptService = { Loop = { ["$path"] = "loop.server.luau" } } }
-		local report = boot(own, sources, tree, { frames = 12, settleEarly = true })
+		local report = boot(own, sources, tree, { frameSeconds = FRAME_SECONDS, frames = 12, settleEarly = true })
 		expect(report.engine.environment.scheduler.clock()):toBeCloseTo(21 * FRAME_SECONDS)
 		expect(Environment.read(report.runtime.globals.shared, "count")):toBe(21)
 	end)

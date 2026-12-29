@@ -9,15 +9,7 @@ local json = require "@std/json"
 local Verify = require "../src/core"
 local Batch = require "../src/lute/batch"
 local Lute = require "../src/lute"
-
-local function statusOfCase(report: Verify.Report, id: string): string?
-	for _, result in report.results do
-		if result.id == id then
-			return result.status
-		end
-	end
-	return nil
-end
+local statusOfCase = require("./lib/execution-fixture").statusOf
 
 describe("verify execution hosts", function()
 	it("runs a batch in a real worker and composes what it wrote", function()

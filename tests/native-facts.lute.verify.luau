@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local PF = require "./lib/place-fixture"
 local Brief = require "./brief"
 local constant, throws = Brief.constant, Brief.throws
 local Client = require "./client-probe"
@@ -114,11 +115,7 @@ local function rehearse(own: (() -> ...unknown) -> (), recorded: json.Object?, p
 		beforeRender = layout.step,
 	})
 	booted = runtime
-	own(function()
-		for index = #runtime.closeHandlers, 1, -1 do
-			runtime.closeHandlers[index]()
-		end
-	end)
+	PF.ownRuntime(own, runtime)
 	Client.mount(roots, runtime)
 	local scheduler = bridge.environment.scheduler
 	local environment = table.clone(runtime.globals)

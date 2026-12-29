@@ -17,6 +17,11 @@ export type Device = {
 	read wheel: (number, number, number) -> (),
 }
 
+local EXPECTED = string.split(
+	"both|Left.MouseButton1Down|TouchStarted 1 150,140 Begin true|Right.MouseButton1Down|TouchStarted 2 450,140 Begin true|second lifts first|Right.MouseButton1Up|Right.Activated|TouchEnded 2 450,140 End true|Left.MouseButton1Up|Left.Activated|TouchEnded 1 150,140 End true|first lifts first|Left.MouseButton1Down|TouchStarted 3 150,140 Begin true|TouchStarted 4 300,250 Begin false|Left.MouseButton1Up|Left.Activated|TouchEnded 3 150,140 End true|TouchMoved 4 320,260 Change false|TouchEnded 4 320,260 End false|slide off|Left.MouseButton1Down|TouchStarted 5 150,140 Begin true|Right.MouseButton1Down|TouchStarted 6 450,140 Begin true|TouchMoved 5 300,250 Change false|TouchEnded 5 300,250 End false|Right.MouseButton1Up|Right.Activated|TouchEnded 6 450,140 End true",
+	"|"
+)
+
 return function(device: Device): { string }
 	local globals = engineGlobals()
 	local game, task, Instance, UDim2, Enum = globals.game, globals.task, globals.Instance, globals.UDim2, globals.Enum
@@ -29,30 +34,28 @@ return function(device: Device): { string }
 	local function add(text: string)
 		table.insert(rows, text)
 	end
-	local function button(name: string, x: number)
+	local function keep(c: Connection)
+		table.insert(connections, c)
+	end
+	for _, spec in { { name = "Left", x = 100 }, { name = "Right", x = 400 } } do
 		local made = Instance.new "TextButton"
-		made.Name, made.Text = name, ""
-		made.Position, made.Size = UDim2.fromOffset(x, 100), UDim2.fromOffset(100, 80)
-		made.Parent = screen
+		made.Name, made.Text, made.Position, made.Size, made.Parent =
+			spec.name, "", UDim2.fromOffset(spec.x, 100), UDim2.fromOffset(100, 80), screen
 		for _, event in { "MouseButton1Down", "MouseButton1Up", "Activated" } do
-			local connection: Connection = made[event]:Connect(function()
-				add(name .. "." .. event)
-			end)
-			table.insert(connections, connection)
+			keep(made[event]:Connect(function()
+				add(spec.name .. "." .. event)
+			end))
 		end
 	end
-	button("Left", 100)
-	button("Right", 400)
 	for _, event in { "TouchStarted", "TouchMoved", "TouchEnded" } do
-		local connection: Connection = input[event]:Connect(function(object: InputObject, processed: boolean)
+		keep(input[event]:Connect(function(object: InputObject, processed: boolean)
 			local index = table.find(objects, object)
 			if not index then
 				table.insert(objects, object)
 				index = #objects
 			end
 			add(`{event} {index} {object.Position.X},{object.Position.Y} {object.UserInputState.Name} {processed}`)
-		end)
-		table.insert(connections, connection)
+		end))
 	end
 	task.wait(0.1)
 	local origin = gui:GetInsetArea(Enum.ScreenInsets.None).Min
@@ -82,43 +85,10 @@ return function(device: Device): { string }
 		connection:Disconnect()
 	end
 	screen:Destroy()
-	local expected: { string } = {
-		"both",
-		"Left.MouseButton1Down",
-		"TouchStarted 1 150,140 Begin true",
-		"Right.MouseButton1Down",
-		"TouchStarted 2 450,140 Begin true",
-		"second lifts first",
-		"Right.MouseButton1Up",
-		"Right.Activated",
-		"TouchEnded 2 450,140 End true",
-		"Left.MouseButton1Up",
-		"Left.Activated",
-		"TouchEnded 1 150,140 End true",
-		"first lifts first",
-		"Left.MouseButton1Down",
-		"TouchStarted 3 150,140 Begin true",
-		"TouchStarted 4 300,250 Begin false",
-		"Left.MouseButton1Up",
-		"Left.Activated",
-		"TouchEnded 3 150,140 End true",
-		"TouchMoved 4 320,260 Change false",
-		"TouchEnded 4 320,260 End false",
-		"slide off",
-		"Left.MouseButton1Down",
-		"TouchStarted 5 150,140 Begin true",
-		"Right.MouseButton1Down",
-		"TouchStarted 6 450,140 Begin true",
-		"TouchMoved 5 300,250 Change false",
-		"TouchEnded 5 300,250 End false",
-		"Right.MouseButton1Up",
-		"Right.Activated",
-		"TouchEnded 6 450,140 End true",
-	}
 	local wrong: { string } = {}
-	for index = 1, math.max(#rows, #expected) do
-		if rows[index] ~= expected[index] then
-			table.insert(wrong, `{index}: observed {rows[index]} expected {expected[index]}`)
+	for index = 1, math.max(#rows, #EXPECTED) do
+		if rows[index] ~= EXPECTED[index] then
+			table.insert(wrong, `{index}: observed {rows[index]} expected {EXPECTED[index]}`)
 		end
 	end
 	return wrong

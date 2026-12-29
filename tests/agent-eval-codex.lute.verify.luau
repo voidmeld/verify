@@ -1,15 +1,17 @@
 --!strict
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local describe, it, expect, throws = Test.describe, Test.it, Test.expect, Brief.throws
 
-local AgentEval = require "../src/agent-eval"
-local Fakes = require "./agent-eval-fakes"
-local Lute = require "../src/lute"
-
+local E = require "../src/agent-eval"
 local Codex = require "../src/agent-eval/codex"
+local F = require "./agent-eval-fakes"
+local P = require("../src/lute").parse
 
-local function request(): Codex.Request
+local parse, ln = E.transcript.parseCodexStream, F.line
+
+local function req(): Codex.Request
 	return {
 		workspace = "/w",
 		instructions = 'Use "the guide".\nKeep\tit short.',
@@ -18,83 +20,42 @@ local function request(): Codex.Request
 	}
 end
 
-local function stream(): { AgentEval.Line }
-	local events: { { at: number, event: { [string]: unknown } } } = {
-		{ at = 0.4, event = { type = "thread.started", thread_id = "thread-1" } },
-		{ at = 0.5, event = { type = "turn.started" } },
-		{
-			at = 2,
-			event = { type = "item.completed", item = { id = "item_0", type = "agent_message", text = "Looking." } },
-		},
-		{
-			at = 2.1,
-			event = {
-				type = "item.started",
-				item = { id = "item_1", type = "command_execution", command = "ls", status = "in_progress" },
-			},
-		},
-		{
-			at = 3.1,
-			event = {
-				type = "item.completed",
-				item = { id = "item_1", type = "command_execution", command = "ls", exit_code = 2, status = "failed" },
-			},
-		},
-		{
-			at = 5,
-			event = {
-				type = "item.completed",
-				item = { id = "item_2", type = "file_change", changes = {}, status = "completed" },
-			},
-		},
-		{
-			at = 6,
-			event = {
-				type = "item.started",
-				item = {
-					id = "item_3",
-					type = "mcp_tool_call",
-					server = "docs",
-					tool = "search",
-					status = "in_progress",
-				},
-			},
-		},
-		{
-			at = 6.5,
-			event = {
-				type = "item.completed",
-				item = { id = "item_3", type = "mcp_tool_call", server = "docs", tool = "search", status = "completed" },
-			},
-		},
-		{
-			at = 8,
-			event = { type = "item.completed", item = { id = "item_4", type = "agent_message", text = "Done." } },
-		},
-		{
-			at = 8.2,
-			event = {
-				type = "turn.completed",
-				usage = {
-					input_tokens = 1000,
-					cached_input_tokens = 600,
-					cache_write_input_tokens = 100,
-					output_tokens = 50,
-					reasoning_output_tokens = 20,
-				},
-			},
-		},
+local function stream(): { E.Line }
+	return {
+		ln(0.4, '{"type":"thread.started","thread_id":"thread-1"}'),
+		ln(0.5, '{"type":"turn.started"}'),
+		ln(2, '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Looking."}}'),
+		ln(
+			2.1,
+			'{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls","status":"in_progress"}}'
+		),
+		ln(
+			3.1,
+			'{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls","exit_code":2,"status":"failed"}}'
+		),
+		ln(
+			5,
+			'{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[],"status":"completed"}}'
+		),
+		ln(
+			6,
+			'{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"docs","tool":"search","status":"in_progress"}}'
+		),
+		ln(
+			6.5,
+			'{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"docs","tool":"search","status":"completed"}}'
+		),
+		ln(8, '{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Done."}}'),
+		ln(
+			8.2,
+			'{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":20}}'
+		),
 	}
-	local lines: { AgentEval.Line } = {}
-	for _, entry in events do
-		table.insert(lines, { at = entry.at, text = Fakes.json(entry.event) })
-	end
-	return lines
 end
 
 describe("agent evaluation Codex adapter", function()
 	it("builds the Codex command with the instructions as a TOML string", function()
-		expect(Codex.arguments(request(), nil, Lute.parse)):toEqual {
+		local expected = {
 			"codex",
 			"exec",
 			"--json",
@@ -111,19 +72,16 @@ describe("agent evaluation Codex adapter", function()
 			"--approve-for-me",
 			"-",
 		}
+		expect(Codex.arguments(req(), nil, P)):toEqual(expected)
 	end)
 
 	it("passes the MCP servers of the arm as configuration overrides", function()
-		local mcp = Fakes.json {
-			mcpServers = {
-				docs = { command = "docs-server", args = { "--root", "a b" }, env = { TOKEN = "x" } },
-				remote = { url = "http://127.0.0.1:9/mcp" },
-			},
-		}
-		local given = request()
-		given.instructions = nil
-		given.options = { sandbox = "workspace-write", persistSession = true, config = { "a.b=1" } }
-		expect(Codex.arguments(given, mcp, Lute.parse)):toEqual {
+		local mcp =
+			'{"mcpServers":{"docs":{"command":"docs-server","args":["--root","a b"],"env":{"TOKEN":"x"}},"remote":{"url":"http://127.0.0.1:9/mcp"}}}'
+		local given = req()
+		given.instructions, given.options =
+			nil, { sandbox = "workspace-write", persistSession = true, config = { "a.b=1" } }
+		local expected = {
 			"codex",
 			"exec",
 			"--json",
@@ -146,155 +104,126 @@ describe("agent evaluation Codex adapter", function()
 			"a.b=1",
 			"-",
 		}
+		expect(Codex.arguments(given, mcp, P)):toEqual(expected)
 	end)
 
 	it("refuses tool lists and unknown options", function()
-		local given = request()
-		given.allowedTools = { "Read" }
-		expect(function()
-			Codex.arguments(given, nil, Lute.parse)
-		end):toThrow "cannot restrict tools"
-		local other = request()
-		other.options = { maxTurns = 3 }
-		expect(function()
-			Codex.arguments(other, nil, Lute.parse)
-		end):toThrow 'unknown field "maxTurns"'
+		local a, b = req(), req()
+		a.allowedTools, b.options = { "Read" }, { maxTurns = 3 }
+		throws("cannot restrict tools", Codex.arguments, a, nil, P)
+		throws('unknown field "maxTurns"', Codex.arguments, b, nil, P)
 	end)
 
 	it("reads one end-to-end CLI turn while counting its tools separately", function()
-		local transcript = AgentEval.transcript.parseCodexStream(stream(), Lute.parse)
-		expect(transcript.status):toBe "success"
-		expect(transcript.session):toBe "thread-1"
-		expect(transcript.startupSeconds):toBe(0.4)
-		expect(transcript.toolCalls):toBe(3)
-		expect(transcript.toolErrors):toBe(1)
-		expect(transcript.toolNames):toEqual { command = 1, file_change = 1, mcp__docs__search = 1 }
-		expect(transcript.messages):toBe(2)
-		expect(transcript.turns):toBe(1)
-		expect(transcript.reportedTurns):toBe(nil)
-		expect(transcript.usageSource):toBe "result"
-		expect(transcript.usage):toEqual { input = 300, cacheCreation = 100, cacheRead = 600, output = 50 }
-		expect(transcript.result):toBe "Done."
-		expect(transcript.toolSeconds):toBeCloseTo(1.5)
-		expect(#transcript.turnLatencies):toBe(1)
-		expect(transcript.turnLatencies[1]):toBeCloseTo(7.7)
-		expect(transcript.turnIntervals):toEqual {}
+		local t = parse(stream(), P)
+		expect({ t.status, t.session, t.startupSeconds, t.toolCalls, t.toolErrors, t.messages }):toEqual {
+			"success",
+			"thread-1",
+			0.4,
+			3,
+			1,
+			2,
+		}
+		expect({ t.turns, t.reportedTurns == nil, t.usageSource, t.result, #t.turnLatencies, t.turnIntervals }):toEqual {
+			1,
+			true,
+			"result",
+			"Done.",
+			1,
+			{},
+		}
+		expect(t.toolNames):toEqual { command = 1, file_change = 1, mcp__docs__search = 1 }
+		expect(t.usage):toEqual { input = 300, cacheCreation = 100, cacheRead = 600, output = 50 }
+		expect(t.toolSeconds):toBeCloseTo(1.5)
+		expect(t.turnLatencies[1]):toBeCloseTo(7.7)
 	end)
 
 	it("measures completed CLI turns and their start intervals", function()
 		local lines = stream()
-		table.insert(lines, { at = 10, text = Fakes.json { type = "turn.started" } })
-		table.insert(lines, { at = 15, text = Fakes.json { type = "turn.completed" } })
-		local transcript = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(transcript.turns):toBe(2)
-		expect(#transcript.turnLatencies):toBe(2)
-		expect(transcript.turnLatencies[1]):toBeCloseTo(7.7)
-		expect(transcript.turnLatencies[2]):toBe(5)
-		expect(transcript.turnIntervals):toEqual { 9.5 }
-		expect(transcript.toolCalls):toBe(3)
-		expect(transcript.toolSeconds):toBeCloseTo(1.5)
+		lines[#lines + 1], lines[#lines + 2] = ln(10, '{"type":"turn.started"}'), ln(15, '{"type":"turn.completed"}')
+		local t = parse(lines, P)
+		expect({ t.turns, #t.turnLatencies, t.turnLatencies[2], t.turnIntervals, t.toolCalls }):toEqual {
+			2,
+			2,
+			5,
+			{ 9.5 },
+			3,
+		}
+		expect(t.turnLatencies[1]):toBeCloseTo(7.7)
+		expect(t.toolSeconds):toBeCloseTo(1.5)
 	end)
 
 	it("does not invent a duration for an interrupted CLI turn", function()
-		local lines = stream()
+		local lines, later = stream(), stream()
 		table.remove(lines)
-		local interrupted = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(interrupted.status):toBe "incomplete"
-		expect(interrupted.turns):toBe(0)
-		expect(interrupted.turnLatencies):toEqual {}
-		local later = stream()
-		table.insert(later, { at = 10, text = Fakes.json { type = "turn.started" } })
-		local partial = AgentEval.transcript.parseCodexStream(later, Lute.parse)
-		expect(partial.status):toBe "incomplete"
-		expect(partial.turns):toBe(1)
-		expect(#partial.turnLatencies):toBe(1)
-		expect(partial.turnLatencies[1]):toBeCloseTo(7.7)
+		later[#later + 1] = ln(10, '{"type":"turn.started"}')
+		local a, b = parse(lines, P), parse(later, P)
+		expect({ a.status, a.turns, a.turnLatencies, b.status, b.turns, #b.turnLatencies }):toEqual {
+			"incomplete",
+			0,
+			{},
+			"incomplete",
+			1,
+			1,
+		}
+		expect(b.turnLatencies[1]):toBeCloseTo(7.7)
 	end)
 
 	it("leaves CLI turn durations unavailable without matched timed boundaries", function()
-		local lines = stream()
+		local lines, untimedLines = stream(), stream()
 		table.remove(lines, 2)
-		local unmatched = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(unmatched.turns):toBe(1)
-		expect(unmatched.turnLatencies):toEqual {}
-		expect(unmatched.turnIntervals):toEqual {}
-		lines = stream()
-		for _, line in lines do
-			line.at = nil
+		for _, item in untimedLines do
+			item.at = nil
 		end
-		local untimed = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(untimed.turnLatencies):toEqual {}
-		expect(untimed.turnIntervals):toEqual {}
-		expect(untimed.toolSeconds):toBe(nil)
+		local u, n = parse(lines, P), parse(untimedLines, P)
+		expect({ u.turns, u.turnLatencies, u.turnIntervals }):toEqual { 1, {}, {} }
+		expect({ n.turnLatencies, n.turnIntervals, n.toolSeconds == nil }):toEqual { {}, {}, true }
 	end)
 
 	it("reports a failed turn, a stream error and a stream with no turn", function()
 		local lines = stream()
-		lines[#lines] = { at = 9, text = Fakes.json { type = "turn.failed", error = { message = "usage limit" } } }
-		local failed = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(failed.status):toBe "error"
-		expect(failed.subtype):toBe "turn.failed"
-		expect(failed.result):toBe "usage limit"
-		expect(failed.usageSource):toBe "none"
-		expect(failed.turnLatencies):toEqual {}
-		local broken = AgentEval.transcript.parseCodexStream({
-			{ at = 0.1, text = Fakes.json { type = "error", message = "stream disconnected" } },
-			{ at = 0.2, text = "not json" },
-		}, Lute.parse)
-		expect(broken.status):toBe "error"
-		expect(broken.result):toBe "stream disconnected"
-		expect(broken.malformed):toBe(1)
-		local empty = AgentEval.transcript.parseCodexStream({ { at = nil, text = "{}" } }, Lute.parse)
-		expect(empty.status):toBe "incomplete"
-		expect(empty.turnLatencies):toEqual {}
+		lines[#lines] = ln(9, '{"type":"turn.failed","error":{"message":"usage limit"}}')
+		local f = parse(lines, P)
+		expect({ f.status, f.subtype, f.result, f.usageSource, f.turnLatencies }):toEqual {
+			"error",
+			"turn.failed",
+			"usage limit",
+			"none",
+			{},
+		}
+		local b = parse({ ln(0.1, '{"type":"error","message":"stream disconnected"}'), ln(0.2, "not json") }, P)
+		local e = parse({ ln(nil, "{}") }, P)
+		expect({ b.status, b.result, b.malformed, e.status, e.turnLatencies }):toEqual {
+			"error",
+			"stream disconnected",
+			1,
+			"incomplete",
+			{},
+		}
 	end)
 
 	it("accepts completion after transport recovery but rejects later failures", function()
-		local lines: { AgentEval.Line } = {
-			{ at = 0, text = Fakes.json { type = "turn.started" } },
-			{
-				at = 3,
-				text = Fakes.json {
-					type = "error",
-					message = "Reconnecting... 2/5 (stream disconnected before completion: websocket closed by server before response.completed)",
-				},
-			},
-			{
-				at = 14,
-				text = Fakes.json {
-					type = "item.completed",
-					item = {
-						id = "item_0",
-						type = "error",
-						message = "Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed",
-					},
-				},
-			},
-			{
-				at = 20,
-				text = Fakes.json {
-					type = "item.completed",
-					item = { id = "item_1", type = "agent_message", text = "answer" },
-				},
-			},
-			{ at = 21, text = Fakes.json { type = "turn.completed" } },
+		local lines: { E.Line } = {
+			ln(0, '{"type":"turn.started"}'),
+			ln(
+				3,
+				'{"type":"error","message":"Reconnecting... 2/5 (stream disconnected before completion: websocket closed by server before response.completed)"}'
+			),
+			ln(
+				14,
+				'{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed"}}'
+			),
+			ln(20, '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"answer"}}'),
+			ln(21, '{"type":"turn.completed"}'),
 		}
-		local recovered = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(recovered.status):toBe "success"
-		expect(recovered.result):toBe "answer"
-		expect(recovered.turnLatencies):toEqual { 21 }
-		expect(recovered.toolCalls):toBe(0)
-		table.insert(lines, { at = 22, text = Fakes.json { type = "error", message = "terminal failure" } })
-		local terminal = AgentEval.transcript.parseCodexStream(lines, Lute.parse)
-		expect(terminal.status):toBe "error"
-		expect(terminal.result):toBe "terminal failure"
-		table.remove(lines)
-		table.insert(lines, { at = 22, text = Fakes.json { type = "turn.started" } })
-		table.insert(
-			lines,
-			{ at = 23, text = Fakes.json { type = "turn.failed", error = { message = "failed final turn" } } }
-		)
-		expect(AgentEval.transcript.parseCodexStream(lines, Lute.parse).status):toBe "error"
+		local ok = parse(lines, P)
+		expect({ ok.status, ok.result, ok.turnLatencies, ok.toolCalls }):toEqual { "success", "answer", { 21 }, 0 }
+		lines[#lines + 1] = ln(22, '{"type":"error","message":"terminal failure"}')
+		local term = parse(lines, P)
+		expect({ term.status, term.result }):toEqual { "error", "terminal failure" }
+		lines[#lines] = ln(22, '{"type":"turn.started"}')
+		lines[#lines + 1] = ln(23, '{"type":"turn.failed","error":{"message":"failed final turn"}}')
+		expect(parse(lines, P).status):toBe "error"
 	end)
 end)
 

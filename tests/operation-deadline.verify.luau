@@ -1,15 +1,12 @@
 --!strict
 
 local Test = require "./harness"
+local nothing = require("./brief").nothing
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Verify = require "../src/core"
 local Experience = require "../src/core/operations"
 
-local function nothing(value: unknown): nil
-	assert(value == nil, "expected no payload")
-	return nil
-end
 local ask = Verify.operation {
 	kind = "query",
 	name = "answer",

@@ -1,429 +1,310 @@
 --!strict
 
 local Test = require "./harness"
-local describe, it, expect = Test.describe, Test.it, Test.expect
+local Brief = require "./brief"
+local describe, it, expect, throws = Test.describe, Test.it, Test.expect, Brief.throws
 
-local AgentEval = require "../src/agent-eval"
-local Fakes = require "./agent-eval-fakes"
-local Lute = require "../src/lute"
-local Wire = require "../src/lute/wire"
+local E = require "../src/agent-eval"
+local JudgeTypes = require "../src/agent-eval/judge"
+local F = require "./agent-eval-fakes"
+local P = require("../src/lute").parse
+local W = require "../src/lute/wire"
 
-type Object = { [string]: unknown }
+local J, PNG, enc, flag, cmp, verdict = E.judge, F.PNG, F.json, F.flag, F.comparison, F.verdict
+local PAIR = cmp({ "/a.png" }, { "/b.png" })
+local AUTH = cmp({ "/author/treatment/main.png" }, { "/author/baseline/main.png" })
+local FIT: JudgeTypes.Rubric = { criteria = { { id = "fit", description = "Fit" } } }
 
-local PNG = "\137PNG\r\n\26\n" .. "pixels"
-
-local function verdict(choice: string, overall: string?): string
-	local criteria: Object = {}
-	for _, criterion in AgentEval.judge.DEFAULT_RUBRIC.criteria do
-		criteria[criterion.id] = choice
-	end
-	return Fakes.json {
-		criteria = criteria,
-		overall = overall or choice,
-		confidence = 0.8,
-		reasons = { "the spacing is even" },
-	}
-end
-
-local function comparison(aImages: { string }, bImages: { string }): AgentEval.JudgeComparison
-	local function sideOf(
-		arm: string,
-		paths: { string }
-	): { arm: string, run: string, images: { { label: string, path: string } } }
-		local images: { { label: string, path: string } } = {}
-		for index, path in paths do
-			table.insert(images, { label = ("screen-%d"):format(index), path = path })
-		end
-		return { arm = arm, run = arm .. "-run", images = images }
-	end
-	return {
-		id = "task/agent/seed-1/phone/treatment~baseline",
-		task = "task",
-		agent = "agent",
-		seed = 1,
-		device = "phone",
-		deviceText = "phone, 844x390 pixels at scale 1, touch",
-		brief = "Build a shop.",
-		a = sideOf("treatment", aImages),
-		b = sideOf("baseline", bImages),
-	}
-end
-
-local function imagesOf(request: AgentEval.JudgeRequest): { string }
-	local list: { string } = {}
-	for _, part in request.parts do
-		if part.image ~= nil then
-			table.insert(list, part.image)
+local function firstImg(req: E.JudgeRequest): string
+	for _, p in req.parts do
+		if p.image ~= nil then
+			return p.image
 		end
 	end
-	return list
+	return ""
 end
 
-local function firstPath(request: AgentEval.JudgeRequest): string
-	return imagesOf(request)[1]
+local function neutralFiles(): F.Memory
+	local mem = F.memory()
+	mem.put("/author/treatment/main.png", PNG .. "a")
+	mem.put("/author/baseline/main.png", PNG .. "b")
+	return mem
+end
+
+local function agyTool(name: string, params: { [string]: unknown }): string
+	local info = { name = name, parameters = params }
+	return enc {
+		event = "step_update",
+		step_update = { step_index = 1, state = "DONE", step_type = "tool", tool_name = name, tool_info = info },
+	}
 end
 
 describe("agent evaluation judge", function()
 	it("hashes and generates bounded integers deterministically", function()
-		expect(AgentEval.random.hash "a"):toBe(0xe40c292c)
-		expect(AgentEval.random.hash "foobar"):toBe(0xbf9cf968)
-		local first = AgentEval.random.generator(42)
-		local second = AgentEval.random.generator(42)
+		expect({ E.random.hash "a", E.random.hash "foobar" }):toEqual { 0xe40c292c, 0xbf9cf968 }
+		local a, b = E.random.generator(42), E.random.generator(42)
 		for _ = 1, 50 do
-			local value = first.integer(1, 6)
-			expect(value):toBe(second.integer(1, 6))
-			expect(value >= 1 and value <= 6):toBe(true)
+			local v = a.integer(1, 6)
+			expect({ v == b.integer(1, 6), v >= 1 and v <= 6 }):toEqual { true, true }
 		end
 	end)
 
 	it("accepts only a strict verdict object", function()
-		local rubric = AgentEval.judge.DEFAULT_RUBRIC
-		local parsed = AgentEval.judge.parseVerdict(verdict "first", rubric, Lute.parse)
-		expect(parsed ~= nil and parsed.overall == "first"):toBe(true)
-		local fenced = AgentEval.judge.parseVerdict("```json\n" .. verdict "tie" .. "\n```", rubric, Lute.parse)
-		expect(fenced ~= nil and fenced.overall == "tie"):toBe(true)
-		local function problem(text: string): string
-			local value, reason = AgentEval.judge.parseVerdict(text, rubric, Lute.parse)
-			expect(value):toBe(nil)
-			return assert(reason)
+		local r = J.DEFAULT_RUBRIC
+		local ok1, ok2 =
+			J.parseVerdict(verdict "first", r, P), J.parseVerdict("```json\n" .. verdict "tie" .. "\n```", r, P)
+		expect({ ok1 ~= nil and ok1.overall == "first", ok2 ~= nil and ok2.overall == "tie" }):toEqual { true, true }
+		local function bad(text: string): string
+			local v, why = J.parseVerdict(text, r, P)
+			expect(v):toBe(nil)
+			return assert(why)
 		end
-		expect(problem("Here it is: " .. verdict "first")):toContain "exactly one JSON object"
-		local raw = Wire.record(Lute.parse(verdict "first"))
-		local criteria = Wire.record(raw.criteria)
-		raw.criteria = criteria
-		criteria.polish = nil
-		expect(problem(Fakes.json(raw))):toContain "verdict.criteria.polish"
-		criteria.polish = "left"
-		expect(problem(Fakes.json(raw))):toContain "first, second or tie"
-		criteria.polish = "first"
-		raw.extra = 1
-		expect(problem(Fakes.json(raw))):toContain 'unknown field "extra"'
-		raw.extra = nil
-		raw.confidence = 2
-		expect(problem(Fakes.json(raw))):toContain "at most 1"
-		raw.confidence = 0.5
-		raw.reasons = {}
-		expect(problem(Fakes.json(raw))):toContain "1 to 10 reasons"
+		expect(bad("Here it is: " .. verdict "first")):toContain "exactly one JSON object"
+		local cases: { { unknown } } = {
+			{ true, "polish", nil, "verdict.criteria.polish" },
+			{ true, "polish", "left", "first, second or tie" },
+			{ false, "extra", 1, 'unknown field "extra"' },
+			{ false, "confidence", 2, "at most 1" },
+			{ false, "reasons", {}, "1 to 10 reasons" },
+		}
+		for _, c in cases do
+			local raw = W.record(P(verdict "first"))
+			local crit = W.record(raw.criteria)
+			raw.criteria = crit
+			local tgt = if c[1] == true then crit else raw
+			tgt[tostring(c[2])] = c[3]
+			expect(bad(enc(raw))):toContain(tostring(c[4]))
+		end
 	end)
 
 	it("cancels position bias by judging both orders", function()
 		local calls = 0
-		local biased: AgentEval.JudgeTransport = function(_request)
-			calls += 1
-			return { text = verdict "first", error = nil, model = "judge" }
+		local b = J.compare(PAIR, {
+			transport = function()
+				calls += 1
+				return { text = verdict "first", model = "judge" }
+			end,
+			decode = P,
+			seed = 3,
+		})
+		expect({ calls, b.status, b.scoreA, b.winner, b.consistent }):toEqual { 2, "judged", 0.5, "tie", false }
+		expect({ b.presentations[1].first ~= b.presentations[2].first, b.presentations[1].model }):toEqual {
+			true,
+			"judge",
+		}
+		local pref: E.JudgeTransport = function(req)
+			return { text = verdict(if firstImg(req) == "/b.png" then "first" else "second") }
 		end
-		local judged = AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-			transport = biased,
-			decode = Lute.parse,
-			seed = 3,
-		})
-		expect(calls):toBe(2)
-		expect(judged.status):toBe "judged"
-		expect(judged.scoreA):toBe(0.5)
-		expect(judged.winner):toBe "tie"
-		expect(judged.consistent):toBe(false)
-		expect(judged.presentations[1].first ~= judged.presentations[2].first):toBe(true)
-		expect(judged.presentations[1].model):toBe "judge"
-
-		local preferring: AgentEval.JudgeTransport = function(request)
-			local choice = if firstPath(request) == "/b.png" then "first" else "second"
-			return { text = verdict(choice), error = nil, model = nil }
-		end
-		local consistent = AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-			transport = preferring,
-			decode = Lute.parse,
-			seed = 3,
-		})
-		expect(consistent.winner):toBe "baseline"
-		expect(consistent.scoreA):toBe(0)
-		expect(consistent.consistent):toBe(true)
-		expect(consistent.criteria.hierarchy):toBe(0)
-		local again = AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-			transport = preferring,
-			decode = Lute.parse,
-			seed = 3,
-		})
-		expect(again.order):toBe(consistent.order)
-		local orders: { [string]: boolean } = {}
+		local c = J.compare(PAIR, { transport = pref, decode = P, seed = 3 })
+		expect({ c.winner, c.scoreA, c.consistent, c.criteria.hierarchy }):toEqual { "baseline", 0, true, 0 }
+		expect(J.compare(PAIR, { transport = pref, decode = P, seed = 3 }).order):toBe(c.order)
+		local seen: { [string]: boolean } = {}
 		for seed = 1, 20 do
-			orders[AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-				transport = preferring,
-				decode = Lute.parse,
-				seed = seed,
-			}).order] =
-				true
+			seen[J.compare(PAIR, { transport = pref, decode = P, seed = seed }).order] = true
 		end
-		expect(orders["a-first"] and orders["b-first"]):toBe(true)
+		expect(seen["a-first"] and seen["b-first"]):toBe(true)
 	end)
 
 	it("retries an invalid verdict and keeps a partial judgment explicit", function()
-		local count = 0
-		local flaky: AgentEval.JudgeTransport = function(_request)
-			count += 1
-			if count == 1 then
-				return { text = "I prefer the first one.", error = nil, model = nil }
-			end
-			if count >= 3 then
-				return { text = nil, error = "HTTP 529: overloaded", model = nil }
-			end
-			return { text = verdict "first", error = nil, model = nil }
-		end
-		local judged = AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-			transport = flaky,
-			decode = Lute.parse,
+		local n = 0
+		local j = J.compare(PAIR, {
+			transport = function()
+				n += 1
+				if n == 1 then
+					return { text = "I prefer the first one." }
+				end
+				return if n >= 3 then { error = "HTTP 529: overloaded" } else { text = verdict "first" }
+			end,
+			decode = P,
 			seed = 1,
 			attempts = 2,
 		})
-		expect(judged.status):toBe "judged"
-		expect(judged.presentations[1].attempts):toBe(2)
-		expect(judged.presentations[1].verdict ~= nil):toBe(true)
-		expect(judged.presentations[2].verdict):toBe(nil)
-		expect(judged.presentations[2].error):toBe "HTTP 529: overloaded"
-		expect(judged.consistent):toBe(nil)
-		expect(judged.detail):toContain "position bias is not controlled"
-		local broken = AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-			transport = function(_request)
+		local p1, p2 = j.presentations[1], j.presentations[2]
+		expect({ j.status, p1.attempts, p1.verdict ~= nil, p2.verdict == nil }):toEqual { "judged", 2, true, true }
+		expect({ p2.error, j.consistent == nil }):toEqual { "HTTP 529: overloaded", true }
+		expect(j.detail):toContain "position bias is not controlled"
+		local bad = J.compare(PAIR, {
+			transport = function()
 				error("socket closed", 0)
 			end,
-			decode = Lute.parse,
+			decode = P,
 			seed = 1,
 		})
-		expect(broken.status):toBe "failed"
-		expect(broken.presentations[1].error):toBe "socket closed"
+		expect({ bad.status, bad.presentations[1].error }):toEqual { "failed", "socket closed" }
 	end)
 
 	it("awards a forfeit when one side has no screenshots", function()
-		local never: AgentEval.JudgeTransport = function(_request)
+		local never: E.JudgeTransport = function()
 			error("the judge must not run", 0)
 		end
-		local forfeit = AgentEval.judge.compare(comparison({ "/a.png" }, {}), {
-			transport = never,
-			decode = Lute.parse,
-			seed = 1,
-		})
-		expect(forfeit.status):toBe "forfeit"
-		expect(forfeit.winner):toBe "treatment"
-		expect(forfeit.scoreA):toBe(1)
-		local empty = AgentEval.judge.compare(comparison({}, {}), { transport = never, decode = Lute.parse, seed = 1 })
-		expect(empty.status):toBe "skipped"
-		expect(empty.winner):toBe(nil)
-		expect(empty.scoreA):toBe(nil)
+		local f = J.compare(cmp({ "/a.png" }, {}), { transport = never, decode = P, seed = 1 })
+		local e = J.compare(cmp({}, {}), { transport = never, decode = P, seed = 1 })
+		expect({ f.status, f.winner, f.scoreA, e.status, e.winner == nil, e.scoreA == nil }):toEqual {
+			"forfeit",
+			"treatment",
+			1,
+			"skipped",
+			true,
+			true,
+		}
 	end)
 
 	it("sends base64 images to the Messages API and reads the text reply", function()
-		local sent: { AgentEval.HttpRequest } = {}
-		local reply: AgentEval.HttpResponse = {
-			status = 200,
-			body = Fakes.json {
-				model = "claude-opus-5-5",
-				stop_reason = "end_turn",
-				content = { { type = "text", text = verdict "second" } },
-			},
-		}
-		local transport = AgentEval.judge.anthropic {
-			request = function(request: AgentEval.HttpRequest): (AgentEval.HttpResponse?, string?)
-				table.insert(sent, request)
+		local sent: { E.HttpRequest } = {}
+		local c1 = { { type = "text", text = verdict "second" } }
+		local reply: E.HttpResponse =
+			{ status = 200, body = enc { model = "claude-opus-5-5", stop_reason = "end_turn", content = c1 } }
+		local tr = J.anthropic {
+			request = function(req: E.HttpRequest): (E.HttpResponse?, string?)
+				sent[#sent + 1] = req
 				return reply, nil
 			end,
 			apiKey = "test-key",
-			read = function(path: string): string
-				return if path == "/not-image.txt" then "plain text" else PNG
+			read = function(p: string): string
+				return if p == "/not-image.txt" then "plain text" else PNG
 			end,
-			encode = Lute.encode,
-			decode = Lute.parse,
+			encode = enc,
+			decode = P,
 			effort = "high",
 		}
-		local request: AgentEval.JudgeRequest =
-			{ system = "system text", parts = { { text = "look" }, { image = "/a.png" } } }
-		local answer = transport(request)
-		expect(answer.text):toBe(verdict "second")
-		expect(answer.model):toBe "claude-opus-5-5"
-		expect(sent[1].url):toBe "https://api.anthropic.com/v1/messages"
-		expect(sent[1].method):toBe "POST"
-		expect(sent[1].headers["x-api-key"]):toBe "test-key"
-		expect(sent[1].headers["anthropic-version"]):toBe "2023-06-01"
-		local body = Wire.record(Lute.parse(assert(sent[1].body)))
-		expect(body.model):toBe "claude-opus-5-5"
-		expect(body.max_tokens):toBe(16000)
-		expect(body.system):toBe "system text"
-		expect(body.output_config):toEqual { effort = "high" }
-		local messages = Wire.array(body.messages)
-		local content = Wire.array(Wire.record(messages[1]).content)
-		expect(content[1]):toEqual { type = "text", text = "look" }
-		expect(content[2]):toEqual {
-			type = "image",
-			source = { type = "base64", media_type = "image/png", data = AgentEval.base64.encode(PNG) },
+		local req: E.JudgeRequest = { system = "system text", parts = { { text = "look" }, { image = "/a.png" } } }
+		local ans, h = tr(req), sent[1].headers
+		expect({ ans.text, ans.model, sent[1].url, sent[1].method }):toEqual {
+			verdict "second",
+			"claude-opus-5-5",
+			"https://api.anthropic.com/v1/messages",
+			"POST",
 		}
-		reply = {
-			status = 400,
-			body = Fakes.json { error = { type = "invalid_request_error", message = "bad image" } },
+		expect({ h["x-api-key"], h["anthropic-version"] }):toEqual { "test-key", "2023-06-01" }
+		local body = W.record(P(assert(sent[1].body)))
+		expect({ body.model, body.max_tokens, body.system, body.output_config }):toEqual {
+			"claude-opus-5-5",
+			16000,
+			"system text",
+			{ effort = "high" },
 		}
-		expect(transport(request).error):toBe "HTTP 400: bad image"
-		reply = { status = 200, body = Fakes.json { model = "m", stop_reason = "refusal", content = {} } }
-		expect(transport(request).error):toBe "the model refused the request"
+		local content = W.array(W.record(W.array(body.messages)[1]).content)
+		local img = { type = "base64", media_type = "image/png", data = E.base64.encode(PNG) }
+		expect(content):toEqual { { type = "text", text = "look" }, { type = "image", source = img } }
+		reply = { status = 400, body = enc { error = { type = "invalid_request_error", message = "bad image" } } }
+		expect(tr(req).error):toBe "HTTP 400: bad image"
+		reply = { status = 200, body = enc { model = "m", stop_reason = "refusal", content = {} } }
+		expect(tr(req).error):toBe "the model refused the request"
 		local before = #sent
-		local refused = transport { system = "s", parts = { { image = "/not-image.txt" } } }
-		expect(refused.error):toContain "is not a PNG"
+		expect(tr({ system = "s", parts = { { image = "/not-image.txt" } } }).error):toContain "is not a PNG"
 		expect(#sent):toBe(before)
 	end)
 
 	it("hands neutral image copies to the Claude Code command", function()
-		local memory = Fakes.memory()
-		memory.files.makeDirectory "/runs/treatment"
-		memory.files.write("/runs/treatment/main.png", PNG)
-		local seen: { AgentEval.Command } = {}
-		local transport = AgentEval.judge.claudeCli {
-			execute = function(command: AgentEval.Command): AgentEval.Execution
-				table.insert(seen, command)
-				return {
-					started = true,
-					exitcode = 0,
-					timedOut = false,
-					unsupported = false,
-					stdout = Fakes.json { type = "result", is_error = false, result = verdict "tie" },
-					stderr = "",
-					lines = {},
-					seconds = 1,
-				}
+		local mem, seen: { E.Command } = F.memory(), {}
+		mem.put("/runs/treatment/main.png", PNG)
+		local ans = J.claudeCli {
+			execute = function(cmd: E.Command): E.Execution
+				seen[#seen + 1] = cmd
+				return F.exec(enc { type = "result", is_error = false, result = verdict "tie" })
 			end,
-			files = memory.files,
+			files = mem.files,
 			directory = "/judge",
-			decode = Lute.parse,
+			decode = P,
 			effort = "medium",
+		} { system = "system text", parts = { { text = "look" }, { image = "/runs/treatment/main.png" } } }
+		local prompt, argv = mem.files.read "/judge/request-1/prompt.md", seen[1].argv
+		expect({ ans.text, (mem.files.read "/judge/request-1/image-01.png") }):toEqual { verdict "tie", PNG }
+		expect({ seen[1].cwd, seen[1].input, prompt:find("treatment", 1, true) == nil }):toEqual {
+			"/judge/request-1",
+			"/judge/request-1/prompt.md",
+			true,
 		}
-		local answer = transport {
-			system = "system text",
-			parts = { { text = "look" }, { image = "/runs/treatment/main.png" } },
-		}
-		expect(answer.text):toBe(verdict "tie")
-		expect(memory.files.read "/judge/request-1/image-01.png"):toBe(PNG)
-		local prompt = memory.files.read "/judge/request-1/prompt.md"
 		expect(prompt):toContain "./image-01.png"
-		expect((string.find(prompt, "treatment", 1, true))):toBe(nil)
-		expect(seen[1].cwd):toBe "/judge/request-1"
-		expect(seen[1].input):toBe "/judge/request-1/prompt.md"
-		expect(table.find(seen[1].argv, "--tools") ~= nil):toBe(true)
-		expect(seen[1].argv[assert(table.find(seen[1].argv, "--tools")) + 1]):toBe "Read"
-		expect(seen[1].argv[assert(table.find(seen[1].argv, "--model")) + 1]):toBe "claude-opus-5-5"
-		expect(seen[1].argv[assert(table.find(seen[1].argv, "--effort")) + 1]):toBe "medium"
-		expect(seen[1].argv[assert(table.find(seen[1].argv, "--setting-sources")) + 1]):toBe "project"
+		expect({ flag(argv, "--tools"), flag(argv, "--model"), flag(argv, "--effort"), flag(argv, "--setting-sources") }):toEqual {
+			"Read",
+			"claude-opus-5-5",
+			"medium",
+			"project",
+		}
 	end)
 
 	it("attaches neutral Codex images in both presentation orders with the rubric schema", function()
-		local memory = Fakes.memory()
-		memory.files.makeDirectory "/author/treatment"
-		memory.files.makeDirectory "/author/baseline"
-		memory.files.write("/author/treatment/main.png", PNG .. "a")
-		memory.files.write("/author/baseline/main.png", PNG .. "b")
-		local seen: { AgentEval.Command } = {}
-		local firstImages: { string } = {}
-		expect(AgentEval.judge.DEFAULT_CODEX_MODEL):toBe "gpt-6.3-astra"
-		expect(AgentEval.judge.DEFAULT_AGY_MODEL):toBe "gemini-4-neon-medium"
-		local transport = AgentEval.judge.codexCli {
-			files = memory.files,
+		local mem, seen: { E.Command }, firsts: { string } = neutralFiles(), {}, {}
+		expect({ J.DEFAULT_CODEX_MODEL, J.DEFAULT_AGY_MODEL }):toEqual { "gpt-6.3-astra", "gemini-4-neon-medium" }
+		local tr = J.codexCli {
+			files = mem.files,
 			directory = "/neutral",
-			encode = Fakes.json,
-			decode = Lute.parse,
+			encode = enc,
+			decode = P,
 			model = "gpt-6.3-astra",
 			effort = "medium",
 			command = { "codex-fixture" },
 			deadlineSeconds = 23,
-			execute = function(command: AgentEval.Command): AgentEval.Execution
-				table.insert(seen, command)
-				local directory = assert(command.cwd)
-				table.insert(firstImages, memory.files.read(directory .. "/image-01.png"))
-				expect(memory.files.read(directory .. "/prompt.md")):toContain "./image-02.png"
-				local schema = Wire.record(Lute.parse(memory.files.read(directory .. "/schema.json")))
-				expect(Wire.record(Wire.record(schema.properties).criteria).required):toEqual { "fit" }
-				memory.files.write(
-					directory .. "/answer.json",
-					Fakes.json { criteria = { fit = "tie" }, overall = "tie", confidence = 1, reasons = { "same" } }
-				)
-				return {
-					started = true,
-					exitcode = 0,
-					timedOut = false,
-					stdout = '{"type":"turn.started"}\n{"type":"turn.completed"}\n',
-					stderr = "",
-					lines = {},
-					seconds = 1,
-				}
+			execute = function(cmd: E.Command): E.Execution
+				seen[#seen + 1] = cmd
+				local dir = assert(cmd.cwd)
+				firsts[#firsts + 1] = mem.files.read(dir .. "/image-01.png")
+				expect(mem.files.read(dir .. "/prompt.md")):toContain "./image-02.png"
+				local schema = W.record(P(mem.files.read(dir .. "/schema.json")))
+				expect(W.record(W.record(schema.properties).criteria).required):toEqual { "fit" }
+				local okJson = enc { criteria = { fit = "tie" }, overall = "tie", confidence = 1, reasons = { "same" } }
+				mem.files.write(dir .. "/answer.json", okJson)
+				return F.exec '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
 			end,
 		}
-		local result =
-			AgentEval.judge.compare(comparison({ "/author/treatment/main.png" }, { "/author/baseline/main.png" }), {
-				transport = transport,
-				decode = Lute.parse,
-				seed = 2,
-				attempts = 1,
-				rubric = { criteria = { { id = "fit", description = "Fit" } } },
-			})
-		expect(result.status):toBe "judged"
-		expect(result.consistent):toBe(true)
-		expect(#seen):toBe(2)
-		expect(firstImages[1] ~= firstImages[2]):toBe(true)
-		for _, command in seen do
-			local argv = command.argv
-			local joined = table.concat(argv, " ")
-			expect((string.find(joined, "/author", 1, true))):toBe(nil)
+		local res = J.compare(AUTH, { transport = tr, decode = P, seed = 2, attempts = 1, rubric = FIT })
+		expect({ res.status, res.consistent, #seen, firsts[1] ~= firsts[2] }):toEqual { "judged", true, 2, true }
+		for _, cmd in seen do
+			local argv, joined, imgs: { string } = cmd.argv, table.concat(cmd.argv, " "), {}
+			expect({ joined:find("/author", 1, true) == nil, argv[1], flag(argv, "--sandbox"), cmd.deadlineSeconds }):toEqual {
+				true,
+				"codex-fixture",
+				"read-only",
+				23,
+			}
 			expect(joined):toContain 'model_reasoning_effort="medium"'
-			expect(argv[1]):toBe "codex-fixture"
-			for _, flag in { "--ignore-user-config", "--ephemeral", "--output-schema", "--output-last-message" } do
-				expect(table.find(argv, flag) ~= nil):toBe(true)
+			for _, f in { "--ignore-user-config", "--ephemeral", "--output-schema", "--output-last-message" } do
+				expect(table.find(argv, f) ~= nil):toBe(true)
 			end
-			expect(argv[assert(table.find(argv, "--sandbox")) + 1]):toBe "read-only"
-			local attachments: { string } = {}
-			for index, argument in argv do
-				if argument == "--image" then
-					table.insert(attachments, argv[index + 1])
+			for i, a in argv do
+				if a == "--image" then
+					imgs[#imgs + 1] = argv[i + 1]
 				end
 			end
-			expect(attachments):toEqual { "./image-01.png", "./image-02.png" }
-			expect(command.deadlineSeconds):toBe(23)
+			expect(imgs):toEqual { "./image-01.png", "./image-02.png" }
 		end
 	end)
 
+	local codexOut: { [string]: string } = {
+		tools = '{"type":"item.completed","item":{"id":"1","type":"command_execution"}}\n{"type":"turn.completed"}\n',
+		["unknown-tool"] = '{"type":"item.completed","item":{"id":"1","type":"image_view"}}\n{"type":"turn.completed"}\n',
+		incomplete = '{"type":"turn.started"}\n',
+	}
 	for _, mode in { "not-started", "timeout", "exit", "tools", "unknown-tool", "incomplete", "missing", "invalid" } do
 		it("rejects Codex judge " .. mode, function()
-			local memory = Fakes.memory()
-			local transport = AgentEval.judge.codexCli {
-				files = memory.files,
+			local mem = F.memory()
+			local reply = J.codexCli {
+				files = mem.files,
 				directory = "/neutral",
-				encode = Fakes.json,
-				decode = Lute.parse,
-				execute = function(command: AgentEval.Command): AgentEval.Execution
+				encode = enc,
+				decode = P,
+				execute = function(cmd: E.Command): E.Execution
 					if mode ~= "missing" then
-						memory.files.write(
-							assert(command.cwd) .. "/answer.json",
+						mem.files.write(
+							assert(cmd.cwd) .. "/answer.json",
 							if mode == "invalid" then "{}" else verdict "tie"
 						)
 					end
-					return {
-						started = mode ~= "not-started",
-						timedOut = mode == "timeout",
-						exitcode = if mode == "exit" then 9 else 0,
-						detail = "cannot start",
-						stderr = "quota error",
-						stdout = if mode == "tools"
-							then '{"type":"item.completed","item":{"id":"1","type":"command_execution"}}\n{"type":"turn.completed"}\n'
-							elseif
-								mode == "unknown-tool"
-							then '{"type":"item.completed","item":{"id":"1","type":"image_view"}}\n{"type":"turn.completed"}\n'
-							elseif mode == "incomplete" then '{"type":"turn.started"}\n'
-							else '{"type":"turn.started"}\n{"type":"turn.completed"}\n',
-						lines = {},
-						seconds = 1,
-					}
+					local out = codexOut[mode] or '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
+					return F.exec(
+						out,
+						mode ~= "not-started",
+						mode == "timeout",
+						if mode == "exit" then 9 else 0,
+						"quota error"
+					)
 				end,
-			}
-			local reply = transport { system = "judge", parts = {} }
+			} { system = "judge", parts = {} }
 			if mode == "invalid" then
-				local parsed =
-					AgentEval.judge.parseVerdict(assert(reply.text), AgentEval.judge.DEFAULT_RUBRIC, Lute.parse)
-				expect(parsed):toBe(nil)
+				expect(J.parseVerdict(assert(reply.text), J.DEFAULT_RUBRIC, P)):toBe(nil)
 			else
-				expect(reply.text):toBe(nil)
-				expect(reply.error ~= nil):toBe(true)
+				expect({ reply.text == nil, reply.error ~= nil }):toEqual { true, true }
 				if mode == "exit" then
 					expect(assert(reply.error)):toContain "quota error"
 				end
@@ -432,169 +313,107 @@ describe("agent evaluation judge", function()
 	end
 
 	it("runs Agy blind judge in neutral directories with structured output and parallel orders", function()
-		local memory = Fakes.memory()
-		memory.files.makeDirectory "/author/treatment"
-		memory.files.makeDirectory "/author/baseline"
-		memory.files.write("/author/treatment/main.png", PNG .. "a")
-		memory.files.write("/author/baseline/main.png", PNG .. "b")
-		local seen: { AgentEval.Command } = {}
-		local firstImages: { string } = {}
-		local transport = AgentEval.judge.agyCli {
-			files = memory.files,
+		local mem, seen: { E.Command }, firsts: { string }, q: { () -> () } = neutralFiles(), {}, {}, {}
+		local tr = J.agyCli {
+			files = mem.files,
 			directory = "/neutral-agy",
-			encode = Fakes.json,
-			decode = Lute.parse,
+			encode = enc,
+			decode = P,
 			model = "gemini-4-neon-medium",
 			effort = "medium",
 			command = { "agy-fixture" },
 			deadlineSeconds = 45,
-			execute = function(command: AgentEval.Command): AgentEval.Execution
-				table.insert(seen, command)
-				local directory = assert(command.cwd)
-				table.insert(firstImages, memory.files.read(directory .. "/image-01.png"))
-				expect(memory.files.read(directory .. "/prompt.md")):toContain "./image-02.png"
-				local schema = Wire.record(Lute.parse(memory.files.read(directory .. "/schema.json")))
-				expect(Wire.record(Wire.record(schema.properties).criteria).required):toEqual { "fit" }
+			execute = function(cmd: E.Command): E.Execution
+				seen[#seen + 1] = cmd
+				local dir = assert(cmd.cwd)
+				firsts[#firsts + 1] = mem.files.read(dir .. "/image-01.png")
+				expect(mem.files.read(dir .. "/prompt.md")):toContain "./image-02.png"
+				local schema = W.record(P(mem.files.read(dir .. "/schema.json")))
+				expect(W.record(W.record(schema.properties).criteria).required):toEqual { "fit" }
+				local so = { criteria = { fit = "tie" }, overall = "tie", confidence = 0.9, reasons = { "matched" } }
 				local lines = {
-					Fakes.json { event = "init", conversation_id = "c1", init = { model = "gemini-4-neon-medium" } },
-					Fakes.json {
-						event = "step_update",
-						step_update = {
-							step_index = 1,
-							state = "DONE",
-							step_type = "tool",
-							tool_name = "read_file",
-							tool_info = { name = "read_file", parameters = { Path = directory .. "/image-01.png" } },
-						},
-					},
-					Fakes.json {
+					'{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-medium"}}',
+					agyTool("read_file", { Path = dir .. "/image-01.png" }),
+					enc {
 						event = "result",
-						result = {
-							status = "SUCCESS",
-							response = "concatenated",
-							structured_output = {
-								criteria = { fit = "tie" },
-								overall = "tie",
-								confidence = 0.9,
-								reasons = { "matched" },
-							},
-						},
+						result = { status = "SUCCESS", response = "concatenated", structured_output = so },
 					},
 				}
-				return {
-					started = true,
-					exitcode = 0,
-					timedOut = false,
-					stdout = table.concat(lines, "\n") .. "\n",
-					stderr = "",
-					lines = {},
-					seconds = 1,
-				}
+				return F.exec(table.concat(lines, "\n") .. "\n")
 			end,
 		}
-		local queued: { () -> () } = {}
-		local result =
-			AgentEval.judge.compare(comparison({ "/author/treatment/main.png" }, { "/author/baseline/main.png" }), {
-				transport = transport,
-				decode = Lute.parse,
-				seed = 2,
-				attempts = 1,
-				rubric = { criteria = { { id = "fit", description = "Fit" } } },
-				spawn = function(body: () -> ())
-					table.insert(queued, body)
-				end,
-				wait = function(_seconds: number)
-					local nextJob = table.remove(queued, 1)
-					if nextJob ~= nil then
-						nextJob()
-					end
-				end,
-			})
-		expect(result.status):toBe "judged"
-		expect(result.consistent):toBe(true)
-		expect(#seen):toBe(2)
-		expect(firstImages[1] ~= firstImages[2]):toBe(true)
-		for _, command in seen do
-			local argv = command.argv
-			expect(argv[1]):toBe "agy-fixture"
-			expect(argv[assert(table.find(argv, "--model")) + 1]):toBe "gemini-4-neon-medium"
-			expect(argv[assert(table.find(argv, "--effort")) + 1]):toBe "medium"
-			expect(table.find(argv, "--disable-slash-commands") ~= nil):toBe(true)
-			expect(argv[assert(table.find(argv, "--json-schema")) + 1]):toBe "./schema.json"
-			expect(command.deadlineSeconds):toBe(45)
+		local res = J.compare(AUTH, {
+			transport = tr,
+			decode = P,
+			seed = 2,
+			attempts = 1,
+			rubric = FIT,
+			spawn = function(fn: () -> ())
+				q[#q + 1] = fn
+			end,
+			wait = function()
+				local job = table.remove(q, 1)
+				if job ~= nil then
+					job()
+				end
+			end,
+		})
+		expect({ res.status, res.consistent, #seen, firsts[1] ~= firsts[2] }):toEqual { "judged", true, 2, true }
+		for _, cmd in seen do
+			local a = cmd.argv
+			expect({ a[1], flag(a, "--model"), flag(a, "--effort"), flag(a, "--json-schema"), cmd.deadlineSeconds }):toEqual {
+				"agy-fixture",
+				"gemini-4-neon-medium",
+				"medium",
+				"./schema.json",
+				45,
+			}
+			expect(table.find(a, "--disable-slash-commands") ~= nil):toBe(true)
 		end
 	end)
 
-	for _, mode in { "not-started", "timeout", "exit", "disallowed-tool", "outside-read", "incomplete", "missing" } do
+	local agyModes: { { string } } = {
+		{ "not-started" },
+		{ "timeout" },
+		{ "exit", "auth error" },
+		{ "disallowed-tool", "disallowed tools" },
+		{ "outside-read", "outside its neutral directory" },
+		{ "incomplete" },
+		{ "missing" },
+	}
+	for _, row in agyModes do
+		local mode, want = row[1], row[2]
 		it("rejects Agy judge " .. mode, function()
-			local memory = Fakes.memory()
-			local transport = AgentEval.judge.agyCli {
-				files = memory.files,
+			local mem = F.memory()
+			local reply = J.agyCli {
+				files = mem.files,
 				directory = "/neutral-agy-bad",
-				encode = Fakes.json,
-				decode = Lute.parse,
-				execute = function(command: AgentEval.Command): AgentEval.Execution
-					local cwd = assert(command.cwd)
-					local stdout = ""
-					if mode == "disallowed-tool" then
-						stdout = Fakes.json {
-							event = "step_update",
-							step_update = {
-								step_index = 1,
-								state = "DONE",
-								step_type = "tool",
-								tool_name = "run_command",
-								tool_info = { name = "run_command", parameters = { CommandLine = "ls" } },
-							},
-						} .. "\n" .. Fakes.json {
-							event = "result",
-							result = { status = "SUCCESS", response = verdict "tie" },
-						} .. "\n"
-					elseif mode == "outside-read" then
-						stdout = Fakes.json {
-							event = "step_update",
-							step_update = {
-								step_index = 1,
-								state = "DONE",
-								step_type = "tool",
-								tool_name = "read_file",
-								tool_info = { name = "read_file", parameters = { Path = cwd .. "/../secret.png" } },
-							},
-						} .. "\n" .. Fakes.json {
-							event = "result",
-							result = { status = "SUCCESS", response = verdict "tie" },
-						} .. "\n"
-					elseif mode == "incomplete" then
-						stdout = Fakes.json { event = "init", conversation_id = "c1", init = {} } .. "\n"
-					elseif mode == "missing" then
-						stdout = Fakes.json { event = "result", result = { status = "SUCCESS", response = "" } } .. "\n"
-					else
-						stdout = Fakes.json {
-							event = "result",
-							result = { status = "SUCCESS", response = verdict "tie" },
-						} .. "\n"
-					end
-					return {
-						started = mode ~= "not-started",
-						timedOut = mode == "timeout",
-						exitcode = if mode == "exit" then 7 else 0,
-						detail = "cannot start",
-						stderr = "auth error",
-						stdout = stdout,
-						lines = {},
-						seconds = 1,
-					}
+				encode = enc,
+				decode = P,
+				execute = function(cmd: E.Command): E.Execution
+					local okRes = enc { event = "result", result = { status = "SUCCESS", response = verdict "tie" } }
+						.. "\n"
+					local out = if mode == "disallowed-tool"
+						then agyTool("run_command", { CommandLine = "ls" }) .. "\n" .. okRes
+						elseif mode == "outside-read" then agyTool(
+							"read_file",
+							{ Path = assert(cmd.cwd) .. "/../secret.png" }
+						) .. "\n" .. okRes
+						elseif mode == "incomplete" then '{"event":"init","conversation_id":"c1","init":{}}\n'
+						elseif mode == "missing" then '{"event":"result","result":{"status":"SUCCESS","response":""}}\n'
+						else okRes
+					return F.exec(
+						out,
+						mode ~= "not-started",
+						mode == "timeout",
+						if mode == "exit" then 7 else 0,
+						"auth error"
+					)
 				end,
-			}
-			local reply = transport { system = "judge", parts = {} }
-			expect(reply.text):toBe(nil)
-			expect(reply.error ~= nil):toBe(true)
-			if mode == "exit" then
-				expect(assert(reply.error)):toContain "auth error"
-			elseif mode == "disallowed-tool" then
-				expect(assert(reply.error)):toContain "disallowed tools"
-			elseif mode == "outside-read" then
-				expect(assert(reply.error)):toContain "outside its neutral directory"
+			} { system = "judge", parts = {} }
+			expect({ reply.text == nil, reply.error ~= nil }):toEqual { true, true }
+			if want ~= nil then
+				expect(assert(reply.error)):toContain(want)
 			end
 		end)
 	end
@@ -602,11 +421,10 @@ describe("agent evaluation judge", function()
 	it("measures agreement with human labels as percent and Cohen's kappa", function()
 		local humans = { "a", "a", "a", "a", "b", "b", "b", "tie", "tie", "a" }
 		local judges = { "a", "a", "a", "b", "b", "b", "a", "tie", "a", "a" }
-		local judgments: { AgentEval.Judgment } = {}
-		local labels: { AgentEval.Label } = {}
-		for index = 1, #humans do
-			local judgment: AgentEval.Judgment = {
-				id = "c" .. index,
+		local js: { E.Judgment }, ls: { E.Label } = {}, {}
+		for i = 1, #humans do
+			js[i] = {
+				id = "c" .. i,
 				task = "t",
 				agent = "g",
 				seed = 1,
@@ -618,84 +436,64 @@ describe("agent evaluation judge", function()
 				presentations = {},
 				scoreA = 0.5,
 				criteria = {},
-				winner = judges[index],
+				winner = judges[i],
 				consistent = true,
 			}
-			table.insert(judgments, judgment)
-			table.insert(labels, { comparison = "c" .. index, winner = humans[index] })
+			ls[i] = { comparison = "c" .. i, winner = humans[i] }
 		end
-		table.insert(labels, { comparison = "missing", winner = "a" })
-		local decoded = AgentEval.judge.decodeLabels(Lute.parse(Fakes.json { schemaVersion = 1, labels = labels }))
-		local calibration = AgentEval.judge.calibrate(judgments, decoded)
-		expect(calibration.compared):toBe(10)
-		expect(calibration.agreement):toBeCloseTo(0.7)
-		expect(calibration.kappa):toBeCloseTo(0.29 / 0.59)
-		expect(calibration.unjudged):toEqual { "missing" }
-		expect(calibration.confusion.a.b):toBe(1)
-		expect(calibration.categories):toEqual { "a", "b", "tie" }
-		expect(function()
-			AgentEval.judge.decodeLabels(Lute.parse(Fakes.json {
-				schemaVersion = 1,
-				labels = { { comparison = "x", winner = "a" }, { comparison = "x", winner = "b" } },
-			}))
-		end):toThrow "repeats"
+		ls[#ls + 1] = { comparison = "missing", winner = "a" }
+		local cal = J.calibrate(js, J.decodeLabels(P(enc { schemaVersion = 1, labels = ls })))
+		expect({ cal.compared, cal.unjudged, cal.confusion.a.b }):toEqual { 10, { "missing" }, 1 }
+		expect(cal.categories):toEqual { "a", "b", "tie" }
+		expect(cal.agreement):toBeCloseTo(0.7)
+		expect(cal.kappa):toBeCloseTo(0.29 / 0.59)
+		local dup = P(
+			enc { schemaVersion = 1, labels = { { comparison = "x", winner = "a" }, { comparison = "x", winner = "b" } } }
+		)
+		throws("repeats", J.decodeLabels, dup)
 	end)
 
 	it("a suite rubric replaces the default criteria and adds its instructions", function()
-		expect(AgentEval.judge.decodeRubric(nil, "suite.judge.rubric")):toBeNil()
-		local rubric = assert(AgentEval.judge.decodeRubric(
-			Lute.parse(Fakes.json {
-				instructions = "Prefer the interface that keeps the world in view.",
-				criteria = {
-					{ id = "attention", description = "The next decision stands out." },
-					{ id = "identity", description = "The interface belongs to this game." },
-				},
-			}),
-			"suite.judge.rubric"
-		))
-		expect(#rubric.criteria):toBe(2)
-		expect(rubric.criteria[2].id):toBe "identity"
-		local seen: { AgentEval.JudgeRequest } = {}
-		local answering: AgentEval.JudgeTransport = function(request)
-			table.insert(seen, request)
-			return {
-				text = Fakes.json {
-					criteria = { attention = "first", identity = "first" },
-					overall = "first",
-					confidence = 0.7,
-					reasons = { "clearer next action" },
-				},
-				error = nil,
-				model = nil,
-			}
-		end
-		local judged = AgentEval.judge.compare(comparison({ "/a.png" }, { "/b.png" }), {
-			transport = answering,
-			decode = Lute.parse,
+		expect(J.decodeRubric(nil, "suite.judge.rubric")):toBeNil()
+		local spec = {
+			instructions = "Prefer the interface that keeps the world in view.",
+			criteria = {
+				{ id = "attention", description = "The next decision stands out." },
+				{ id = "identity", description = "The interface belongs to this game." },
+			},
+		}
+		local rubric = assert(J.decodeRubric(P(enc(spec)), "suite.judge.rubric"))
+		expect({ #rubric.criteria, rubric.criteria[2].id }):toEqual { 2, "identity" }
+		local seen: { E.JudgeRequest } = {}
+		local ans = enc {
+			criteria = { attention = "first", identity = "first" },
+			overall = "first",
+			confidence = 0.7,
+			reasons = { "clearer next action" },
+		}
+		local j = J.compare(PAIR, {
+			transport = function(req)
+				seen[#seen + 1] = req
+				return { text = ans }
+			end,
+			decode = P,
 			seed = 3,
 			rubric = rubric,
 		})
-		expect(judged.status):toBe "judged"
-		expect(string.find(seen[1].system, "keeps the world in view", 1, true) ~= nil):toBe(true)
+		expect({ j.status, seen[1].system:find("keeps the world in view", 1, true) ~= nil, j.criteria.identity ~= nil }):toEqual {
+			"judged",
+			true,
+			true,
+		}
 		expect(seen[1].criteria):toEqual { "attention", "identity" }
-		expect(judged.criteria.identity ~= nil):toBe(true)
-		expect(function()
-			AgentEval.judge.decodeRubric(Lute.parse(Fakes.json { criteria = {} }), "suite.judge.rubric")
-		end):toThrow "at least one criterion"
-		expect(function()
-			AgentEval.judge.decodeRubric(
-				Lute.parse(Fakes.json {
-					criteria = { { id = "a", description = "x" }, { id = "a", description = "y" } },
-				}),
-				"suite.judge.rubric"
-			)
-		end):toThrow "repeats"
-		expect(function()
-			AgentEval.judge.decodeRubric(
-				Lute.parse(Fakes.json { criteria = { { id = "a", description = "x", weight = 2 } } }),
-				"suite.judge.rubric"
-			)
-		end):toThrow "weight"
+		local bads: { { unknown } } = {
+			{ '{"criteria":[]}', "at least one criterion" },
+			{ '{"criteria":[{"id":"a","description":"x"},{"id":"a","description":"y"}]}', "repeats" },
+			{ '{"criteria":[{"id":"a","description":"x","weight":2}]}', "weight" },
+		}
+		for _, b in bads do
+			throws(tostring(b[2]), J.decodeRubric, P(tostring(b[1])), "suite.judge.rubric")
+		end
 	end)
 end)
 

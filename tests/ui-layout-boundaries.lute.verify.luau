@@ -1,17 +1,14 @@
 --!strict
 
 local Test = require "./harness"
+local UF = require "./lib/ui-fixture"
 local Client = require "./client-probe"
 local it, expect = Test.it, Test.expect
 
-local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
 local probes = { require "./fixtures/ui-text-scale-properties", require "./fixtures/ui-render-layout" }
 
 it("layout property changes match native conformance assertions", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	own(bridge.close)
+	local bridge, roots = UF.layoutBridge(own)
 	local engine = bridge.placeEngine()
 	local runtime = Client.runtime(own, bridge, engine, "Layout")
 	Client.mount(roots, runtime)

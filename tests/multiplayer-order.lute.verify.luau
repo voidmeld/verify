@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local printed = require("./lib/input-world").printed
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Roblox = require "../src/roblox"
@@ -37,16 +38,6 @@ local SERVER = [[
 	event.Name = "Event"
 	event.Parent = game:GetService("ReplicatedStorage")
 ]]
-
-local function printed(place: Place, actor: string): { string }
-	local lines: { string } = {}
-	for _, entry in place.diagnostics() do
-		if entry.actor == actor and entry.kind == "print" then
-			table.insert(lines, entry.text)
-		end
-	end
-	return lines
-end
 
 local function watched(own: (() -> ...unknown) -> ()): (Place, (label: string, object: unknown) -> (), () -> { string })
 	local place = boot(own, { ["server/a.server.luau"] = SERVER, ["client/b.client.luau"] = WATCHER })

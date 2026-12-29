@@ -1,27 +1,17 @@
 --!strict
 
 local Test = require "./harness"
+local printed = require("./lib/input-world").printed
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
-local Roblox = require "../src/roblox"
 local boot = require "./multiplayer-fixture"
-
-local function printed(place: Roblox.MultiplayerPlace): { string }
-	local lines: { string } = {}
-	for _, entry in place.diagnostics() do
-		if entry.actor == "server" and entry.kind == "print" then
-			table.insert(lines, entry.text)
-		end
-	end
-	return lines
-end
 
 local function check(own: (() -> ...unknown) -> (), source: string): { string }
 	local place = boot(own, {
 		["server/a.server.luau"] = "local stores = game:GetService('DataStoreService')\n" .. source,
 	}, { keepLines = true })
 	expect(place.lines()):toEqual {}
-	return printed(place)
+	return printed(place, "server")
 end
 
 describe("the data stores of a simulated place", function()
@@ -45,7 +35,7 @@ describe("the data stores of a simulated place", function()
 		place.sleep(0.5)
 		place.rejoin "client-1"
 		place.settle()
-		expect(printed(place)):toEqual { "Ada nil nil", "Bo nil nil", "Ada 5 rope+lamp" }
+		expect(printed(place, "server")):toEqual { "Ada nil nil", "Bo nil nil", "Ada 5 rope+lamp" }
 	end)
 
 	it("keep each name, scope and kind apart and answer like the engine", function(own)

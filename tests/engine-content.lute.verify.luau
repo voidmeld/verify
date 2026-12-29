@@ -1,6 +1,7 @@
 --!strict
 
 local Test = require "./harness"
+local PF = require "./lib/place-fixture"
 local Brief = require "./brief"
 local array = Brief.array
 local it, expect = Test.it, Test.expect
@@ -8,7 +9,6 @@ local it, expect = Test.it, Test.expect
 local Lute = require "../src/lute"
 local Environment = require "../src/roblox/environment"
 local Datatypes = require "../src/roblox/datatypes"
-local Roblox = require "../src/roblox"
 
 type Instance = Environment.Instance
 local function call(environment: Environment.Environment, object: unknown, name: string, ...: unknown): ...unknown
@@ -161,11 +161,7 @@ it("log history records real diagnostics with levels clock ordering copies and b
 		assert(type(message) == "string")
 		table.insert(received, { message = message, kind = kind })
 	end)
-	local runtime = Roblox.createPlaceRuntime(engine, { root = engine.game, scripts = {}, sources = {} }, {
-		aliases = {},
-		cache = Roblox.createPlaceCache(Lute.fixture.host),
-		host = Lute.fixture.host,
-	})
+	local runtime = PF.plainRuntime(engine)
 	local output = Lute.chunk.load("print(...)", { environment = runtime.globals })
 	local warn = Lute.chunk.load("warn(...)", { environment = runtime.globals })
 	output "hello"

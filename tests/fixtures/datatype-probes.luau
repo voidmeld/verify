@@ -2,24 +2,10 @@
 
 export type Probe = { name: string, source: string, tolerance: number? }
 
-local PREAMBLE = [[
-local function n(...)
-	local values = table.pack(...)
-	local out = {}
-	for index = 1, values.n do
-		out[index] = string.format("%.9g", values[index])
-	end
-	return table.concat(out, " ")
-end
-local function s(...)
-	local values = table.pack(...)
-	local out = {}
-	for index = 1, values.n do
-		out[index] = tostring(values[index])
-	end
-	return table.concat(out, " | ")
-end
-]]
+local PREAMBLE = [=[
+local function n(...) local v,o=table.pack(...),{}; for i=1,v.n do o[i]=string.format("%.9g",v[i]) end; return table.concat(o," ") end
+local function s(...) local v,o=table.pack(...),{}; for i=1,v.n do o[i]=tostring(v[i]) end; return table.concat(o," | ") end
+]=]
 
 local TOLERANCES: { [string]: number } = {
 	["cframe axis angle"] = 1e-6,

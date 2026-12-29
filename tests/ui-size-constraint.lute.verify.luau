@@ -1,9 +1,9 @@
 --!strict
 
 local Test = require "./harness"
+local UF = require "./lib/ui-fixture"
 local Client = require "./client-probe"
 local Roblox = require "../src/roblox"
-local Lute = require "../src/lute"
 local probe = require "./fixtures/ui-size-constraint"
 
 Test.it(
@@ -12,9 +12,7 @@ Test.it(
 )
 
 Test.it("cross-axis relative children under automatic parents refuse before publication", function(own)
-	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, { layout = Client.layout(roots) })
-	own(bridge.close)
+	local bridge, roots = UF.layoutBridge(own)
 	local env = bridge.environment
 	local parent = env.createInstance "Frame"
 	parent.Size, parent.AutomaticSize =

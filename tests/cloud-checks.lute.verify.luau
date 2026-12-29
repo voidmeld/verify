@@ -1,16 +1,14 @@
 --!strict
 
 local Test = require "./harness"
+local CF = require "./lib/cloud-fixture"
 local Core = require "../src/core"
 local Lute = require "../src/lute"
 local Checks = Lute.cloudChecks
 local expect, it = Test.expect, Test.it
+local group, sample, journeyReport = CF.group, CF.sample, CF.journeyReport
 
 local limits: Lute.CloudLimits = { seconds = 10, bytes = 600, fixtures = 2 }
-local function group(id: string, seconds: number, bytes: number): Lute.CloudGroup
-	return { id = id, paths = { id .. ".luau" }, proof = { source = "s", ids = "i", seconds = seconds, bytes = bytes } }
-end
-
 it("packs each unchanged fixture once under explicit host limits", function()
 	local a, b, c, d = group("a", 7, 500), group("b", 4, 150), group("c", 3, 100), group("d", 2, 200)
 	local batches = Checks.pack({ d, c, b, a }, "rev", limits)
@@ -33,16 +31,6 @@ local Gate = require "../src/gate"
 
 local spec = "tests/cloud-checks.lute.verify.luau"
 local journey = "tests/manifest.luau"
-local function sample(id: string, run: string?, red: boolean?, source: string?): Core.Report
-	local h = Core.createHarness { now = os.clock, source = source, prefixIds = false }
-	h:case(id, function()
-		assert(not red, "failure")
-	end)
-	return h:run {
-		executor = if run then "cloud" else "lute",
-		environment = { commit = "rev", runner = "2", runId = run or "local" },
-	}
-end
 local function observed(id: string, run: string, seconds: number): Lute.CloudObservation
 	local fixture = Checks.trial("case", spec, journey, { id }, seconds, 1)
 	local report = sample("1/" .. id, run)
@@ -107,11 +95,7 @@ it("recovers admitted selectors from green owners and preserves red cases at the
 	red.environment.owner = "0.5"
 	local failed = Checks.reports(batch, red, plan.covered)
 	expect(failed.selector):toBeNil()
-	local worker: Core.PlanBatch = {
-		id = "worker",
-		index = 1,
-		units = { { id = "owner:" .. spec, locator = spec, requires = {}, tags = {}, weight = 1 } },
-	}
+	local worker: Core.PlanBatch = CF.worker("owner:" .. spec, spec)
 	expect(Checks.deliver(worker, owner, failed.owner, "rev").failed):toBe(1)
 	worker.units[1].id = "other"
 	expect(pcall(Checks.deliver, worker, owner, failed.owner, "rev")):toBe(false)
@@ -123,19 +107,6 @@ it("recovers admitted selectors from green owners and preserves red cases at the
 	returned.environment.commit = "old"
 	expect(pcall(Checks.reports, batch, returned, nil)):toBe(false)
 end)
-
-local function journeyReport(ids: { string }, run: string?, prefix: string?, red: string?): Core.Report
-	local h = Core.createHarness { now = os.clock, prefixIds = false }
-	for _, id in ids do
-		h:case((prefix or "") .. id, function()
-			assert(id ~= red, "failure")
-		end)
-	end
-	return h:run {
-		executor = if run then "cloud" else "lute",
-		environment = { commit = "rev", runner = "2", runId = run or "local" },
-	}
-end
 
 for _, scope in { "selected", "all" } do
 	it(`delivers an admitted journey with {scope} cases to its worker`, function()
@@ -192,11 +163,7 @@ it("delivers a journey recovered from its whole-spec owner", function()
 	local returned = sample("1/" .. id, "a", false, spec)
 	returned.environment.owner = "1"
 	local report = Checks.reports(plan.batches[1], returned, plan.covered).selector
-	local worker: Core.PlanBatch = {
-		id = "worker",
-		index = 1,
-		units = { { id = "selector:" .. spec, locator = spec, requires = {}, tags = {}, weight = 1 } },
-	}
+	local worker: Core.PlanBatch = CF.worker("selector:" .. spec, spec)
 	expect(Checks.deliver(worker, selector, report, "rev").passed):toBe(1)
 end)
 
@@ -206,11 +173,7 @@ it("refuses journey deliveries that differ from the admitted worker, cases, sign
 	local report = journeyReport({ "one", "two" }, "a")
 	item.proof.ids = Checks.signature(report, false)
 	local function worker(): Core.PlanBatch
-		return {
-			id = "worker",
-			index = 1,
-			units = { { id = "selector:" .. spec, locator = spec, requires = {}, tags = {}, weight = 1 } },
-		}
+		return CF.worker("selector:" .. spec, spec)
 	end
 	local function refuses(message: string, batch: Core.PlanBatch, value: Core.Report, commit: string?)
 		local ok, thrown = pcall(Checks.deliver, batch, item, value, commit or "rev")

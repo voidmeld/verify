@@ -3,6 +3,9 @@
 local task = require "@std/task"
 
 local Test = require "./harness"
+local constant = require("./brief").constant
+local PF = require "./lib/place-fixture"
+local texts = PF.diagTexts
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Lute = require "../src/lute"
@@ -15,16 +18,7 @@ local function runtime(own: (() -> ...unknown) -> (), source: string): (Roblox.P
 	local bridge = Lute.fixture.bridge()
 	own(bridge.close)
 	local engine = bridge.placeEngine()
-	local base = Lute.fixture.host
-	local host: Lute.FixturePlaceHost = {
-		readFile = function(): string
-			return source
-		end,
-		compile = base.compile,
-		load = base.load,
-		encodeJson = base.encodeJson,
-		decodeJson = base.decodeJson,
-	}
+	local host = PF.host({}, { readFile = constant(source) })
 	local script = engine.newInstance("LocalScript", true)
 	script.Name = "Subject"
 	script.Parent = engine.service "ReplicatedFirst"
@@ -38,21 +32,9 @@ local function runtime(own: (() -> ...unknown) -> (), source: string): (Roblox.P
 			client = { name = "Solo", userId = 1, viewport = { x = 800, y = 600 } },
 		}
 	)
-	own(function()
-		for index = #made.closeHandlers, 1, -1 do
-			made.closeHandlers[index]()
-		end
-	end)
+	PF.ownRuntime(own, made)
 	made.runScript(script, "client")
 	return made, engine
-end
-
-local function texts(engine: Roblox.PlaceRuntimeEngine): { string }
-	local found: { string } = {}
-	for _, entry in engine.diagnostics do
-		table.insert(found, ("%s %s: %s"):format(entry.kind, entry.source, string.split(entry.text, "\n")[1]))
-	end
-	return found
 end
 
 local SUBJECT = "ReplicatedFirst.Subject"

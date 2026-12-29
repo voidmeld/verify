@@ -39,7 +39,6 @@ local allowedLiterals: Denylist.Allowances = {
 	["tests/player-launcher.lute.verify.luau"] = { "placeId=123&", "placeId = 123," },
 	["tests/progress.lute.verify.luau"] = { "placeId = 1," },
 	["tests/reflection-snapshot.lute.verify.luau"] = { 'rbxassetid://1"' },
-	["tests/script-context.lute.verify.luau"] = { "placeId = 2,", "universeId = 1," },
 	["tests/studio-identity.lute.verify.luau"] = {
 		"placeId = 123,",
 		"universeId = 456 }",

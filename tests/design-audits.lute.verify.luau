@@ -7,16 +7,9 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Evidence = require "../src/evidence"
 local Lute = require "../src/lute"
 
-local Design = Evidence.design
+local UF = require "./lib/ui-fixture"
 
-local function codes(findings: { Evidence.DesignFinding }): { string }
-	local out: { string } = {}
-	for index, finding in findings do
-		expect(finding.severity):toBe "error"
-		out[index] = ("%s %s"):format(finding.elementId, finding.code)
-	end
-	return out
-end
+local Design, codes, problems = Evidence.design, UF.designCodes, UF.designProblems
 
 local function part(
 	id: string,
@@ -55,14 +48,6 @@ end
 
 local function capture(id: string): Evidence.DesignCaptureSpec
 	return { document = "subject.md", space = "3d", id = id, kind = "still" }
-end
-
-local function problems(entry: Evidence.DesignEntry): { string }
-	local out: { string } = {}
-	for index, problem in entry.problems do
-		out[index] = problem.code
-	end
-	return out
 end
 
 describe("design scene audit", function()

@@ -17,6 +17,11 @@ export type Device = {
 	read wheel: (number, number, number) -> (),
 }
 
+local EXPECTED = string.split(
+	"world buttons|InputBegan MouseButton3 50,400 false|InputChanged MouseMovement 50,400 false|InputEnded MouseButton3 50,400 false|InputChanged MouseMovement 50,400 false|InputBegan MouseButton2 50,400 false|InputChanged MouseMovement 50,400 false|InputEnded MouseButton2 50,400 false|InputChanged MouseMovement 50,400 false|drag off a button|button.MouseButton1Down|InputBegan MouseButton1 150,140 true|button.MouseEnter|InputChanged MouseMovement 150,140 true|InputChanged MouseMovement 150,160 true|button.MouseLeave|InputChanged MouseMovement 50,400 false|InputEnded MouseButton1 50,400 false|InputChanged MouseMovement 50,400 false|click|button.MouseButton1Down|InputBegan MouseButton1 150,140 true|button.MouseEnter|InputChanged MouseMovement 150,140 true|button.MouseButton1Click|button.MouseButton1Up|button.Activated|InputEnded MouseButton1 150,140 true|InputChanged MouseMovement 150,140 true|wheel|button.MouseLeave|InputChanged MouseMovement 500,200 false|canvas 100|canvas 300|canvas 200",
+	"|"
+)
+
 return function(device: Device): { string }
 	local globals = engineGlobals()
 	local game, task, Instance, UDim2 = globals.game, globals.task, globals.Instance, globals.UDim2
@@ -28,15 +33,16 @@ return function(device: Device): { string }
 	local function add(text: string)
 		table.insert(rows, text)
 	end
+	local function keep(c: Connection)
+		table.insert(connections, c)
+	end
 	local inset = gui:GetGuiInset()
 	local button = Instance.new "TextButton"
-	button.Text = ""
-	button.Position, button.Size = UDim2.fromOffset(100, 100), UDim2.fromOffset(200, 80)
-	button.Parent = screen
+	button.Text, button.Position, button.Size, button.Parent =
+		"", UDim2.fromOffset(100, 100), UDim2.fromOffset(200, 80), screen
 	local scroller = Instance.new "ScrollingFrame"
-	scroller.Position, scroller.Size = UDim2.fromOffset(400, 100), UDim2.fromOffset(200, 200)
-	scroller.CanvasSize = UDim2.fromOffset(0, 1000)
-	scroller.Parent = screen
+	scroller.Position, scroller.Size, scroller.CanvasSize, scroller.Parent =
+		UDim2.fromOffset(400, 100), UDim2.fromOffset(200, 200), UDim2.fromOffset(0, 1000), screen
 	for _, event in
 		{
 			"MouseButton1Down",
@@ -48,22 +54,17 @@ return function(device: Device): { string }
 			"MouseLeave",
 		}
 	do
-		local connection: Connection = button[event]:Connect(function()
+		keep(button[event]:Connect(function()
 			add("button." .. event)
-		end)
-		table.insert(connections, connection)
+		end))
 	end
-	local function watch(event: string)
-		local connection: Connection = input[event]:Connect(function(object: InputObject, processed: boolean)
+	for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
+		keep(input[event]:Connect(function(object: InputObject, processed: boolean)
 			local kind = object.UserInputType.Name
 			if kind ~= "MouseWheel" and string.find(kind, "^Mouse") then
 				add(`{event} {kind} {object.Position.X},{object.Position.Y} {processed}`)
 			end
-		end)
-		table.insert(connections, connection)
-	end
-	for _, event in { "InputBegan", "InputChanged", "InputEnded" } do
-		watch(event)
+		end))
 	end
 	task.wait(0.1)
 	local function at(x: number, y: number): (number, number)
@@ -94,16 +95,10 @@ return function(device: Device): { string }
 	mouse("left", 150, 140, true)
 	mouse("left", 150, 140, false)
 	add "wheel"
-	do
-		local px, py = at(500, 200)
-		device.move(px, py)
-		device.wheel(px, py, -1)
-		task.wait(1)
-		add(`canvas {math.round(scroller.CanvasPosition.Y)}`)
-		device.wheel(px, py, -2)
-		task.wait(1)
-		add(`canvas {math.round(scroller.CanvasPosition.Y)}`)
-		device.wheel(px, py, 1)
+	local px, py = at(500, 200)
+	device.move(px, py)
+	for _, delta in { -1, -2, 1 } do
+		device.wheel(px, py, delta)
 		task.wait(1)
 		add(`canvas {math.round(scroller.CanvasPosition.Y)}`)
 	end
@@ -111,47 +106,10 @@ return function(device: Device): { string }
 		connection:Disconnect()
 	end
 	screen:Destroy()
-	local expected: { string } = {
-		"world buttons",
-		"InputBegan MouseButton3 50,400 false",
-		"InputChanged MouseMovement 50,400 false",
-		"InputEnded MouseButton3 50,400 false",
-		"InputChanged MouseMovement 50,400 false",
-		"InputBegan MouseButton2 50,400 false",
-		"InputChanged MouseMovement 50,400 false",
-		"InputEnded MouseButton2 50,400 false",
-		"InputChanged MouseMovement 50,400 false",
-		"drag off a button",
-		"button.MouseButton1Down",
-		"InputBegan MouseButton1 150,140 true",
-		"button.MouseEnter",
-		"InputChanged MouseMovement 150,140 true",
-		"InputChanged MouseMovement 150,160 true",
-		"button.MouseLeave",
-		"InputChanged MouseMovement 50,400 false",
-		"InputEnded MouseButton1 50,400 false",
-		"InputChanged MouseMovement 50,400 false",
-		"click",
-		"button.MouseButton1Down",
-		"InputBegan MouseButton1 150,140 true",
-		"button.MouseEnter",
-		"InputChanged MouseMovement 150,140 true",
-		"button.MouseButton1Click",
-		"button.MouseButton1Up",
-		"button.Activated",
-		"InputEnded MouseButton1 150,140 true",
-		"InputChanged MouseMovement 150,140 true",
-		"wheel",
-		"button.MouseLeave",
-		"InputChanged MouseMovement 500,200 false",
-		"canvas 100",
-		"canvas 300",
-		"canvas 200",
-	}
 	local wrong: { string } = {}
-	for index = 1, math.max(#rows, #expected) do
-		if rows[index] ~= expected[index] then
-			table.insert(wrong, `{index}: observed {rows[index]} expected {expected[index]}`)
+	for index = 1, math.max(#rows, #EXPECTED) do
+		if rows[index] ~= EXPECTED[index] then
+			table.insert(wrong, `{index}: observed {rows[index]} expected {EXPECTED[index]}`)
 		end
 	end
 	return wrong
