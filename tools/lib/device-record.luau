@@ -112,6 +112,38 @@ local function list(values: { number }): string
 	return "{ " .. table.concat(parts, ", ") .. " }"
 end
 
+local function shapeSource(shape: Facts.Shape): string
+	local trim, notch, topbar = if shape.trim then list(shape.trim) else "nil", list(shape.notch), list(shape.topbar)
+	if trim .. notch .. topbar == "{ 0, 0 }{ 0, 0, 0, 0 }{ 164, 58 }" then
+		return `plain({table.concat(shape.viewport, ", ")})`
+	end
+	return `shape({list(shape.viewport)}, {trim}, {notch}, {topbar})`
+end
+
+local function profileSource(entry: Facts.Profile, flags: string): string
+	local sources: { [string]: string }, fields: { string } = {}, {}
+	for orientation, shape in entry.shapes do
+		sources[orientation] = shapeSource(shape)
+		table.insert(fields, `{orientation} = {sources[orientation]}`)
+	end
+	table.sort(fields)
+	local input = entry.preferredInput
+	local turned = entry.orientation == TURNED and input .. flags == "Touchtouch"
+	if #fields == 1 and sources.fixed and entry.orientation == nil then
+		return ("still(%q, %q, %q, %s)"):format(entry.displaySize, input, flags, sources.fixed)
+	elseif turned and #fields == 3 and sources.LandscapeLeft == sources.LandscapeRight then
+		return ("handset(%q, %s, %s)"):format(entry.displaySize, sources.LandscapeLeft, sources[TURNED])
+	end
+	local orientation = if entry.orientation then ("%q"):format(entry.orientation) else "nil"
+	return ("profile(%s, %q, %q, %q, { %s })"):format(
+		orientation,
+		entry.displaySize,
+		input,
+		flags,
+		table.concat(fields, ", ")
+	)
+end
+
 local function source(profiles: { [string]: Facts.Profile }, engineVersion: string, template: string): string
 	local start = string.find(template, "local profiles: ", 1, true)
 	assert(start ~= nil, "the device facts module declares its profiles")
@@ -129,35 +161,8 @@ local function source(profiles: { [string]: Facts.Profile }, engineVersion: stri
 				table.insert(flags, FLAGS[index])
 			end
 		end
-		table.insert(
-			lines,
-			("%s = profile(%s, %q, %q, %q, {"):format(
-				if string.match(id, "^[%a_][%w_]*$") then id else ("[%q]"):format(id),
-				if entry.orientation then ("%q"):format(entry.orientation) else "nil",
-				entry.displaySize,
-				entry.preferredInput,
-				table.concat(flags, " ")
-			)
-		)
-		local orientations: { string } = {}
-		for orientation in entry.shapes do
-			table.insert(orientations, orientation)
-		end
-		table.sort(orientations)
-		for _, orientation in orientations do
-			local shape = entry.shapes[orientation]
-			table.insert(
-				lines,
-				("%s = shape(%s, %s, %s, %s),"):format(
-					orientation,
-					list(shape.viewport),
-					if shape.trim then list(shape.trim) else "nil",
-					list(shape.notch),
-					list(shape.topbar)
-				)
-			)
-		end
-		table.insert(lines, "}),")
+		local key = if string.match(id, "^[%a_][%w_]*$") then id else ("[%q]"):format(id)
+		table.insert(lines, `{key} = {profileSource(entry, table.concat(flags, " "))},`)
 	end
 	table.insert(lines, "}")
 	table.insert(lines, ("\nreturn { engineVersion = %q, profiles = profiles }"):format(engineVersion))
