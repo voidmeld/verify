@@ -21,14 +21,14 @@ label.Size, label.AutomaticSize, label.Text = UDim2.fromOffset(150,0), Enum.Auto
 local follower = Instance.new("Frame",screen)
 local render = game.RunService.RenderStepped
 render:Wait()
-local before = follower.AbsoluteSize
+local before, origin = follower.AbsoluteSize, follower.AbsolutePosition
 label:GetPropertyChangedSignal("TextBounds"):Connect(function() follower.Size = UDim2.fromOffset(label.TextBounds.X,0) end)
 label:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() follower.Position = UDim2.fromOffset(0,label.AbsoluteSize.Y) end)
 label.Text = "one\ntwo"
 render:Wait()
-assert(follower.Position.Y.Offset == label.AbsoluteSize.Y and follower.Size.X.Offset == label.TextBounds.X and follower.AbsoluteSize == before)
+assert(follower.Position.Y.Offset == label.AbsoluteSize.Y and follower.Size.X.Offset == label.TextBounds.X and follower.AbsoluteSize == before and follower.AbsolutePosition == origin)
 render:Wait()
-assert(follower.AbsoluteSize.X == label.TextBounds.X and follower.AbsolutePosition.Y == label.AbsolutePosition.Y + label.AbsoluteSize.Y)
+assert(follower.AbsoluteSize.X == label.TextBounds.X and follower.AbsolutePosition.Y == origin.Y + label.AbsoluteSize.Y)
 local locked = false
 task.defer(function()
  local ok, err = pcall(function() follower.Parent = game.Players.LocalPlayer.PlayerGui end)
