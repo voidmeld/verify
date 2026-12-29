@@ -1,12 +1,13 @@
 --!strict
 
 local Environment = require "./environment"
-local Selector = require "./ui-style-selector"
+local Rules = require "./ui-style-rules"
 local Values = require "./ui-values"
 local Transition = require "./ui-style-transition"
 
 type Instance = Environment.Instance
-export type Properties = { [Instance]: { [string]: unknown } }
+type Resolved = Rules.Resolved
+export type Properties = Rules.Properties
 export type Controller = {
 	styled: (Instance, string, string?) -> unknown,
 	component: (Instance, string, string) -> unknown,
@@ -18,24 +19,17 @@ export type Controller = {
 	animating: (boolean?) -> boolean,
 }
 type Scope = { sheet: Instance?, root: Instance? }
-type Resolved = { sheet: Instance?, value: unknown, present: boolean, transition: unknown }
 type Watch = { signal: Environment.Signal<()>, sheet: Instance?, value: unknown }
 type Animated = { property: string, phantom: string?, motion: Transition.Motion, dirty: number? }
-type Index = {
-	rules: { Instance },
-	byProperty: { [string]: { Instance } },
-	candidates: { [string]: { Instance } },
-	nested: { [Instance]: boolean },
-	connections: { Environment.Connection },
-}
-
 local PHANTOMS = { UIPadding = true, UICorner = true, UIStroke = true, UIGradient = true }
+local PAINTERS = { "UIGradient", "UICorner", "UIStroke" }
 local STYLE_MEMBERS: { [string]: boolean } = { Name = true, GuiState = true, Interactable = true }
 local WATCHED_MEMBERS = { "Name", "GuiState", "Interactable", "Parent", "Selector", "Priority", "StyleSheet" }
-local WEAK_KEYS = { __mode = "ks" }
 
-local function unsupported(detail: string): never
-	error("unsupported_ui_style: " .. detail, 0)
+local unsupported = Rules.unsupported
+
+local function paintsOnly(property: string): boolean
+	return property:match "Color3$" ~= nil or property:match "Transparency$" ~= nil
 end
 
 local function create(
@@ -44,42 +38,28 @@ local function create(
 	transitions: Properties,
 	derives: { [Instance]: { Instance } }
 ): Controller
-	local animated: { [Instance]: { [string]: Animated } } = {}
-	local timed: { [Animated]: Instance } = {}
-	local transitioned: { [Animated]: Instance } = {}
-	local stale: { [Animated]: Instance } = {}
-	local dirtyReads: { [Instance]: boolean } = {}
-	local dirtyWatches: { [Instance]: boolean } = {}
-	local keptValues: { [Instance]: { [string]: Resolved } } = {}
-	local keptScopes: { [Instance]: Scope } = {}
-	local dirtyScopes: { [Instance]: boolean } = {}
-	local watches: { [Instance]: { [string]: Watch } } = {}
-	local reads: { [Instance]: { [string]: { sheet: Instance?, value: unknown } } } = {}
-	local scopeRoots: { [Instance]: Instance } = {}
-	setmetatable(animated, WEAK_KEYS)
-	setmetatable(timed, WEAK_KEYS)
-	setmetatable(transitioned, WEAK_KEYS)
-	setmetatable(stale, WEAK_KEYS)
-	setmetatable(dirtyReads, WEAK_KEYS)
-	setmetatable(dirtyWatches, WEAK_KEYS)
-	setmetatable(keptValues, WEAK_KEYS)
-	setmetatable(keptScopes, WEAK_KEYS)
-	setmetatable(dirtyScopes, WEAK_KEYS)
-	setmetatable(watches, WEAK_KEYS)
-	setmetatable(reads, WEAK_KEYS)
-	setmetatable(scopeRoots, WEAK_KEYS)
-
+	local animated = Values.weak<<Instance, { [string]: Animated }>>()
+	local timed = Values.weak<<Animated, Instance>>()
+	local transitioned = Values.weak<<Animated, Instance>>()
+	local stale = Values.weak<<Animated, Instance>>()
+	local dirtyReads = Values.weak<<Instance, boolean>>()
+	local dirtyWatches = Values.weak<<Instance, boolean>>()
+	local keptValues = Values.weak<<Instance, { [string]: Resolved }>>()
+	local keptScopes = Values.weak<<Instance, Scope>>()
+	local dirtyScopes = Values.weak<<Instance, boolean>>()
+	local watches = Values.weak<<Instance, { [string]: Watch }>>()
+	local reads = Values.weak<<Instance, { [string]: { sheet: Instance?, value: unknown } }>>()
+	local scopeRoots = Values.weak<<Instance, Instance>>()
 	local refresh: (boolean?) -> () = function() end
 	local observe: () -> () = function() end
-	local observed: Environment.Connection?, tags: Environment.Connection?, writes: Environment.Connection? =
-		nil, nil, nil
+	local connections: { Environment.Connection } = {}
 	local previousTag: { object: Instance, tag: string, present: boolean }? = nil
 	local pendingAt: number?, staleSince: number? = nil, nil
-	local parsed: { [string]: Selector.Selector }, indexes: { [Instance]: Index } = {}, {}
 	local frameScopes: { [Instance]: Scope }? = nil
 	local frameValues: { [Instance]: { [string]: Resolved } }? = nil
 	local frameStyled: { [Instance]: { [string]: { value: unknown } } }? = nil
-	local frameMatches: { [Instance]: { [Instance]: { [string]: boolean } } }? = nil
+	local frameMatches: Rules.Matches? = nil
+	local rules: Rules.Rules
 
 	local function isStyleNode(obj: Instance): boolean
 		return env.isA(obj, "StyleRule")
@@ -91,18 +71,21 @@ local function create(
 		local p = previousTag
 		return if p and p.object == obj and p.tag == tag then p.present else env.hasTag(obj, tag)
 	end
+	local function markObserved()
+		for obj in reads do
+			dirtyReads[obj] = true
+		end
+		for obj in watches do
+			dirtyWatches[obj] = true
+		end
+	end
 	local function mark(subtree: Instance?, within: ((Instance) -> boolean)?, keepAnim: boolean?)
 		local now = env.now()
 		staleSince = if keepAnim then staleSince else staleSince or now
 		if subtree == nil then
 			table.clear(keptValues)
 			table.clear(keptScopes)
-			for obj in reads do
-				dirtyReads[obj] = true
-			end
-			for obj in watches do
-				dirtyWatches[obj] = true
-			end
+			markObserved()
 			for entry, obj in pairs(transitioned) do
 				entry.dirty = entry.dirty or now
 				stale[entry] = obj
@@ -136,59 +119,10 @@ local function create(
 		pendingAt = nil
 		mark(subtree, within)
 	end
-	local function forget(sheet: Instance)
-		local idx = indexes[sheet]
-		if idx then
-			indexes[sheet] = nil
-			for _, conn in idx.connections do
-				conn:Disconnect()
-			end
-		end
-	end
-	local function ownSheet(obj: Instance): Instance?
-		local link = env.childWhichIsA(obj, "StyleLink")
-		if link then
-			for _, child in env.childrenOf(obj) do
-				if child ~= link and env.isA(child, "StyleLink") then
-					unsupported "multiple StyleLinks"
-				end
-			end
-			local sheet = env.propertyOf(link, "StyleSheet")
-			if sheet ~= nil then
-				local inst = Environment.assertInstance(sheet)
-				assert(inst:IsA "StyleSheet", "StyleLink requires a StyleSheet")
-				scopeRoots[obj] = inst
-				return inst
-			end
-		end
-		return nil
-	end
-	local function dependsOn(sheet: Instance, target: Instance, seen: { [Instance]: boolean }): boolean
-		if sheet == target or seen[sheet] then
-			return sheet == target
-		end
-		seen[sheet] = true
-		for _, base in derives[sheet] or {} do
-			if dependsOn(base, target, seen) then
-				return true
-			end
-		end
-		for _, child in env.childrenOf(sheet) do
-			if env.isA(child, "StyleDerive") then
-				local base = env.propertyOf(child, "StyleSheet")
-				if Environment.isInstance(base) and dependsOn(Environment.assertInstance(base), target, seen) then
-					return true
-				end
-			end
-		end
-		return false
-	end
 	local function invalidate(obj: Instance?)
 		if obj == nil then
 			env.invalidateLayout()
-			for sheet in indexes do
-				forget(sheet)
-			end
+			rules.forget()
 			refresh(true)
 			dirty()
 			return
@@ -211,16 +145,16 @@ local function create(
 			return
 		end
 		local sheet = cur
-		forget(sheet)
+		rules.forget(sheet)
 		for root, linked in scopeRoots do
 			if not env.isAlive(root) then
 				scopeRoots[root] = nil
-			elseif dependsOn(linked, sheet, {}) then
+			elseif rules.dependsOn(linked, sheet, {}) then
 				refresh(true)
 				if not dirtyScopes[root] then
 					dirty(root, function(d: Instance): boolean
 						local nested = scopeRoots[d]
-						return nested == nil or dependsOn(nested, sheet, {})
+						return nested == nil or rules.dependsOn(nested, sheet, {})
 					end)
 					dirtyScopes[root] = true
 				end
@@ -228,7 +162,7 @@ local function create(
 		end
 	end
 	local function scope(obj: Instance): Instance?
-		local scopes = if observed ~= nil then keptScopes else frameScopes
+		local scopes = if #connections > 0 then keptScopes else frameScopes
 		local walked: { Instance }, found: Instance?, root: Instance?, cur: Instance? = {}, nil, nil, obj
 		while cur do
 			local known = if scopes then scopes[cur] else nil
@@ -237,9 +171,9 @@ local function create(
 				break
 			end
 			table.insert(walked, cur)
-			found = ownSheet(cur)
+			found = Rules.linkedSheet(env, cur)
 			if found then
-				root = cur
+				scopeRoots[cur], root = found, cur
 				break
 			end
 			cur = env.parentOf(cur)
@@ -254,189 +188,31 @@ local function create(
 		end
 		return found
 	end
-	local function token(sheet: Instance, value: unknown): unknown
-		local seen: { [string]: boolean } = {}
-		while type(value) == "string" and value:sub(1, 1) == "$" do
-			local name = value:sub(2)
-			if seen[name] then
-				unsupported("cyclic token " .. name)
-			end
-			seen[name], value = true, sheet:GetAttribute(name)
-			if value == nil then
-				unsupported("missing token " .. name)
-			end
-		end
-		return value
-	end
-	local function indexOf(sheet: Instance): Index
-		local known = indexes[sheet]
-		if known then
-			return known
-		end
-		local idx: Index = { rules = {}, byProperty = {}, candidates = {}, nested = {}, connections = {} }
-		local function drop()
-			invalidate(sheet)
-		end
-		local function watchSig<A...>(sig: Environment.Signal<A...>)
-			table.insert(idx.connections, env.connectFirst(sig, drop))
-		end
-		watchSig(sheet.ChildAdded)
-		watchSig(sheet.ChildRemoved)
-		for _, rule in sheet:GetChildren() do
-			if not rule:IsA "StyleRule" then
-				continue
-			end
-			table.insert(idx.rules, rule)
-			idx.nested[rule] = #rule:GetChildren() > 0
-			watchSig(rule:GetPropertyChangedSignal "Selector")
-			watchSig(rule:GetPropertyChangedSignal "Priority")
-			watchSig(rule.DescendantAdded)
-			watchSig(rule.DescendantRemoving)
-			local names: { [string]: boolean } = {}
-			for name in pairs(properties[rule] or {}) do
-				names[name] = true
-			end
-			for name in pairs(transitions[rule] or {}) do
-				if name ~= "*" then
-					names[name] = true
-				end
-			end
-			for _, desc in rule:GetDescendants() do
-				if desc:IsA "StyleRule" then
-					for name in pairs(properties[desc] or {}) do
-						names[name] = true
-					end
-				end
-			end
-			for name in names do
-				local list = idx.byProperty[name] or {}
-				idx.byProperty[name] = list
-				table.insert(list, rule)
-			end
-		end
-		indexes[sheet] = idx
-		return idx
-	end
+	rules = Rules.create(env, {
+		properties = properties,
+		transitions = transitions,
+		derives = derives,
+		scope = scope,
+		hasTag = hasTag,
+		changed = invalidate,
+	})
 
-	local function resolveFresh(obj: Instance, prop: string?, phantom: string?): (Instance?, unknown, boolean, unknown)
-		local sheet = scope(obj)
-		local result: unknown = if phantom or prop == nil then nil else env.defaultPropertyOf(obj, prop)
-		if sheet == nil then
-			return nil, result, false, nil
-		end
-		if #(derives[sheet] or {}) > 0 then
-			unsupported "StyleSheet derives"
-		end
-		local winPrio: number?, trPrio: number?, trVal: unknown, present = nil, nil, nil, false
-		local idx = indexOf(sheet)
-		local candidates: { Instance } = idx.rules
-		if prop then
-			local known = idx.candidates[prop]
-			if known == nil then
-				known = table.clone(idx.byProperty[prop] or {})
-				local seen: { [Instance]: boolean } = {}
-				for _, r in known do
-					seen[r] = true
-				end
-				for _, r in idx.rules do
-					local ct = transitions[r]
-					if ct ~= nil and ct["*"] ~= nil and not seen[r] then
-						table.insert(known, r)
-					end
-				end
-				idx.candidates[prop] = known
-			end
-			candidates = known
-		end
-		local pKey = phantom or ""
-		for _, rule in candidates do
-			if
-				prop == nil
-				and phantom
-				and not Values.string(env.propertyOf(rule, "Selector")):find("::" .. phantom, 1, true)
-			then
-				continue
-			end
-			if idx.nested[rule] then
-				unsupported "nested StyleRules"
-			end
-			local matches = false
-			local remembered = frameMatches
-			local byRule = if remembered then remembered[obj] else nil
-			local byPhantom = if byRule then byRule[rule] else nil
-			local cached = if byPhantom then byPhantom[pKey] else nil
-			if cached ~= nil then
-				matches = cached
-			else
-				local src = Values.string(env.propertyOf(rule, "Selector"))
-				local sel = parsed[src]
-				if sel == nil then
-					sel = Selector.parse(src)
-					parsed[src] = sel
-				end
-				for _, branch in sel do
-					if branch.phantom == phantom and Selector.matches(branch, obj, hasTag, env) then
-						matches = true
-					end
-				end
-				if remembered then
-					local ruleMap = byRule or {}
-					remembered[obj] = ruleMap
-					local phantomMap = byPhantom or {}
-					ruleMap[rule] = phantomMap
-					phantomMap[pKey] = matches
-				end
-			end
-			if not matches then
-				continue
-			end
-			present = true
-			if prop then
-				local prio = Values.number(env.propertyOf(rule, "Priority"))
-				local ct = transitions[rule]
-				local params = if ct then ct[prop] or ct["*"] else nil
-				if params ~= nil then
-					if prio == trPrio then
-						unsupported("equal-priority transition " .. prop)
-					end
-					if trPrio == nil or prio > trPrio then
-						trPrio, trVal = prio, params
-					end
-				end
-				local vals = properties[rule]
-				local val = if vals then vals[prop] else nil
-				if val ~= nil then
-					if winPrio == prio then
-						unsupported("equal-priority property " .. prop)
-					end
-					if winPrio == nil or prio > winPrio then
-						winPrio, result = prio, token(sheet, val)
-					end
-				end
-			end
-		end
-		return sheet, result, present, token(sheet, trVal)
-	end
-
-	local function resolve(obj: Instance, prop: string?, phantom: string?): (Instance?, unknown, boolean, unknown)
-		local values = if observed ~= nil then keptValues else frameValues
+	local function resolve(obj: Instance, prop: string?, phantom: string?): Resolved
+		local values = if #connections > 0 then keptValues else frameValues
 		if values == nil then
-			return resolveFresh(obj, prop, phantom)
+			return rules.resolve(obj, prop, phantom, frameMatches)
 		end
 		local entries = values[obj] or {}
 		values[obj] = entries
 		local key = (prop or "") .. "|" .. (phantom or "")
-		local found = entries[key]
-		if found == nil then
-			local sheet, val, present, tr = resolveFresh(obj, prop, phantom)
-			found = { sheet = sheet, value = val, present = present, transition = tr }
-			entries[key] = found
-		end
-		return found.sheet, found.value, found.present, found.transition
+		local found = entries[key] or rules.resolve(obj, prop, phantom, frameMatches)
+		entries[key] = found
+		return found
 	end
 
 	local function animatedValue(obj: Instance, prop: string, phantom: string?): (Instance?, unknown)
-		local sheet, target, _, params = resolve(obj, prop, phantom)
+		local resolved = resolve(obj, prop, phantom)
+		local sheet, target = resolved.sheet, resolved.value
 		if target == nil and phantom then
 			target = env.defaultClassProperty(phantom, prop)
 		end
@@ -444,7 +220,7 @@ local function create(
 			animated[obj] = nil
 			return nil, target
 		end
-		local timing, key = Transition.timing(params), prop .. "|" .. (phantom or "")
+		local timing, key = Transition.timing(resolved.transition), prop .. "|" .. (phantom or "")
 		local entries = animated[obj] or {}
 		animated[obj] = entries
 		local entry: Animated? = entries[key]
@@ -490,10 +266,10 @@ local function create(
 	end
 
 	function observe()
-		if observed ~= nil then
+		if #connections > 0 then
 			return
 		end
-		observed = env.observe(function(event: Environment.Event)
+		local observed = env.observe(function(event: Environment.Event)
 			local obj, op = event.object, event.operation
 			if isStyleNode(obj) then
 				invalidate(obj)
@@ -512,7 +288,7 @@ local function create(
 				end
 			end
 		end)
-		writes = env.onMemberWrite(WATCHED_MEMBERS, function(obj: Instance)
+		local writes = env.onMemberWrite(WATCHED_MEMBERS, function(obj: Instance)
 			if env.isAlive(obj) then
 				if isStyleNode(obj) then
 					invalidate(obj)
@@ -521,21 +297,21 @@ local function create(
 				end
 			end
 		end)
-		tags = env.tagChanged:Connect(function(obj: Instance, tag: string, present: boolean)
+		local tags = env.tagChanged:Connect(function(obj: Instance, tag: string, present: boolean)
 			previousTag = { object = obj, tag = tag, present = not present }
 			refresh(true)
 			previousTag = nil
 			dirty(obj)
 			refresh(true)
 		end)
+		connections = { observed, writes, tags }
 	end
 
 	local function phantomValue(obj: Instance, className: string, prop: string): unknown
 		if not PHANTOMS[className] then
 			unsupported("phantom class " .. className)
 		end
-		local _, _, present = resolve(obj, nil, className)
-		if not present then
+		if not resolve(obj, nil, className).present then
 			return nil
 		end
 		local _, value = animatedValue(obj, prop, className)
@@ -568,9 +344,9 @@ local function create(
 		local read = reads[obj] or {}
 		reads[obj] = read
 		if read[prop] == nil then
-			local ruleSheet, target = resolve(obj, prop, nil)
-			read[prop], dirtyReads[obj] = { sheet = ruleSheet, value = target }, true
-			if ruleSheet ~= nil then
+			local resolved = resolve(obj, prop, nil)
+			read[prop], dirtyReads[obj] = { sheet = resolved.sheet, value = resolved.value }, true
+			if resolved.sheet ~= nil then
 				observe()
 			end
 		end
@@ -578,11 +354,7 @@ local function create(
 	end
 
 	local function affectsGeometry(entry: Animated, obj: Instance): boolean
-		local c = entry.phantom or obj.ClassName
-		return not (entry.property:match "Color3$" or entry.property:match "Transparency$")
-			and c ~= "UIGradient"
-			and c ~= "UICorner"
-			and c ~= "UIStroke"
+		return not paintsOnly(entry.property) and not table.find(PAINTERS, entry.phantom or obj.ClassName)
 	end
 
 	return {
@@ -605,20 +377,15 @@ local function create(
 			local now = env.now()
 			for entry, obj in pairs(timed) do
 				dirtyWatches[obj] = true
-				if not (entry.property:match "Color3$" or entry.property:match "Transparency$") then
+				if not paintsOnly(entry.property) then
 					env.stampLayout(obj)
 				end
 				if stale[entry] == nil and not Transition.running(entry.motion, now) then
 					timed[entry] = nil
 				end
 			end
-			if observed == nil then
-				for obj in watches do
-					dirtyWatches[obj] = true
-				end
-				for obj in reads do
-					dirtyReads[obj] = true
-				end
+			if #connections == 0 then
+				markObserved()
 			end
 			for obj in table.clone(dirtyWatches) do
 				dirtyWatches[obj] = nil
@@ -656,13 +423,13 @@ local function create(
 				else
 					local changed = false
 					for prop, r in props do
-						local ok, sheet, value = pcall(resolve, obj, prop, nil)
+						local ok, resolved = pcall(resolve, obj, prop, nil)
 						if not ok then
 							dirtyReads[obj] = true
-							error(sheet, 0)
+							error(resolved, 0)
 						end
-						if sheet ~= r.sheet or value ~= r.value then
-							r.sheet, r.value, changed = sheet, value, true
+						if resolved.sheet ~= r.sheet or resolved.value ~= r.value then
+							r.sheet, r.value, changed = resolved.sheet, resolved.value, true
 						end
 					end
 					if changed and env.isA(obj, "GuiObject") then
@@ -684,12 +451,10 @@ local function create(
 			end
 		end,
 		close = function()
-			for _, conn in { observed, tags, writes } do
-				if conn then
-					conn:Disconnect()
-				end
+			for _, connection in connections do
+				connection:Disconnect()
 			end
-			observed, tags, writes = nil, nil, nil
+			connections = {}
 			table.clear(keptValues)
 			table.clear(keptScopes)
 			table.clear(scopeRoots)
@@ -706,14 +471,9 @@ local function create(
 		end,
 		invalidate = invalidate,
 		animating = function(geometryOnly: boolean?): boolean
-			if not geometryOnly and next(stale) ~= nil then
-				return true
-			end
-			if geometryOnly then
-				for entry, obj in pairs(stale) do
-					if affectsGeometry(entry, obj) then
-						return true
-					end
+			for entry, obj in pairs(stale) do
+				if not geometryOnly or affectsGeometry(entry, obj) then
+					return true
 				end
 			end
 			local now = env.now()

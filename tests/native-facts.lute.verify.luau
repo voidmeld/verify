@@ -58,6 +58,7 @@ local function rehearse(own: (() -> ...unknown) -> (), recorded: json.Object?, p
 							roblox = {
 								["$className"] = "Folder",
 								["text-metrics"] = { ["$path"] = "../../../src/roblox/text-metrics.luau" },
+								["text-metrics-shaper"] = { ["$path"] = "../../../src/roblox/text-metrics-shaper.luau" },
 							},
 						},
 						[".lute"] = {

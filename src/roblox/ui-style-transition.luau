@@ -22,48 +22,20 @@ local function bounce(t: number): number
 	return 7.5625 * t * t + 0.984375
 end
 
-local INWARD: { [string]: (number) -> number } = {
-	Linear = function(t)
-		return t
-	end,
-	Sine = function(t)
-		return 1 - math.cos(t * math.pi / 2)
-	end,
-	Quad = function(t)
-		return t * t
-	end,
-	Cubic = function(t)
-		return t ^ 3
-	end,
-	Quart = function(t)
-		return t ^ 4
-	end,
-	Quint = function(t)
-		return t ^ 5
-	end,
-	Exponential = function(t)
-		return 2 ^ (10 * (t - 1))
-	end,
-	Circular = function(t)
-		return 1 - math.sqrt(1 - t * t)
-	end,
-	Back = function(t)
-		return t * t * (2.70158 * t - 1.70158)
-	end,
-	Bounce = function(t)
-		return 1 - bounce(1 - t)
-	end,
-	Elastic = function(t)
-		return -(2 ^ (10 * (t - 1))) * math.sin((t - 1.075) * 2 * math.pi / 0.3)
-	end,
-}
-
 local function inward(t: number, style: string): number
-	local fn = INWARD[style]
-	if fn == nil then
-		error("unsupported_ui_style: unknown transition easing style " .. style, 0)
-	end
-	return fn(t)
+	return if style == "Linear"
+		then t
+		elseif style == "Sine" then 1 - math.cos(t * math.pi / 2)
+		elseif style == "Quad" then t * t
+		elseif style == "Cubic" then t ^ 3
+		elseif style == "Quart" then t ^ 4
+		elseif style == "Quint" then t ^ 5
+		elseif style == "Exponential" then 2 ^ (10 * (t - 1))
+		elseif style == "Circular" then 1 - math.sqrt(1 - t * t)
+		elseif style == "Back" then t * t * (2.70158 * t - 1.70158)
+		elseif style == "Bounce" then 1 - bounce(1 - t)
+		elseif style == "Elastic" then -(2 ^ (10 * (t - 1))) * math.sin((t - 1.075) * 2 * math.pi / 0.3)
+		else error("unsupported_ui_style: unknown transition easing style " .. style, 0)
 end
 
 local function ease(t: number, style: string, direction: string): number
@@ -125,45 +97,26 @@ local function interpolate(a: unknown, b: unknown, t: number): unknown
 		return Frames.expect(a, 1):Lerp(Frames.expect(b, 2), t)
 	end
 	local left, right = Names.fields(a), Names.fields(b)
-	local function c(key: string): number
+	local function c(key: string | number): number
 		return lerp(Values.number(left[key]), Values.number(right[key]), t)
 	end
-	local function at(slot: number): number
-		return lerp(Values.number(left[slot]), Values.number(right[slot]), t)
-	end
-	if kind == "Color3" then
-		return Datatypes.Color3.new(c "R", c "G", c "B")
-	elseif kind == "Vector2" then
-		return Datatypes.Vector2.new(c "X", c "Y")
-	elseif kind == "Vector2int16" then
-		return Datatypes.Vector2int16.new(c "X", c "Y")
-	elseif kind == "Vector3" then
-		return Datatypes.Vector3.new(c "X", c "Y", c "Z")
-	elseif kind == "UDim" then
-		return Datatypes.UDim.new(c "Scale", math.round(c "Offset"))
-	elseif kind == "UDim2" then
-		return Datatypes.UDim2.new(at(1), math.round(at(2)), at(3), math.round(at(4)))
-	elseif kind == "Rect" then
+	if kind == "Rect" then
 		local mn, mx =
 			Values.vector(interpolate(left.Min, right.Min, t)), Values.vector(interpolate(left.Max, right.Max, t))
 		return Datatypes.Rect.new(mn.X, mn.Y, mx.X, mx.Y)
 	end
-	return b
+	return if kind == "Color3"
+		then Datatypes.Color3.new(c "R", c "G", c "B")
+		elseif kind == "Vector2" then Datatypes.Vector2.new(c "X", c "Y")
+		elseif kind == "Vector2int16" then Datatypes.Vector2int16.new(c "X", c "Y")
+		elseif kind == "Vector3" then Datatypes.Vector3.new(c "X", c "Y", c "Z")
+		elseif kind == "UDim" then Datatypes.UDim.new(c "Scale", math.round(c "Offset"))
+		elseif kind == "UDim2" then Datatypes.UDim2.new(c(1), math.round(c(2)), c(3), math.round(c(4)))
+		else b
 end
 
-local INTERPOLATED = {
-	number = true,
-	boolean = true,
-	EnumItem = true,
-	CFrame = true,
-	Color3 = true,
-	Vector2 = true,
-	Vector2int16 = true,
-	Vector3 = true,
-	UDim = true,
-	UDim2 = true,
-	Rect = true,
-}
+local INTERPOLATED =
+	string.split("number boolean EnumItem CFrame Color3 Vector2 Vector2int16 Vector3 UDim UDim2 Rect", " ")
 
 local function sample(motion: Motion, now: number): unknown
 	local p = motion.timing
@@ -188,7 +141,7 @@ local function retarget(motion: Motion, target: unknown, p: Timing?, now: number
 	end
 	local origin, kind = sample(motion, now), Names.kind(target)
 	motion.origin, motion.target, motion.started = origin, target, now
-	motion.timing = if Names.kind(origin) == kind and INTERPOLATED[kind] then p else nil
+	motion.timing = if Names.kind(origin) == kind and table.find(INTERPOLATED, kind) then p else nil
 end
 
 local function running(motion: Motion, now: number): boolean

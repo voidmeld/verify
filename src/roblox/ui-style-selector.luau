@@ -16,6 +16,9 @@ local function unsupported(selector: string): never
 end
 
 local function parse(selector: string): Selector
+	local function required(found: string?): string
+		return if found == nil then unsupported(selector) else found
+	end
 	local branches: Selector = {}
 	for _, text in string.split(selector, ",") do
 		local source = string.match(text, "^%s*(.-)%s*$") or ""
@@ -30,25 +33,22 @@ local function parse(selector: string): Selector
 			while position <= #source do
 				local prefix = source:sub(position, position)
 				if prefix == ":" and source:sub(position + 1, position + 1) ~= ":" then
-					local state = source:sub(position + 1):match "^([%a]+)"
-					if state == nil or not STATES[state] or segment.state ~= nil then
+					local state = required(source:sub(position + 1):match "^([%a]+)")
+					if not STATES[state] or segment.state ~= nil then
 						unsupported(selector)
 					end
 					segment.state = state
-					position += #assert(state) + 1
+					position += #state + 1
 				elseif prefix == "." or prefix == "#" then
-					local name = source:sub(position + 1):match "^([%a_][%w_%-]*)"
-					if name == nil then
-						unsupported(selector)
-					end
+					local name = required(source:sub(position + 1):match "^([%a_][%w_%-]*)")
 					if prefix == "." then
-						table.insert(segment.tags, assert(name))
+						table.insert(segment.tags, name)
 					elseif segment.name == nil then
 						segment.name = name
 					else
 						unsupported(selector)
 					end
-					position += #assert(name) + 1
+					position += #name + 1
 				else
 					break
 				end
@@ -62,11 +62,7 @@ local function parse(selector: string): Selector
 				break
 			end
 			if source:sub(position, position + 1) == "::" then
-				local phantom = source:sub(position + 2):match "^([%a_][%w_]*)$"
-				if phantom == nil then
-					unsupported(selector)
-				end
-				branch.phantom = phantom
+				branch.phantom = required(source:sub(position + 2):match "^([%a_][%w_]*)$")
 				position = #source + 1
 			elseif source:sub(position, position) == ">" then
 				local descendant = source:sub(position, position + 1) == ">>"

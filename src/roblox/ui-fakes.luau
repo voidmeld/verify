@@ -36,16 +36,9 @@ end)
 
 export type Options = {
 	measureText: (((text: string, size: number, font: Enum.EnumItem, bounds: Values.Vector) -> unknown) | false)?,
-	measureBounds: (
-		((parameters: Values.TextParameters, unwrappedWidth: number?) -> (unknown, ...Values.TextShape)) | false
-	)?,
-	measureLineHeight: ((Values.TextParameters, number, number) -> number)?,
-	truncateBounds: ((
-		parameters: Values.TextParameters,
-		mode: string,
-		lines: number,
-		wrapped: boolean
-	) -> (number?, ...number?))?,
+	measureBounds: (Values.Measure | false)?,
+	measureLineHeight: Values.MeasureLineHeight?,
+	truncateBounds: Values.Truncate?,
 	methods: { [string]: Environment.Method }?,
 	validate: (((className: string, property: string) -> boolean) | false)?,
 	selection: ("raise" | "ignore" | "native")?,
@@ -154,15 +147,13 @@ local function selection(options: Options?): Selection
 			if native then
 				return nil
 			end
-			local reason: string? = if not visible(object) then "SelectedObject cannot select a hidden control" else nil
-			if reason == nil then
-				local ok, selectable = pcall(function(): unknown
-					return object.Selectable
-				end)
-				if ok and selectable == false then
-					reason = "SelectedObject requires a selectable control"
-				end
-			end
+			local ok, selectable = pcall(function(): unknown
+				return object.Selectable
+			end)
+			local reason = if not visible(object)
+				then "SelectedObject cannot select a hidden control"
+				elseif ok and selectable == false then "SelectedObject requires a selectable control"
+				else nil
 			if reason == nil then
 				return nil
 			end
@@ -260,26 +251,32 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 	local properties: Style.Properties = attachProperties(env, restyled)
 	local transitions: Style.Properties = attachTransitions(env, restyled)
 	local derives, points = attachDerives(env, restyled), attachPoints(env)
+	local function restyle(object: Instance, tag: string, change: () -> ())
+		invalidateStyle(object)
+		change()
+		invalidateStyle(object)
+		env.hiddenChanged(object, tag)
+	end
 	local function mapStore(store: Style.Properties, tag: string, getter: string, setter: string, setOne: string)
+		local function assign(object: Instance, name: string, value: unknown)
+			restyle(object, tag, function()
+				local values = store[object] or {}
+				store[object], values[name] = values, value
+			end)
+		end
 		env.fake("StyleRule." .. getter, function(object: Instance): { [string]: unknown }
 			return table.clone(store[object] or {})
 		end)
 		env.fake("StyleRule." .. setter, function(object: Instance, values: { [string]: unknown })
-			invalidateStyle(object)
-			store[object] = table.clone(values)
-			invalidateStyle(object)
-			env.hiddenChanged(object, tag)
+			restyle(object, tag, function()
+				store[object] = table.clone(values)
+			end)
 		end)
-		env.fake("StyleRule." .. setOne, function(object: Instance, name: string, value: unknown)
-			invalidateStyle(object)
-			local values = store[object] or {}
-			store[object], values[name] = values, value
-			invalidateStyle(object)
-			env.hiddenChanged(object, tag)
-		end)
+		env.fake("StyleRule." .. setOne, assign)
+		return assign
 	end
 	mapStore(properties, "style properties", "GetProperties", "SetProperties", "SetProperty")
-	mapStore(
+	local setTransition = mapStore(
 		transitions,
 		"style transitions",
 		"GetPropertyTransitions",
@@ -293,11 +290,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		return if transitions[object] then transitions[object]["*"] else nil
 	end)
 	env.fake("StyleRule.SetDefaultPropertyTransition", function(object: Instance, value: unknown)
-		invalidateStyle(object)
-		local values = transitions[object] or {}
-		transitions[object], values["*"] = values, value
-		invalidateStyle(object)
-		env.hiddenChanged(object, "style transitions")
+		setTransition(object, "*", value)
 	end)
 	env.fake("StyleSheet.GetDerives", function(object: Instance): { Instance }
 		return table.clone(derives[object] or {})
@@ -306,10 +299,9 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 		for _, value in values do
 			assert(value:IsA "StyleSheet", "SetDerives requires StyleSheets")
 		end
-		invalidateStyle(object)
-		derives[object] = table.clone(values)
-		invalidateStyle(object)
-		env.hiddenChanged(object, "style derives")
+		restyle(object, "style derives", function()
+			derives[object] = table.clone(values)
+		end)
 	end)
 	local function videoState(playing: boolean, event: string)
 		return function(object: Instance)
@@ -350,11 +342,7 @@ local function attach(env: Environment.Environment, options: Options?, rule: Sel
 			end
 		end
 		if derives[source] ~= nil then
-			local mapped: { Instance } = {}
-			for i, value in derives[source] do
-				mapped[i] = remap(value)
-			end
-			derives[copy] = mapped
+			derives[copy] = copyInstances(derives[source], remap)
 		end
 		if points[source] ~= nil then
 			points[copy] = table.clone(points[source])
