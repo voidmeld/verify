@@ -121,27 +121,24 @@ local function shapeSource(shape: Facts.Shape): string
 end
 
 local function profileSource(entry: Facts.Profile, flags: string): string
-	local sources: { [string]: string }, fields: { string } = {}, {}
-	for orientation, shape in entry.shapes do
-		sources[orientation] = shapeSource(shape)
-		table.insert(fields, `{orientation} = {sources[orientation]}`)
+	local size, input, orientation, shapes = entry.displaySize, entry.preferredInput, entry.orientation, entry.shapes
+	local fields: { string } = {}
+	for name, shape in shapes do
+		table.insert(fields, `{name} = {shapeSource(shape)}`)
 	end
 	table.sort(fields)
-	local input = entry.preferredInput
-	local turned = entry.orientation == TURNED and input .. flags == "Touchtouch"
-	if #fields == 1 and sources.fixed and entry.orientation == nil then
-		return ("still(%q, %q, %q, %s)"):format(entry.displaySize, input, flags, sources.fixed)
-	elseif turned and #fields == 3 and sources.LandscapeLeft == sources.LandscapeRight then
-		return ("handset(%q, %s, %s)"):format(entry.displaySize, sources.LandscapeLeft, sources[TURNED])
+	local fixed, left, right, portrait = shapes.fixed, shapes.LandscapeLeft, shapes.LandscapeRight, shapes[TURNED]
+	if fixed and #fields == 1 and orientation == nil then
+		return ("still(%q, %q, %q, %s)"):format(size, input, flags, shapeSource(fixed))
 	end
-	local orientation = if entry.orientation then ("%q"):format(entry.orientation) else "nil"
-	return ("profile(%s, %q, %q, %q, { %s })"):format(
-		orientation,
-		entry.displaySize,
-		input,
-		flags,
-		table.concat(fields, ", ")
-	)
+	if left and right and portrait and #fields == 3 and orientation == TURNED and input .. flags == "Touchtouch" then
+		local landscape = shapeSource(left)
+		if landscape == shapeSource(right) then
+			return ("handset(%q, %s, %s)"):format(size, landscape, shapeSource(portrait))
+		end
+	end
+	local turned = if orientation then ("%q"):format(orientation) else "nil"
+	return ("profile(%s, %q, %q, %q, { %s })"):format(turned, size, input, flags, table.concat(fields, ", "))
 end
 
 local function source(profiles: { [string]: Facts.Profile }, engineVersion: string, template: string): string

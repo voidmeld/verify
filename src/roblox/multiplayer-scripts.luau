@@ -1,4 +1,5 @@
 --!strict
+local Names = require "./datatypes/names"
 local Types = require "./place-types"
 
 type Instance = Types.Instance
@@ -12,14 +13,7 @@ export type Options = {
 }
 export type Runner = { open: (containers: { string }) -> (), names: () -> { string }, close: () -> () }
 
-local function setOf(names: string): Set
-	local set: Set = {}
-	for name in string.gmatch(names, "%S+") do
-		set[name] = true
-	end
-	return set
-end
-
+local setOf = Names.setOf
 local SERVER_LEGACY = setOf "Workspace ServerScriptService Backpack"
 local SERVER_CONTEXT = setOf "Workspace ServerScriptService Backpack ReplicatedStorage ReplicatedFirst ServerStorage"
 local CLIENT_LEGACY = setOf "ReplicatedFirst PlayerScripts PlayerGui Backpack Character"

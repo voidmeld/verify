@@ -88,23 +88,10 @@ export type Library = {
 	readCFrame: (value: CFrameValue) -> (number, number, number, { number }),
 }
 
-local ATTRIBUTE_TYPES: { [string]: boolean } = {
-	Vector2 = true,
-	Vector3 = true,
-	Color3 = true,
-	UDim = true,
-	UDim2 = true,
-	CFrame = true,
-	NumberRange = true,
-	NumberSequence = true,
-	ColorSequence = true,
-	Rect = true,
-	TweenInfo = true,
-	EnumItem = true,
-	BrickColor = true,
-	Font = true,
-	Instance = true,
-}
+local ATTRIBUTE_TYPES = Names.setOf(
+	"Vector2 Vector3 Color3 UDim UDim2 CFrame NumberRange NumberSequence "
+		.. "ColorSequence Rect TweenInfo EnumItem BrickColor Font Instance"
+)
 
 local function isAttributeType(name: string): boolean
 	return ATTRIBUTE_TYPES[name] == true

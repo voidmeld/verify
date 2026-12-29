@@ -20,19 +20,10 @@ type Angles = {
 	read: (FrameTypes.CFrameValue) -> (number, number, number),
 	make: (number, number, number) -> FrameTypes.CFrameValue,
 }
-local PAINT_PROPERTIES: { [string]: boolean } = {
-	BackgroundColor3 = true,
-	BackgroundTransparency = true,
-	BorderColor3 = true,
-	TextColor3 = true,
-	TextTransparency = true,
-	TextStrokeColor3 = true,
-	TextStrokeTransparency = true,
-	ImageColor3 = true,
-	ImageTransparency = true,
-	GroupColor3 = true,
-	GroupTransparency = true,
-}
+local PAINT_PROPERTIES = Names.setOf(
+	"BackgroundColor3 BackgroundTransparency BorderColor3 TextColor3 TextTransparency TextStrokeColor3 "
+		.. "TextStrokeTransparency ImageColor3 ImageTransparency GroupColor3 GroupTransparency"
+)
 
 local PART_POSE = { "CFrame", "Position", "Orientation", "Rotation" }
 local ATTACHMENT_POSE = { "Position", "Orientation", "Rotation", "CFrame" }

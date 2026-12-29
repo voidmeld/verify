@@ -158,12 +158,11 @@ describe("bloat check", function()
 				'```html\n<a id="fenced"></a>\n```',
 			}
 			write("page.md", table.concat(lines, "\n"))
+			local function always(): boolean
+				return true
+			end
 			local function resolves(fragment: string): boolean
-				return (
-					pcall(Destination.check, root .. "/page.md", "#" .. fragment, {}, function()
-						return true
-					end)
-				)
+				return (pcall(Destination.check, root .. "/page.md", "#" .. fragment, {}, always))
 			end
 			each({ "start", "Start", "first-steps", "legacy-name", "upper" }, "true", resolves)
 			each({ "inline", "hidden", "data", "other", "fenced", "missing" }, "false", resolves)

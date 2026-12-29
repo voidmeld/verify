@@ -61,17 +61,11 @@ end
 
 local profiles: { [string]: Profile } = {
 	amazon_fire_hd10_2023 = handset("Small", plain(960, 600), plain(600, 960)),
-	android_tv_1080 = profile(
-		"LandscapeRight",
-		"Large",
-		"Gamepad",
-		"touch gamepad",
-		{
-			LandscapeLeft = shape({ 1728, 972 }, { 192, 108 }, { 96, 54, 96, 54 }, { 164, 58 }),
-			LandscapeRight = shape({ 1728, 972 }, { 192, 108 }, { 96, 54, 96, 54 }, { 164, 58 }),
-			Portrait = plain(1080, 1920),
-		}
-	),
+	android_tv_1080 = profile("LandscapeRight", "Large", "Gamepad", "touch gamepad", {
+		LandscapeLeft = shape({ 1728, 972 }, { 192, 108 }, { 96, 54, 96, 54 }, { 164, 58 }),
+		LandscapeRight = shape({ 1728, 972 }, { 192, 108 }, { 96, 54, 96, 54 }, { 164, 58 }),
+		Portrait = plain(1080, 1920),
+	}),
 	average_macbook = still("Medium", "KeyboardAndMouse", "keyboard mouse", plain(1440, 900)),
 	average_windows = still("Medium", "KeyboardAndMouse", "keyboard mouse", plain(1366, 768)),
 	generic_handheld_1080 = still("Small", "Gamepad", "touch keyboard mouse gamepad", plain(1920, 1080)),

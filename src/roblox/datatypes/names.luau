@@ -15,6 +15,14 @@ local function weak<K, V>(): { [K]: V }
 	return setmetatable({}, { __mode = "kvs" })
 end
 
+local function setOf(names: string): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	for name in string.gmatch(names, "%S+") do
+		set[name] = true
+	end
+	return set
+end
+
 local registered = weak<<unknown, string>>()
 local registeredMeta: { [unknown]: string } = {}
 local kindByMeta: { [unknown]: Behavior } = {}
@@ -228,6 +236,7 @@ end
 
 return {
 	weak = weak,
+	setOf = setOf,
 	lens = lens,
 	registered = registeredOf,
 	register = function(value: unknown, name: string)
