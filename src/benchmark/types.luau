@@ -122,9 +122,8 @@ export type Comparison = {
 	floored: boolean,
 }
 
-export type PhaseResult = {
+type Measured = {
 	name: string,
-	measurement: string,
 	samples: { number },
 	summary: Performance.Summary,
 	spread: number?,
@@ -134,23 +133,17 @@ export type PhaseResult = {
 	series: Performance.Series,
 }
 
-export type Result = {
+export type PhaseResult = Measured & { measurement: string }
+
+export type Result = Measured & {
 	attempts: number,
-	name: string,
 	unit: Unit,
-	samples: { number },
 	phases: { PhaseResult },
-	series: Performance.Series,
 	warmupRuns: number,
 	iterations: number,
 	yardstickBefore: { number },
 	yardstickAfter: { number },
-	summary: Performance.Summary,
-	spread: number?,
-	invalid: { Invalid },
-	comparison: Comparison?,
 	heap: HeapReading?,
-	judgment: string?,
 	failure: string?,
 	elapsedSeconds: number,
 }

@@ -150,18 +150,7 @@ describe("scenario review readiness", function()
 			limits = { subject_under_hud_px = { max = 0 } },
 		})
 		expect(result.ready):toBe(false)
-		expect(codes(result)):toEqual {
-			"clip-short",
-			"commit-mismatch",
-			"metric-limit",
-			"missing-check",
-			"missing-checkpoint",
-			"missing-clip",
-			"missing-viewport",
-			"scenario-mismatch",
-			"tree-mismatch",
-			"viewport-size",
-		}
+		expect(table.concat(codes(result), " > ")):toBe "clip-short > commit-mismatch > metric-limit > missing-check > missing-checkpoint > missing-clip > missing-viewport > scenario-mismatch > tree-mismatch > viewport-size"
 		local text = Lute.scenario.explainReady(result)
 		expect(text):toContain "scenario-ready: blocked (10 finding(s))"
 		expect(text):toContain "[viewport-size] phone_portrait / arrival: got 390x864, expected 390x844"
@@ -195,17 +184,7 @@ describe("scenario review readiness", function()
 			requireEvidence = true,
 		})
 		expect(result.ready):toBe(false)
-		expect(codes(result)):toEqual {
-			"clip-incomplete",
-			"failed-check",
-			"invalid-image",
-			"late-checkpoint",
-			"missing-evidence",
-			"missing-file",
-			"missing-file",
-			"missing-image",
-			"unobserved",
-		}
+		expect(table.concat(codes(result), " > ")):toBe "clip-incomplete > failed-check > invalid-image > late-checkpoint > missing-evidence > missing-file > missing-file > missing-image > unobserved"
 	end)
 
 	it("reports empty input lists and unreadable or refused receipts without raising", function(_, context)

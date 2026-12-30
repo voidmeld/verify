@@ -3,18 +3,10 @@
 local Facts = require "./device-facts"
 
 export type Area = { number }
-export type DisplaySize = "Small" | "Medium" | "Large"
-export type Device = {
+export type DisplaySize = Facts.DisplaySize
+export type Device = Facts.Traits & {
 	id: string,
-	displaySize: DisplaySize,
 	viewport: { number },
-	preferredInput: string,
-	touch: boolean,
-	keyboard: boolean,
-	mouse: boolean,
-	gamepad: boolean,
-	tenFoot: boolean,
-	orientation: string?,
 	guiInset: { number },
 	topbar: Area,
 	none: Area,

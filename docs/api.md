@@ -73,11 +73,7 @@ local Scenario = require "../src/scenario"
 local SimulatedPlayers = require "../src/simulated-players"
 ```
 
-These are fragments unless the text says otherwise.
-A name such as `host`, `benchmarkSpec` or `outputDirectory` is a caller-supplied input of the stated type.
-Short type names refer to the defining module linked in each entry.
-Use the root aliases when available.
-Examples in one entry do not share local variables with another entry.
+These are fragments unless the text says otherwise. A name such as `host`, `benchmarkSpec` or `outputDirectory` is a caller-supplied input of the stated type. Short type names refer to the defining module linked in each entry. Use the root aliases when available. Examples in one entry do not share local variables with another entry.
 Transport examples use `lines`, `records` and `segments` from the preceding transport entries.
 `report` is a standard report from a harness run.
 `harness` is an open harness. `now` is a monotonic clock.

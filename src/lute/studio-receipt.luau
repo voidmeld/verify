@@ -34,21 +34,15 @@ export type Receipt = {
 	unusable: { string }?,
 	stage: Stage?,
 }
-export type Run = {
-	directory: string,
-	runId: string,
-	scenarioId: string,
+export type Run = Identity & {
 	build: Core.EvidenceBuild,
 	studioId: string,
 	settings: Checkpoints.Options,
 	cleanup: Attach.Cleanup,
 	elapsedSeconds: number,
 	actor: string,
-	device: string?,
-	case: Values?,
 	requiredImages: { read [number]: string }?,
 	requireClips: boolean?,
-	checks: Checks.Declared?,
 	judge: (Checkpoints.Outcome, string) -> Judgment,
 }
 export type Stage = "started" | "lock" | "attach" | "prepare" | "drive" | "receipt"

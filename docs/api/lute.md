@@ -133,6 +133,9 @@ Source: [cloud-checks](../../src/lute/cloud-checks.luau), [planner](../../src/lu
 | `trial(id, spec, journey?, cases?, seconds, bytes)` | Builds a `CloudGroup` with source digest and initial estimates for trial runs. |
 | `observe(batch, report)` | Maps group ID → `CloudObservation`; validates executor, commit, run, runner, prefixes, timings. |
 | `register(registry, spec, journey?, localReport, first, second, commit)` | Adds entry to `CloudRegistry` after passing local + two matching cloud trials (distinct run IDs); rejects drift/duplicates/empty. |
+| `upsert(registry, spec, journey?, localReport, first, second, commit)` | Same validation as `register`, but replaces an existing entry. A refusal leaves the old entry unchanged. |
+| `audit(registry, producers, journeys)` | Returns `CloudAudit`: `matched` (same groups as `select`), `stale` and `unenrolled` `CloudCandidate`s (`id`, `paths`, `journey?`, `cases?`, current `source`, `previous` proof when stale), and sorted `orphaned` keys with no eligible producer or journey. Pass complete lists; an omitted item appears orphaned, and a listed file that is missing raises. |
+| `prune(registry, live)` | Removes in place each key not `true` in `live` (`{ [journey or spec path]: boolean }`); returns the sorted removed keys. |
 | `serialize(registry)` / `read(text)` | Sorted TSV (`path`, source digest, case digest, max seconds, max bytes); duplicates/malformed rows raise. |
 | `source(spec, journey?)` / `signature(report, verdicts)` | Hashes file bytes or sorted source/case IDs (plus status if `verdicts`). |
 | `select(registry, producers, journeys)` | Selects eligible single-locator Gate producers and `CloudJourney` records with matching digests (fixture-dependent/silent/filtered/requiring stay local). |

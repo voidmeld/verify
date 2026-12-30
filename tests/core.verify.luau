@@ -37,15 +37,7 @@ describe("verify core", function()
 			end)
 		end)
 		assert(run(harness).failed == 0)
-		expect(order):toEqual {
-			"outer setup",
-			"inner setup",
-			"case",
-			"inner teardown",
-			"outer teardown",
-			"inner cleanup",
-			"outer cleanup",
-		}
+		expect(table.concat(order, " > ")):toBe "outer setup > inner setup > case > inner teardown > outer teardown > inner cleanup > outer cleanup"
 
 		local fHarness, fOrder: { string } = newHarness(), {}
 		fHarness:case("failure", function(ctx)

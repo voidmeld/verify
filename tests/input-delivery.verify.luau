@@ -65,18 +65,7 @@ describe("semantic input adapter", function()
 			return "Base." .. e
 		end, log)
 		f.click()
-		expect(log):toEqual {
-			"Base.MouseButton1Down",
-			"Overlay.InputBegan",
-			"Child.InputBegan",
-			"Base.InputBegan",
-			"Base.MouseButton1Click",
-			"Base.MouseButton1Up",
-			"Base.Activated",
-			"Overlay.InputEnded",
-			"Child.InputEnded",
-			"Base.InputEnded",
-		}
+		expect(table.concat(log, " > ")):toBe "Base.MouseButton1Down > Overlay.InputBegan > Child.InputBegan > Base.InputBegan > Base.MouseButton1Click > Base.MouseButton1Up > Base.Activated > Overlay.InputEnded > Child.InputEnded > Base.InputEnded"
 		local i = Environment.assertInstance(began)
 		assert(
 			began == ended

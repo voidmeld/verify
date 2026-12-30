@@ -7,6 +7,7 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local fs = require "@std/fs"
 local temporary = require "./temporary"
+local Recorded = require "./recorded-scenario"
 local Scripted = require "./scripted-studio"
 local Lute = require "../src/lute"
 local Checkpoints = require "../src/lute/studio-checkpoints"
@@ -24,33 +25,20 @@ local function drive(self: Fake, root: string, clips: { Checkpoints.Clip }?): Ch
 end
 
 local function receiptRun(receipt: Scenario.Receipt): { [string]: unknown }
-	return Wire.record(Wire.parse(fs.readFileToString(receipt.path)))
+	return Recorded.readRun(receipt.path)
 end
 
 local function settings(self: Fake, root: string): Scenario.RecordOptions
-	return {
-		attach = {
-			studioId = "studio-a",
-			transport = self.transport,
-			authorize = function()
-				return { ok = true }
-			end,
-		},
-		place = { placeId = "12", localFile = "gallery.rbxl" },
-		root = root,
-		runId = "sample-1",
-		scenarioId = "visit",
-		prepare = function(_, directory)
-			local drive = options(self, directory, { { from = "entry" } })
-			drive.expected = { "entry" }
-			drive.reset = "reset"
-			drive.result = constant "page"
-			return drive, { commit = "abc", tree = "def", clean = true, digest = "build-id" }
-		end,
-		judge = function(outcome)
-			return { ok = outcome.result == '{"score":1}', fields = { score = 1 } }
-		end,
-	}
+	local config = Recorded.settings(self, root)
+	Recorded.driving(config, function(drive)
+		drive.clips = { { from = "entry" } }
+		drive.reset = "reset"
+		drive.result = constant "page"
+	end)
+	config.judge = function(outcome: Checkpoints.Outcome): Scenario.Judgment
+		return { ok = outcome.result == '{"score":1}', fields = { score = 1 } }
+	end
+	return config
 end
 
 describe("recorded Studio scenarios", function()
@@ -236,28 +224,7 @@ describe("checkpoint clips", function()
 		local outcome = drive(self, root, { { from = "strike", leadSeconds = 1.5, tailSeconds = 2 } })
 		expect(outcome.status):toBe "done"
 		expect(outcome.warnings):toEqual {}
-		expect(labels(self)):toEqual {
-			"play",
-			"poll",
-			"poll",
-			"screen_capture",
-			"record",
-			"release:strike",
-			"poll",
-			"poll",
-			"poll",
-			"poll",
-			"stop recording",
-			"poll",
-			"poll",
-			"poll",
-			"poll",
-			"poll",
-			"poll",
-			"poll",
-			"get_console_output",
-			"stop play",
-		}
+		expect(table.concat(labels(self), " > ")):toBe "play > poll > poll > screen_capture > record > release:strike > poll > poll > poll > poll > stop recording > poll > poll > poll > poll > poll > poll > poll > get_console_output > stop play"
 		expect(at(self, "record")):toBe(100.5)
 		expect(at(self, "release:strike")):toBe(102)
 		expect(at(self, "stop recording")):toBe(104)
@@ -296,23 +263,7 @@ describe("checkpoint clips", function()
 		end
 		local outcome = drive(self, root, { { from = "windup", to = "contact", leadSeconds = 0, tailSeconds = 0.75 } })
 		expect(outcome.status):toBe "done"
-		expect(labels(self)):toEqual {
-			"play",
-			"poll",
-			"screen_capture",
-			"record",
-			"release:windup",
-			"poll",
-			"poll",
-			"screen_capture",
-			"release:contact",
-			"poll",
-			"poll",
-			"stop recording",
-			"poll",
-			"get_console_output",
-			"stop play",
-		}
+		expect(table.concat(labels(self), " > ")):toBe "play > poll > screen_capture > record > release:windup > poll > poll > screen_capture > release:contact > poll > poll > stop recording > poll > get_console_output > stop play"
 		local clip = outcome.clips[1]
 		expect(clip.name):toBe "windup-contact"
 		expect(clip.status):toBe "partial"
@@ -359,18 +310,7 @@ describe("checkpoint clips", function()
 			{ from = "landing", name = "fall" },
 		})
 		expect(outcome.status):toBe "done"
-		expect(labels(self)):toEqual {
-			"play",
-			"poll",
-			"screen_capture",
-			"record",
-			"release:windup",
-			"poll",
-			"poll",
-			"stop recording",
-			"get_console_output",
-			"stop play",
-		}
+		expect(table.concat(labels(self), " > ")):toBe "play > poll > screen_capture > record > release:windup > poll > poll > stop recording > get_console_output > stop play"
 		expect(outcome.clips[1].status):toBe "partial"
 		expect(outcome.clips[1].path):toBe(root .. "/frames/clips/windup-contact.mp4")
 		expect(outcome.clips[2].status):toBe "skipped"

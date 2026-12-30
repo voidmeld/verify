@@ -118,15 +118,7 @@ export type SurfaceOptions = {
 	selection: Verify.Selection?,
 }
 
-export type Surface = {
-	describe: (name: string, register: () -> ()) -> (),
-	it: (name: string, body: Body | CaseDefinition) -> (),
-	itSkip: (name: string, reason: string, body: Body?) -> (),
-	beforeEach: (body: Body) -> (),
-	afterEach: (body: Body) -> (),
-	skip: (reason: string) -> never,
-	expect: typeof(Verify.expect),
-	spy: typeof(Verify.spy),
+export type Surface = Bdd & {
 	float32: (value: number) -> number,
 	open: (source: string) -> (),
 	close: () -> (),
