@@ -4,6 +4,7 @@ local fs = require "@std/fs"
 local Paths = require "../core/path"
 local Chunk = require "./chunk"
 local Datatypes = require "../roblox/datatypes"
+local Shape = require "../core/shape"
 
 export type Environment = { [string]: unknown }
 export type Files = { exists: (path: string) -> boolean, readFile: (path: string) -> string }
@@ -115,15 +116,6 @@ local function new(options: Options?): Loader
 		return known
 	end
 
-	local function hosted(path: string): boolean
-		for _, prefix in hostPaths do
-			if string.sub(path, 1, #prefix) == prefix then
-				return true
-			end
-		end
-		return false
-	end
-
 	local function import(path: string): unknown
 		if loading[path] then
 			error("a module requires itself through a cycle: " .. path, 0)
@@ -133,7 +125,7 @@ local function new(options: Options?): Loader
 		end
 		local isInit = string.sub(path, -10) == "/init.luau"
 		local module = if isInit or path == "init.luau" then parent(path) else string.sub(path, 1, -6)
-		if hosted(path) then
+		if Shape.startsWithAny(path, hostPaths) then
 			local value = assert(settings.requireHost, "a loader with hostPaths needs requireHost")(module)
 			loaded[path] = value
 			return value

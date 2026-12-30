@@ -205,13 +205,7 @@ describe("checkpoint drive observers", function()
 			out.checkpoints[2].late,
 			out.warnings,
 			fs.exists(root .. "/frames/01-entry.png"),
-		}):toEqual {
-			"done",
-			true,
-			nil,
-			{ "checkpoint entry: the hold ended before the driver released it" },
-			true,
-		}
+		}):toEqual { "done", true, nil, { "checkpoint entry: the hold ended before the driver released it" }, true }
 	end)
 end)
 

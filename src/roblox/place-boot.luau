@@ -301,10 +301,7 @@ local function run<B>(config: Config, deps: Deps<B>): Report
 		seenRoots[childName] = true
 	end
 	table.sort(roots)
-	for name in seenRoots do
-		mountedRoots[#mountedRoots + 1] = name
-	end
-	table.sort(mountedRoots)
+	Shape.extend(mountedRoots, Shape.sortedKeys(seenRoots))
 
 	local stabilize, lines: { string } = config.stabilize or stabilizeCommit, {}
 	for _, entry in engine.diagnostics do

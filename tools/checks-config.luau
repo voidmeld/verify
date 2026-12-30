@@ -48,11 +48,7 @@ local config: {
 	cleanClone: Clone.Config,
 } =
 	{
-		boundary = {
-			root = "src/core",
-			allowEmpty = true,
-			rules = coreRules,
-		},
+		boundary = { root = "src/core", allowEmpty = true, rules = coreRules },
 		leakage = {
 			suffixes = { ".luau", ".lua", ".md", ".json", ".toml", ".txt", ".yml", ".yaml" },
 			exclude = { [Policy.selfPath] = true, LICENSE = true },
@@ -90,10 +86,12 @@ local config: {
 		publicSurface = {
 			docs = {
 				"docs/api/core.md",
+				"docs/api/core-reports.md",
 				"docs/api/bdd.md",
 				"docs/api/simulated-players.md",
 				"docs/api/roblox-environment.md",
 				"docs/api/roblox-fakes.md",
+				"docs/api/roblox-input.md",
 				"docs/api/roblox-place.md",
 				"docs/api/lute.md",
 				"docs/api/scenario.md",

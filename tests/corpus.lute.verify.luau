@@ -74,18 +74,14 @@ describe("corpus discovery", function()
 	end)
 
 	it("drops a file its rule excludes, whatever the pattern says", function()
-		local tree: Tree = {
-			["units"] = { file "A.verify.luau", file "B.engine.verify.luau" },
-		}
+		local tree: Tree = { ["units"] = { file "A.verify.luau", file "B.engine.verify.luau" } }
 		local rule: Corpus.Rule = { root = "units", pattern = "%.verify%.luau$", exclude = "%.engine%.verify%.luau$" }
 		local files = found(tree, rule)
 		expect(files):toEqual { "units/A.verify.luau" }
 	end)
 
 	it("matches a rule against the file name, so an anchored rule names exactly one file", function()
-		local tree: Tree = {
-			["units"] = { file "Exact.verify.luau", file "NotExact.verify.luau" },
-		}
+		local tree: Tree = { ["units"] = { file "Exact.verify.luau", file "NotExact.verify.luau" } }
 		local files = found(tree, { root = "units", pattern = "^Exact%.verify%.luau$" })
 		expect(files):toEqual { "units/Exact.verify.luau" }
 	end)

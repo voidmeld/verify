@@ -38,7 +38,7 @@ Declare required checks as data with `Scenario.checks.define { limits = { ... },
 
 `Lute.scenario.record` attaches to Studio in Edit, drives checkpoints, seals artifacts, and writes `run.json`.
 - **Lock:** Optional `lock = { path, owner }` checks trimmed file contents before attach, after prepare, and after close (`Lute.scenario.checkLock` checks standalone); never overwrites/releases the lock.
-- **Directory & viewport:** Reserves `root/runId` exclusively (plain filename). Uses [checkpoint viewport](execution.md#checkpoint-viewport) and `Lute.scenario.viewport.profile(name)` (matching [device profiles](api/roblox-fakes.md#robloxdeviceprofiles); `.source`/`.check`/`.reset` generate standalone commands).
+- **Directory & viewport:** Reserves `root/runId` exclusively (plain filename). Uses [checkpoint viewport](execution.md#checkpoint-viewport) and `Lute.scenario.viewport.profile(name)` (matching [device profiles](api/roblox-input.md#robloxdeviceprofiles); `.source`/`.check`/`.reset` generate standalone commands).
 - **Receipt & evidence:** `judge(outcome, directory)` may return `{ ok?, fields?, markdown?, measurements?, rows? }` (standard receipt field names are reserved). Writes `run.json`, `result.json`, `console.txt`, `observations/<name>.txt`, `metrics.md`, and sealed `evidence.json` under `evidence/` ([evidence provenance](api/evidence.md#evidence-provenance)). Set `requiredImages` or `requireClips = true` to gate on images/clips. Failed checks, missing frames, late holds, unread observers, bad cleanup, lost lock, or seal issues reject the run (`detail` and `unusable`).
 
 ### A run that did not finish

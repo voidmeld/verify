@@ -53,10 +53,7 @@ export type CaptureArtifact = {
 	read audio: AuditInput<{ Audits.SoundSample }, Audits.AudioAuditConfig>?,
 	read readability: AuditInput<Audits.ReadabilitySample, Audits.ReadabilityAuditConfig>?,
 }
-export type PacketOptions = {
-	read layout: LayoutAuditConfig?,
-	read layouts: { read [string]: LayoutAuditConfig }?,
-}
+export type PacketOptions = { read layout: LayoutAuditConfig?, read layouts: { read [string]: LayoutAuditConfig }? }
 export type Problem = { code: string, detail: string }
 export type LayoutSummary = Audits.Summary
 export type Entry = {

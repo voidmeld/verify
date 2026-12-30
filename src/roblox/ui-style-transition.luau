@@ -149,6 +149,16 @@ local function running(motion: Motion, now: number): boolean
 	return p ~= nil and now - motion.started - p.delay < p.time
 end
 
+local PAINTERS = { "UIGradient", "UICorner", "UIStroke" }
+
+local function paintsOnly(property: string): boolean
+	return property:match "Color3$" ~= nil or property:match "Transparency$" ~= nil
+end
+
+local function affectsGeometry(property: string, className: string): boolean
+	return not paintsOnly(property) and not table.find(PAINTERS, className)
+end
+
 return {
 	timing = timing,
 	sample = sample,
@@ -156,4 +166,6 @@ return {
 	ease = ease,
 	interpolate = interpolate,
 	running = running,
+	paintsOnly = paintsOnly,
+	affectsGeometry = affectsGeometry,
 }

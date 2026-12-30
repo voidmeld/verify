@@ -13,11 +13,10 @@ end
 
 local function marks(source: string): { string }
 	local out: { string } = {}
-	for index, edge in
-		Boundary.scan(source, function(request: string): string?
-			return request
-		end, isHarness).edges
-	do
+	local function resolve(request: string): string?
+		return request
+	end
+	for index, edge in Boundary.scan(source, resolve, isHarness).edges do
 		out[index] = ("%s %s%s"):format(
 			edge.target,
 			if edge.harness then "harness" else "live",

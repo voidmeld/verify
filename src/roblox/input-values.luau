@@ -192,10 +192,4 @@ local function device(driver: Driver): Device
 	}
 end
 
-return {
-	device = device,
-	fields = fields,
-	toSet = toSet,
-	countActivation = countActivation,
-	parse = parse,
-}
+return { device = device, fields = fields, toSet = toSet, countActivation = countActivation, parse = parse }

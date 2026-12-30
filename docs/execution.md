@@ -126,7 +126,7 @@ Returns `{ status, detail?, checkpoints, missing, result?, console?, stopped, re
 ### Checkpoint viewport
 
 `viewport = { name, device, width, height, requestWidth?, requestHeight?, orientation?, scalingMode?, deviceResolution?, create?, callSeconds?, settleSeconds?, hint? }` configures the device simulator in Edit before arming (default 6s/call, 10s settle; Portrait swaps default request dims; `create` creates a custom device).
-- `deviceResolution = true` keeps native device size without requesting resolution (used by `Lute.scenario.viewport.profile(name)` for phone/tablet [device profiles](api/roblox-fakes.md#robloxdeviceprofiles)).
+- `deviceResolution = true` keeps native device size without requesting resolution (used by `Lute.scenario.viewport.profile(name)` for phone/tablet [device profiles](api/roblox-input.md#robloxdeviceprofiles)).
 - Verifies active device and camera size before arming; restores prior `scalingMode` and stops simulation after Play stops. `ActualResolution` captures at camera size up to Studio's capture limit (e.g. `tablet_portrait` 750x1080). For sealed receipts, see [recorded scenarios](scenarios.md#record-a-run).
 
 ### Checkpoint clips

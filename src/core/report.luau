@@ -1,5 +1,6 @@
 --!strict
 local Types = require "./types"
+local Format = require "./format"
 local Shape = require "./shape"
 local Operations = require "./operations"
 local Matchers = require "./matchers"
@@ -251,10 +252,7 @@ local function merge(reports: { Report }, exec: string, env: { [string]: string 
 	return finish(into, exec, env)
 end
 local function without(rep: Report, dropped: { string }): Report
-	local skip: { [string]: boolean } = {}
-	for _, id in dropped do
-		skip[id] = true
-	end
+	local skip = Shape.setOf(dropped)
 	local src, into = decode(rep), newAcc()
 	absorb(into, src)
 	for _, res in src.results do
@@ -393,17 +391,7 @@ local function canonical(v: unknown): string
 			add(("  artifact %s %s %s"):format(a.name, a.reference, tostring(a.mediaType)))
 		end
 	end
-	add(
-		("counts %d/%d/%d/%d/%d/%d of %d"):format(
-			rep.passed,
-			rep.failed,
-			rep.skipped,
-			rep.unsupported,
-			rep.timedOut,
-			rep.cancelled,
-			rep.total
-		)
-	)
+	add(("counts %d/%d/%d/%d/%d/%d of %d"):format(Format.counts(rep)))
 	return table.concat(lines, "\n")
 end
 local function verdictDigest(rep: Report): string

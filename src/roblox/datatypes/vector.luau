@@ -68,28 +68,21 @@ local Vector3ValueMeta: {
 export type Vector3Value = typeof(setmetatable(Vector3ValueFields, Vector3ValueMeta))
 
 local Vector2int16ValueFields: { X: number, Y: number }
-local Vector2int16ValueMeta: {
-	__add: (Vector2int16Value, Vector2int16Value) -> Vector2int16Value,
-	__sub: (Vector2int16Value, Vector2int16Value) -> Vector2int16Value,
-	__mul: (Vector2int16Value, Vector2int16Value | number) -> Vector2int16Value,
-	__div: (Vector2int16Value, Vector2int16Value | number) -> Vector2int16Value,
-	__unm: (Vector2int16Value) -> Vector2int16Value,
-	__eq: (Vector2int16Value, Vector2int16Value) -> boolean,
-	__tostring: (Vector2int16Value) -> string,
+type Int16Meta<V> = {
+	__add: (V, V) -> V,
+	__sub: (V, V) -> V,
+	__mul: (V, V | number) -> V,
+	__div: (V, V | number) -> V,
+	__unm: (V) -> V,
+	__eq: (V, V) -> boolean,
+	__tostring: (V) -> string,
 }
+local Vector2int16ValueMeta: Int16Meta<Vector2int16Value>
 
 export type Vector2int16Value = typeof(setmetatable(Vector2int16ValueFields, Vector2int16ValueMeta))
 
 local Vector3int16ValueFields: { X: number, Y: number, Z: number }
-local Vector3int16ValueMeta: {
-	__add: (Vector3int16Value, Vector3int16Value) -> Vector3int16Value,
-	__sub: (Vector3int16Value, Vector3int16Value) -> Vector3int16Value,
-	__mul: (Vector3int16Value, Vector3int16Value | number) -> Vector3int16Value,
-	__div: (Vector3int16Value, Vector3int16Value | number) -> Vector3int16Value,
-	__unm: (Vector3int16Value) -> Vector3int16Value,
-	__eq: (Vector3int16Value, Vector3int16Value) -> boolean,
-	__tostring: (Vector3int16Value) -> string,
-}
+local Vector3int16ValueMeta: Int16Meta<Vector3int16Value>
 
 export type Vector3int16Value = typeof(setmetatable(Vector3int16ValueFields, Vector3int16ValueMeta))
 

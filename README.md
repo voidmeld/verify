@@ -22,8 +22,8 @@ First, run one case with the [quickstart](docs/quickstart.md).
 | --- | --- | --- |
 | Cases and sessions | A harness that registers cases, runs them in isolation and produces a report; `describe` and `it` on top | [Cases and sessions](docs/api/core.md#cases-and-sessions) |
 | Assertions and spies | `expect` with matchers for values, tables, errors and datatypes; spies that record calls | [Assertions and spies](docs/api/core.md#assertions-and-spies) |
-| Reports | One report shape, validation, combining reports, moving them between hosts | [Reports and transport](docs/api/core.md#reports-and-transport) |
-| Execution plans | Splitting cases across workers and hosts, with deadlines and capabilities | [Execution plans](docs/api/core.md#execution-plans) |
+| Reports | One report shape, validation, combining reports, moving them between hosts | [Reports and transport](docs/api/core-reports.md#reports-and-transport) |
+| Execution plans | Splitting cases across workers and hosts, with deadlines and capabilities | [Execution plans](docs/api/core-reports.md#execution-plans) |
 | Simulated engine | Instances, properties, signals, datatypes, reflection, UI layout and style, input and spatial queries, with no Roblox process | [Simulated environment](docs/api/roblox-environment.md#simulated-environment) |
 | Roblox hosts | Running cases in Studio and Open Cloud, and launching published Player tests that answer through `Roblox.playerEntry` | [Host adapters](docs/api/lute.md#host-adapters) |
 | Gates and evidence | Declarative gates with verdicts, and evidence that records its source, host and review | [Declarative gates](docs/api/gate.md#declarative-gates), [Evidence provenance](docs/api/evidence.md#evidence-provenance) |

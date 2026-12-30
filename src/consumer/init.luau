@@ -1,18 +1,8 @@
 --!strict
 
-export type Finding = {
-	code: string,
-	offset: number,
-	why: string,
-	fix: string,
-}
+export type Finding = { code: string, offset: number, why: string, fix: string }
 
-export type ProductionFinding = {
-	code: string,
-	path: string,
-	why: string,
-	fix: string,
-}
+export type ProductionFinding = { code: string, path: string, why: string, fix: string }
 
 export type Ruleset = {
 	read name: string,

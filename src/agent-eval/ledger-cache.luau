@@ -3,14 +3,8 @@
 local Schema = require "./schema"
 
 export type Evidence = { views: { [string]: boolean }, marks: { string }, problems: { string } }
-export type VerifyStore = {
-	read get: (key: string) -> Evidence?,
-	read set: (key: string, evidence: Evidence) -> (),
-}
-export type VerifyCacheOptions<R> = {
-	read store: VerifyStore,
-	read mediaDigest: (record: R) -> string?,
-}
+export type VerifyStore = { read get: (key: string) -> Evidence?, read set: (key: string, evidence: Evidence) -> () }
+export type VerifyCacheOptions<R> = { read store: VerifyStore, read mediaDigest: (record: R) -> string? }
 
 local function copyEvidence(evidence: Evidence): Evidence
 	return {

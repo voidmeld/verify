@@ -35,15 +35,6 @@ end
 local function finiteOf(v: unknown, divisor: number?): number?
 	return if type(v) == "number" and finite(v) then (if divisor ~= nil then v / divisor else v) else nil
 end
-local function items(v: unknown): { unknown }
-	local out: { unknown } = {}
-	if type(v) == "table" then
-		for _, item in v do
-			table.insert(out, item)
-		end
-	end
-	return out
-end
 local function record(v: unknown, label: string): Record
 	if type(v) ~= "table" then
 		return fail(label, "must be an object")
@@ -61,10 +52,7 @@ local function optRecord(v: unknown, label: string): Record
 	return if absent(v) then {} else record(v, label)
 end
 local function only(v: Record, label: string, fields: { string })
-	local allowed: { [string]: boolean } = {}
-	for _, name in fields do
-		allowed[name] = true
-	end
+	local allowed = Shape.setOf(fields)
 	for key in v do
 		expect(allowed[key] == true, label, ("has an unknown field %q"):format(key))
 	end
@@ -196,7 +184,7 @@ return {
 	textOf = textOf,
 	nonneg = nonneg,
 	finiteOf = finiteOf,
-	items = items,
+	items = Shape.list,
 	record = record,
 	optRecord = optRecord,
 	only = only,

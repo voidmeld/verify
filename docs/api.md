@@ -9,12 +9,12 @@ Use sessions, plans and host adapters to coordinate sources or collect observati
 | Write and run a case | [Cases and sessions](api/core.md#cases-and-sessions) |
 | Run dependent steps and keep every failure | [`Core.steps`](api/core.md#coresteps) |
 | Compare values or record calls | [Assertions and spies](api/core.md#assertions-and-spies) |
-| Read, validate or combine results | [Reports and transport](api/core.md#reports-and-transport) |
-| Schedule work across hosts | [Execution plans](api/core.md#execution-plans) |
+| Read, validate or combine results | [Reports and transport](api/core-reports.md#reports-and-transport) |
+| Schedule work across hosts | [Execution plans](api/core-reports.md#execution-plans) |
 | Boot a mounted project | [Mounted place sources](api/roblox-place.md#mounted-place-sources) |
 | Load Luau modules and fixtures | [Lute loader](api/lute.md#luteloader) |
 | Encode bytes or read XML | [Codecs](api/codec.md#codecs) |
-| Judge observations that a host collected | [Host observations](api/core.md#host-observations) |
+| Judge observations that a host collected | [Host observations](api/core-reports.md#host-observations) |
 | Prove that evidence is current, intact, reviewed and complete | [Evidence provenance](api/evidence.md#evidence-provenance) |
 | Compare captures with design targets | [`Evidence.design`](api/evidence.md#evidencedesign) |
 | Plan captures or move reports from a native host | [Host adapters](api/lute.md#host-adapters) |
@@ -40,9 +40,9 @@ Types not aliased by a root remain in their defining modules.
 
 | Name | Entry | Host | Reference |
 | --- | --- | --- | --- |
-| `Core` | `src/core` | Any | [Core](api/core.md) |
+| `Core` | `src/core` | Any | [Cases and assertions](api/core.md), [reports and execution](api/core-reports.md) |
 | `Bdd` | `src/bdd.luau` | Any | [Bdd](api/bdd.md) |
-| `Roblox` | `src/roblox` | Any | [Environment](api/roblox-environment.md), [reflection and fakes](api/roblox-fakes.md), [places](api/roblox-place.md) |
+| `Roblox` | `src/roblox` | Any | [Environment](api/roblox-environment.md), [reflection and fakes](api/roblox-fakes.md), [devices and input](api/roblox-input.md), [places](api/roblox-place.md) |
 | `Lute` | `src/lute` | Lute | [Lute](api/lute.md) |
 | `Codec` | `src/codec` | Any | [Codec](api/codec.md) |
 | `Gate` | `src/gate` | Host side | [Gate](api/gate.md) |

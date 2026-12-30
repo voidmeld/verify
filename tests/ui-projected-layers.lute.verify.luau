@@ -96,11 +96,7 @@ it("host projection revisions invalidate mounted geometry without instance mutat
 			return revision
 		end,
 		camera = function()
-			return {
-				basis = basis(distance),
-				viewport = { X = 800, Y = 600 },
-				fieldOfView = 70,
-			}
+			return { basis = basis(distance), viewport = { X = 800, Y = 600 }, fieldOfView = 70 }
 		end,
 		adornee = function()
 			return { basis = basis(0), size = { X = 4, Y = 6, Z = 2 } }

@@ -100,10 +100,7 @@ it(
 
 it("updates a populated unstyled screen after layout within its interaction budget", function(own)
 	local roots: { Roblox.Instance } = {}
-	local bridge = Lute.fixture.bridge(nil, {
-		ui = UF.UNMEASURED,
-		layout = Client.layout(roots),
-	})
+	local bridge = Lute.fixture.bridge(nil, { ui = UF.UNMEASURED, layout = Client.layout(roots) })
 	own(bridge.close)
 	local engine = bridge.placeEngine()
 	local screen = engine.newInstance "ScreenGui"

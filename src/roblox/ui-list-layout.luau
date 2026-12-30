@@ -102,7 +102,7 @@ local function heightFollowsWidth(object: Instance, read: (Instance, string) -> 
 	then
 		return false
 	end
-	local auto = tostring(read(object, "AutomaticSize")):match "([^%.]+)$"
+	local auto = Values.enumText(read(object, "AutomaticSize"), "None")
 	return auto == "Y" or auto == "XY"
 end
 
@@ -114,8 +114,7 @@ local function measure(
 	reflow: ((Instance, Rectangle, number) -> Rectangle)?
 ): Result
 	local function enum(object: Instance, property: string, fallback: string): string
-		local value = read(object, property)
-		return if value == nil then fallback else tostring(value):match "([^%.]+)$" or fallback
+		return Values.enumText(read(object, property), fallback)
 	end
 	local function num(object: Instance, property: string): number
 		local value = read(object, property)

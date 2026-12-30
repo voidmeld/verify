@@ -80,6 +80,32 @@ end
 
 local function attach(environment: Environment.Environment, options: Options): Controller
 	local vector: (number, number) -> unknown = options.vector or Datatypes.Vector2.new
+	local isA, childWhichIsA, childrenOf = environment.isA, environment.childWhichIsA, environment.childrenOf
+	local storedOf = environment.storedOf
+	local function publish(object: Instance, property: string, value: unknown)
+		if storedOf(object, property) ~= value then
+			environment.publish(object, property, value)
+		end
+	end
+	local pool: { [number]: { [number]: unknown } } = {}
+	local function pooled(x: number, y: number): unknown
+		if x == 0 or y == 0 or x ~= x or y ~= y then
+			return vector(x, y)
+		end
+		local column = pool[x] or {}
+		pool[x] = column
+		local found = column[y]
+		if found == nil then
+			found = vector(x, y)
+			column[y] = found
+		end
+		return found
+	end
+	local function publishVector(object: Instance, property: string, x: number, y: number)
+		if not Values.isVector(storedOf(object, property), x, y) then
+			environment.publish(object, property, pooled(x, y))
+		end
+	end
 	local reader = Reading.create(environment, options)
 	local read, enum, num = reader.read, reader.enum, reader.num
 	local textBounds = Text.create(options, reader)
@@ -102,12 +128,12 @@ local function attach(environment: Environment.Environment, options: Options): C
 		then
 			return
 		end
-		if object:IsA "BillboardGui" then
+		if isA(object, "BillboardGui") then
 			projected[object] = Projection.resolve(object, read, options.projection) or false
-		elseif object:IsA "LayerCollector" and not object:IsA "ScreenGui" then
+		elseif isA(object, "LayerCollector") and not isA(object, "ScreenGui") then
 			unsupported(object, object.ClassName)
 		end
-		local isGui = object:IsA "GuiObject"
+		local isGui = isA(object, "GuiObject")
 		local childAutomatic = if isGui then enum(object, "AutomaticSize", "None") else "None"
 		if isGui then
 			num(object, "Rotation", 0)
@@ -115,7 +141,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			if
 				enum(object, "SizeConstraint", "RelativeXY") ~= "RelativeXY"
 				and parent ~= nil
-				and parent:IsA "GuiObject"
+				and isA(parent, "GuiObject")
 				and automatic ~= "None"
 			then
 				local authored = Values.dimensions(read(object, "Size"))
@@ -125,18 +151,18 @@ local function attach(environment: Environment.Environment, options: Options): C
 				unsupported(object, "AutomaticSize text measurement")
 			end
 		end
-		refuseIf(object:IsA "StyleLink" and options.read == nil, object, "StyleLink without a styled property reader")
-		refuseIf(object:IsA "UITableLayout" or object:IsA "UIPageLayout", object, object.ClassName)
-		if object:IsA "UIAspectRatioConstraint" then
+		refuseIf(isA(object, "StyleLink") and options.read == nil, object, "StyleLink without a styled property reader")
+		refuseIf(isA(object, "UITableLayout") or isA(object, "UIPageLayout"), object, object.ClassName)
+		if isA(object, "UIAspectRatioConstraint") then
 			local ratio = num(object, "AspectRatio", 1)
 			refuseIf(ratio <= 0 or ratio >= math.huge or ratio ~= ratio, object, "invalid aspect ratio")
 			local parent = object.Parent
-			if parent and parent:IsA "GuiObject" and enum(parent, "AutomaticSize", "None") ~= "None" then
+			if parent and isA(parent, "GuiObject") and enum(parent, "AutomaticSize", "None") ~= "None" then
 				unsupported(parent, "aspect constraint with automatic size")
 			end
 		end
-		local hasProjection = object:IsA "BillboardGui"
-		for _, child in object:GetChildren() do
+		local hasProjection = isA(object, "BillboardGui")
+		for _, child in childrenOf(object) do
 			validate(child, childAutomatic)
 			hasProjection = hasProjection or validated[child].projected
 		end
@@ -179,10 +205,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 	end)
 	local function validateRoot(root: Instance)
 		local parent = environment.parentOf(root)
-		validate(
-			root,
-			if parent and environment.isA(parent, "GuiObject") then enum(parent, "AutomaticSize", "None") else "None"
-		)
+		validate(root, if parent and isA(parent, "GuiObject") then enum(parent, "AutomaticSize", "None") else "None")
 	end
 
 	local function measure(target: Instance?)
@@ -212,7 +235,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 		local screen: Rectangle = { x = origin.X, y = origin.Y, width = viewport.X, height = viewport.Y, scale = 1 }
 		local function area(object: Instance, parent: Rectangle): Rectangle
 			local found = projected[object] or nil
-			if found == nil and options.screenArea and object:IsA "ScreenGui" then
+			if found == nil and options.screenArea and isA(object, "ScreenGui") then
 				found = options.screenArea(object)
 			end
 			if found == nil then
@@ -224,7 +247,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 		local function withhold(object: Instance, classes: { string }, reason: string)
 			table.insert(publications, function()
 				for _, class in classes do
-					if object:IsA(class) then
+					if isA(object, class) then
 						for _, property in MEASURED[class] do
 							environment.withhold(object, property, reason)
 						end
@@ -242,7 +265,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			withholdChildren(object, reason)
 		end
 		withholdChildren = function(object: Instance, reason: string)
-			for _, child in object:GetChildren() do
+			for _, child in childrenOf(object) do
 				placedTrees[child] = nil
 				withholdTree(child, reason)
 			end
@@ -255,8 +278,8 @@ local function attach(environment: Environment.Environment, options: Options): C
 			end
 			table.insert(publications, function()
 				if bounds then
-					environment.publish(object, "TextBounds", vector(bounds.X, bounds.Y))
-					environment.publish(object, "TextFits", bounds.fits)
+					publishVector(object, "TextBounds", bounds.X, bounds.Y)
+					publish(object, "TextFits", bounds.fits)
 				end
 				local x, y, angle = rect.x + rect.width / 2, rect.y + rect.height / 2, 0
 				for _, turn in around do
@@ -264,10 +287,10 @@ local function attach(environment: Environment.Environment, options: Options): C
 					angle += turn.angle
 				end
 				placements[object] = { frame = rect, around = around }
-				environment.publish(object, "AbsolutePosition", vector(x - rect.width / 2, y - rect.height / 2))
-				environment.publish(object, "AbsoluteSize", vector(rect.width, rect.height))
-				if object:IsA "GuiObject" then
-					environment.publish(object, "AbsoluteRotation", angle + num(object, "Rotation", 0))
+				publishVector(object, "AbsolutePosition", x - rect.width / 2, y - rect.height / 2)
+				publishVector(object, "AbsoluteSize", rect.width, rect.height)
+				if isA(object, "GuiObject") then
+					publish(object, "AbsoluteRotation", angle + num(object, "Rotation", 0))
 				end
 			end)
 		end
@@ -275,7 +298,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 			local rect = placed or sizing.size(object, parent)
 			if placed and isText(object) and read(object, "TextWrapped") == true then
 				local growsX, growsY = reader.textGrowth(object)
-				local list = if object.Parent then object.Parent:FindFirstChildWhichIsA "UIListLayout" else nil
+				local list = if object.Parent then childWhichIsA(object.Parent, "UIListLayout") else nil
 				local reflowed = list ~= nil
 					and (
 						enum(list, "FillDirection", "Vertical") == "Horizontal"
@@ -293,8 +316,8 @@ local function attach(environment: Environment.Environment, options: Options): C
 			return rect
 		end
 		local function arrange(object: Instance, content: Rectangle): { [Instance]: Rectangle }
-			local grid = object:FindFirstChildWhichIsA "UIGridLayout"
-			local list = if grid then nil else object:FindFirstChildWhichIsA "UIListLayout"
+			local grid = childWhichIsA(object, "UIGridLayout")
+			local list = if grid then nil else childWhichIsA(object, "UIListLayout")
 			local arranged: { [Instance]: Rectangle } = {}
 			if grid then
 				local m = Grid.measure(grid, content, read)
@@ -302,9 +325,9 @@ local function attach(environment: Environment.Environment, options: Options): C
 					arranged[item.object] = item.rectangle
 				end
 				table.insert(publications, function()
-					environment.publish(grid, "AbsoluteContentSize", vector(m.width, m.height))
-					environment.publish(grid, "AbsoluteCellSize", vector(m.cellWidth, m.cellHeight))
-					environment.publish(grid, "AbsoluteCellCount", vector(m.columns, m.rows))
+					publishVector(grid, "AbsoluteContentSize", m.width, m.height)
+					publishVector(grid, "AbsoluteCellSize", m.cellWidth, m.cellHeight)
+					publishVector(grid, "AbsoluteCellCount", m.columns, m.rows)
 				end)
 			elseif list then
 				local m = sizing.list(list, content)
@@ -312,7 +335,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 					arranged[item.object] = item.rectangle
 				end
 				table.insert(publications, function()
-					environment.publish(list, "AbsoluteContentSize", vector(m.width, m.height))
+					publishVector(list, "AbsoluteContentSize", m.width, m.height)
 				end)
 			end
 			return arranged
@@ -322,14 +345,14 @@ local function attach(environment: Environment.Environment, options: Options): C
 			if projected[object] == false then
 				return
 			end
-			if object:IsA "LayerCollector" then
+			if isA(object, "LayerCollector") then
 				around = {}
 			end
 			if unchangedSince(object, parent, placed, around) then
 				return
 			end
 			local rect = area(object, parent)
-			if object:IsA "GuiObject" then
+			if isA(object, "GuiObject") then
 				local ok, found = pcall(place, object, parent, placed)
 				if not ok then
 					withholdTree(object, refusalOf(found))
@@ -343,7 +366,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 					table.insert(inner, 1, Hits.turnOf(rect, angle))
 					around = inner
 				end
-			elseif object:IsA "ScreenGui" or object:IsA "BillboardGui" then
+			elseif isA(object, "ScreenGui") or isA(object, "BillboardGui") then
 				queueFrame(object, parent, rect, around)
 			end
 			local basis = sizing.basisOf(object)
@@ -354,7 +377,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 					then { x = rect.x, y = rect.y, width = basis.width, height = basis.height, scale = rect.scale }
 					else rect
 			)
-			if object:IsA "ScrollingFrame" then
+			if isA(object, "ScrollingFrame") then
 				local ok, scrolled = pcall(scrolling.canvas, object, rect, parent)
 				if not ok then
 					local reason = refusalOf(scrolled)
@@ -368,8 +391,8 @@ local function attach(environment: Environment.Environment, options: Options): C
 				scrolling.validate(object, rect, scrolled)
 				content = scrolled.content
 				table.insert(publications, function()
-					environment.publish(object, "AbsoluteWindowSize", vector(scrolled.window.X, scrolled.window.Y))
-					environment.publish(object, "AbsoluteCanvasSize", vector(scrolled.canvas.X, scrolled.canvas.Y))
+					publishVector(object, "AbsoluteWindowSize", scrolled.window.X, scrolled.window.Y)
+					publishVector(object, "AbsoluteCanvasSize", scrolled.canvas.X, scrolled.canvas.Y)
 					local requested = Values.vector(read(object, "CanvasPosition"))
 					if requested.X ~= scrolled.position.X or requested.Y ~= scrolled.position.Y then
 						environment.publish(object, "CanvasPosition", vector(scrolled.position.X, scrolled.position.Y))
@@ -382,7 +405,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 				withholdChildren(object, refusalOf(arranged))
 				return
 			end
-			for _, child in object:GetChildren() do
+			for _, child in childrenOf(object) do
 				visit(child, content, arranged[child], around)
 			end
 		end
@@ -393,10 +416,11 @@ local function attach(environment: Environment.Environment, options: Options): C
 		end)
 		local before = environment.revision()
 		environment.publishTogether(function()
-			for _, publish in publications do
-				publish()
+			for _, publication in publications do
+				publication()
 			end
 		end)
+		table.clear(pool)
 		if environment.revision() ~= before then
 			table.clear(placedTrees)
 			step(target)
@@ -441,7 +465,7 @@ local function attach(environment: Environment.Environment, options: Options): C
 				measuring = false
 				error(problem, 0)
 			end
-		until not pending or passes == PASSES_PER_STEP
+		until options.manualFrames or not pending or passes == PASSES_PER_STEP
 		measuring = false
 		local after, publishedAfter = environment.revision()
 		if target == nil and not busy and after == before and publishedAfter == publishedBefore then

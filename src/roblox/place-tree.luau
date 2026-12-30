@@ -75,12 +75,7 @@ end
 
 local function projectField(value: unknown, key: unknown): unknown
 	assert(type(value) == "table", "expected project table")
-	for name, item in value do
-		if name == key then
-			return item
-		end
-	end
-	return nil
+	return Shape.fieldOf(value, key)
 end
 
 local function projectNode(value: unknown): ProjectNode

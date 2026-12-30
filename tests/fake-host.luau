@@ -4,13 +4,7 @@ local Verify = require "../src/core"
 
 export type UnitRun = (harness: Verify.Harness) -> ()
 
-export type Fault = {
-	batch: string?,
-	attempt: number?,
-	status: Verify.BatchStatus,
-	detail: string?,
-	report: unknown?,
-}
+export type Fault = { batch: string?, attempt: number?, status: Verify.BatchStatus, detail: string?, report: unknown? }
 
 export type Options = {
 	bind: ((Verify.Context) -> Verify.CaseHost)?,
@@ -34,10 +28,7 @@ export type Options = {
 	artifactFailsFor: string?,
 }
 
-export type FakeHost = Verify.Host & {
-	dispatched: { string },
-	attemptsOf: (batchId: string) -> number,
-}
+export type FakeHost = Verify.Host & { dispatched: { string }, attemptsOf: (batchId: string) -> number }
 
 local DEFAULT_CAPABILITIES = { "in-memory" }
 

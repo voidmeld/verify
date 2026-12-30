@@ -3,10 +3,7 @@ local Attach = require "./studio-attach"
 local Viewport = require "./studio-viewport"
 local describe = require("./studio-common").describe
 
-type Session = {
-	read execute: (string, string) -> Attach.Response,
-	read play: (boolean) -> Attach.Response,
-}
+type Session = { read execute: (string, string) -> Attach.Response, read play: (boolean) -> Attach.Response }
 export type Options = { read viewport: Viewport.Viewport?, read arm: string?, read reset: string? }
 export type Result = {
 	stopped: boolean,

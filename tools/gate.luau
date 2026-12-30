@@ -44,13 +44,7 @@ local function example(program: string, ...: string): Gate.ProducerDraft
 	return check("example-" .. program, "behavior", { "lute", "run", `examples/{program}.luau`, ... })
 end
 local function studio(id: string, ...: string): Gate.ProducerDraft
-	return {
-		id = id,
-		kind = "native",
-		argv = { "lute", "run", ... },
-		requires = { "native-studio" },
-		tier = "native",
-	}
+	return { id = id, kind = "native", argv = { "lute", "run", ... }, requires = { "native-studio" }, tier = "native" }
 end
 
 local specs = require "../tests/manifest"

@@ -35,6 +35,7 @@ local function create(...: Face): Model
 	local faces = { ... }
 	local shaped = Shaper.create(faces)
 	local tokens, described, runOf = shaped.tokens, shaped.described, shaped.runOf
+	local spaces, ideographs = shaped.spaces, shaped.ideographs
 	local unit = faces[1].unit
 	local mark = assert(table.find(tokens, ELLIPSIS), "a text face needs a width for " .. ELLIPSIS)
 
@@ -64,20 +65,32 @@ local function create(...: Face): Model
 	local function pixels(units: number): number
 		return math.floor(units * unit + 0.5)
 	end
+	local lastRun: Run?, lastRow: Row?, lastEdges: { number } = nil, nil, {}
 	local function edgesOf(run: Run, row: Row): { number }
-		local edges: { number } = table.create(run.count + 1, 0)
+		if run == lastRun and row == lastRow then
+			return lastEdges
+		end
+		local count = run.count
+		local edges: { number } = table.create(count + 1, 0)
+		local pairs, advances, adjustments = run.pairs, row.advances, row.adjustments
+		local kerned = next(pairs) ~= nil
 		local total = 0
 		for at, index in run.indices do
-			local pair = run.pairs[at]
-			if pair ~= nil then
-				total += row.adjustments[pair]
+			if kerned then
+				local pair = pairs[at]
+				if pair ~= nil then
+					total += adjustments[pair]
+				end
 			end
-			edges[at] = pixels(total)
+			edges[at] = math.floor(total * unit + 0.5)
 			if index ~= 0 then
-				total += row.advances[index]
+				total += advances[index]
 			end
 		end
-		edges[run.count + 1] = pixels(total)
+		edges[count + 1] = math.floor(total * unit + 0.5)
+		if count > 0 then
+			lastRun, lastRow, lastEdges = run, row, edges
+		end
 		return edges
 	end
 
@@ -86,7 +99,8 @@ local function create(...: Face): Model
 		return index ~= 0 and described[index].space
 	end
 	local function trimmed(run: Run, edges: { number }, first: number, stop: number): number
-		while stop > first and (spaceAt(run, stop - 1) or edges[stop] == edges[stop - 1]) do
+		local indices = run.indices
+		while stop > first and (spaces[indices[stop - 1]] or edges[stop] == edges[stop - 1]) do
 			stop -= 1
 		end
 		return stop
@@ -97,14 +111,16 @@ local function create(...: Face): Model
 	local function paragraph(run: Run, edges: { number }, first: number, stop: number, limit: number, lines: { Line })
 		local start = first
 		local chance: number? = nil
-		for at = first, stop - 1 do
-			if limit == 0 or limit > 0 and spaceAt(run, at) then
+		local indices, origin, skips = run.indices, edges[first], limit > 0
+		for at = first, if limit == 0 then first - 1 else stop - 1 do
+			local index = indices[at]
+			if skips and spaces[index] then
 				continue
 			end
-			if at > first and breaksBefore(run, at) then
+			if at > first and (spaces[indices[at - 1]] or ideographs[index]) then
 				chance = at
 			end
-			if edges[at + 1] - edges[start] <= limit then
+			if edges[at + 1] - origin <= limit then
 				continue
 			end
 			if at == first then
@@ -118,7 +134,7 @@ local function create(...: Face): Model
 					table.insert(lines, { first = start, stop = at, width = edges[at] - edges[start], broken = true })
 					start = at
 				end
-				chance = nil
+				chance, origin = nil, edges[start]
 			end
 		end
 		local width = edges[stop] - edges[start]

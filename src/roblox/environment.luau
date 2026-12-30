@@ -25,6 +25,7 @@ local SpatialFakes = require "./spatial-fakes"
 local SpatialQueryFakes = require "./spatial-query-fakes"
 local TeleportFakes = require "./teleport-fakes"
 local TweenFakes = require "./tween-fakes"
+local Shape = require "../core/shape"
 
 export type Connection = Types.Connection
 export type Signal<A... = ...unknown> = Types.Signal<A...>
@@ -312,6 +313,8 @@ local function create(options: Options?): Environment
 		isPropertyModified = facts.isPropertyModified,
 		descendantOrderOf = tree.descendantOrderOf,
 		propertyOf = facts.propertyOf,
+		storedOf = facts.storedOf,
+		authoredOf = facts.authoredOf,
 		callbackContext = facts.callbackContext,
 		defaultPropertyOf = facts.defaultPropertyOf,
 		defaultClassProperty = facts.defaultClassProperty,
@@ -384,6 +387,14 @@ local function create(options: Options?): Environment
 		firesOf = function<A...>(signal: Signal<A...>): number
 			return meterOf(signal).fires()
 		end,
+		listenersOf = function(object: Instance, event: string): number
+			local state = stateOf(object)
+			if not state.class.events[event] then
+				memberError(state, event)
+			end
+			local signal = if state.signals ~= nil then state.signals[event] else nil
+			return if signal ~= nil then meters[signal].connections() else 0
+		end,
 		connectionsOfInstance = function(object: Instance): number
 			local total = 0
 			local signalsTable = stateOf(object).signals
@@ -441,12 +452,7 @@ local function read(value: unknown, key: unknown): unknown
 		return Names.read(value, key)
 	end
 	assert(type(value) == "table", "expected a table or simulated datatype")
-	for name, item in value do
-		if name == key then
-			return item
-		end
-	end
-	return nil
+	return Shape.fieldOf(value, key)
 end
 
 return {

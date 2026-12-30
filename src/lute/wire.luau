@@ -24,11 +24,7 @@ end
 
 local function array(value: unknown): { unknown }
 	assert(type(value) == "table", "expected an array")
-	local result: { unknown } = table.create(#value)
-	for _, item in value do
-		result[#result + 1] = item
-	end
-	return result
+	return Shape.list(value)
 end
 
 local function jsonValue(value: unknown, active: { [unknown]: boolean }): json.Value

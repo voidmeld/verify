@@ -10,13 +10,42 @@ local Archive = require "./text-metrics-archive"
 
 local function numbers(value: json.Value): { number }
 	local result: { number } = {}
-	for _, entry in assert(json.asArray(value)) do
-		table.insert(result, Values.number(entry))
+	for index, entry in assert(json.asArray(value)) do
+		result[index] = if type(entry) == "number" then entry else Values.number(entry)
 	end
 	return result
 end
 
-local function decode(source: string | json.Object): (Metrics.Face, string)
+local function lazyRows(entries: json.Array, columns: Archive.Columns): { Metrics.Row }
+	local function row(field: string, size: number): { number }
+		local list = columns[field]
+		local values: { number } = table.create(#list, 0)
+		for index, column in list do
+			local entry = column[size]
+			values[index] = if type(entry) == "number" then entry else Values.number(entry)
+		end
+		return values
+	end
+	local rows: { Metrics.Row } = {}
+	setmetatable(rows, {
+		__index = function(_: unknown, size: number): Metrics.Row?
+			local entry = entries[size]
+			if entry == nil then
+				return nil
+			end
+			local made: Metrics.Row = {
+				advances = row("advances", size),
+				adjustments = row("adjustments", size),
+				height = Values.number(assert(json.asObject(entry)).height),
+			}
+			rawset(rows, size, made)
+			return made
+		end,
+	})
+	return rows
+end
+
+local function decode(source: string | json.Object, columns: Archive.Columns?): (Metrics.Face, string)
 	local root = if type(source) == "string" then assert(json.asObject(json.deserialize(source))) else source
 	local tokens: { string } = {}
 	for _, entry in assert(json.asArray(root.tokens)) do
@@ -34,8 +63,17 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 		end
 		table.insert(pairs, pair)
 	end
+	local entries = assert(json.asArray(root.sizes))
+	assert(#entries == 100, `the text metrics need 100 sizes and hold {#entries}`)
 	local sizes: { Metrics.Row } = {}
-	for _, entry in assert(json.asArray(root.sizes)) do
+	if columns then
+		assert(
+			#columns.advances == #tokens and #columns.adjustments == #pairs,
+			"a size in the text metrics needs one advance for each token and one adjustment for each pair"
+		)
+		sizes = lazyRows(entries, columns)
+	end
+	for _, entry in if columns then {} else entries do
 		local row = assert(json.asObject(entry))
 		local advances, adjustments = numbers(row.advances), numbers(row.adjustments)
 		assert(
@@ -44,7 +82,6 @@ local function decode(source: string | json.Object): (Metrics.Face, string)
 		)
 		table.insert(sizes, { advances = advances, adjustments = adjustments, height = Values.number(row.height) })
 	end
-	assert(#sizes == 100, `the text metrics need 100 sizes and hold {#sizes}`)
 	local key = Values.string(root.family) .. "/" .. Values.string(root.weight) .. "/" .. Values.string(root.style)
 	local swapped: { string } = {}
 	for _, entry in json.asArray(root.swapped) or {} do
@@ -56,13 +93,13 @@ end
 local DIRECTORY = Path.format(Path.join(Path.dirname(Path.resolve(debug.info(1, "s"))), "fixtures/text"))
 local faces: { [string]: Metrics.Face } = {}
 local models: { [string]: Metrics.Model } = {}
-local sources: { [string]: () -> json.Object }? = nil
+local sources: { [string]: Archive.Reader }? = nil
 
 local function preload()
 	if sources then
 		return
 	end
-	sources = Archive.open(fs.readFileToString(`{DIRECTORY}/metrics.bin`))
+	sources = Archive.openColumns(fs.readFileToString(`{DIRECTORY}/metrics.bin`))
 end
 
 local function faceOf(family: string, weight: string, style: string): Metrics.Face
@@ -76,7 +113,7 @@ local function faceOf(family: string, weight: string, style: string): Metrics.Fa
 	if source == nil then
 		error("unsupported_text_metrics: font " .. key, 0)
 	end
-	local face = decode(source())
+	local face = decode(source(true))
 	faces[key] = face
 	return face
 end
@@ -276,19 +313,44 @@ local function modelFor(parameters: Values.TextParameters): (Metrics.Model, numb
 	return load(family, weights, Values.enumName(font.Style, "FontStyle")), parameters.Size, text
 end
 
+type Measured = { size: number, width: number, fitted: boolean, bounds: unknown, shape: Metrics.Shape? }
+local REMEMBERED = 4096
+
 local function create(): (Values.TextParameters, number?) -> (unknown, ...Metrics.Shape)
 	preload()
+	local remembered: { [Metrics.Model]: { [string]: Measured } } = {}
+	local held = 0
 	return function(parameters: Values.TextParameters, unwrappedWidth: number?): (unknown, ...Metrics.Shape)
 		local model, size, text = modelFor(parameters)
+		local fitted = unwrappedWidth ~= nil and not parameters.RichText
+		local limit = if fitted
+			then assert(unwrappedWidth)
+			elseif parameters.Gui then parameters.Width
+			else math.max(parameters.Width, 0)
+		local known = remembered[model]
+		if held >= REMEMBERED then
+			table.clear(remembered)
+			known, held = nil, 0
+		end
+		local entries: { [string]: Measured } = known or {}
+		remembered[model] = entries
+		local last = entries[text]
+		if last ~= nil and last.size == size and last.width == limit and last.fitted == fitted then
+			if last.shape == nil then
+				return last.bounds
+			end
+			return last.bounds, last.shape
+		end
 		local width, lines
 		local shape: Metrics.Shape? = nil
-		if unwrappedWidth ~= nil and not parameters.RichText then
-			width, lines = model.fit(text, size, unwrappedWidth)
+		if fitted then
+			width, lines = model.fit(text, size, limit)
 		else
-			width, lines, shape =
-				model.wrap(text, size, if parameters.Gui then parameters.Width else math.max(parameters.Width, 0))
+			width, lines, shape = model.wrap(text, size, limit)
 		end
 		local bounds = Datatypes.Vector2.new(width, model.height(size, lines))
+		held += if last == nil then 1 else 0
+		entries[text] = { size = size, width = limit, fitted = fitted, bounds = bounds, shape = shape }
 		if shape == nil then
 			return bounds
 		end

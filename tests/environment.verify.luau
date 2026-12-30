@@ -60,6 +60,24 @@ describe("roblox test environment", function()
 		assert(tn(c) == "RBXScriptConnection" and e.liveConnections() == 0 and tn(w) == "Instance" and E.isInstance(w))
 	end)
 
+	it("reads stored and authored values and counts listeners without creating a signal", function()
+		local e =
+			E.create { classes = { Lamp = { super = "Instance", properties = { Power = 1 }, events = { "Lit" } } } }
+		local lamp = e.createInstance "Lamp"
+		local before, plain = { e.authoredOf(lamp, "Power") }, e.listenersOf(lamp, "Lit")
+		lamp.Power = 2
+		local after = { e.authoredOf(lamp, "Power") }
+		assert(before[1] == 1 and before[2] == false and after[1] == 2 and after[2] == true and plain == 0)
+		e.signalOf(lamp, "Lit")
+		e.event(lamp, "Lit"):Connect(noop)
+		assert(e.listenersOf(lamp, "Lit") == 1)
+		throws("not a valid member", e.authoredOf, lamp, "Missing")
+		throws("not a valid member", e.listenersOf, lamp, "Missing")
+		e.withhold(lamp, "Power", "unsupported_test")
+		assert(e.storedOf(lamp, "Power") == nil)
+		throws("unsupported_test", e.propertyOf, lamp, "Power")
+	end)
+
 	it("Studio 0.744 Objects inherit only Object members and use environment-owned cleanup", function()
 		local e = E.create { classes = { VirtualInput = { super = "Object", creatable = false } } }
 		local o = e.createEngineObject "VirtualInput"

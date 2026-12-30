@@ -32,7 +32,7 @@
 - **Engine & stepping:** Construct via `Lute.fixture.bridge().placeEngine()` (cached `PlaceRuntimeEngine` owning `DataModel`, `Position`/`Orientation`/`Rotation`/`CFrame` sync, and `diagnostics`). `Lute.fixture.host` (`Lute.FixturePlaceHost`) and `Lute.fixture.files` provide frozen host/file helpers.
   - Runtime options: `{ aliases, cache, host, methodDoubles?, client? ({ name, userId, viewport }), beforeRender? }`. Preserves pre-existing fakes; call `runtime.closeHandlers` on teardown.
   - `runtime.step(seconds)` runs Studio frame order: virtual input → bound render steps → `RenderStepped` → `PreRender` → `PreAnimation` → `Stepped` → `PreSimulation` → `PostSimulation` → due `task.wait`/`delay` → `Heartbeat` (with `task.defer` queues after each stage).
-  - `StudioDeviceSimulatorService` simulates 41 captured non-headset devices (`SetDeviceAsync`, `SetResolutionAsync`, `SetScalingModeAsync`, `GetDeviceAsync`, `StopSimulationAsync`; see [`Roblox.deviceProfiles`](roblox-fakes.md#robloxdeviceprofiles)); `runtime.device()` and `runtime.screenArea(screenGui)` expose current insets.
+  - `StudioDeviceSimulatorService` simulates 41 captured non-headset devices (`SetDeviceAsync`, `SetResolutionAsync`, `SetScalingModeAsync`, `GetDeviceAsync`, `StopSimulationAsync`; see [`Roblox.deviceProfiles`](roblox-input.md#robloxdeviceprofiles)); `runtime.device()` and `runtime.screenArea(screenGui)` expose current insets.
   - Runaway guards raise `runaway_output` (>10,000 lines) or `runaway_threads` (>100,000 waiting). `Player:LoadCharacterAsync()` destroys old characters after 1s. Module results/errors cache per context; recursive requires raise or hang if yielding.
 
 ### `Roblox.buildPlaceTree`
@@ -81,7 +81,7 @@ Boots one server with isolated clients (`config`: `{ projectPath, identity, alia
 | `settle`, `step`, `sleep`, `now` | `(seconds?) -> ()`; `(seconds?) -> ()`; `(seconds) -> ()`; `() -> number` |
 | `diagnostics`, `lines`, `host` | `() -> { { actor, kind, text, source } }`; `() -> { string }`; `(options?) -> CaseHost` |
 
-`MultiplayerPlaceClient` adds `{ subject, player, playerGui, camera, serverPlayer, input, device, stage, network }` (`input` is the [simulated input driver](roblox-fakes.md#input-drivers)). `MultiplayerSubject` is `{ name, userId, device?, viewport?, network?, joinData? }`; `MultiplayerNetwork` is `{ seed?, delaySeconds?, unreliableLoss? }`.
+`MultiplayerPlaceClient` adds `{ subject, player, playerGui, camera, serverPlayer, input, device, stage, network }` (`input` is the [simulated input driver](roblox-input.md#input-drivers)). `MultiplayerSubject` is `{ name, userId, device?, viewport?, network?, joinData? }`; `MultiplayerNetwork` is `{ seed?, delaySeconds?, unreliableLoss? }`.
 
 ### `Roblox.guiTarget`
 

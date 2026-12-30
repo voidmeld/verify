@@ -16,11 +16,13 @@ doc docs/api/checks.md
 doc docs/api/codec.md
 doc docs/api/consumer.md
 doc docs/api/core.md
+doc docs/api/core-reports.md
 doc docs/api/evidence.md
 doc docs/api/gate.md
 doc docs/api/lute.md
 doc docs/api/roblox-environment.md
 doc docs/api/roblox-fakes.md
+doc docs/api/roblox-input.md
 doc docs/api/roblox-place.md
 doc docs/api/scenario.md
 doc docs/api/simulated-players.md
@@ -44,11 +46,13 @@ target docs/api/checks.md
 target docs/api/codec.md
 target docs/api/consumer.md
 target docs/api/core.md
+target docs/api/core-reports.md
 target docs/api/evidence.md
 target docs/api/gate.md
 target docs/api/lute.md
 target docs/api/roblox-environment.md
 target docs/api/roblox-fakes.md
+target docs/api/roblox-input.md
 target docs/api/roblox-place.md
 target docs/api/scenario.md
 target docs/api/simulated-players.md

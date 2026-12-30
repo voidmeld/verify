@@ -9,9 +9,6 @@ export type Seen = {
 	read enabled: boolean,
 	read scroll: Rect?,
 }
-export type Target = {
-	read see: () -> Seen?,
-	read reaches: (at: Point) -> boolean,
-}
+export type Target = { read see: () -> Seen?, read reaches: (at: Point) -> boolean }
 
 return nil

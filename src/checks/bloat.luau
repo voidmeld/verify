@@ -3,6 +3,7 @@
 local fs = require "@std/fs"
 local luau = require "@lute/luau"
 local process = require "@std/process"
+local Shape = require "../core/shape"
 
 local Bloat = {}
 
@@ -27,22 +28,36 @@ export type Cache = { policy: string, entries: { [string]: CachedFile } }
 local MAGIC = "[%^%$%(%)%%%.%[%]%+%-%?]"
 local DATE = "%f[%d](%d%d%d%d%-(%d%d)%-(%d%d))%f[%D]"
 
-local function matchSegments(glob: { string }, path: { string }, g: number, p: number): boolean
+type Segment = { text: string, pattern: string? }
+local compiled: { [string]: { Segment } } = {}
+
+local function compile(glob: string): { Segment }
+	local segments: { Segment } = compiled[glob] or {}
+	if #segments == 0 then
+		for index, text in (if glob:sub(-1) == "/" then glob .. "**" else glob):split "/" do
+			local pattern = "^" .. text:gsub(MAGIC, "%%%0"):gsub("%*+", ".*") .. "$"
+			segments[index] = { text = text, pattern = if text:find("*", 1, true) then pattern else nil }
+		end
+		compiled[glob] = segments
+	end
+	return segments
+end
+
+local function matchSegments(glob: { Segment }, path: { string }, g: number, p: number): boolean
 	local segment = glob[g]
 	if segment == nil then
 		return path[p] == nil
-	elseif segment == "**" then
+	elseif segment.text == "**" then
 		return matchSegments(glob, path, g + 1, p) or (path[p] ~= nil and matchSegments(glob, path, g, p + 1))
 	elseif path[p] == nil then
 		return false
 	end
-	local pattern = "^" .. segment:gsub(MAGIC, "%%%0"):gsub("%*+", ".*") .. "$"
-	return path[p]:match(pattern) ~= nil and matchSegments(glob, path, g + 1, p + 1)
+	local same = if segment.pattern then path[p]:match(segment.pattern) ~= nil else path[p] == segment.text
+	return same and matchSegments(glob, path, g + 1, p + 1)
 end
 
 function Bloat.matches(path: string, glob: string): boolean
-	local whole = if glob:sub(-1) == "/" then glob .. "**" else glob
-	return matchSegments(whole:split "/", path:split "/", 1, 1)
+	return matchSegments(compile(glob), path:split "/", 1, 1)
 end
 
 local function matchesOne(path: string, globs: { string }): boolean
@@ -111,15 +126,6 @@ local function datedLines(lines: { string }): { [number]: string }
 		end
 	end
 	return found
-end
-
-local function sortedKeys(map: { [string]: number }): { string }
-	local keys: { string } = {}
-	for key in map do
-		table.insert(keys, key)
-	end
-	table.sort(keys)
-	return keys
 end
 
 local function encode(value: unknown, out: { string })
@@ -247,12 +253,12 @@ function Bloat.auditCached(
 			end
 		end
 	end
-	for _, path in sortedKeys(policy.ratchets) do
+	for _, path in Shape.sortedKeys(policy.ratchets) do
 		if counts[path] == nil then
 			flag(path, 1, "ratchet-stale", "no checked file has this path; delete the ratchet")
 		end
 	end
-	for _, prefix in sortedKeys(policy.trees) do
+	for _, prefix in Shape.sortedKeys(policy.trees) do
 		local ceiling, total, members = policy.trees[prefix], 0, 0
 		local folder = prefix:gsub("/+$", "") .. "/"
 		for path, count in counts do

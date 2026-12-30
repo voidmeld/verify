@@ -1,6 +1,7 @@
 --!strict
 
 local Gate = require "../gate"
+local Shape = require "../core/shape"
 
 export type Shard = { index: number, count: number }
 export type Weights = { producers: { [string]: number }, files: { [string]: number } }
@@ -84,14 +85,6 @@ local function parse(args: { string }): (Command?, string?)
 	return command, nil
 end
 
-local function toSet(list: { string }): { [string]: boolean }
-	local set: { [string]: boolean } = {}
-	for _, v in list do
-		set[v] = true
-	end
-	return set
-end
-
 local function censusOf(declared: { string }?, locators: { string }, keptSet: { [string]: boolean }): { string }?
 	if declared == nil then
 		return nil
@@ -119,7 +112,7 @@ local function narrow(draft: Gate.Draft, files: { string }, only: { string }): (
 	if #files == 0 then
 		return draft, nil
 	end
-	local fileSet = toSet(files)
+	local fileSet = Shape.setOf(files)
 	local producers: { Gate.ProducerDraft } = {}
 	local known: { [string]: boolean } = {}
 	for _, producer in draft.producers do
@@ -188,7 +181,7 @@ local function shard(draft: Gate.Draft, slot: Shard, weights: Weights, tiers: { 
 		group[id] = top
 		return top
 	end
-	local tierSet = if #tiers > 0 then toSet(tiers) else nil
+	local tierSet = if #tiers > 0 then Shape.setOf(tiers) else nil
 	local selected: { Gate.ProducerDraft } = {}
 	for _, producer in draft.producers do
 		if not tierSet or producer.tier == nil or tierSet[producer.tier] then

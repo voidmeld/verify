@@ -47,11 +47,7 @@ export type EnumCatalog = Enum.Catalog
 export type BrickColorCatalog = Color.BrickColorCatalog
 export type FontCatalog = Font.FontCatalog
 
-export type Catalog = {
-	enums: EnumCatalog?,
-	brickColors: BrickColorCatalog?,
-	fonts: FontCatalog?,
-}
+export type Catalog = { enums: EnumCatalog?, brickColors: BrickColorCatalog?, fonts: FontCatalog? }
 
 export type Library = {
 	Vector2: typeof(Vector.Vector2),

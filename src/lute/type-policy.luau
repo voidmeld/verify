@@ -3,52 +3,62 @@
 local syntax = require "@std/syntax"
 local parser = require "@std/syntax/parser"
 local visitor = require "@std/syntax/visitor"
+local Chunk = require "./chunk"
 
-local function scan(source: string, setup: (visitor.Visitor, { number }) -> (), eof: boolean?): { number }
-	local parsed, lines: { number }, walk = parser.parse(source), {}, visitor.create()
-	setup(walk, lines)
-	visitor.visit(parsed.root, walk)
-	if eof then
-		walk.visitToken(parsed.eof)
+export type Found = { explicitAny: { number }, casts: { number }, nonStrict: { number } }
+
+local SIGNS = { "%f[%w_]any%f[^%w_]", "::", "%-%-!nonstrict", "%-%-!nocheck" }
+
+local function suspect(source: string): boolean
+	for _, sign in SIGNS do
+		if string.find(source, sign) ~= nil then
+			return true
+		end
 	end
-	return lines
+	return false
+end
+
+local function inspect(source: string): Found
+	local found: Found = { explicitAny = {}, casts = {}, nonStrict = {} }
+	if not suspect(source) and Chunk.check(source) then
+		return found
+	end
+	local parsed, walk = parser.parse(source), visitor.create()
+	walk.visitTypeReference = function(node)
+		if node.prefix == nil and node.name.text == "any" then
+			table.insert(found.explicitAny, node.location.beginLine)
+		end
+		return true
+	end
+	walk.visitExprTypeAssertion = function(node)
+		table.insert(found.casts, node.operator.location.beginLine)
+		return true
+	end
+	walk.visitToken = function(token: syntax.CstToken): boolean
+		for _, trivia in { token.leadingTrivia, token.trailingTrivia } do
+			for _, item in trivia do
+				if string.match(item.text, "^%-%-!nonstrict%s*$") or string.match(item.text, "^%-%-!nocheck%s*$") then
+					table.insert(found.nonStrict, item.location.beginLine)
+				end
+			end
+		end
+		return true
+	end
+	visitor.visit(parsed.root, walk)
+	walk.visitToken(parsed.eof)
+	return found
 end
 
 local function explicitAny(source: string): { number }
-	return scan(source, function(walk, lines)
-		walk.visitTypeReference = function(node)
-			if node.prefix == nil and node.name.text == "any" then
-				lines[#lines + 1] = node.location.beginLine
-			end
-			return true
-		end
-	end)
+	return inspect(source).explicitAny
 end
 
 local function casts(source: string): { number }
-	return scan(source, function(walk, lines)
-		walk.visitExprTypeAssertion = function(node)
-			lines[#lines + 1] = node.operator.location.beginLine
-			return true
-		end
-	end)
+	return inspect(source).casts
 end
 
 local function nonStrict(source: string): { number }
-	return scan(source, function(walk, lines)
-		walk.visitToken = function(token: syntax.CstToken): boolean
-			for _, trivia in { token.leadingTrivia, token.trailingTrivia } do
-				for _, item in trivia do
-					if
-						string.match(item.text, "^%-%-!nonstrict%s*$") or string.match(item.text, "^%-%-!nocheck%s*$")
-					then
-						lines[#lines + 1] = item.location.beginLine
-					end
-				end
-			end
-			return true
-		end
-	end, true)
+	return inspect(source).nonStrict
 end
 
-return { explicitAny = explicitAny, casts = casts, nonStrict = nonStrict }
+return { inspect = inspect, explicitAny = explicitAny, casts = casts, nonStrict = nonStrict }

@@ -8,13 +8,7 @@ local Shape = require "../core/shape"
 local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
-export type Checkpoint = {
-	name: string,
-	at: number?,
-	image: Reply.Image?,
-	detail: string?,
-	late: boolean?,
-}
+export type Checkpoint = { name: string, at: number?, image: Reply.Image?, detail: string?, late: boolean? }
 export type Recording = {
 	name: string,
 	from: string,
@@ -54,11 +48,7 @@ local function rows(raw: unknown, plural: string, path: string): { unknown }
 	elseif type(raw) ~= "table" then
 		error(plural .. " in " .. path .. " must be an array", 0)
 	end
-	local list: { unknown } = {}
-	for _, item in raw do
-		table.insert(list, item)
-	end
-	return list
+	return Shape.list(raw)
 end
 
 local function readCheckpoints(raw: unknown, path: string): { Checkpoint }

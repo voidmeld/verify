@@ -238,12 +238,9 @@ local components: GetComponents = function(self)
 	local r = rotationOf(self)
 	return self.X, self.Y, self.Z, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]
 end
-methods.GetComponents = components
-methods.components = components
+methods.GetComponents, methods.components = components, components
 
-function methods.Inverse(self: CFrameValue): CFrameValue
-	return inverse(self)
-end
+methods.Inverse = inverse
 
 function methods.Lerp(self: CFrameValue, goal: unknown, alpha: number): CFrameValue
 	local target = expectFrame(goal, 1)
@@ -274,6 +271,9 @@ end
 
 local function mapped(transform: (CFrameValue, unknown, number) -> unknown)
 	return function(self: CFrameValue, ...: unknown): ...unknown
+		if select("#", ...) == 1 then
+			return transform(self, (...), 1)
+		end
 		local results = table.pack(...)
 		for index = 1, results.n do
 			results[index] = transform(self, results[index], index)

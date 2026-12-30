@@ -3,6 +3,7 @@
 local Vm = require "./value"
 local Audit = require "./ui-audit-dump"
 local engineGlobals = require "./engine-globals/read"
+local Shape = require "../core/shape"
 
 export type Options = {
 	game: unknown?,
@@ -69,11 +70,7 @@ local function enumName(v: unknown): string?
 end
 local function children(object: unknown, method: string?): { unknown }
 	local ok, list = call(object, method or "GetChildren")
-	local items: { unknown } = {}
-	for _, item in if ok and type(list) == "table" then list else {} do
-		table.insert(items, item)
-	end
-	return items
+	return Shape.list(if ok then list else nil)
 end
 local function fullName(object: unknown): string
 	local ok, name = call(object, "GetFullName")

@@ -7,6 +7,7 @@ local budget = require "./cloud-budget"
 local Request = require "./cloud-request"
 local Session = require "./cloud-session"
 local Wire = require "./wire"
+local Shape = require "../core/shape"
 
 export type Purpose = Request.Purpose
 export type Authorization = Request.Authorization
@@ -190,9 +191,7 @@ local function host(o: HostOptions): Core.Host
 		runBatch = function(batch: Core.PlanBatch): Core.BatchOutcome
 			local required: { string } = {}
 			for _, unit in batch.units do
-				for _, req in unit.requires do
-					required[#required + 1] = req
-				end
+				Shape.extend(required, unit.requires)
 			end
 			local prev = prior[batch.id]
 			local out: Outcome
@@ -245,9 +244,7 @@ local function transport(o: TransportOptions): Transport
 		if call.body ~= nil then
 			headers["Content-Type"] = mime
 		end
-		for k, v in supplied do
-			headers[k] = v
-		end
+		Shape.merge(headers, supplied)
 		local meta: net.Metadata = { method = call.method, headers = headers, body = call.body }
 		local sent, res = pcall(fetch, call.url, meta)
 		if not sent then

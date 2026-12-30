@@ -7,6 +7,7 @@ local Enums = require "./datatypes/enum"
 local Names = require "./datatypes/names"
 local Environment = require "./environment-types"
 local Geometry = require "./query-geometry"
+local Solid = require "./query-solid"
 local Terrain = require "./terrain-fakes"
 local Index = require "./spatial-query-index"
 local Hidden = require "./hidden-state"
@@ -37,9 +38,10 @@ local f32 = Float.f32
 local function length(x: number, y: number, z: number): number
 	return f32(math.sqrt(x * x + y * y + z * z))
 end
-local function frm(v: Frame): Frame
+local function solidOf(v: Frame): Solid.Solid
 	assert(D.typeName(v) == "CFrame", "query requires CFrame")
-	local a, b, c, d, e, f, g, h, i, j, k, l = v:GetComponents()
+	local solid = Solid.create(v)
+	local a, b, c, d, e, f, g, h, i, j, k, l = table.unpack(solid, 1, 12)
 	assert(
 		(a * 0 + b * 0 + c * 0 + d * 0 + e * 0 + f * 0 + g * 0 + h * 0 + i * 0 + j * 0 + k * 0 + l * 0) == 0,
 		"query values must be finite"
@@ -53,18 +55,20 @@ local function frm(v: Frame): Frame
 			and length(f32(cx - f), f32(cy - i), f32(cz - l)) < 1e-4,
 		"unsupported: query requires an orthonormal CFrame"
 	)
-	return v
+	return solid
 end
 local function box(cf: Frame, sz: Vec): Shape
 	vec(sz)
-	assert(sz.X > 0 and sz.Y > 0 and sz.Z > 0, "query size must be positive")
-	return { frame = frm(cf), half = sz / 2 }
+	local x, y, z = sz.X, sz.Y, sz.Z
+	assert(x > 0 and y > 0 and z > 0, "query size must be positive")
+	return { frame = cf, half = { X = f32(x / 2), Y = f32(y / 2), Z = f32(z / 2) }, solid = solidOf(cf) }
 end
 local function ball(pos: Vec, r: number): Shape
 	vec(pos)
 	assert(r * 0 == 0, "query values must be finite")
 	assert(r >= 0, "query radius must be nonnegative")
-	return { frame = D.CFrame.new(pos), half = V.one * r, radius = r }
+	local frame, half = D.CFrame.new(pos), f32(r)
+	return { frame = frame, half = { X = half, Y = half, Z = half }, solid = Solid.create(frame), radius = r }
 end
 local function owningWorld(p: Inst): Inst?
 	local par = p.Parent

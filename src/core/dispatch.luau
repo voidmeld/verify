@@ -28,12 +28,7 @@ export type State = {
 	adopted: Report?,
 	record: Types.AttemptRecord?,
 }
-export type Run = {
-	attempts: { Types.AttemptRecord },
-	states: { [number]: State },
-	stopped: string?,
-	stopKind: string,
-}
+export type Run = { attempts: { Types.AttemptRecord }, states: { [number]: State }, stopped: string?, stopKind: string }
 type Request = {
 	host: Host,
 	policy: Types.PlanPolicy,

@@ -3,12 +3,7 @@
 export type Audio = { read samples: buffer, read count: number, read rate: number }
 export type Span = { read at: number, read seconds: number }
 export type Fingerprint = { spectrum: { number }, envelope: { number } }
-export type AlignOptions = {
-	read reach: number,
-	read step: number?,
-	read before: number?,
-	read after: number?,
-}
+export type AlignOptions = { read reach: number, read step: number?, read before: number?, read after: number? }
 export type Alignment = { shift: number, rise: number, heard: number }
 
 local BANDS = { 200, 500, 1200, 3000 }

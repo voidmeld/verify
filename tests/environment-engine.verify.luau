@@ -8,9 +8,7 @@ local Adapter = require "../src/roblox/environment-engine"
 local Datatypes = require "../src/roblox/datatypes"
 
 type SceneConnection = { Disconnect: (self: SceneConnection) -> () }
-type SceneSignal<A... = ...unknown> = {
-	Connect: (self: SceneSignal<A...>, handler: (A...) -> ()) -> SceneConnection,
-}
+type SceneSignal<A... = ...unknown> = { Connect: (self: SceneSignal<A...>, handler: (A...) -> ()) -> SceneConnection }
 type SceneEngine = {
 	read readProperty: ((object: unknown, key: string) -> unknown)?,
 	read writeProperty: ((object: unknown, key: string, value: unknown) -> ())?,

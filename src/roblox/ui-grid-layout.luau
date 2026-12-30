@@ -30,14 +30,14 @@ local function applyAspect(
 	if validate and (ratio <= 0 or ratio >= math.huge) then
 		validate "invalid grid aspect ratio"
 	end
-	local kind = tostring(read(aspect, "AspectType")):match "([^%.]+)$"
+	local kind = Values.enumText(read(aspect, "AspectType"), "nil")
 	if kind == "FitWithinMaxSize" then
 		width = math.min(width, height * ratio)
 		return width, width / ratio
 	elseif validate and kind ~= "ScaleWithParentSize" then
 		validate "grid aspect type"
 	end
-	if tostring(read(aspect, "DominantAxis")):match "([^%.]+)$" == "Width" then
+	if Values.enumText(read(aspect, "DominantAxis"), "nil") == "Width" then
 		return width, width / ratio
 	end
 	return height * ratio, height
@@ -45,8 +45,7 @@ end
 
 local function measure(grid: Instance, content: Rectangle, read: (Instance, string) -> unknown): Result
 	local function enum(property: string, fallback: string): string
-		local value = read(grid, property)
-		return if value == nil then fallback else tostring(value):match "([^%.]+)$" or fallback
+		return Values.enumText(read(grid, property), fallback)
 	end
 	local function unsupported(mechanism: string): never
 		error("unsupported_ui_layout: " .. grid:GetFullName() .. " requires " .. mechanism, 0)

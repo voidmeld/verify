@@ -3,6 +3,7 @@
 local fs = require "@std/fs"
 local process = require "@std/process"
 local TemporaryDirectory = require "./temporary-directory"
+local Shape = require "../core/shape"
 
 export type Config = {
 	root: string?,
@@ -42,13 +43,7 @@ local function check(config: Config): { string }
 			if not checkout.ok then
 				return { "clean-clone: checkout failed: " .. checkout.stderr }
 			end
-			local environment: { [string]: string } = {}
-			for name, value in process.env do
-				environment[name] = value
-			end
-			for name, value in config.env or {} do
-				environment[name] = value
-			end
+			local environment = Shape.merge(Shape.merge({}, process.env), config.env)
 			local gate = process.run(config.command, { cwd = directory, env = environment })
 			return if gate.ok then {} else { "clean-clone: gate failed:\n" .. gate.stdout .. gate.stderr }
 		end

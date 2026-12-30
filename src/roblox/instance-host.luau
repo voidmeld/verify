@@ -3,6 +3,7 @@ local Shape = require "../core/shape"
 local Operations = require "../core/operations"
 local Environment = require "./environment"
 local engineGlobals = require "./engine-globals/read"
+local Entries = require "./experience-registry"
 local Native = require "./experience-host"
 
 export type Node = Environment.Instance
@@ -201,13 +202,7 @@ local function simulated(actor: string, environment: Environment.Environment?): 
 			return env.createInstance(cls)
 		end,
 	}
-	local caps: { string } = { "roblox-simulated" }
-	for name in bound.operations.actions do
-		caps[#caps + 1] = "action:" .. name
-	end
-	for name in bound.operations.queries do
-		caps[#caps + 1] = "query:" .. name
-	end
+	local caps = Shape.extend({ "roblox-simulated" }, Entries.capabilities(bound.operations))
 	local host: Operations.Host = {
 		name = "roblox-simulated",
 		capabilities = caps,

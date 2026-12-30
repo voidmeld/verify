@@ -20,16 +20,14 @@ local function byOrder(a: Node, b: Node): boolean
 	return a.order < b.order
 end
 local function bounds(s: Shape): Bounds
-	local cf, h, r = s.frame, s.half, s.radius or 0
-	local p, x, y, z = cf.Position, cf.RightVector, cf.UpVector, cf.ZVector
-	local ex = math.max(math.abs(x.X) * h.X + math.abs(y.X) * h.Y + math.abs(z.X) * h.Z, r)
-	local ey = math.max(math.abs(x.Y) * h.X + math.abs(y.Y) * h.Y + math.abs(z.Y) * h.Z, r)
-	local ez = math.max(math.abs(x.Z) * h.X + math.abs(y.Z) * h.Y + math.abs(z.Z) * h.Z, r)
+	local c, h, r = s.solid, s.half, s.radius or 0
+	local x, y, z = c[1], c[2], c[3]
+	local ex = math.max(math.abs(c[4]) * h.X + math.abs(c[5]) * h.Y + math.abs(c[6]) * h.Z, r)
+	local ey = math.max(math.abs(c[7]) * h.X + math.abs(c[8]) * h.Y + math.abs(c[9]) * h.Z, r)
+	local ez = math.max(math.abs(c[10]) * h.X + math.abs(c[11]) * h.Y + math.abs(c[12]) * h.Z, r)
 	local px, py, pz =
-		math.abs(p.X) * 1e-6 + (ex + 1) * 1e-3,
-		math.abs(p.Y) * 1e-6 + (ey + 1) * 1e-3,
-		math.abs(p.Z) * 1e-6 + (ez + 1) * 1e-3
-	return { p.X - ex - px, p.Y - ey - py, p.Z - ez - pz, p.X + ex + px, p.Y + ey + py, p.Z + ez + pz }
+		math.abs(x) * 1e-6 + (ex + 1) * 1e-3, math.abs(y) * 1e-6 + (ey + 1) * 1e-3, math.abs(z) * 1e-6 + (ez + 1) * 1e-3
+	return { x - ex - px, y - ey - py, z - ez - pz, x + ex + px, y + ey + py, z + ez + pz }
 end
 local function union(a: Bounds, b: Bounds): Bounds
 	return {

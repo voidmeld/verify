@@ -15,6 +15,7 @@ local Studio = require "./studio"
 local Attach = require "./studio-attach"
 local Wire = require "./wire"
 local Logs = require "./studio-logs"
+local Shape = require "../core/shape"
 
 export type Options = {
 	host: Entry.Host,
@@ -151,9 +152,7 @@ local function run(options: Options): Result
 				absolute(options.entry),
 				directory .. "/worker-report",
 			}
-			for _, id in options.caseIds or {} do
-				command[#command + 1] = id
-			end
+			Shape.extend(command, options.caseIds)
 			local env: { [string]: string }? = if progressPath ~= nil
 				then { VERIFY_PROGRESS_FILE = absolute(progressPath), VERIFY_PROGRESS_RUN = directory }
 				else nil
@@ -174,10 +173,7 @@ local function run(options: Options): Result
 			local code = engineCode(framework, options.entry, options.caseIds, nil, progressPath ~= nil)
 			local runner = options.place == nil and options.attach == nil
 			if runner then
-				local roots = { framework .. "/src/core", framework .. "/src/roblox" }
-				for _, root in options.roots or {} do
-					roots[#roots + 1] = root
-				end
+				local roots = Shape.extend({ framework .. "/src/core", framework .. "/src/roblox" }, options.roots)
 				local modules: { string } = { options.entry }
 				local function bootstrap(entry: string?): string?
 					if entry == nil then

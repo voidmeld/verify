@@ -7,6 +7,7 @@ local Files = require "./files"
 local LuteRuntime = require "./runtime"
 local Verify = require "../core"
 local Wire = require "./wire"
+local Shape = require "../core/shape"
 
 type BatchOutcome = Verify.BatchOutcome
 type PlanBatch = Verify.PlanBatch
@@ -31,11 +32,8 @@ local function fault(detail: string): BatchOutcome
 end
 
 local function capabilities(runtime: Runtime?): { string }
-	local declared = { "local-luau", "worker" }
-	for _, cap in Bounded.capabilities(if runtime ~= nil then runtime.bounded else nil) do
-		declared[#declared + 1] = cap
-	end
-	return declared
+	local bounded = Bounded.capabilities(if runtime ~= nil then runtime.bounded else nil)
+	return Shape.extend({ "local-luau", "worker" }, bounded)
 end
 
 local function create(options: Options, runtime: Runtime?): Verify.Host

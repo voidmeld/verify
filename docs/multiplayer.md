@@ -10,7 +10,7 @@
 
 ## Boot a place
 
-Pass `config` (`projectPath`, `identity`, `aliases`, `engineProvidedInput`, `clients` with `device` from [`Roblox.deviceProfiles`](api/roblox-fakes.md#robloxdeviceprofiles) or `viewport`) and `dependencies` (`newBridge(options, actor)` forwarding `scheduler`/`layout`, `cache`, `host`, `files`).
+Pass `config` (`projectPath`, `identity`, `aliases`, `engineProvidedInput`, `clients` with `device` from [`Roblox.deviceProfiles`](api/roblox-input.md#robloxdeviceprofiles) or `viewport`) and `dependencies` (`newBridge(options, actor)` forwarding `scheduler`/`layout`, `cache`, `host`, `files`).
 - Server runs 4 frames before `clients` join in order as `client-1`..`client-N`.
 - Always call `place.close()` (runs `BindToClose` up to 30 simulated seconds, stops scripts, releases connections; raises on unfinished `BindToClose` or deferred refusals).
 

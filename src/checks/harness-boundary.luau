@@ -2,6 +2,7 @@
 
 local syntax = require "@std/syntax"
 local Visitor = require "@std/syntax/visitor"
+local Shape = require "../core/shape"
 
 export type Edge = { target: string, harness: boolean, eager: boolean }
 export type Scan = { edges: { Edge }, gated: boolean }
@@ -371,10 +372,7 @@ end
 
 local function check(config: Config): { string }
 	assert(#config.entries > 0, "the harness boundary needs at least one entry script")
-	local shipped: { [string]: boolean }, scans: { [string]: Scan } = {}, {}
-	for _, path in config.modules do
-		shipped[path] = true
-	end
+	local shipped, scans: { [string]: Scan } = Shape.setOf(config.modules), {}
 	local function scanOf(path: string): Scan
 		local held = scans[path]
 		if held == nil then

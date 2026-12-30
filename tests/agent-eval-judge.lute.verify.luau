@@ -264,7 +264,9 @@ describe("agent evaluation judge", function()
 		["unknown-tool"] = '{"type":"item.completed","item":{"id":"1","type":"image_view"}}\n{"type":"turn.completed"}\n',
 		incomplete = '{"type":"turn.started"}\n',
 	}
-	for _, mode in { "not-started", "timeout", "exit", "tools", "unknown-tool", "incomplete", "missing", "invalid" } do
+	local modes: { string } =
+		{ "not-started", "timeout", "exit", "tools", "unknown-tool", "incomplete", "missing", "invalid" }
+	for _, mode in modes do
 		it("rejects Codex judge " .. mode, function()
 			local mem = F.memory()
 			local reply = J.codexCli {

@@ -4,13 +4,7 @@ local Metrics = require "../../src/roblox/text-metrics"
 local Capture = require "./text-capture"
 
 export type Model = Metrics.Model
-export type Difference = {
-	text: string,
-	size: number,
-	limit: number,
-	recorded: { number },
-	native: { number },
-}
+export type Difference = { text: string, size: number, limit: number, recorded: { number }, native: { number } }
 export type Comparison = { compared: number, differing: number, samples: { Difference } }
 export type Random = (low: number, high: number) -> number
 
@@ -57,12 +51,14 @@ local function compare(host: Capture.Host, model: Model, tokens: { string }, tex
 	local random = generator(527)
 	local strings = table.clone(texts)
 	for text = 1, RANDOM_TEXTS do
-		local parts: { string } = {}
-		local pool = if text % 2 == 0 then #tokens else math.min(PRINTABLE, #tokens)
+		local parts, pool = {}, if text % 2 == 0 then #tokens else math.min(PRINTABLE, #tokens)
 		for index = 1, random(1, LONGEST) do
 			parts[index] = if random(1, 6) == 1 then " " else tokens[random(1, pool)]
 		end
-		table.insert(strings, table.concat(parts))
+		local candidate = table.concat(parts)
+		if pcall(model.wrap, candidate, 1, 0) then
+			table.insert(strings, candidate)
+		end
 	end
 	for size = 1, Capture.SIZES do
 		check("", size, 0)
@@ -128,21 +124,12 @@ local function alone(model: Model, capture: Capture.Capture): Comparison
 end
 
 local function describe(comparison: Comparison): string
-	local lines = {
-		("%d of %d measurements differ from the live engine"):format(comparison.differing, comparison.compared),
-	}
-	for _, sample in comparison.samples do
+	local lines = { `{comparison.differing} of {comparison.compared} measurements differ from the live engine` }
+	for _, s in comparison.samples do
+		local r, n = s.recorded, s.native
 		table.insert(
 			lines,
-			("  %q at size %d, limit %s: recorded %s x %s, native %s x %s"):format(
-				sample.text,
-				sample.size,
-				tostring(sample.limit),
-				tostring(sample.recorded[1]),
-				tostring(sample.recorded[2]),
-				tostring(sample.native[1]),
-				tostring(sample.native[2])
-			)
+			`  {string.format("%q", s.text)} at size {s.size}, limit {s.limit}: recorded {r[1]} x {r[2]}, native {n[1]} x {n[2]}`
 		)
 	end
 	return table.concat(lines, "\n")

@@ -21,6 +21,9 @@ local function measurementLine(m: Types.Measurement): string
 	parts[#parts + 1] = m.evaluation.reason
 	return table.concat(parts, " ")
 end
+local function counts(r: Types.Report): (number, number, number, number, number, number, number)
+	return r.passed, r.failed, r.skipped, r.unsupported, r.timedOut, r.cancelled, r.total
+end
 local function format(rep: Types.Report): string
 	local lines = { ("Verify receipt v%d — %s"):format(rep.schemaVersion, rep.executor) }
 	local add = append(lines)
@@ -44,16 +47,7 @@ local function format(rep: Types.Report): string
 			end
 		end
 	end
-	add(
-		"%d passed, %d failed, %d skipped, %d unsupported, %d timed out, %d cancelled (%d total)",
-		rep.passed,
-		rep.failed,
-		rep.skipped,
-		rep.unsupported,
-		rep.timedOut,
-		rep.cancelled,
-		rep.total
-	)
+	add("%d passed, %d failed, %d skipped, %d unsupported, %d timed out, %d cancelled (%d total)", counts(rep))
 	return table.concat(lines, "\n")
 end
-return { format = format, append = append }
+return { format = format, append = append, counts = counts }

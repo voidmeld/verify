@@ -38,13 +38,7 @@ describe("checkpoint drive observers", function()
 			modelOf(self, "watch frames"),
 			modelOf(self, "watch ledger"),
 			modelOf(self, "read ledger"),
-		}):toEqual {
-			"done",
-			{},
-			"Client",
-			"Server",
-			"Server",
-		}
+		}):toEqual { "done", {}, "Client", "Server", "Server" }
 		expect(labels(self)):toEqual(
 			string.split(
 				"play,poll,return 'verify-observer-ready',watch frames,watch ledger,screen_capture,release:entry,poll,poll,screen_capture,read exit,release:exit,poll,page,read frames,read ledger,get_console_output,stop play",
@@ -60,15 +54,7 @@ describe("checkpoint drive observers", function()
 			door.text,
 			door.at,
 			door.installedAt,
-		}):toEqual {
-			"read",
-			"Client",
-			'{"jumps":0}',
-			100,
-			true,
-			"open",
-			"exit",
-		}
+		}):toEqual { "read", "Client", '{"jumps":0}', 100, true, "open", "exit" }
 	end)
 
 	it("keeps the first checkpoint held until every data model answers", function(_, ctx)
@@ -154,12 +140,7 @@ describe("checkpoint drive observers", function()
 			refused.observations[1].detail,
 			stopped.observations[1].detail,
 			waited.observations[1].status,
-		}):toEqual {
-			"refused",
-			"the run ended before the observers were installed",
-			"Play did not start",
-			"skipped",
-		}
+		}):toEqual { "refused", "the run ended before the observers were installed", "Play did not start", "skipped" }
 		expect(waited.observations[1].detail):toContain "Server readiness: no Server data model"
 	end)
 
@@ -235,14 +216,7 @@ describe("checkpoint drive observers", function()
 			counts["watch clock"],
 			assert(at(self, "screen_capture")) >= assert(found(out, "frames").installedAt),
 			found(out, "frames").text,
-		}):toEqual {
-			"done",
-			{},
-			5,
-			1,
-			true,
-			"3",
-		}
+		}):toEqual { "done", {}, 5, 1, true, "3" }
 	end)
 
 	it("fails an install that is never ready with its last reason", function(_, ctx)

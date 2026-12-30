@@ -69,7 +69,7 @@ Run `lute run examples/gate.luau [producerIds...]` for a declarative gate, or `l
 `tools/gate.luau` runs static checks, `tests/manifest.luau` specs, isolated memory checks, examples, and boundary checks. Update the manifest after adding/removing specs with `lute run tools/check-test-manifest.luau --write`.
 - `lute run tools/gate.luau --tier fast`: runs `static` + `behavior` on uncommitted trees.
 - `lute run tools/gate.luau`: full portable gate (requires clean HEAD, checks fresh clone).
-- `lute run tools/gate.luau --native`: adds Studio checks comparing [recorded native facts](#record-native-facts), [device profiles](api/roblox-fakes.md#robloxdeviceprofiles), and a launched scenario with observers.
+- `lute run tools/gate.luau --native`: adds Studio checks comparing [recorded native facts](#record-native-facts), [device profiles](api/roblox-input.md#robloxdeviceprofiles), and a launched scenario with observers.
 
 If the `bloat` check fails, shorten or split the file. Lower a ratchet in the [policy](../tools/bloat.policy) when its file shrinks. Explain each raised number in the pull request.
 
@@ -87,7 +87,7 @@ If the `bloat` check fails, shorten or split the file. Lower a ratchet in the [p
 
 ## Multiplayer
 
-Run `lute run examples/multiplayer.luau simulator|studio` ([case](../examples/multiplayer/case.luau)). The `--native` gate also runs `examples/multiplayer-place.luau studio` ([multiplayer place](multiplayer.md#run-one-case-on-both-hosts)), `tools/native-input-driver.luau` ([input drivers](api/roblox-fakes.md#input-drivers)), and `tools/native-event-order.luau`.
+Run `lute run examples/multiplayer.luau simulator|studio` ([case](../examples/multiplayer/case.luau)). The `--native` gate also runs `examples/multiplayer-place.luau studio` ([multiplayer place](multiplayer.md#run-one-case-on-both-hosts)), `tools/native-input-driver.luau` ([input drivers](api/roblox-input.md#input-drivers)), and `tools/native-event-order.luau`.
 
 ## Published Player
 

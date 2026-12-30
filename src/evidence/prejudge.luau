@@ -18,11 +18,7 @@ export type Readers = {
 	read frame: (path: string) -> (FrameLuminance.Plane?, string?),
 	read clip: (path: string) -> (Clip?, string?),
 }
-export type SnapOptions = {
-	read tailFrames: number?,
-	read minimumStep: number?,
-	read medianRatio: number?,
-}
+export type SnapOptions = { read tailFrames: number?, read minimumStep: number?, read medianRatio: number? }
 export type Snap = { frame: number, step: number }
 export type Policy = {
 	read commit: string,

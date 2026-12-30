@@ -3,6 +3,7 @@
 local fs = require "@std/fs"
 local process = require "@std/process"
 local Walk = require "./walk"
+local Shape = require "../core/shape"
 
 export type Config = {
 	forbiddenPaths: { string },
@@ -23,18 +24,10 @@ export type Config = {
 	justifiedSuffixes: { string }?,
 }
 
-local function toSet(list: { string }?): { [string]: boolean }
-	local set: { [string]: boolean } = {}
-	for _, item in list or {} do
-		set[item] = true
-	end
-	return set
-end
-
 local function check(config: Config): { string }
 	local justifiedSuffixes: { string } = config.justifiedSuffixes or {}
 	local forbiddenSuffixes: { string } = config.forbiddenSuffixes or {}
-	local descriptors, noticeNames = toSet(config.descriptors), toSet(config.noticeNames)
+	local descriptors, noticeNames = Shape.setOf(config.descriptors), Shape.setOf(config.noticeNames)
 	local suffixes: { string } = config.suffixes or { "" }
 	local skip: { string } = config.skip or {}
 	local findings: { string } = {}
@@ -70,23 +63,15 @@ local function check(config: Config): { string }
 		local result = process.run(config.dependencyCommand)
 		fail(not result.ok, "dependency check failed: " .. result.stdout .. result.stderr)
 	end
-	local function skipped(path: string): boolean
-		for _, prefix in skip do
-			if string.sub(path, 1, #prefix) == prefix then
-				return true
-			end
-		end
-		return false
-	end
 	local root = config.root
 	if root ~= nil then
 		local expectedNotices, scriptExceptions = config.expectedNotices, config.scriptExceptions
 		local files = Walk.pathsSkipping(root, { "" }, function(rel: string, kind: string): boolean
-			return kind == "dir" and skipped(rel .. "/")
+			return kind == "dir" and Shape.startsWithAny(rel .. "/", skip)
 		end)
 		for _, path in files do
 			local rel = string.sub(path, #root + 2)
-			if skipped(rel) then
+			if Shape.startsWithAny(rel, skip) then
 				continue
 			end
 			local base = string.match(rel, "([^/]+)$") or rel

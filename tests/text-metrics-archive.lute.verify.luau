@@ -41,6 +41,16 @@ it("holds every listed face and replays every reading that Studio gave for it", 
 	end
 end)
 
+it("reads the same rows on demand as it does when it decodes a whole face", function()
+	local source = fs.readFileToString "src/lute/fixtures/text/metrics.bin"
+	local whole = NativeMetrics.decode(Archive.open(source)["Fondamento-Bold-Normal"]())
+	local lazy = NativeMetrics.decode(Archive.openColumns(source)["Fondamento-Bold-Normal"](true))
+	for size = 1, 100 do
+		expect(lazy.sizes[size]):toEqual(whole.sizes[size])
+	end
+	expect(lazy.sizes[101]):toBeNil()
+end)
+
 it("shapes a leading quote, a digit and a symbol apart from the word that follows", function()
 	local recorded = Archive.open(fs.readFileToString "src/lute/fixtures/text/metrics.bin")
 	local face = NativeMetrics.decode(recorded["BuilderSans-Regular-Normal"]())

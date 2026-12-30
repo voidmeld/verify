@@ -92,13 +92,7 @@ export type Report = {
 	durationMicros: number,
 }
 export type ShardPayload = { id: string, report: unknown?, error: string? }
-export type ManifestEntry = {
-	id: string,
-	source: string,
-	group: string?,
-	tags: { string }?,
-	requires: { string }?,
-}
+export type ManifestEntry = { id: string, source: string, group: string?, tags: { string }?, requires: { string }? }
 export type Manifest = { schemaVersion: number, entries: { ManifestEntry } }
 export type SelectionSubject = {
 	id: string,

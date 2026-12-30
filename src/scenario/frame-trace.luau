@@ -11,18 +11,8 @@ export type Options = {
 	read phase: string?,
 }
 export type Worst = { phase: string, at: number, seconds: number, detail: string? }
-export type Reading = {
-	summary: FrameTiming.Summary,
-	hitches: number,
-	hitchesPerMinute: number,
-}
-export type Report = {
-	overall: Reading,
-	phases: { [string]: Reading },
-	worst: Worst?,
-	warm: number,
-	held: number,
-}
+export type Reading = { summary: FrameTiming.Summary, hitches: number, hitchesPerMinute: number }
+export type Report = { overall: Reading, phases: { [string]: Reading }, worst: Worst?, warm: number, held: number }
 export type Trace = {
 	observe: (seconds: number, held: boolean?) -> (),
 	phase: (name: string) -> (),
