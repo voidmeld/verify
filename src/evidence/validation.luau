@@ -11,12 +11,7 @@ type CaseResult = Types.CaseResult
 
 export type Issue = { code: string, subject: string, detail: string }
 
-export type Expected = {
-	digest: string,
-	commit: string?,
-	tree: string?,
-	requireClean: boolean?,
-}
+export type Expected = { digest: string, commit: string?, tree: string?, requireClean: boolean? }
 
 export type Requirement = {
 	caseId: string,

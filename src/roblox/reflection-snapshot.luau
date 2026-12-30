@@ -1,7 +1,6 @@
 --!strict
 local Datatypes = require "./datatypes"
 local Environment = require "./environment"
-local Scheduler = require "./scheduler"
 local FixtureBridge = require "./fixture-bridge"
 local Reflection = require "./reflection"
 local UiFakes = require "./ui-fakes"
@@ -26,20 +25,10 @@ export type Snapshot = {
 	brickColors: Datatypes.BrickColorCatalog?,
 	fonts: Datatypes.FontCatalog?,
 }
-export type Options = {
-	scheduler: Scheduler.Scheduler?,
+export type Options = Reflection.Settings & {
 	content: ContentFakes.Options?,
 	ui: (UiFakes.Options | false)?,
 	layout: UiLayout.Options?,
-	classes: { [string]: Environment.ClassSpec }?,
-	referenceClass: ((className: string, property: string) -> string?)?,
-	validateProperty: ((className: string, property: string, value: unknown, operation: "set" | "poke") -> ...unknown)?,
-	defaultProperty: ((className: string, property: string) -> unknown)?,
-	handlerErrors: Environment.HandlerErrors?,
-	computed: { [string]: Environment.Computed }?,
-	undeclaredWrites: boolean?,
-	undeclaredReads: ("raise" | "nil")?,
-	functionDoubles: boolean?,
 }
 
 local SCHEMA_VERSION, ZERO, R, CS = 2, 0, Shape.record, Shape.copyStrings

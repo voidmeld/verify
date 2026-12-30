@@ -148,10 +148,7 @@ local function stage(own: (() -> ...unknown) -> (), inset: { X: number, Y: numbe
 	runtime.step(1 / 60)
 	local target = Roblox.guiTarget.of(function(): unknown
 		return scene.button
-	end, {
-		playerGui = playerGui,
-		guiService = { GetGuiInset = constant(inset) },
-	})
+	end, { playerGui = playerGui, guiService = { GetGuiInset = constant(inset) } })
 	local time = 0
 	local clock: Scenario.Clock = {
 		now = function(): number

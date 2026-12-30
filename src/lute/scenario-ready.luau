@@ -23,17 +23,8 @@ export type Contract = {
 	read requireEvidence: boolean?,
 	read requireOk: boolean?,
 }
-export type Finding = {
-	code: string,
-	viewport: string?,
-	subject: string?,
-	detail: string,
-}
-export type Result = {
-	ready: boolean,
-	findings: { Finding },
-	runs: { SavedRun.Saved },
-}
+export type Finding = { code: string, viewport: string?, subject: string?, detail: string }
+export type Result = { ready: boolean, findings: { Finding }, runs: { SavedRun.Saved } }
 
 local function add(findings: { Finding }, code: string, viewport: string?, subject: string?, detail: string)
 	findings[#findings + 1] = { code = code, viewport = viewport, subject = subject, detail = detail }

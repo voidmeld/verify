@@ -1,4 +1,5 @@
 --!strict
+local Shape = require "./shape"
 export type Negotiation = { satisfied: boolean, declared: { string }, required: { string }, missing: { string } }
 
 local function collectUnique(values: { string }?, label: string, seen: { [string]: boolean }, out: { string })
@@ -28,18 +29,9 @@ local function intersects(values: { string }, wanted: { [string]: boolean }): bo
 	end
 	return false
 end
-local function setOf(values: { string }?): { [string]: boolean }
-	local out: { [string]: boolean } = {}
-	if values ~= nil then
-		for _, v in values do
-			out[v] = true
-		end
-	end
-	return out
-end
 local function negotiate(declared: { string }, required: { string }?): Negotiation
 	local have, want = sortedUnique(declared, "declared capabilities"), sortedUnique(required, "required capabilities")
-	local avail, missing: { string } = setOf(have), {}
+	local avail, missing: { string } = Shape.setOf(have), {}
 	for _, r in want do
 		if not avail[r] then
 			missing[#missing + 1] = r
@@ -69,5 +61,5 @@ return {
 	union = union,
 	explain = explain,
 	sorted = sortedUnique,
-	set = setOf,
+	set = Shape.setOf,
 }

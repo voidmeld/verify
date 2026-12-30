@@ -71,11 +71,4 @@ local function open()
 	}
 end
 
-return {
-	CASTS = CASTS,
-	OVERLAPS = OVERLAPS,
-	METHODS = METHODS,
-	isCast = isCast,
-	arguments = arguments,
-	open = open,
-}
+return { CASTS = CASTS, OVERLAPS = OVERLAPS, METHODS = METHODS, isCast = isCast, arguments = arguments, open = open }

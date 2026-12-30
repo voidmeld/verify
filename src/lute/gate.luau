@@ -83,10 +83,7 @@ local function readWeights(text: string): Cli.Weights
 end
 
 local function create(runtime: Runtime): Gate
-	local defaults = { "local-luau", "process" }
-	for _, cap in Bounded.capabilities(runtime.bounded) do
-		defaults[#defaults + 1] = cap
-	end
+	local defaults = Shape.extend({ "local-luau", "process" }, Bounded.capabilities(runtime.bounded))
 	local files = Files.create(runtime.fs)
 
 	local function writeReport(path: string, runId: string, report: Verify.Report)
@@ -283,14 +280,8 @@ local function create(runtime: Runtime): Gate
 		end
 		local baseDir = settings.directory or DEFAULT_DIRECTORY
 		local directory = baseDir .. "/" .. safeName(runId)
-		local declared = table.clone(defaults)
-		for _, cap in settings.capabilities or {} do
-			declared[#declared + 1] = cap
-		end
-		local environment: { [string]: string } = { runtime = "lute" }
-		for k, v in settings.environment or {} do
-			environment[k] = v
-		end
+		local declared = Shape.extend(table.clone(defaults), settings.capabilities)
+		local environment = Shape.merge({ runtime = "lute" }, settings.environment)
 		local outcome = Gate.run(gate, executor(settings, directory), {
 			runId = runId,
 			build = settings.build,

@@ -2,6 +2,7 @@
 
 local Schema = require "./schema"
 local Services = require "./services"
+local Shape = require "../core/shape"
 
 export type Request = {
 	workspace: string,
@@ -52,11 +53,7 @@ local function parseMcp(text: string, decode: (text: string) -> unknown, prefix:
 	return result
 end
 local function pushAll(target: { string }, values: { string }?)
-	if values ~= nil then
-		for _, v in values do
-			table.insert(target, v)
-		end
-	end
+	Shape.extend(target, values)
 end
 local function pushFlag(target: { string }, flag: string, value: string?)
 	if value ~= nil then

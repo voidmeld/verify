@@ -2,6 +2,7 @@
 
 local Nodes = require "./environment-nodes"
 local Types = require "./environment-types"
+local Shape = require "../core/shape"
 
 type Connection = Types.Connection
 type Event = Types.Event
@@ -54,14 +55,7 @@ local function channel<A...>(): ((A...) -> (), (callback: (A...) -> ()) -> Conne
 end
 
 local function chosen<T>(names: { T }?): { [T]: boolean }?
-	if names == nil then
-		return nil
-	end
-	local set: { [T]: boolean } = {}
-	for _, name in names do
-		set[name] = true
-	end
-	return set
+	return if names == nil then nil else Shape.setOf(names)
 end
 
 local function create()

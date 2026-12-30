@@ -5,6 +5,7 @@ local Nodes = require "./environment-nodes"
 local createChanges = require "./environment-changes"
 local createHooks = require "./environment-hooks"
 local Types = require "./environment-types"
+local Shape = require "../core/shape"
 
 type Instance = Types.Instance
 type Object = Types.Object
@@ -107,11 +108,7 @@ local function create(
 			state.attributes = table.clone(facts.attributes)
 		end
 		if #facts.tags > 0 then
-			local tags: { [string]: boolean } = {}
-			for _, tag in facts.tags do
-				tags[tag] = true
-			end
-			state.tags = tags
+			state.tags = Shape.setOf(facts.tags)
 		end
 		state.worldPivotSet = facts.worldPivotSet
 		return object
@@ -151,7 +148,28 @@ local function create(
 			if state.class.properties[property] == nil then
 				Nodes.memberError(state, property)
 			end
+			if state.values == nil or state.values[property] == nil then
+				return false
+			end
 			return readProp(state, property) ~= model.defaultValueOf(state.className, state.class, property)
+		end,
+		authoredOf = function(object: Instance, property: string): (unknown, boolean)
+			local state = stateOf(object)
+			if state.class.properties[property] == nil then
+				Nodes.memberError(state, property)
+			end
+			local values = state.values
+			if
+				values == nil
+				or values[property] == nil
+				or readProp(state, property) == model.defaultValueOf(state.className, state.class, property)
+			then
+				return readProp(state, property), false
+			end
+			return Nodes.valueOf(state, property), true
+		end,
+		storedOf = function(object: Object, key: string): unknown
+			return readProp(stateOf(object), key)
 		end,
 		propertyOf = function(object: Object, key: string): unknown
 			local state = stateOf(object)

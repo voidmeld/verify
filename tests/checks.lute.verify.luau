@@ -212,6 +212,19 @@ fCase("checks comments handle interpolation directives licenses and reversible r
 	expect(fs.readFileToString(toml)):toContain "'# literal'"
 end)
 
+fCase("checks comments skip only sources whose comments are all allowed directives", function(root)
+	local cfg: Comments.Config =
+		{ files = { root .. "/code.luau" }, allowed = { "^%-%-![A-Za-z]+" }, lineDirectives = true }
+	local counts: { number } = {}
+	for i, source in { "--!strict\n", "return 1 --!strict\n", "--!strict\n--[[x]]\n", "return '--'\n", "return 1 -- x" } do
+		F.write(root, "code.luau", source)
+		counts[i] = #Checks.comments(cfg)
+	end
+	eq(counts, { 0, 1, 1, 0, 1 })
+	F.write(root, "code.luau", "--!strict\nlocal x = (\n")
+	expect(pcall(Checks.comments, cfg)):toBe(false)
+end)
+
 fCase("checks leakage and type policy honor git selection and ignored files", function(root)
 	F.gitInit(root, true)
 	F.writeTree(root, { [".gitignore"] = "ignored.luau\n", ["tracked.luau"] = "--!strict\nreturn 1\n" })

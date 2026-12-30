@@ -108,23 +108,21 @@ local function boundary(config: Boundary): { string }
 	return findings
 end
 
-local WEAKENED: { { find: (source: string) -> { number }, why: string } } = {
-	{ find = Policy.nonStrict, why = "weakening strict checking is forbidden" },
-	{ find = Policy.casts, why = "type casts are forbidden" },
-	{ find = Policy.explicitAny, why = "explicit any is forbidden" },
-}
-
 local function noAny(config: Selection): { string }
 	local findings: { string } = {}
 	eachSource(config, { ".luau", ".lua" }, function(path, source)
 		if string.match(source, "^%-%-!strict%s") == nil then
 			findings[#findings + 1] = path .. ":1: maintained Luau requires --!strict"
 		end
-		for _, rule in WEAKENED do
-			for _, line in rule.find(source) do
-				findings[#findings + 1] = ("%s:%d: %s"):format(path, line, rule.why)
+		local found = Policy.inspect(source)
+		local function report(lines: { number }, why: string)
+			for _, line in lines do
+				findings[#findings + 1] = ("%s:%d: %s"):format(path, line, why)
 			end
 		end
+		report(found.nonStrict, "weakening strict checking is forbidden")
+		report(found.casts, "type casts are forbidden")
+		report(found.explicitAny, "explicit any is forbidden")
 	end)
 	return findings
 end

@@ -23,6 +23,7 @@ local ZERO: Vector = { X = 0, Y = 0 }
 
 local function create(environment: Environment.Environment, reader: Reading.Reader, sizing: Size.Sizing): Scrolling
 	local read, enum, num = reader.read, reader.enum, reader.num
+	local childWhichIsA = environment.childWhichIsA
 	local published = Values.weak<<Instance, Geometry>>()
 
 	local function boundsOf(object: Instance): Geometry
@@ -37,8 +38,8 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 	local function automaticExtent(object: Instance, width: number, height: number, scale: number): (number, number)
 		local inner = reader.inset(object, { x = 0, y = 0, width = width, height = height, scale = scale })
 		local padX, padY = width - inner.width, height - inner.height
-		local grid = object:FindFirstChildWhichIsA "UIGridLayout"
-		local list = object:FindFirstChildWhichIsA "UIListLayout"
+		local grid = childWhichIsA(object, "UIGridLayout")
+		local list = childWhichIsA(object, "UIListLayout")
 		if grid or list then
 			local measured = if grid then Grid.measure(grid, inner, read) else sizing.list(assert(list), inner)
 			return measured.width + padX, measured.height + padY

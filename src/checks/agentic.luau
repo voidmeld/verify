@@ -2,6 +2,7 @@
 
 local fs = require "@std/fs"
 local Destination = require "./markdown-destination"
+local Shape = require "../core/shape"
 
 export type Config = { policy: string }
 export type Skills = { folder: string, bytes: number }
@@ -121,12 +122,7 @@ local function audit(policyPath: string, refused: { string }): ({ string }, Cold
 		return found
 	end
 	local bytes, inventory: { string }, advertised: { [string]: number }, seen: { [string]: string } = 0, {}, {}, {}
-	local paths: { string } = {}
-	for path in docs do
-		paths[#paths + 1] = path
-	end
-	table.sort(paths)
-	for _, path in paths do
+	for _, path in Shape.sortedKeys(docs) do
 		if not fs.exists(path) then
 			flag(true, path, 1, "missing-document listed in " .. policyPath)
 			continue

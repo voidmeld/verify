@@ -1,6 +1,7 @@
 --!strict
 
 local Core = require "./core"
+local Shape = require "./core/shape"
 
 export type Record = { [string]: unknown }
 export type Transition = "respawn" | "disconnect" | "rejoin"
@@ -59,27 +60,7 @@ local function record(value: unknown): Record
 	return out
 end
 
-local function field(container: unknown, key: unknown): unknown
-	if type(container) ~= "table" then
-		return nil
-	end
-	for candidate, item in container do
-		if candidate == key then
-			return item
-		end
-	end
-	return nil
-end
-
-local function items(value: unknown): { unknown }
-	local out: { unknown } = {}
-	if type(value) == "table" then
-		for _, item in value do
-			table.insert(out, item)
-		end
-	end
-	return out
-end
+local field, items = Shape.fieldOf, Shape.list
 
 local function copy(value: unknown): unknown
 	if type(value) ~= "table" then
@@ -198,13 +179,8 @@ local function serve(authority: Authority)
 end
 
 local function format(notes: { [string]: number | string }): string
-	local names: { string } = {}
-	for name in notes do
-		table.insert(names, name)
-	end
-	table.sort(names)
 	local lines: { string } = {}
-	for _, name in names do
+	for _, name in Shape.sortedKeys(notes) do
 		table.insert(lines, name .. "=" .. tostring(notes[name]))
 	end
 	return table.concat(lines, "\n")

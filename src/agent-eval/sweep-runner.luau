@@ -5,12 +5,7 @@ local Shape = require "../core/shape"
 
 export type Step = { read id: string, read view: string, read samples: number?, read group: string? }
 export type Batch = { read id: string, read steps: { Step } }
-export type Row = {
-	read id: string,
-	read views: { string },
-	read steps: { string },
-	read held: string?,
-}
+export type Row = { read id: string, read views: { string }, read steps: { string }, read held: string? }
 export type Plan = { read batches: { Batch }, read rows: { Row } }
 export type SampleState = "waiting" | "captured" | "clean" | "failed" | "refused" | "blocked"
 export type Sample = {

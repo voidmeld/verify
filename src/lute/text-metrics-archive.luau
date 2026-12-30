@@ -1,6 +1,10 @@
 --!strict
 
 local json = require "@std/json"
+local Shape = require "../core/shape"
+
+export type Columns = { [string]: { json.Array } }
+export type Reader = (lazy: boolean) -> (json.Object, Columns?)
 
 local FIELDS = { "advances", "adjustments" }
 local MAGIC = "VTM1"
@@ -18,13 +22,8 @@ local function buildArchive(faces: { [string]: json.Object }): (json.Object, jso
 		end
 		return index
 	end
-	local names: { string } = {}
-	for name in faces do
-		table.insert(names, name)
-	end
-	table.sort(names)
 	local packed: json.Object = {}
-	for _, name in names do
+	for _, name in Shape.sortedKeys(faces) do
 		local face = table.clone(faces[name])
 		local rows = assert(json.asArray(face.sizes))
 		local sizes: json.Array = {}
@@ -222,17 +221,14 @@ local function decodeBinaryVector(buf: buffer, offset: number): json.Array
 	error("unknown text metrics vector tag: " .. tostring(tag), 0)
 end
 
-local function openFaces(
-	facesObj: json.Object,
-	vector: (value: json.Value) -> json.Array
-): { [string]: () -> json.Object }
-	local faces: { [string]: () -> json.Object } = {}
+local function openFaces(facesObj: json.Object, vector: (value: json.Value) -> json.Array): { [string]: Reader }
+	local faces: { [string]: Reader } = {}
 	for name, entry in facesObj do
 		if type(name) ~= "string" then
 			continue
 		end
 		local face = assert(json.asObject(entry))
-		faces[name] = function(): json.Object
+		faces[name] = function(lazy: boolean): (json.Object, Columns?)
 			local result = table.clone(face)
 			result.tokens, result.pairs = vector(face.tokens), vector(face.pairs)
 			local sizes: json.Array = {}
@@ -240,6 +236,20 @@ local function openFaces(
 				table.insert(sizes, table.clone(assert(json.asObject(row))))
 			end
 			local columns = assert(json.asObject(face.columns))
+			if lazy and columns.advances ~= nil and columns.adjustments ~= nil then
+				local shared: Columns = {}
+				for _, field in FIELDS do
+					local found = vector(columns[field])
+					local list: { json.Array } = {}
+					for index, reference in found do
+						list[index] = vector(reference)
+						assert(#list[index] == #sizes)
+					end
+					shared[field] = list
+				end
+				result.sizes, result.columns = sizes, nil
+				return result, shared
+			end
 			for _, field in FIELDS do
 				local references = columns[field]
 				if references == nil then
@@ -260,13 +270,13 @@ local function openFaces(
 				end
 			end
 			result.sizes, result.columns = sizes, nil
-			return result
+			return result, nil
 		end
 	end
 	return faces
 end
 
-local function open(source: string): { [string]: () -> json.Object }
+local function openColumns(source: string): { [string]: Reader }
 	if string.sub(source, 1, 4) == MAGIC then
 		local buf = buffer.fromstring(source)
 		local count = buffer.readu32(buf, 4)
@@ -296,4 +306,14 @@ local function open(source: string): { [string]: () -> json.Object }
 	return openFaces(assert(json.asObject(archive.faces)), vector)
 end
 
-return { pack = pack, packBinary = packBinary, open = open }
+local function open(source: string): { [string]: () -> json.Object }
+	local faces: { [string]: () -> json.Object } = {}
+	for name, read in openColumns(source) do
+		faces[name] = function(): json.Object
+			return (read(false))
+		end
+	end
+	return faces
+end
+
+return { pack = pack, packBinary = packBinary, open = open, openColumns = openColumns }

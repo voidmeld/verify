@@ -3,6 +3,7 @@
 local Types = require "./environment-types"
 local Names = require "./datatypes/names"
 local BASIC_CLASSES = require "./environment-classes"
+local Shape = require "../core/shape"
 type Instance = Types.Instance
 type ClassSpec<P = { [string]: unknown }, M = { [string]: unknown }> = Types.ClassSpec<P, M>
 type Resolved = Types.Resolved
@@ -43,14 +44,9 @@ local function create(settings: Types.Options)
 	end
 
 	if settings.builtins ~= false then
-		for className, spec in BASIC_CLASSES do
-			specs[className] = spec
-		end
+		Shape.merge(specs, BASIC_CLASSES)
 	end
-	local extraClasses: { [string]: ClassSpec } = settings.classes or {}
-	for className, spec in extraClasses do
-		specs[className] = spec
-	end
+	Shape.merge(specs, settings.classes)
 
 	local function resolve(className: string): Resolved?
 		local cached = resolved[className]
@@ -82,22 +78,16 @@ local function create(settings: Types.Options)
 		elseif parent == nil then
 			result.events.Changed = true
 		end
-		local declared: { [string]: unknown } = spec.properties or {}
-		for key, default in declared do
-			result.properties[key] = default
-		end
+		Shape.merge(result.properties, spec.properties)
 		local declaredEvents: { string } = spec.events or {}
 		for _, event in declaredEvents do
 			result.events[event] = true
 		end
-		local declaredMethods: { [string]: unknown } = spec.methods or {}
 		local declaredAccess: { [string]: "read" | "write" | "none" | "callback" } = spec.access or {}
 		for key in declaredAccess do
 			result.access[key] = declaredAccess[key]
 		end
-		for key, method in declaredMethods do
-			result.methods[key] = method
-		end
+		Shape.merge(result.methods, spec.methods)
 		resolved[className] = result
 		return result
 	end

@@ -10,7 +10,14 @@ type Matcher = {
 	read matching: (text: string, cursor: number, script: Script?) -> number?,
 	read pairs: { [number]: { [number]: number } },
 }
-export type Shaper = { read tokens: { string }, read described: { Token }, read runOf: (text: string) -> Run }
+type Candidate = { index: number, token: string, length: number, leads: boolean, script: Script? }
+export type Shaper = {
+	read tokens: { string },
+	read described: { Token },
+	read spaces: { [number]: boolean },
+	read ideographs: { [number]: boolean },
+	read runOf: (text: string) -> Run,
+}
 
 local LATIN = {
 	{ 0x41, 0x5A },
@@ -24,6 +31,7 @@ local LATIN = {
 }
 local IDEOGRAPHIC = { { 0x3041, 0x30FF }, { 0x3400, 0x9FFF } }
 local SEAM = "\xFF"
+local SEAM_BYTE, NEWLINE = 0xFF, 0x0A
 local REMEMBERED = 4096
 local LONGEST = 10922
 
@@ -68,16 +76,23 @@ local function seam(face: number): string
 end
 
 local function matcher(face: Face, described: { Token }, tokenBase: number, pairBase: number): Matcher
-	local starting: { [number]: { number } } = {}
+	local starting: { [number]: { Candidate } } = {}
 	for index, token in face.tokens do
 		local first = string.byte(token, 1)
 		local entries = starting[first] or {}
 		starting[first] = entries
-		table.insert(entries, index)
+		local facts = described[tokenBase + index]
+		table.insert(entries, {
+			index = tokenBase + index,
+			token = token,
+			length = #token,
+			leads = facts.leads,
+			script = facts.script,
+		})
 	end
 	for _, entries in starting do
-		table.sort(entries, function(left: number, right: number): boolean
-			return #face.tokens[left] > #face.tokens[right]
+		table.sort(entries, function(left: Candidate, right: Candidate): boolean
+			return left.length > right.length
 		end)
 	end
 	local pairs: { [number]: { [number]: number } } = {}
@@ -95,13 +110,17 @@ local function matcher(face: Face, described: { Token }, tokenBase: number, pair
 		pairs = pairs,
 		swapped = swapped,
 		matching = function(text: string, cursor: number, script: Script?): number?
-			for _, index in starting[string.byte(text, cursor)] or {} do
-				local token, facts = face.tokens[index], described[tokenBase + index]
-				if not facts.leads and facts.script ~= script then
+			local entries = starting[string.byte(text, cursor)]
+			if entries == nil then
+				return nil
+			end
+			for _, entry in entries do
+				if not entry.leads and entry.script ~= script then
 					continue
 				end
-				if #token == 1 or string.sub(text, cursor, cursor + #token - 1) == token then
-					return tokenBase + index
+				local length = entry.length
+				if length == 1 or string.sub(text, cursor, cursor + length - 1) == entry.token then
+					return entry.index
 				end
 			end
 			return nil
@@ -111,12 +130,15 @@ end
 
 local function create(faces: { Face }): Shaper
 	local tokens: { string }, described: { Token }, matchers: { Matcher } = {}, {}, {}
+	local spaces: { [number]: boolean }, ideographs: { [number]: boolean } = { [0] = false }, { [0] = false }
 	local pairCount = 0
 	for index, face in faces do
 		local base = #tokens
 		for _, token in face.tokens do
 			table.insert(tokens, token)
-			table.insert(described, describe(token))
+			local facts = describe(token)
+			table.insert(described, facts)
+			spaces[#described], ideographs[#described] = facts.space, facts.ideograph
 		end
 		matchers[index] = matcher(face, described, base, pairCount)
 		pairCount += #face.pairs
@@ -141,21 +163,23 @@ local function create(faces: { Face }): Shaper
 		local capitals = 0
 		local shaped = matchers[1]
 		while cursor <= #text do
-			if string.sub(text, cursor, cursor) == SEAM then
+			local byte = string.byte(text, cursor)
+			if byte == SEAM_BYTE then
 				previous, script, capitals = nil, nil, 0
 				shaped = matchers[string.byte(text, cursor + 1)]
 				cursor += 2
 				continue
 			end
 			count += 1
-			if string.sub(text, cursor, cursor) == "\n" then
+			if byte == NEWLINE then
 				indices[count] = 0
 				previous, script, capitals = nil, nil, 0
 				cursor += 1
 				continue
 			end
 			local index = shaped.matching(text, cursor, script) or refuse(text, cursor)
-			local own = described[index].script
+			local facts = described[index]
+			local own = facts.script
 			if previous ~= nil and (own == nil or own == script) then
 				local row = shaped.pairs[previous]
 				adjusted[count] = if row == nil then nil else row[index]
@@ -172,7 +196,7 @@ local function create(faces: { Face }): Shaper
 					)
 				end
 			end
-			capitals = if described[index].capital then capitals + 1 else 0
+			capitals = if facts.capital then capitals + 1 else 0
 		end
 		if count > LONGEST then
 			error(`unsupported_text_metrics: a text of {count} characters; the engine stops after {LONGEST}`, 0)
@@ -186,7 +210,7 @@ local function create(faces: { Face }): Shaper
 		remembered += 1
 		return run
 	end
-	return { tokens = tokens, described = described, runOf = runOf }
+	return { tokens = tokens, described = described, spaces = spaces, ideographs = ideographs, runOf = runOf }
 end
 
 return { create = create, seam = seam, SEAM = SEAM }

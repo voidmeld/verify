@@ -33,6 +33,17 @@ local function unsupported(detail: string): never
 	error("unsupported_ui_style: " .. detail, 0)
 end
 
+local function keyOf(property: string?, phantom: string?): string
+	return if phantom == nil and property ~= nil then property else (property or "") .. "|" .. (phantom or "")
+end
+
+local function isStyleNode(env: Environment.Environment, object: Instance): boolean
+	return env.isA(object, "StyleRule")
+		or env.isA(object, "StyleSheet")
+		or env.isA(object, "StyleLink")
+		or env.isA(object, "StyleDerive")
+end
+
 local function token(sheet: Instance, value: unknown): unknown
 	local seen: { [string]: boolean } = {}
 	while type(value) == "string" and value:sub(1, 1) == "$" do
@@ -254,4 +265,10 @@ local function create(env: Environment.Environment, host: Host): Rules
 	return { resolve = resolve, forget = forget, dependsOn = dependsOn }
 end
 
-return { create = create, linkedSheet = linkedSheet, unsupported = unsupported }
+return {
+	create = create,
+	linkedSheet = linkedSheet,
+	unsupported = unsupported,
+	keyOf = keyOf,
+	isStyleNode = isStyleNode,
+}

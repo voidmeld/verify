@@ -130,11 +130,7 @@ describe("simulated GUI layout", function()
 			env.propertyOf(auto, "AbsoluteSize"),
 			env.propertyOf(child, "AbsoluteSize"),
 			env.propertyOf(child, "AbsolutePosition"),
-		}):toEqual {
-			V(200, 120),
-			V(20, 10),
-			V(93, 55),
-		}
+		}):toEqual { V(200, 120), V(20, 10), V(93, 55) }
 	end)
 
 	it("sizes a self-relative automatic child as Studio 0.744 does", function()

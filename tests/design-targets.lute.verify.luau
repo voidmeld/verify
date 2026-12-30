@@ -92,11 +92,7 @@ describe("design layout audit", function()
 			{ id = "back", rect = rect(0, 0, 400, 800) },
 			{ id = "close", rect = rect(20, 39, 48, 48), interactive = true },
 			{ id = "edge", rect = rect(100, 40, 48, 730), interactive = true },
-		}):toEqual {
-			"back safe_area_overlap warn",
-			"back safe_area_overlap warn",
-			"close safe_area_overlap error",
-		}
+		}):toEqual { "back safe_area_overlap warn", "back safe_area_overlap warn", "close safe_area_overlap error" }
 	end)
 
 	it("reports small touch targets for controls only", function()
@@ -142,11 +138,7 @@ describe("design packets", function()
 		}, { layout = VIEWPORT })
 		local manifest = packet.manifest
 		expect({ manifest.schema, manifest.ok }):toEqual { "verify.design-packet.v1", true }
-		expect(manifest.entries[1].target):toEqual {
-			kind = "still",
-			path = "targets/home.png",
-			note = "warm | bright",
-		}
+		expect(manifest.entries[1].target):toEqual { kind = "still", path = "targets/home.png", note = "warm | bright" }
 		expect(manifest.entries[1].layout):toEqual {
 			audited = true,
 			clean = true,

@@ -193,7 +193,7 @@ Source: [src/lute/hash.luau](../../src/lute/hash.luau).
 ### `Lute.typePolicy`
 
 Source: [src/lute/type-policy.luau](../../src/lute/type-policy.luau).
-`explicitAny(source) -> { number }`; `casts(source) -> { number }`; `nonStrict(source) -> { number }` — source offsets for explicit `any`, casts, or missing/weakened `--!strict` (malformed syntax fails closed).
+`explicitAny(source) -> { number }`; `casts(source) -> { number }`; `nonStrict(source) -> { number }` — source offsets for explicit `any`, casts, or missing/weakened `--!strict` (malformed syntax fails closed). `inspect(source) -> { explicitAny, casts, nonStrict }` returns all three from one parse.
 
 ## Scenarios
 
@@ -231,4 +231,4 @@ Source: [src/lute/studio-scenario.luau](../../src/lute/studio-scenario.luau).
 - **`readRun`:** Reads `{ path, runId?, scenarioId?, commit?, tree?, viewport?, case, checkpoints, recordings, missingImages, unobserved, evidence?, run }` from `run.json` and raises if `Scenario.runRecord.refusal` rejects it.
 - **`checkReady` / `explainReady`:** Validates saved `run.json` paths or `ScenarioRun` records against a `ScenarioReadyContract` before visual review. Checks revision (`expectedCommit`, `expectedTree`), `expectedScenarioId`, `requiredViewports`, real PNG/JPEG `viewportSizes`, `requiredCheckpoints`, `requiredClips` (`minClipSeconds`), `requiredChecks`, `Scenario.metrics` `limits`, and `requireEvidence`. Returns sorted `ScenarioReadyFinding` records formatted by `explainReady`.
 - **`sources`:** Generates Luau `poll`, `release(checkpoint)` (`released|<name>` / `late|<name>`, raises `checkpoint_run_mismatch`/`checkpoint_moved`), and `result(offset, size)` (`scenario_result_missing`) from `ReadbackNames` (`{ folder, run, results, done }`) and `CheckpointFields`. Accepts frozen tables (annotate strict types before `table.freeze`).
-- **`viewport`:** `source`, `check`, `scaling`, `scalingMode`, `reset`, `marker` drive [checkpoint viewport](../execution.md#checkpoint-viewport); `profile(name)` builds a viewport from [device profiles](roblox-fakes.md#robloxdeviceprofiles) (`PROFILES` lists names; all use `ActualResolution`).
+- **`viewport`:** `source`, `check`, `scaling`, `scalingMode`, `reset`, `marker` drive [checkpoint viewport](../execution.md#checkpoint-viewport); `profile(name)` builds a viewport from [device profiles](roblox-input.md#robloxdeviceprofiles) (`PROFILES` lists names; all use `ActualResolution`).

@@ -40,7 +40,7 @@ The [terms](../../../docs/README.md#terms) define each word that this guide uses
 | Coordinate native clients | [Multiplayer](../../../docs/running.md#multiplayer) |
 | Simulate several players | [`SimulatedPlayers.run`](../../../docs/api/simulated-players.md#simulatedplayersrun) |
 | Implement a host | [Host boundary](../../../docs/execution.md#host-boundary) |
-| Seal or judge host observations | [Host observations](../../../docs/api/core.md#host-observations) and [evidence provenance](../../../docs/api/evidence.md#evidence-provenance) |
+| Seal or judge host observations | [Host observations](../../../docs/api/core-reports.md#host-observations) and [evidence provenance](../../../docs/api/evidence.md#evidence-provenance) |
 | Judge a player-visible shot or motion clip | [Player-visible review](../../../docs/api/evidence.md#player-visible-review) |
 | Check a capture against a design document | [`Evidence.design`](../../../docs/api/evidence.md#evidencedesign) |
 | Limit file and repository growth | [Bloat policy](../../../docs/checks.md#bloat-policy) |

@@ -296,9 +296,7 @@ describe("delivery diagnostics", function()
 		}
 		expect(Multi.undeliverable(present, "remote_missing", "no session remote")):toBe(true)
 		expect(received):toEqual { "remote_missing|no session remote" }
-		local absent: Multi.DeliveryStorage = {
-			FindFirstChild = constant(nil),
-		}
+		local absent: Multi.DeliveryStorage = { FindFirstChild = constant(nil) }
 		expect(Multi.undeliverable(absent, "remote_missing", "no session remote")):toBe(false)
 	end)
 

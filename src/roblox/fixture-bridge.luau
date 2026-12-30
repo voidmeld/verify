@@ -13,7 +13,7 @@ local LogFakes = require "./log-fakes"
 local LocalizationFakes = require "./localization-fakes"
 local TextContent = require "./text-content"
 local AttachmentFakes = require "./attachment-fakes"
-local Scheduler = require "./scheduler"
+local Shape = require "../core/shape"
 
 local MAX_LINES = 10_000
 local RUNAWAY =
@@ -40,22 +40,12 @@ local SERVICE_DEFAULTS: { [string]: { [string]: unknown } } = {
 type Instance = Environment.Instance
 type Member = { kind: string?, datatype: string? }
 export type Library = { typeName: (unknown) -> string, datatypes: Datatypes.Library }
-export type Options = {
-	scheduler: Scheduler.Scheduler?,
+export type Options = Reflection.Settings & {
 	content: ContentFakes.Options?,
 	database: Reflection.Database,
 	typeName: (unknown) -> string,
 	enumType: ((unknown) -> string)?,
 	library: Library?,
-	classes: { [string]: Environment.ClassSpec }?,
-	referenceClass: ((className: string, property: string) -> string?)?,
-	validateProperty: ((className: string, property: string, value: unknown, operation: "set" | "poke") -> ...unknown)?,
-	defaultProperty: ((className: string, property: string) -> unknown)?,
-	handlerErrors: Environment.HandlerErrors?,
-	computed: { [string]: Environment.Computed }?,
-	undeclaredWrites: boolean?,
-	undeclaredReads: ("raise" | "nil")?,
-	functionDoubles: boolean?,
 	ui: (UiFakes.Options | false)?,
 	layout: UiLayout.Options?,
 }
@@ -107,10 +97,7 @@ local function overlays(options: Options, unavailable: { string }): { [string]: 
 		end
 		table.sort(unavailable)
 	end
-	for name, spec in options.classes or {} do
-		result[name] = spec
-	end
-	return result
+	return Shape.merge(result, options.classes)
 end
 
 local function create(settings: Options): Bridge

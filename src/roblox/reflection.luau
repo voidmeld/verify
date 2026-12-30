@@ -3,6 +3,7 @@ local Names = require "./datatypes/names"
 local Environment = require "./environment"
 local Classes = require "./environment-classes"
 local Scheduler = require "./scheduler"
+local Shape = require "../core/shape"
 
 export type Property = { Name: string, Datatype: string, Scriptability: string, Tags: { string } }
 export type Class = {
@@ -15,21 +16,23 @@ export type Class = {
 	Methods: { string }?,
 }
 export type Database = { GetClassNames: (Database) -> { string }, GetClass: (Database, string) -> Class? }
-export type Options = {
+export type Settings = {
 	scheduler: Scheduler.Scheduler?,
-	database: Database,
-	typeName: (unknown) -> string,
-	enumType: ((unknown) -> string)?,
 	classes: { [string]: Environment.ClassSpec }?,
 	referenceClass: ((className: string, property: string) -> string?)?,
 	validateProperty: ((className: string, property: string, value: unknown, operation: "set" | "poke") -> ...unknown)?,
 	defaultProperty: ((className: string, property: string) -> unknown)?,
 	handlerErrors: Environment.HandlerErrors?,
 	computed: { [string]: Environment.Computed }?,
-	computedDependents: { [string]: { string } }?,
 	undeclaredWrites: boolean?,
 	undeclaredReads: ("raise" | "nil")?,
 	functionDoubles: boolean?,
+}
+export type Options = Settings & {
+	database: Database,
+	typeName: (unknown) -> string,
+	enumType: ((unknown) -> string)?,
+	computedDependents: { [string]: { string } }?,
 }
 type Resolved = {
 	definitions: { [string]: Environment.ClassSpec },
@@ -47,13 +50,7 @@ end
 local NUMERIC = Names.setOf "float double int int64 number Float32 Float64 Int32 Int64"
 
 local function mergeMap<V>(base: { [string]: V }?, extra: { [string]: V }?): { [string]: V }
-	local out: { [string]: V } = if base then table.clone(base) else {}
-	if extra then
-		for k, v in extra do
-			out[k] = v
-		end
-	end
-	return out
+	return Shape.merge(if base then table.clone(base) else {}, extra)
 end
 
 local function resolveDatabase(db: Database): Resolved
@@ -89,9 +86,7 @@ local function resolveDatabase(db: Database): Resolved
 				acc[k] = if m ~= nil then m else acc[k]
 			end
 		end
-		for k, v in cls.DefaultProperties do
-			vals[k] = v
-		end
+		Shape.merge(vals, cls.DefaultProperties)
 		if name == "Terrain" then
 			resolve "Part"
 			for _, k in TERRAIN_PLACEMENT do

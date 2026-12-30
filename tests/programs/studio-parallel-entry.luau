@@ -4,14 +4,8 @@
 local Core = require "../../src/core"
 local Roblox = require "../../src/roblox"
 
-type Storage = {
-	GetAttribute: (Storage, string) -> unknown,
-	SetAttribute: (Storage, string, unknown) -> (),
-}
-type Globals = {
-	game: { GetService: (unknown, string) -> Storage },
-	task: { wait: (number) -> () },
-}
+type Storage = { GetAttribute: (Storage, string) -> unknown, SetAttribute: (Storage, string, unknown) -> () }
+type Globals = { game: { GetService: (unknown, string) -> Storage }, task: { wait: (number) -> () } }
 
 local factory: Roblox.CaseEntryFactory = function(host, runId)
 	assert(host == "studio" and runId ~= nil, "this fixture requires a Studio run")

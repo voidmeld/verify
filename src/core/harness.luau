@@ -54,14 +54,6 @@ local function defaultInvoke(_: Types.InvocationPhase, run: () -> ()): Invocatio
 	local ok, res: unknown = pcall(run)
 	return if ok then { outcome = "returned" } else { outcome = "failed", error = res }
 end
-local function startsWithAny(value: string, prefixes: { string }): boolean
-	for _, p in prefixes do
-		if string.sub(value, 1, #p) == p then
-			return true
-		end
-	end
-	return false
-end
 local function compileSelection(sel: Selection?): (Model.CaseEntry, { string }) -> boolean
 	if sel == nil then
 		return function(): boolean
@@ -75,7 +67,7 @@ local function compileSelection(sel: Selection?): (Model.CaseEntry, { string }) 
 	local hasPrefixes = prefixes ~= nil and #prefixes > 0
 	return function(e: Model.CaseEntry, path: { string }): boolean
 		return (not hasIds or ids[e.id] == true)
-			and (not hasPrefixes or (prefixes ~= nil and startsWithAny(table.concat(path, " > "), prefixes)))
+			and (not hasPrefixes or (prefixes ~= nil and Shape.startsWithAny(table.concat(path, " > "), prefixes)))
 			and (not hasSrcs or (e.source ~= nil and srcs[e.source] == true))
 			and (nameContains == nil or string.find(e.name, nameContains, 1, true) ~= nil)
 			and (not hasTags or Capability.intersects(e.tags, tags))

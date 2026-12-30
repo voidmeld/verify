@@ -243,12 +243,7 @@ describe("ui audit analyzer", function()
 			paths(clipped, "text-clipped"),
 			count(clipped, "text-overlap"),
 			clipped.score,
-		}):toEqual {
-			{ "Gui.Label1" },
-			{ "Gui.Clipped" },
-			6,
-			68,
-		}
+		}):toEqual { { "Gui.Label1" }, { "Gui.Clipped" }, 6, 68 }
 		local scroll = L(1, { clip = R(100, 300, 100, 30), scrollClip = R(100, 300, 90, 30) })
 		expect(count(analyze { scroll }, "text-clipped")):toBe(0)
 		scroll.clip = R(100, 300, 80, 30)
@@ -312,12 +307,7 @@ describe("ui audit analyzer", function()
 			paths(geom, "outside-safe-area"),
 			paths(geom, "touch-target-small"),
 			paths(geom, "interactive-overlap"),
-		}):toEqual {
-			{ "Gui.Edge" },
-			{ "Gui.Notch" },
-			{ "Gui.Tiny" },
-			{ "Gui.Over" },
-		}
+		}):toEqual { { "Gui.Edge" }, { "Gui.Notch" }, { "Gui.Tiny" }, { "Gui.Over" } }
 		local layered = analyze {
 			B(1, 0, 0, { path = "Gui.Scrim", rect = R(0, 0, 800, 400) }),
 			B(2, 300, 150, { path = "Gui.Close" }),

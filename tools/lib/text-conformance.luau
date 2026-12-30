@@ -4,13 +4,7 @@ local Metrics = require "../../src/roblox/text-metrics"
 local Capture = require "./text-capture"
 
 export type Model = Metrics.Model
-export type Difference = {
-	text: string,
-	size: number,
-	limit: number,
-	recorded: { number },
-	native: { number },
-}
+export type Difference = { text: string, size: number, limit: number, recorded: { number }, native: { number } }
 export type Comparison = { compared: number, differing: number, samples: { Difference } }
 export type Random = (low: number, high: number) -> number
 

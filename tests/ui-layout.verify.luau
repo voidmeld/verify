@@ -153,11 +153,7 @@ describe("simulated GUI layout", function()
 				env.propertyOf(root, "AbsoluteSize"),
 				env.propertyOf(child, "AbsolutePosition"),
 				env.propertyOf(list, "AbsoluteContentSize"),
-			}):toEqual {
-				V(100, 100),
-				at,
-				content,
-			}
+			}):toEqual { V(100, 100), at, content }
 		end
 		check("Left", false, 101, V(-0.5, 0), V(101, 20))
 		check("Center", false, 20, V(40, 0), V(20, 20))

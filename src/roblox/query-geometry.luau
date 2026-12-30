@@ -1,26 +1,23 @@
 --!strict
 local D = require "./datatypes"
 local Float = require "./datatypes/float"
+local Solid = require "./query-solid"
 type Vec = D.Vector3Value
 type Frame = D.CFrameValue
-export type Shape = { frame: Frame, half: Vec, radius: number? }
+export type Shape = { frame: Frame, half: Solid.Half, solid: Solid.Solid, radius: number? }
 local V = D.Vector3
 local f32 = Float.f32
 
-local function closest(s: Shape, pt: Vec): Vec
-	local p, h = s.frame:PointToObjectSpace(pt), s.half
-	return s.frame * V.new(math.clamp(p.X, -h.X, h.X), math.clamp(p.Y, -h.Y, h.Y), math.clamp(p.Z, -h.Z, h.Z))
-end
-local function basis(frame: Frame, out: { number }, at: number)
-	local _, _, _, r1, r2, r3, r4, r5, r6, r7, r8, r9 = frame:GetComponents()
-	out[at + 1], out[at + 2], out[at + 3] = r1, r4, r7
-	out[at + 4], out[at + 5], out[at + 6] = r2, r5, r8
-	out[at + 7], out[at + 8], out[at + 9] = r3, r6, r9
+local function basis(solid: Solid.Solid, out: { number }, at: number)
+	for axis = 1, 3 do
+		out[at + 1], out[at + 2], out[at + 3] = solid[3 + axis], solid[6 + axis], solid[9 + axis]
+		at += 3
+	end
 end
 local function separating(a: Shape, b: Shape): ({ number }, number)
 	local out = table.create(45, 0)
-	basis(a.frame, out, 0)
-	basis(b.frame, out, 9)
+	basis(a.solid, out, 0)
+	basis(b.solid, out, 9)
 	local count = 18
 	for i = 0, 6, 3 do
 		local x1, y1, z1 = out[i + 1], out[i + 2], out[i + 3]
@@ -37,21 +34,22 @@ local function separating(a: Shape, b: Shape): ({ number }, number)
 	end
 	return out, count
 end
-local function proj(axes: { number }, at: number, h: Vec, x: number, y: number, z: number): number
+local function proj(axes: { number }, at: number, h: Solid.Half, x: number, y: number, z: number): number
 	return h.X * math.abs(f32(axes[at + 1] * x + axes[at + 2] * y + axes[at + 3] * z))
 		+ h.Y * math.abs(f32(axes[at + 4] * x + axes[at + 5] * y + axes[at + 6] * z))
 		+ h.Z * math.abs(f32(axes[at + 7] * x + axes[at + 8] * y + axes[at + 9] * z))
 end
 local function offset(a: Shape, b: Shape): (number, number, number)
-	local ax, ay, az = a.frame:GetComponents()
-	local bx, by, bz = b.frame:GetComponents()
-	return f32(ax - bx), f32(ay - by), f32(az - bz)
+	local p, q = a.solid, b.solid
+	return f32(p[1] - q[1]), f32(p[2] - q[2]), f32(p[3] - q[3])
 end
 local function overlaps(a: Shape, b: Shape): boolean
+	local at = a.solid
 	if a.radius and b.radius then
-		return (a.frame.Position - b.frame.Position).Magnitude <= a.radius + b.radius
+		return Solid.distance(at[1], at[2], at[3], b.solid[1], b.solid[2], b.solid[3]) <= a.radius + b.radius
 	elseif a.radius then
-		return (a.frame.Position - closest(b, a.frame.Position)).Magnitude <= a.radius
+		local x, y, z = at[1], at[2], at[3]
+		return Solid.distance(x, y, z, Solid.closest(b.solid, b.half, x, y, z)) <= a.radius
 	elseif b.radius then
 		return overlaps(b, a)
 	end
@@ -69,8 +67,10 @@ local function overlaps(a: Shape, b: Shape): boolean
 	return true
 end
 local function sphereBox(sph: Shape, box: Shape, dir: Vec): (number?, Vec?, Vec?)
-	local o, d, h = box.frame:PointToObjectSpace(sph.frame.Position), box.frame:VectorToObjectSpace(dir), box.half
-	local ox, oy, oz, dx, dy, dz, hx, hy, hz = o.X, o.Y, o.Z, d.X, d.Y, d.Z, h.X, h.Y, h.Z
+	local center, h = sph.solid, box.half
+	local ox, oy, oz = Solid.toLocal(box.solid, center[1], center[2], center[3])
+	local dx, dy, dz = Solid.turnToLocal(box.solid, dir.X, dir.Y, dir.Z)
+	local hx, hy, hz = h.X, h.Y, h.Z
 	local times = { 0, 1 }
 	local function add(ov: number, dv: number, hv: number)
 		if dv ~= 0 then
@@ -105,7 +105,7 @@ local function sphereBox(sph: Shape, box: Shape, dir: Vec): (number?, Vec?, Vec?
 			local t = (-bb - math.sqrt(disc)) / aa
 			if t >= t0 - 1e-7 and t <= t1 + 1e-7 and t >= 0 and t <= 1 then
 				local ctr = sph.frame.Position + dir * t
-				local pt = closest(box, ctr)
+				local pt = V.new(Solid.closest(box.solid, h, ctr.X, ctr.Y, ctr.Z))
 				local off = ctr - pt
 				if off.Magnitude > 0 then
 					return t, off.Unit, pt
@@ -115,26 +115,32 @@ local function sphereBox(sph: Shape, box: Shape, dir: Vec): (number?, Vec?, Vec?
 	end
 	return nil, nil, nil
 end
-local function contactSide(src: Shape, dst: Shape, pts: { Vec })
-	local corners: { Vec }, h, dh = {}, src.half, dst.half
+local function contactSide(src: Shape, dst: Shape, pts: { number })
+	local corners: { number }, h, target, dh = {}, src.half, dst.solid, dst.half
 	for x = -1, 1, 2 do
 		for y = -1, 1, 2 do
 			for z = -1, 1, 2 do
-				corners[#corners + 1] = src.frame * V.new(x * h.X, y * h.Y, z * h.Z)
+				local cx, cy, cz = Solid.toWorld(src.solid, x * h.X, y * h.Y, z * h.Z)
+				local at = #corners
+				corners[at + 1], corners[at + 2], corners[at + 3] = cx, cy, cz
 			end
 		end
 	end
-	for i, p in corners do
-		if (p - closest(dst, p)).Magnitude < 1e-4 then
-			pts[#pts + 1] = p
+	for i = 0, 7 do
+		local px, py, pz = corners[i * 3 + 1], corners[i * 3 + 2], corners[i * 3 + 3]
+		if Solid.distance(px, py, pz, Solid.closest(target, dh, px, py, pz)) < 1e-4 then
+			local at = #pts
+			pts[at + 1], pts[at + 2], pts[at + 3] = px, py, pz
 		end
-		for j = i + 1, #corners do
-			local df = bit32.bxor(i - 1, j - 1)
+		local ox, oy, oz = Solid.toLocal(target, px, py, pz)
+		for j = i + 1, 7 do
+			local df = bit32.bxor(i, j)
 			if df ~= 1 and df ~= 2 and df ~= 4 then
 				continue
 			end
-			local q = corners[j]
-			local o, d, near, far = dst.frame:PointToObjectSpace(p), dst.frame:VectorToObjectSpace(q - p), 0, 1
+			local ex, ey, ez = f32(corners[j * 3 + 1] - px), f32(corners[j * 3 + 2] - py), f32(corners[j * 3 + 3] - pz)
+			local dx, dy, dz = Solid.turnToLocal(target, ex, ey, ez)
+			local near, far = 0, 1
 			local function clip(ov: number, dv: number, hv: number)
 				if math.abs(dv) < 1e-8 then
 					if math.abs(ov) > hv + 1e-4 then
@@ -145,11 +151,13 @@ local function contactSide(src: Shape, dst: Shape, pts: { Vec })
 					near, far = math.max(near, math.min(a, b)), math.min(far, math.max(a, b))
 				end
 			end
-			clip(o.X, d.X, dh.X)
-			clip(o.Y, d.Y, dh.Y)
-			clip(o.Z, d.Z, dh.Z)
+			clip(ox, dx, dh.X)
+			clip(oy, dy, dh.Y)
+			clip(oz, dz, dh.Z)
 			if near <= far + 1e-7 then
-				pts[#pts + 1] = p + (q - p) * near
+				local t, at = f32(near), #pts
+				pts[at + 1], pts[at + 2], pts[at + 3] =
+					f32(px + f32(ex * t)), f32(py + f32(ey * t)), f32(pz + f32(ez * t))
 			end
 		end
 	end
@@ -209,49 +217,50 @@ local function cast(a: Shape, dir: Vec, b: Shape): (number?, Vec?, Vec?)
 	local norm = if normal < 0
 		then V.zero
 		else V.new(sign * axes[normal + 1], sign * axes[normal + 2], sign * axes[normal + 3])
-	local moved: Shape, pts: { Vec } = { frame = a.frame + dir * near, half = a.half }, {}
+	local frame, pts: { number } = a.frame + dir * near, {}
+	local moved: Shape = { frame = frame, half = a.half, solid = Solid.create(frame) }
 	contactSide(moved, b, pts)
 	contactSide(b, moved, pts)
 	assert(#pts > 0, "unsupported: unable to resolve box contact at this numeric precision")
-	local sum = V.zero
-	for _, p in pts do
-		sum += p
+	local x, y, z = 0, 0, 0
+	for at = 1, #pts, 3 do
+		x = f32(x + pts[at])
+		y = f32(y + pts[at + 1])
+		z = f32(z + pts[at + 2])
 	end
-	return near, norm, sum / #pts
+	local total = #pts // 3
+	return near, norm, V.new(x / total, y / total, z / total)
 end
 local function ray(a: Shape, dir: Vec, b: Shape): (number?, Vec?, Vec?)
 	if b.radius then
 		return cast(a, dir, b)
 	end
-	local o, d, h, near, far, norm =
-		b.frame:PointToObjectSpace(a.frame.Position),
-		b.frame:VectorToObjectSpace(dir),
-		b.half,
-		-math.huge,
-		math.huge,
-		V.zero
-	local function slab(ov: number, dv: number, hv: number, ax: Vec): boolean
+	local origin, h = a.solid, b.half
+	local ox, oy, oz = Solid.toLocal(b.solid, origin[1], origin[2], origin[3])
+	local dx, dy, dz = Solid.turnToLocal(b.solid, dir.X, dir.Y, dir.Z)
+	local near, far, nx, ny, nz = -math.huge, math.huge, 0, 0, 0
+	local function slab(ov: number, dv: number, hv: number, ax: number, ay: number, az: number): boolean
 		if dv == 0 then
 			return math.abs(ov) <= hv
 		end
-		local t0, t1, face = (-hv - ov) / dv, (hv - ov) / dv, -ax
+		local t0, t1, sign = (-hv - ov) / dv, (hv - ov) / dv, -1
 		if t0 > t1 then
-			t0, t1, face = t1, t0, ax
+			t0, t1, sign = t1, t0, 1
 		end
 		if t0 > near then
-			near, norm = t0, face
+			near, nx, ny, nz = t0, sign * ax, sign * ay, sign * az
 		end
 		far = math.min(far, t1)
 		return near <= far
 	end
 	if
-		not (slab(o.X, d.X, h.X, V.xAxis) and slab(o.Y, d.Y, h.Y, V.yAxis) and slab(o.Z, d.Z, h.Z, V.zAxis))
+		not (slab(ox, dx, h.X, 1, 0, 0) and slab(oy, dy, h.Y, 0, 1, 0) and slab(oz, dz, h.Z, 0, 0, 1))
 		or near < 0
 		or near > 1
 	then
 		return nil, nil, nil
 	end
-	return near, b.frame:VectorToWorldSpace(norm), a.frame.Position + dir * near
+	return near, V.new(Solid.turnToWorld(b.solid, nx, ny, nz)), a.frame.Position + dir * near
 end
 
 return { overlaps = overlaps, cast = cast, ray = ray }

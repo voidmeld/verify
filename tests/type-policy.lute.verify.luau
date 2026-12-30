@@ -40,4 +40,11 @@ it("type policy rejects concrete nested and interpolated casts", function()
 	expect(ok):toBe(false)
 end)
 
+it("type policy reports every rule from one parse and refuses source that does not compile", function()
+	local found = Policy.inspect "--!nocheck\nlocal x: any = 1\nlocal y = x :: number"
+	expect(found):toEqual { explicitAny = { 2 }, casts = { 3 }, nonStrict = { 1 } }
+	expect(Policy.inspect "local many = 1"):toEqual { explicitAny = {}, casts = {}, nonStrict = {} }
+	expect(pcall(Policy.inspect, "local x = (")):toBe(false)
+end)
+
 return nil

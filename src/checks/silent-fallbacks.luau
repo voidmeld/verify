@@ -1,6 +1,7 @@
 --!strict
 
 local SourceScan = require "./source-scan"
+local Shape = require "../core/shape"
 
 export type Hit = { path: string, line: number, rule: string, snippet: string }
 export type Entry = { path: string, rule: string, snippet: string, disposition: "authored" | "pending", reason: string }
@@ -81,10 +82,7 @@ local function lintFile(path: string, contents: string, config: Config): { Hit }
 	if SourceScan.matchesAny(path, config.skipPaths) then
 		return hits
 	end
-	local fields: { [string]: boolean } = {}
-	for _, field in config.displayFields do
-		fields[field] = true
-	end
+	local fields = Shape.setOf(config.displayFields)
 	local teardown, inBlock, lineNumber, previous = SourceScan.matchesAny(path, config.teardownPaths), false, 0, ""
 	for raw in (contents .. "\n"):gmatch "([^\n]*)\n" do
 		lineNumber += 1

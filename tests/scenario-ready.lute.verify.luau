@@ -53,9 +53,7 @@ local function receiptOf(
 		viewport = viewport,
 		status = "done",
 		ok = true,
-		checkpoints = {
-			image("arrival", 1.5, imagePath, if ext == "png" then "image/png" else "image/jpeg"),
-		},
+		checkpoints = { image("arrival", 1.5, imagePath, if ext == "png" then "image/png" else "image/jpeg") },
 		recordings = { clip("arrival", "walk", clipPath, 4.2) },
 		checks = {
 			{ name = "zero_console_errors", ok = true, detail = "client=0 server=0" },

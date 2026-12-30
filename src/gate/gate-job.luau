@@ -43,16 +43,6 @@ local function bounded(text: string, limit: number): (string, boolean)
 	return if #text <= limit then text else tail(text, limit), #text > limit
 end
 
-local function toSet(list: { string }?): { [string]: boolean }
-	local set: { [string]: boolean } = {}
-	if list ~= nil then
-		for _, item in list do
-			set[item] = true
-		end
-	end
-	return set
-end
-
 local function must(ok: boolean, msg: string, level: number?)
 	if not ok then
 		error(msg, level or 4)
@@ -175,7 +165,7 @@ local function receive(doc: unknown, ctx: Context, bare: boolean): (Report?, str
 end
 
 local function census(declared: { string }, report: Report, p: Producer): string?
-	local wanted, present: { [string]: boolean }, extra: { string } = toSet(declared), {}, {}
+	local wanted, present: { [string]: boolean }, extra: { string } = Shape.setOf(declared), {}, {}
 	for _, r in report.results do
 		if present[r.id] then
 			table.insert(extra, r.id .. " (duplicate)")
@@ -201,7 +191,7 @@ end
 
 local function accounting(p: Producer, report: Report): string?
 	if p.kind == "tests" then
-		local sources = toSet(p.silent)
+		local sources = Shape.setOf(p.silent)
 		for _, r in report.results do
 			if r.source ~= nil then
 				sources[r.source] = true
@@ -395,7 +385,7 @@ local function refusedReuse(p: Producer, ctx: Context, reason: string): Built
 end
 
 return {
-	toSet = toSet,
+	toSet = Shape.setOf,
 	must = must,
 	locator = locator,
 	bounded = bounded,

@@ -22,6 +22,48 @@ local function sortedKeys<T>(map: { read [string]: T }): { string }
 	table.sort(keys)
 	return keys
 end
+local function setOf<T>(list: { T }?): { [T]: boolean }
+	local set: { [T]: boolean } = {}
+	for _, item in list or {} do
+		set[item] = true
+	end
+	return set
+end
+local function extend<T>(into: { T }, items: { T }?): { T }
+	for _, item in items or {} do
+		into[#into + 1] = item
+	end
+	return into
+end
+local function merge<V>(into: { [string]: V }, extra: { [string]: V }?): { [string]: V }
+	for key, value in extra or {} do
+		into[key] = value
+	end
+	return into
+end
+local function list(v: unknown): { unknown }
+	local out: { unknown } = {}
+	for _, item in if type(v) == "table" then v else {} do
+		out[#out + 1] = item
+	end
+	return out
+end
+local function fieldOf(v: unknown, key: unknown): unknown
+	for name, item in if type(v) == "table" then v else {} do
+		if name == key then
+			return item
+		end
+	end
+	return nil
+end
+local function startsWithAny(value: string, prefixes: { string }): boolean
+	for _, prefix in prefixes do
+		if string.sub(value, 1, #prefix) == prefix then
+			return true
+		end
+	end
+	return false
+end
 local function finite(v: unknown): boolean
 	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
@@ -163,6 +205,12 @@ local function nonnegativeNumber(v: unknown, label: string): number
 	return checkedNumber(v)
 end
 return {
+	setOf = setOf,
+	extend = extend,
+	merge = merge,
+	list = list,
+	fieldOf = fieldOf,
+	startsWithAny = startsWithAny,
 	ensure = ensure,
 	nonemptyText = nonemptyText,
 	positiveInteger = positiveInteger,

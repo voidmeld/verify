@@ -71,7 +71,7 @@ Line-delimited JSON input log (header `{"format":"verify-input-log","version":2}
 Source: [src/scenario/player.luau](../../src/scenario/player.luau).
 `keyboard`, `gamepad`, `tap`, `click`, `drag`, `scroll`, `stick`, `trigger`, `swipe`, `pinch`, `walk`, `act`, `waitForControl` (`Core.awaitValue`)
 
-Drives a `Device` (`{ key, touch, gamepad, mouse?, move?, wheel?, stick?, trigger?, finger? }`; see [`Roblox.inputHost.device`](roblox-fakes.md#input-drivers)) with `Clock` (`{ now, sleep }`). `drag`/`swipe`/`pinch` interpolate in `steps` (default 8). `walk` returns `true` or `false, index, reason` on first non-arriving leg; `act(target, face, interact)` returns `false` if `face` refuses. Negative/nonfinite durations or missing device methods raise; errors propagate after release.
+Drives a `Device` (`{ key, touch, gamepad, mouse?, move?, wheel?, stick?, trigger?, finger? }`; see [`Roblox.inputHost.device`](roblox-input.md#input-drivers)) with `Clock` (`{ now, sleep }`). `drag`/`swipe`/`pinch` interpolate in `steps` (default 8). `walk` returns `true` or `false, index, reason` on first non-arriving leg; `act(target, face, interact)` returns `false` if `face` refuses. Negative/nonfinite durations or missing device methods raise; errors propagate after release.
 
 ### `Scenario.input`
 

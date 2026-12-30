@@ -21,12 +21,10 @@ local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
 export type Identity = Identity.Identity
-export type Options = {
+type Launch = {
 	finalCapture: boolean?,
 	players: number?,
 	place: string?,
-	code: string,
-	runner: boolean?,
 	worker: string?,
 	attach: Attach.Options?,
 	context: ("Server" | "Client")?,
@@ -34,24 +32,15 @@ export type Options = {
 	mcpExecutable: string?,
 	deadlineSeconds: number?,
 	directory: string?,
+}
+export type Options = Launch & {
+	code: string,
+	runner: boolean?,
 	progressFile: string?,
 	identity: Identity?,
 	device: string?,
 }
-export type HostOptions = {
-	finalCapture: boolean?,
-	players: number?,
-	place: string?,
-	worker: string?,
-	attach: Attach.Options?,
-	context: ("Server" | "Client")?,
-	studioExecutable: string?,
-	mcpExecutable: string?,
-	deadlineSeconds: number?,
-	directory: string?,
-	capabilities: { string },
-	codeForBatch: (Core.PlanBatch) -> string,
-}
+export type HostOptions = Launch & { capabilities: { string }, codeForBatch: (Core.PlanBatch) -> string }
 
 local fault = Common.fault
 

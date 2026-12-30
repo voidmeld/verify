@@ -3,6 +3,7 @@
 local Datatypes = require "./datatypes"
 local Names = require "./datatypes/names"
 local Enum = require "./datatypes/enum"
+local Float = require "./datatypes/float"
 local UDim = require "./datatypes/udim"
 
 export type Vector = { X: number, Y: number }
@@ -47,6 +48,14 @@ local function vector(value: unknown): Vector
 	return { X = number(valueFields.X), Y = number(valueFields.Y) }
 end
 
+local function isVector(value: unknown, x: number, y: number): boolean
+	if Names.of(value) ~= "Vector2" then
+		return false
+	end
+	local known = Names.fields(value)
+	return known.X == Float.f32(x) and known.Y == Float.f32(y)
+end
+
 local function dimension(value: unknown): Dimension
 	local valueFields = fields(value, "UDim")
 	return { Scale = number(valueFields.Scale), Offset = number(valueFields.Offset) }
@@ -62,6 +71,15 @@ local function font(value: unknown): Font
 	return { Family = string(valueFields.Family), Weight = valueFields.Weight, Style = valueFields.Style }
 end
 
+local function enumText(value: unknown, fallback: string): string
+	if value == nil then
+		return fallback
+	elseif Enum.isItem(value) then
+		return string(Names.fields(value)[1])
+	end
+	return tostring(value):match "([^%.]+)$" or fallback
+end
+
 local function enumName(value: unknown, family: string): string
 	assert(Enum.isItem(value) and Enum.enumType(value) == family, "expected Enum." .. family)
 	return string(Names.fields(value)[1])
@@ -72,8 +90,10 @@ return {
 	number = number,
 	string = string,
 	vector = vector,
+	isVector = isVector,
 	dimension = dimension,
 	dimensions = dimensions,
 	font = font,
 	enumName = enumName,
+	enumText = enumText,
 }

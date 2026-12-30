@@ -2,6 +2,7 @@
 
 local Names = require "./datatypes/names"
 local Types = require "./environment-types"
+local Shape = require "../core/shape"
 
 type Instance = Types.Instance
 type Object = Types.Object
@@ -52,14 +53,7 @@ local function nameOf(state: State): string
 end
 
 local function tagsOf(state: State): { string }
-	local tags: { string } = {}
-	if state.tags ~= nil then
-		for tag in state.tags do
-			table.insert(tags, tag)
-		end
-		table.sort(tags)
-	end
-	return tags
+	return Shape.sortedKeys(state.tags or {})
 end
 
 local function declareExtra(state: State, key: string)
@@ -89,7 +83,9 @@ local function create(newSignal: (initial: number?) -> Signal)
 
 	local function stateOf(object: unknown): State
 		local state = objectStates[object]
-		assert(state and state.owner == owner, "object must belong to this environment")
+		if state == nil or state.owner ~= owner then
+			error("object must belong to this environment", 0)
+		end
 		return state
 	end
 

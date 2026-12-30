@@ -6,6 +6,7 @@ local process = require "@std/process"
 local system = require "@std/system"
 local task = require "@std/task"
 local ExitStatus = require "./exit-status"
+local Shape = require "../core/shape"
 
 export type Fs = {
 	read: (path: string) -> string,
@@ -67,14 +68,7 @@ local runtime: Runtime = {
 			local settings: process.ProcessRunOptions =
 				{ cwd = if options then options.cwd else nil, stdio = nil, env = nil, timeout = nil }
 			if options and options.env then
-				local merged: { [string]: string } = {}
-				for k, v in process.env do
-					merged[k] = v
-				end
-				for k, v in options.env do
-					merged[k] = v
-				end
-				settings.env = merged
+				settings.env = Shape.merge(Shape.merge({}, process.env), options.env)
 			end
 			local ended = process.run(argv, settings)
 			return { ok = ended.ok, exitcode = ExitStatus.code(ended), stdout = ended.stdout, stderr = ended.stderr }

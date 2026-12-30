@@ -1,6 +1,7 @@
 --!strict
 
 local Names = require "./names"
+local Shape = require "../../core/shape"
 
 export type EnumItem = {
 	Name: string,
@@ -14,10 +15,7 @@ export type EnumFamily = {
 	FromValue: (self: EnumFamily, value: number) -> EnumItem?,
 	[string]: EnumItem,
 }
-export type Enums = {
-	GetEnums: (self: Enums) -> { EnumFamily },
-	[string]: EnumFamily,
-}
+export type Enums = { GetEnums: (self: Enums) -> { EnumFamily }, [string]: EnumFamily }
 export type ItemEntry = { name: string, value: number }
 export type Catalog = { [string]: { ItemEntry } }
 
@@ -141,12 +139,7 @@ end
 local function catalog(source: Catalog): Enums
 	local root: Fields = {}
 	local families: { EnumFamily } = {}
-	local names: { string } = {}
-	for name in source do
-		table.insert(names, name)
-	end
-	table.sort(names)
-	for _, name in names do
+	for _, name in Shape.sortedKeys(source) do
 		local fields: Fields = { [NAME] = name }
 		local family: EnumFamily = Names.make(FamilyKind, fields)
 		familyNames[family], familyNames[fields] = name, name

@@ -97,13 +97,7 @@ it("a hot-plugged virtual controller connects, takes primacy on pad input and di
 		W.m(env, s, "GetConnectedGamepads"),
 		s.PreferredInput,
 		(pcall(h.input.connectGamepad)),
-	}):toEqual {
-		{ "connected Enum.UserInputType.Gamepad1" },
-		true,
-		{ pad1 },
-		pref.KeyboardAndMouse,
-		false,
-	}
+	}):toEqual { { "connected Enum.UserInputType.Gamepad1" }, true, { pad1 }, pref.KeyboardAndMouse, false }
 	h.press "Nine"
 	expect({ kinds[2], s.PreferredInput }):toEqual { "Enum.UserInputType.Gamepad1", pref.Gamepad }
 	for _, down in { true, false } do

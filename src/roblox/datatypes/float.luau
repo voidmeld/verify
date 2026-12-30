@@ -35,7 +35,9 @@ local function shortest(value: number): string
 end
 
 local function coerce(value: unknown, position: number): number
-	if value == nil then
+	if type(value) == "number" then
+		return value
+	elseif value == nil then
 		return 0
 	end
 	local converted = tonumber(value)

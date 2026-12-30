@@ -76,10 +76,10 @@ See [typed local operations](../examples/experience.luau), [shared instance case
 
 `Roblox.multiplayer.server(context, options)` binds a server and 1–8 clients (`client-1`..`client-N` in join order) via a `RemoteEvent`, unique `runId`, authorization callback, and `armed` signal; clients call `multiplayer.client` with optional `capture`/`close`. Cleanup waits for client release acks; missing/failed cleanup fails the case. See [multiplayer example](../examples/multiplayer.luau).
 
-`Roblox.inputHost` declares `key`, `pointer`, `text`, `move`, `wheel`, `touch`, `gamepad`, `stick`, and `trigger` ([input drivers](api/roblox-fakes.md#input-drivers)):
+`Roblox.inputHost` declares `key`, `pointer`, `text`, `move`, `wheel`, `touch`, `gamepad`, `stick`, and `trigger` ([input drivers](api/roblox-input.md#input-drivers)):
 - `native()` uses `UserInputService:CreateVirtualInput()` (`nil` if unavailable); `screenCenter(guiObject)` returns screen pixels with top-bar inset; `backend.close()` releases held inputs.
 - `simulated(environment, { playerGui, inputService, layout, inset, library, read?, activationWindowSeconds? })` binds `GetGuiObjectsAtPosition`, `CreateVirtualInput`, `GetMouseLocation`, and `GetLastInputType` over rectangular ScreenGui geometry (left/right click, hover, repeated activation, Global/Sibling ordering, clipping, hidden/non-interactable ancestry). `InputObject` positions exclude GUI inset; mouse events include it; starts with warmed `MouseMovement` `Change` state. Closing cancels retained input and disconnects listeners.
-- Unmodeled interactions raise outside [input actions](api/roblox-fakes.md#input-actions-from-device-input); do not register a native input capability for simulated input.
+- Unmodeled interactions raise outside [input actions](api/roblox-input.md#input-actions-from-device-input); do not register a native input capability for simulated input.
 
 ## Benchmarks
 

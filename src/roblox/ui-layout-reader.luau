@@ -1,7 +1,6 @@
 --!strict
 
 local Environment = require "./environment"
-local Enum = require "./datatypes/enum"
 local List = require "./ui-list-layout"
 local Float = require "./datatypes/float"
 local Values = require "./ui-values"
@@ -86,22 +85,23 @@ end
 
 local function create(environment: Environment.Environment, options: Options): Reader
 	local originalRead: (Instance, string) -> unknown = options.read or environment.propertyOf
+	local isA, childWhichIsA, childrenOf = environment.isA, environment.childWhichIsA, environment.childrenOf
 	local function interactive(object: Instance): boolean
-		if object:IsA "GuiObject" then
+		if isA(object, "GuiObject") then
 			if originalRead(object, "Visible") == false then
 				return false
 			end
 			if
-				object:IsA "GuiButton"
+				isA(object, "GuiButton")
 				or originalRead(object, "Active") == true
 				or originalRead(object, "Selectable") == true
 			then
 				return true
 			end
-		elseif object:IsA "UIDragDetector" and originalRead(object, "Enabled") ~= false then
+		elseif isA(object, "UIDragDetector") and originalRead(object, "Enabled") ~= false then
 			return true
 		end
-		for _, child in object:GetChildren() do
+		for _, child in childrenOf(object) do
 			if interactive(child) then
 				return true
 			end
@@ -112,8 +112,8 @@ local function create(environment: Environment.Environment, options: Options): R
 		if
 			property == "Enabled"
 			and options.ignoreDecorativeWorldGui == true
-			and object:IsA "LayerCollector"
-			and not object:IsA "ScreenGui"
+			and isA(object, "LayerCollector")
+			and not isA(object, "ScreenGui")
 			and not interactive(object)
 		then
 			return false
@@ -121,24 +121,19 @@ local function create(environment: Environment.Environment, options: Options): R
 		return originalRead(object, property)
 	end
 	local function enum(object: Instance, property: string, fallback: string): string
-		local value = read(object, property)
-		local item = Enum.itemValue(value)
-		return if item
-			then item.Name
-			elseif value == nil then fallback
-			else tostring(value):match "([^%.]+)$" or fallback
+		return Values.enumText(read(object, property), fallback)
 	end
 	local function num(object: Instance, property: string, fallback: number): number
 		local value = read(object, property)
 		return if type(value) == "number" then value else fallback
 	end
 	local function growth(object: Instance): (boolean, boolean)
-		local automatic = if object:IsA "GuiObject" then enum(object, "AutomaticSize", "None") else "None"
+		local automatic = if isA(object, "GuiObject") then enum(object, "AutomaticSize", "None") else "None"
 		return automatic == "X" or automatic == "XY", automatic == "Y" or automatic == "XY"
 	end
 	local function textGrowth(object: Instance): (boolean, boolean)
 		local parent = object.Parent
-		if parent and parent:FindFirstChildWhichIsA "UIGridLayout" then
+		if parent and childWhichIsA(parent, "UIGridLayout") then
 			return false, false
 		end
 		return growth(object)
@@ -147,16 +142,16 @@ local function create(environment: Environment.Environment, options: Options): R
 		if options.component then
 			return options.component(object, "UIPadding", property)
 		end
-		local padding = object:FindFirstChildWhichIsA "UIPadding"
+		local padding = childWhichIsA(object, "UIPadding")
 		return if padding then read(padding, property) else nil
 	end
 	local function maximum(object: Instance): Vector?
-		local constraint = object:FindFirstChildWhichIsA "UISizeConstraint"
+		local constraint = childWhichIsA(object, "UISizeConstraint")
 		return if constraint then Values.vector(read(constraint, "MaxSize")) else nil
 	end
 
 	local function inset(object: Instance, rect: Rectangle): Rectangle
-		if not object:IsA "GuiObject" and not object:IsA "LayerCollector" then
+		if not isA(object, "GuiObject") and not isA(object, "LayerCollector") then
 			return rect
 		end
 		local padding = paddingValue(object, "PaddingLeft")
@@ -169,7 +164,7 @@ local function create(environment: Environment.Environment, options: Options): R
 				else dimension(Values.dimension(paddingValue(object, property)), extent, rect.scale)
 		end
 		local growsX, growsY = growth(object)
-		local scrolling = object:IsA "ScrollingFrame"
+		local scrolling = isA(object, "ScrollingFrame")
 		local x, width =
 			padded(rect.x, rect.width, pad("PaddingLeft", rect.width), pad("PaddingRight", rect.width), growsX)
 		local y, height =
@@ -235,8 +230,8 @@ local function create(environment: Environment.Environment, options: Options): R
 	end
 	local function shown(object: Instance): { Instance }
 		local children: { Instance } = {}
-		for _, child in object:GetChildren() do
-			if child:IsA "GuiObject" and read(child, "Visible") ~= false then
+		for _, child in childrenOf(object) do
+			if isA(child, "GuiObject") and read(child, "Visible") ~= false then
 				table.insert(children, child)
 			end
 		end

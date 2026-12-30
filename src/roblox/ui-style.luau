@@ -18,19 +18,18 @@ export type Controller = {
 	invalidate: (Instance?) -> (),
 	animating: (boolean?) -> boolean,
 }
-type Scope = { sheet: Instance?, root: Instance? }
+type Scope = { read sheet: Instance?, read root: Instance? }
+type Read = { read sheet: Instance?, read value: unknown }
 type Watch = { signal: Environment.Signal<()>, sheet: Instance?, value: unknown }
 type Animated = { property: string, phantom: string?, motion: Transition.Motion, dirty: number? }
+local NOTHING = {}
+local UNSTYLED: Scope = table.freeze { sheet = nil, root = nil }
+local DEFAULTED: Read = table.freeze { sheet = nil, value = nil }
 local PHANTOMS = { UIPadding = true, UICorner = true, UIStroke = true, UIGradient = true }
-local PAINTERS = { "UIGradient", "UICorner", "UIStroke" }
 local STYLE_MEMBERS: { [string]: boolean } = { Name = true, GuiState = true, Interactable = true }
 local WATCHED_MEMBERS = { "Name", "GuiState", "Interactable", "Parent", "Selector", "Priority", "StyleSheet" }
 
-local unsupported = Rules.unsupported
-
-local function paintsOnly(property: string): boolean
-	return property:match "Color3$" ~= nil or property:match "Transparency$" ~= nil
-end
+local unsupported, keyOf, paintsOnly = Rules.unsupported, Rules.keyOf, Transition.paintsOnly
 
 local function create(
 	env: Environment.Environment,
@@ -48,7 +47,7 @@ local function create(
 	local keptScopes = Values.weak<<Instance, Scope>>()
 	local dirtyScopes = Values.weak<<Instance, boolean>>()
 	local watches = Values.weak<<Instance, { [string]: Watch }>>()
-	local reads = Values.weak<<Instance, { [string]: { sheet: Instance?, value: unknown } }>>()
+	local reads = Values.weak<<Instance, { [string]: Read }>>()
 	local scopeRoots = Values.weak<<Instance, Instance>>()
 	local refresh: (boolean?) -> () = function() end
 	local observe: () -> () = function() end
@@ -57,16 +56,10 @@ local function create(
 	local pendingAt: number?, staleSince: number? = nil, nil
 	local frameScopes: { [Instance]: Scope }? = nil
 	local frameValues: { [Instance]: { [string]: Resolved } }? = nil
-	local frameStyled: { [Instance]: { [string]: { value: unknown } } }? = nil
+	local frameStyled: { [Instance]: { [string]: unknown } }? = nil
 	local frameMatches: Rules.Matches? = nil
 	local rules: Rules.Rules
 
-	local function isStyleNode(obj: Instance): boolean
-		return env.isA(obj, "StyleRule")
-			or env.isA(obj, "StyleSheet")
-			or env.isA(obj, "StyleLink")
-			or env.isA(obj, "StyleDerive")
-	end
 	local function hasTag(obj: Instance, tag: string): boolean
 		local p = previousTag
 		return if p and p.object == obj and p.tag == tag then p.present else env.hasTag(obj, tag)
@@ -163,30 +156,32 @@ local function create(
 	end
 	local function scope(obj: Instance): Instance?
 		local scopes = if #connections > 0 then keptScopes else frameScopes
-		local walked: { Instance }, found: Instance?, root: Instance?, cur: Instance? = {}, nil, nil, obj
+		local shared: Scope, cur: Instance?, last: Instance? = UNSTYLED, obj, nil
 		while cur do
 			local known = if scopes then scopes[cur] else nil
 			if known then
-				found, root = known.sheet, known.root
+				shared = known
 				break
 			end
-			table.insert(walked, cur)
-			found = Rules.linkedSheet(env, cur)
+			last = cur
+			local found = Rules.linkedSheet(env, cur)
 			if found then
-				scopeRoots[cur], root = found, cur
+				scopeRoots[cur], shared = found, { sheet = found, root = cur }
 				break
 			end
 			cur = env.parentOf(cur)
 		end
-		if scopes then
-			for _, visited in walked do
-				scopes[visited] = { sheet = found, root = root }
+		if scopes and last then
+			local visited: Instance? = obj
+			while visited do
+				scopes[visited] = shared
+				visited = if visited == last then nil else env.parentOf(visited)
 			end
 		end
-		if root then
-			dirtyScopes[root] = nil
+		if shared.root then
+			dirtyScopes[shared.root] = nil
 		end
-		return found
+		return shared.sheet
 	end
 	rules = Rules.create(env, {
 		properties = properties,
@@ -204,7 +199,7 @@ local function create(
 		end
 		local entries = values[obj] or {}
 		values[obj] = entries
-		local key = (prop or "") .. "|" .. (phantom or "")
+		local key = keyOf(prop, phantom)
 		local found = entries[key] or rules.resolve(obj, prop, phantom, frameMatches)
 		entries[key] = found
 		return found
@@ -220,7 +215,7 @@ local function create(
 			animated[obj] = nil
 			return nil, target
 		end
-		local timing, key = Transition.timing(resolved.transition), prop .. "|" .. (phantom or "")
+		local timing, key = Transition.timing(resolved.transition), keyOf(prop, phantom)
 		local entries = animated[obj] or {}
 		animated[obj] = entries
 		local entry: Animated? = entries[key]
@@ -271,7 +266,7 @@ local function create(
 		end
 		local observed = env.observe(function(event: Environment.Event)
 			local obj, op = event.object, event.operation
-			if isStyleNode(obj) then
+			if Rules.isStyleNode(env, obj) then
 				invalidate(obj)
 			elseif
 				op == "setParent"
@@ -290,7 +285,7 @@ local function create(
 		end)
 		local writes = env.onMemberWrite(WATCHED_MEMBERS, function(obj: Instance)
 			if env.isAlive(obj) then
-				if isStyleNode(obj) then
+				if Rules.isStyleNode(env, obj) then
 					invalidate(obj)
 				else
 					mark(obj, nil, true)
@@ -330,16 +325,28 @@ local function create(
 			end
 			return value
 		end
+		local scopes = if #connections > 0 then keptScopes else frameScopes
+		if scopes and scopes[obj] == UNSTYLED then
+			local own = env.authoredOf(obj, prop)
+			local read = reads[obj] or {}
+			animated[obj], reads[obj] = nil, read
+			if read[prop] == nil then
+				read[prop], dirtyReads[obj] = DEFAULTED, true
+			end
+			return own
+		end
 		local memo = frameStyled
-		local remembered = if memo and memo[obj] then memo[obj][prop] else nil
+		local values = if memo then memo[obj] else nil
+		local remembered = if values then values[prop] else nil
 		if remembered ~= nil then
-			return if env.isPropertyModified(obj, prop) then env.propertyOf(obj, prop) else remembered.value
+			local own, modified = env.authoredOf(obj, prop)
+			return if modified then own elseif remembered == NOTHING then nil else remembered
 		end
 		local _, value = animatedValue(obj, prop, nil)
 		if memo ~= nil then
 			local entries = memo[obj] or {}
 			memo[obj] = entries
-			entries[prop] = { value = value }
+			entries[prop] = if value == nil then NOTHING else value
 		end
 		local read = reads[obj] or {}
 		reads[obj] = read
@@ -350,11 +357,8 @@ local function create(
 				observe()
 			end
 		end
-		return if env.isPropertyModified(obj, prop) then env.propertyOf(obj, prop) else value
-	end
-
-	local function affectsGeometry(entry: Animated, obj: Instance): boolean
-		return not paintsOnly(entry.property) and not table.find(PAINTERS, entry.phantom or obj.ClassName)
+		local own, modified = env.authoredOf(obj, prop)
+		return if modified then own else value
 	end
 
 	return {
@@ -418,7 +422,7 @@ local function create(
 				if props == nil then
 					continue
 				end
-				if not env.isAlive(obj) or env.signalOf(obj, "StyledPropertiesChanged").connections() == 0 then
+				if not env.isAlive(obj) or env.listenersOf(obj, "StyledPropertiesChanged") == 0 then
 					reads[obj] = nil
 				else
 					local changed = false
@@ -428,8 +432,8 @@ local function create(
 							dirtyReads[obj] = true
 							error(resolved, 0)
 						end
-						if resolved.sheet ~= r.sheet or resolved.value ~= r.value then
-							r.sheet, r.value, changed = resolved.sheet, resolved.value, true
+						if resolved.sheet ~= r.sheet or r ~= DEFAULTED and resolved.value ~= r.value then
+							props[prop], changed = { sheet = resolved.sheet, value = resolved.value }, true
 						end
 					end
 					if changed and env.isA(obj, "GuiObject") then
@@ -472,13 +476,16 @@ local function create(
 		invalidate = invalidate,
 		animating = function(geometryOnly: boolean?): boolean
 			for entry, obj in pairs(stale) do
-				if not geometryOnly or affectsGeometry(entry, obj) then
+				if not geometryOnly or Transition.affectsGeometry(entry.property, entry.phantom or obj.ClassName) then
 					return true
 				end
 			end
 			local now = env.now()
 			for entry, obj in pairs(timed) do
-				if (not geometryOnly or affectsGeometry(entry, obj)) and Transition.running(entry.motion, now) then
+				if
+					(not geometryOnly or Transition.affectsGeometry(entry.property, entry.phantom or obj.ClassName))
+					and Transition.running(entry.motion, now)
+				then
 					return true
 				end
 			end

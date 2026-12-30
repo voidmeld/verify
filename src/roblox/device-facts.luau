@@ -1,11 +1,6 @@
 --!strict
 
-export type Shape = {
-	viewport: { number },
-	trim: { number }?,
-	notch: { number },
-	topbar: { number },
-}
+export type Shape = { viewport: { number }, trim: { number }?, notch: { number }, topbar: { number } }
 export type Profile = {
 	orientation: string?,
 	displaySize: "Small" | "Medium" | "Large",

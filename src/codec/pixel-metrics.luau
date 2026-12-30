@@ -17,13 +17,7 @@ export type SilhouetteOptions = {
 	read region: ControlTarget.Rect?,
 }
 export type Opening = { span: number, x: number, y: number, area: number }
-export type Silhouette = {
-	area: number,
-	detached: number,
-	gap: number,
-	enclosed: number,
-	openings: { Opening },
-}
+export type Silhouette = { area: number, detached: number, gap: number, enclosed: number, openings: { Opening } }
 export type FlashOptions = { read step: number?, read dark: number? }
 type Blob = { count: number, edge: { number }, open: boolean }
 

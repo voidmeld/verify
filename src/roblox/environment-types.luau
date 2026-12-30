@@ -3,10 +3,7 @@
 local Scheduler = require "./scheduler"
 local Vm = require "./value"
 
-export type Connection = {
-	Connected: boolean,
-	Disconnect: (self: Connection) -> (),
-}
+export type Connection = { Connected: boolean, Disconnect: (self: Connection) -> () }
 
 export type Signal<A... = ...unknown> = {
 	Connect: (self: Signal<A...>, handler: (A...) -> ()) -> Connection,
@@ -83,14 +80,9 @@ export type ClassSpec<P = { [string]: unknown }, M = { [string]: unknown }> = {
 	access: { [string]: "read" | "write" | "none" | "callback" }?,
 }
 
-export type DefineOptions = {
-	replace: boolean?,
-}
+export type DefineOptions = { replace: boolean? }
 
-export type Limits = {
-	attributeNameLength: number?,
-	attributeStringLength: number?,
-}
+export type Limits = { attributeNameLength: number?, attributeStringLength: number? }
 
 export type HandlerErrors = "collect" | "raise"
 
@@ -123,10 +115,7 @@ export type Event = {
 	value: unknown,
 }
 
-export type ObserveFilter = {
-	operations: { Operation }?,
-	members: { string }?,
-}
+export type ObserveFilter = { operations: { Operation }?, members: { string }? }
 
 export type CloneHook = (source: Instance, copy: Instance, remap: (Instance) -> Instance) -> ()
 export type CreateHook = (object: Object) -> ()
@@ -143,11 +132,7 @@ export type Facts = {
 	worldPivotSet: boolean?,
 }
 
-export type SignalHandle = {
-	fire: (...unknown) -> (),
-	connections: () -> number,
-	fires: () -> number,
-}
+export type SignalHandle = { fire: (...unknown) -> (), connections: () -> number, fires: () -> number }
 
 export type Environment = {
 	root: Instance,
@@ -188,6 +173,8 @@ export type Environment = {
 	isPropertyModified: (object: Instance, property: string) -> boolean,
 	descendantOrderOf: (ancestor: Instance, object: Instance) -> number?,
 	propertyOf: (object: Object, key: string) -> unknown,
+	storedOf: (object: Object, key: string) -> unknown,
+	authoredOf: (object: Instance, property: string) -> (unknown, boolean),
 	callbackContext: (object: Object, key: string) -> unknown,
 	method: (object: Object, name: string) -> InstanceMethod,
 	event: (object: Object, name: string) -> Signal,
@@ -231,6 +218,7 @@ export type Environment = {
 	connectionsOf: <A...>(signal: Signal<A...>) -> number,
 	firesOf: <A...>(signal: Signal<A...>) -> number,
 	connectionsOfInstance: (object: Instance) -> number,
+	listenersOf: (object: Instance, event: string) -> number,
 }
 
 export type Resolved = {

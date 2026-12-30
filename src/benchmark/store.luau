@@ -140,9 +140,7 @@ local function compare(baseline: Stored, candidate: Stored, opts: CompareOptions
 		end
 	end
 	table.sort(extra)
-	for _, name in extra do
-		table.insert(order, name)
-	end
+	Shape.extend(order, extra)
 	for _, name in order do
 		harness:case(name, function(ctx)
 			local bef, aft = bIdx[name], cIdx[name]

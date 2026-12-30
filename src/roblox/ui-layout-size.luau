@@ -48,6 +48,7 @@ end
 
 local function create(environment: Environment.Environment, reader: Reading.Reader, textBounds: Text.Bounds): Sizing
 	local read, enum, num = reader.read, reader.enum, reader.num
+	local childWhichIsA = environment.childWhichIsA
 	local bases = Values.weak<<Instance, Basis>>()
 	local keptSizes = Values.weak<<Instance, Kept>>()
 	local measurements: { [Instance]: { Known } }? = nil
@@ -73,7 +74,7 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 
 	local function authoredRectangle(object: Instance, parent: Rectangle, widthOverride: number?): (Rectangle, number)
 		local authored = Values.dimensions(read(object, "Size"))
-		local modifier = object:FindFirstChildWhichIsA "UIScale"
+		local modifier = childWhichIsA(object, "UIScale")
 		local scale = parent.scale * (if modifier then num(modifier, "Scale", 1) else 1)
 		local sizeConstraint = enum(object, "SizeConstraint", "RelativeXY")
 		local function authoredExtent(unit: Values.Dimension, across: number, grows: boolean): number
@@ -85,7 +86,7 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 			authoredExtent(authored.X, if sizeConstraint == "RelativeYY" then parent.height else parent.width, autoX)
 		local height =
 			authoredExtent(authored.Y, if sizeConstraint == "RelativeXX" then parent.width else parent.height, autoY)
-		local constraint = object:FindFirstChildWhichIsA "UISizeConstraint"
+		local constraint = childWhichIsA(object, "UISizeConstraint")
 		if constraint then
 			local minimum = Values.vector(read(constraint, "MinSize"))
 			local maximum = Values.vector(read(constraint, "MaxSize"))
@@ -95,7 +96,7 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 		local factor = if parent.scale == 0 then 0 else scale / parent.scale
 		width = if widthOverride ~= nil then widthOverride else width * factor
 		height *= factor
-		local aspect = object:FindFirstChildWhichIsA "UIAspectRatioConstraint"
+		local aspect = childWhichIsA(object, "UIAspectRatioConstraint")
 		if aspect then
 			local ratio = num(aspect, "AspectRatio", 1)
 			refuseIf(ratio <= 0 or ratio >= math.huge, aspect, "invalid aspect ratio")
@@ -162,7 +163,7 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 			return total * scale
 		end
 		local paddingX, paddingY = paddingOf(Reading.PAD_X), paddingOf(Reading.PAD_Y)
-		local constraint = object:FindFirstChildWhichIsA "UISizeConstraint"
+		local constraint = childWhichIsA(object, "UISizeConstraint")
 		local minimum = if constraint then Values.vector(read(constraint, "MinSize")) else nil
 		local maximum = if constraint then Values.vector(read(constraint, "MaxSize")) else nil
 		local function around(width: number, height: number): (number, number)
@@ -187,7 +188,7 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 			return result
 		end
 		local content = reader.content(object, parent, rect)
-		local grid = object:FindFirstChildWhichIsA "UIGridLayout"
+		local grid = childWhichIsA(object, "UIGridLayout")
 		if grid then
 			refuseIf(scaledPadding, object, "AutomaticSize with scaled padding around a grid")
 			local cell = Values.dimensions(read(grid, "CellSize"))
@@ -197,7 +198,7 @@ local function create(environment: Environment.Environment, reader: Reading.Read
 			local measured = Grid.measure(grid, content, read)
 			return stretch(rect, around(measured.width, measured.height))
 		end
-		local list = object:FindFirstChildWhichIsA "UIListLayout"
+		local list = childWhichIsA(object, "UIListLayout")
 		local horizontal = list ~= nil and enum(list, "FillDirection", "Vertical") == "Horizontal"
 		local wraps = list ~= nil and read(list, "Wraps") == true
 		local children = reader.shown(object)

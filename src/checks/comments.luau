@@ -8,6 +8,7 @@ local Walk = require "./walk"
 local Text = require "./comment-text"
 local Repository = require "./repository"
 local SourceScan = require "./source-scan"
+local Chunk = require "../lute/chunk"
 
 type Removal = { start: number, finish: number }
 export type Config = {
@@ -21,6 +22,26 @@ export type Config = {
 	write: boolean?,
 }
 
+local function onlyAllowed(source: string, patterns: { string }): boolean
+	local cursor = 1
+	while true do
+		local at = string.find(source, "--", cursor, true)
+		if at == nil then
+			return (Chunk.check(source))
+		end
+		local finish = (string.find(source, "\n", at, true) or #source + 1) - 1
+		local comment = string.sub(source, at, finish)
+		if
+			at > 1 and string.byte(source, at - 1) ~= 10
+			or string.sub(comment, 3, 3) == "["
+			or not SourceScan.matchesAny(comment, patterns)
+		then
+			return false
+		end
+		cursor = finish + 1
+	end
+end
+
 local function check(config: Config): { string }
 	local patterns: { string } = config.allowed or {}
 	local findings: { string } = {}
@@ -31,6 +52,9 @@ local function check(config: Config): { string }
 		end
 		seen[path] = true
 		local text = fs.readFileToString(path)
+		if onlyAllowed(text, patterns) then
+			return
+		end
 		local parsed, walk = parser.parse(text), visitor.create()
 		local removals: { Removal } = {}
 		local offsets: { [number]: boolean } = {}
