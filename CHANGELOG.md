@@ -3,10 +3,10 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.33.0
 
-- Faster and lighter simulated UI layout, font loading, text measurement, spatial queries, `Checks.noAny` and `Checks.comments`, with unchanged results. Added `Lute.typePolicy.inspect` and environment `storedOf`, `authoredOf` and `listenersOf`.
-- Split `docs/api/core.md` and `docs/api/roblox-fakes.md` into topic pages; old anchors remain.
+- Faster and lighter simulated UI layout, font loading, text measurement, spatial queries, `Checks.noAny` and `Checks.comments`, with unchanged results. Added `manualFrames` frame-by-frame layout snapshots, `Lute.typePolicy.inspect` and environment `storedOf`, `authoredOf` and `listenersOf`.
+- Split `docs/api/core.md` and `docs/api/roblox-fakes.md` into topic pages (0 bloat ratchets repo-wide); old anchors remain.
 
 ## 0.32.1
 
