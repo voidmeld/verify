@@ -7,6 +7,7 @@ local net = require "@std/net"
 local Verify, Lute = require "../src/core", require "../src/lute"
 local OpenCloud, Wire = require "../src/lute/open-cloud", require "../src/lute/wire"
 local Channel, CF = require "../src/roblox/report-channel", require "./lib/cloud-fixture"
+local has = require("./lib/record").has
 local PATH, SECRET, INPUT_PATH = CF.PATH, CF.SECRET, CF.INPUT_PATH
 local answer, report, runIdOf, complete = CF.answer, CF.report, CF.runIdOf, CF.complete
 local fake, count, makeCall, bundled, pathFor, work = CF.fake, CF.count, CF.makeCall, CF.bundled, CF.pathFor, CF.work
@@ -26,22 +27,11 @@ describe("Open Cloud published task and binary transfer", function()
 		}
 		local posted, polled = request(makeCall '{"script":"return 1"}', 10), request(makeCall(nil), 10)
 		local first, headers = seen[1].metadata, assert(seen[1].metadata.headers)
-		assert(
-			posted.status == "answered"
-				and posted.httpStatus == 200
-				and posted.body == "{}"
-				and first.method == "POST"
-				and first.body == '{"script":"return 1"}'
-				and headers["x-api-key"] == SECRET
-				and headers["Content-Type"] == "application/json"
-				and headers.Accept == "application/json"
-		)
-		assert(
-			polled.status == "answered"
-				and assert(seen[2].metadata.headers)["Content-Type"] == nil
-				and #asked == 2
-				and asked[2].purpose == "poll"
-		)
+		expect(posted):toEqual { status = "answered", httpStatus = 200, body = "{}" }
+		expect({ first.method, first.body }):toEqual { "POST", '{"script":"return 1"}' }
+		has(headers, { ["x-api-key"] = SECRET, ["Content-Type"] = "application/json", Accept = "application/json" })
+		expect(assert(seen[2].metadata.headers)["Content-Type"]):toBeNil()
+		expect({ polled.status, #asked, asked[2].purpose }):toEqual { "answered", 2, "poll" }
 		local raising = OpenCloud.transport {
 			headers = constant { ["x-api-key"] = SECRET },
 			fetch = function(): net.Response
@@ -59,28 +49,15 @@ describe("Open Cloud published task and binary transfer", function()
 		local taskFake, failing, slow = fake(), fake(), fake()
 		taskFake.states = { complete { '{"booted":true,"placeVersion":3}', "plain text", 7 } }
 		local outcome = OpenCloud.runTask(taskFake.options, { code = "return 'task'", runId = "boot-3" })
-		local decoded = Wire.record(outcome.values[1])
 		assert(
 			Wire.record(Wire.parse(taskFake.calls[1].body or "{}")).script == "return 'task'"
 				and taskFake.calls[1].url
 					== "https://apis.roblox.com/cloud/v2/universes/1/places/2/versions/3/luau-execution-session-tasks"
 		)
-		assert(
-			outcome.status == "returned"
-				and outcome.delivery == "answered"
-				and outcome.runId == "boot-3"
-				and outcome.state == "COMPLETE"
-				and #outcome.results == 3
-				and outcome.results[1] == '{"booted":true,"placeVersion":3}'
-		)
-		assert(
-			decoded.booted == true
-				and decoded.placeVersion == 3
-				and outcome.values[2] == "plain text"
-				and outcome.values[3] == 7
-				and outcome.logs == "boot ok\ncase done"
-				and assert(outcome.handle).binding == "caller"
-		)
+		has(outcome, { status = "returned", delivery = "answered", runId = "boot-3", state = "COMPLETE" })
+		expect({ #outcome.results, outcome.results[1] }):toEqual { 3, '{"booted":true,"placeVersion":3}' }
+		expect(outcome.values):toEqual { { booted = true, placeVersion = 3 }, "plain text", 7 }
+		expect({ outcome.logs, assert(outcome.handle).binding }):toEqual { "boot ok\ncase done", "caller" }
 		failing.states =
 			{ answer(200, { path = PATH, state = "FAILED", error = { code = "SCRIPT_ERROR", message = "boom" } }) }
 		local failed = OpenCloud.runTask(failing.options, { code = "error 'x'", runId = "boot-f" })
@@ -125,25 +102,21 @@ describe("Open Cloud published task and binary transfer", function()
 			end,
 		}
 		local path = OpenCloud.uploadInput(self.options, "in\0")
-		assert(
-			path == INPUT_PATH
-				and Wire.record(Wire.parse(assert(seen[1].body))).size == 3
-				and seen[2].method == "PUT"
-				and seen[2].body == "in\0"
-				and assert(seen[2].headers)["Content-Type"] == "application/octet-stream"
-				and assert(seen[2].headers)["x-api-key"] == nil
-		)
+		local signed = assert(seen[2].headers)
+		expect({ path, Wire.record(Wire.parse(assert(seen[1].body))).size }):toEqual { INPUT_PATH, 3 }
+		expect({ seen[2].method, seen[2].body, signed["Content-Type"] }):toEqual {
+			"PUT",
+			"in\0",
+			"application/octet-stream",
+		}
+		expect(signed["x-api-key"]):toBeNil()
 		local out = OpenCloud.runTask(
 			self.options,
 			{ runId = "binary", code = "return result", binaryInput = path, enableBinaryOutput = true }
 		)
 		local sub = Wire.record(Wire.parse(assert(seen[3].body)))
-		assert(
-			sub.binaryInput == path
-				and sub.enableBinaryOutput == true
-				and out.binaryOutput == "out\0"
-				and assert(seen[5].headers)["x-api-key"] == nil
-		)
+		has(sub, { binaryInput = path, enableBinaryOutput = true })
+		expect({ out.binaryOutput, assert(seen[5].headers)["x-api-key"] }):toEqual { "out\0" }
 		expect(out.values):toEqual { 123 }
 	end)
 end)
@@ -170,12 +143,7 @@ describe("Open Cloud bundle host", function()
 				)),
 			}
 		end)
-		local fixture: Lute.CloudGroup = {
-			id = "fixture",
-			paths = { "sample.luau" },
-			proof = { source = "sample", ids = "case", seconds = 1, bytes = 1 },
-		}
-		local batches: { Lute.CloudBatch } = { { commit = "rev", groups = { fixture } } }
+		local batches: { Lute.CloudBatch } = { { commit = "rev", groups = { CF.group("fixture", 1, 1) } } }
 		local results = Lute.cloudChecks.dispatch(
 			run,
 			{ { placeId = "2", versionId = "3" } },
@@ -187,13 +155,8 @@ describe("Open Cloud bundle host", function()
 				assert(index == 1 and assert(res.outcome.report).failed == 1)
 			end
 		)
-		assert(
-			received == 1
-				and results[1].outcome.runId == "checks-1"
-				and #results[1].attempts == 1
-				and count(self, "upload") == 1
-				and count(self, "submit") == 1
-		)
+		expect({ received, results[1].outcome.runId, #results[1].attempts }):toEqual { 1, "checks-1", 1 }
+		expect({ count(self, "upload"), count(self, "submit") }):toEqual { 1, 1 }
 	end)
 
 	it("tracks unresolved handles per place, rotates versions and shares the rolling rate budget", function()
@@ -206,13 +169,8 @@ describe("Open Cloud bundle host", function()
 			return answer(200, { path = pathFor(call), state = "PROCESSING" })
 		end)
 		local pending = runSlow(work(20))
-		assert(
-			#pending == 20
-				and pending[1].outcome.status == "timed_out"
-				and polls[201] - polls[1] >= 60
-				and not pcall(runSlow, work(1))
-				and count(slow, "submit") == 20
-		)
+		assert(polls[201] - polls[1] >= 60 and not pcall(runSlow, work(1)))
+		expect({ #pending, pending[1].outcome.status, count(slow, "submit") }):toEqual { 20, "timed_out", 20 }
 		local self, id, times: { number }, places: { string } = fake(), "", {}, {}
 		local run = bundled(self, function(call)
 			local p = pathFor(call)
@@ -225,20 +183,12 @@ describe("Open Cloud bundle host", function()
 			return complete({ report(id, "case", id ~= "r3") }, p)
 		end)
 		local results = run(work(6))
-		assert(
-			count(self, "input") == 1
-				and count(self, "upload") == 1
-				and count(self, "submit") == 6
-				and count(self, "logs") == 1
-		)
+		expect({ count(self, "input"), count(self, "upload") }):toEqual { 1, 1 }
+		expect({ count(self, "submit"), count(self, "logs") }):toEqual { 6, 1 }
 		expect({ places, times }):toEqual { { "2", "4", "2", "4", "2", "4" }, { 0, 0, 0, 0, 0, 60 } }
 		for i, res in results do
-			assert(
-				#res.attempts == 1
-					and res.outcome.runId == "r" .. i
-					and res.outcome.passed == (i ~= 3)
-					and assert(res.outcome.report).total == 1
-			)
+			has(res.outcome, { runId = "r" .. i, passed = i ~= 3 })
+			expect({ #res.attempts, assert(res.outcome.report).total }):toEqual { 1, 1 }
 		end
 		expect(results[3].outcome.logs):toContain "case done"
 		for _, sent in self.calls do
@@ -313,12 +263,8 @@ describe("Open Cloud bundle host", function()
 			return complete({ report("r1", "case", true) }, pathFor(call))
 		end)
 		local rec = runBlip(timed)[1]
-		assert(
-			rec.outcome.passed
-				and count(pollBlip, "submit") == 1
-				and count(pollBlip, "poll") == 2
-				and Wire.record(Wire.parse(assert(pollBlip.calls[3].body))).timeout == "300s"
-		)
+		expect({ rec.outcome.passed, count(pollBlip, "submit"), count(pollBlip, "poll") }):toEqual { true, 1, 2 }
+		expect(Wire.record(Wire.parse(assert(pollBlip.calls[3].body))).timeout):toBe "300s"
 		local vFake, dup, badCap, over = fake(), work(2), work(1), work(1)
 		local runV = bundled(vFake, vFake.submit)
 		dup.batches[2].runId, badCap.batches[1].requires, over.timeoutSeconds = "r1", { "native-physics" }, 301

@@ -1,8 +1,6 @@
 --!strict
 
-local Brief = require "../brief"
-
-local constant = Brief.constant
+local constant = require("../brief").constant
 
 local Benchmark = require "../../src/benchmark"
 

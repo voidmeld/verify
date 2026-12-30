@@ -7,6 +7,7 @@ local json = require "@std/json"
 local Verify, Plan, Lute = require "../src/core", require "../src/core/plan", require "../src/lute"
 local Platform, Wire = require "../src/lute/platform", require "../src/lute/wire"
 local Channel, CF = require "../src/roblox/report-channel", require "./lib/cloud-fixture"
+local has = require("./lib/record").has
 local UUID, PATH, INPUT = CF.UUID, CF.PATH, CF.INPUT
 local frozen, allow, answer, report, runIdOf, complete =
 	CF.frozen, CF.allow, CF.answer, CF.report, CF.runIdOf, CF.complete
@@ -31,19 +32,11 @@ describe("Open Cloud execution", function()
 		assert(assert(out.handle).path == PATH and out.logs == "boot ok\ncase done" and assert(out.report).passed == 1)
 		assert(out.timing.polls >= 1 and out.timing.submitSeconds ~= nil)
 		local sub = self.calls[1]
-		assert(
-			sub.url == "https://apis.roblox.com/cloud/v2/universes/1/places/2/versions/3/luau-execution-session-tasks"
-				and sub.method == "POST"
-				and #sub.digest == 64
-				and runIdOf(sub) == "run-1"
-		)
+		local url = "https://apis.roblox.com/cloud/v2/universes/1/places/2/versions/3/luau-execution-session-tasks"
+		expect({ sub.url, sub.method, #sub.digest, runIdOf(sub) }):toEqual { url, "POST", 64, "run-1" }
 		local failed = session(fake("case", false)).run(INPUT)
-		assert(
-			failed.state == "COMPLETE"
-				and failed.status == "returned"
-				and not failed.passed
-				and assert(failed.report).failed == 1
-		)
+		has(failed, { state = "COMPLETE", status = "returned", passed = false })
+		expect(assert(failed.report).failed):toBe(1)
 		for _, state in { "FAILED", "CANCELLED" } do
 			local f = fake()
 			f.states = { answer(200, { path = PATH, state = state, error = { code = "INTERNAL", message = "boom" } }) }
@@ -79,13 +72,8 @@ describe("Open Cloud execution", function()
 			local self = fake()
 			self.submit = constant(row.ex)
 			local out = session(self).run(INPUT)
-			assert(
-				out.delivery == row.del
-					and not out.passed
-					and out.handle == nil
-					and count(self, "submit") == 1
-					and count(self, "poll") == 0
-			)
+			assert(out.delivery == row.del and not out.passed and out.handle == nil)
+			expect({ count(self, "submit"), count(self, "poll") }):toEqual { 1, 0 }
 		end
 		local hung = fake()
 		hung.options.request = function(): Lute.OpenCloudExchange
@@ -288,14 +276,9 @@ describe("Open Cloud execution", function()
 		self.states = { complete { "alpha", "beta" } }
 		local code = "return { 'alpha', 'beta' }"
 		local out = session(self).run { code = code, runId = "task-a", requires = nil, binding = "caller" }
-		assert(
-			Wire.record(Wire.parse(self.calls[1].body or "{}")).script == code
-				and out.binding == "caller"
-				and out.status == "returned"
-				and not out.passed
-				and out.report == nil
-				and out.state == "COMPLETE"
-		)
+		expect(Wire.record(Wire.parse(self.calls[1].body or "{}")).script):toBe(code)
+		has(out, { binding = "caller", status = "returned", passed = false, state = "COMPLETE" })
+		expect(out.report):toBeNil()
 		assert(#assert(out.results) == 2 and assert(out.task).path == PATH and assert(out.handle).binding == "caller")
 		failFake.states =
 			{ answer(200, { path = PATH, state = "FAILED", error = { code = "SCRIPT_ERROR", message = "boom" } }) }
@@ -305,12 +288,8 @@ describe("Open Cloud execution", function()
 		split.states = { complete { "done" } }
 		local conn = session(split)
 		local sub = conn.submit { code = "return 'done'", runId = "task-c", requires = nil, binding = "caller" }
-		assert(
-			sub.status == "submitted"
-				and sub.delivery == "answered"
-				and assert(sub.handle).path == PATH
-				and #split.calls == 1
-		)
+		has(sub, { status = "submitted", delivery = "answered" })
+		expect({ assert(sub.handle).path, #split.calls }):toEqual { PATH, 1 }
 		local polled = conn.poll(assert(sub.handle))
 		assert(polled.status == "returned" and polled.logs == "" and count(split, "logs") == 0)
 		local logs = conn.logs(assert(sub.handle))

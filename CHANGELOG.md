@@ -3,6 +3,12 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.35.0
+
+- Added cloud-direct routing to `Lute.cloudChecks`: `portable` sorts specs by their static imports, `direct` and `selectDirect` build whole-spec groups without a parity registry, and `readTimings`, `serializeTimings` and `recordTimings` keep a timing cache that edits never make stale. New types: `Lute.CloudTiming`, `Lute.CloudTimings` and `Lute.CloudPortability`.
+- `partitionReports`, `reports` and `deliver` check a group with an empty case digest by structure: a whole spec with at least one case, each from that spec, correctly prefixed and unique. Groups with a digest keep the exact check.
+- Merged repeated type declarations and test fixtures; public type shapes are unchanged. New shared types: `Core.CaseSettings`, `Gate.RunSettings` and `Evidence.Terms`.
+
 ## 0.34.0
 
 - Added `Lute.cloudChecks.audit`, which sorts a cloud registry into `matched`, `stale`, `unenrolled` and `orphaned`, so an edited spec no longer falls back to local runs unnoticed.
@@ -540,30 +546,22 @@ Migration:
 
 ## 0.2.2
 
-- The Player host works on a Mac where Roblox keeps its idle tray Player running. That process takes the deep link
-  itself, so no new process appeared and every launch was refused. The launcher now adopts the one idle Player
-  when no new process appears within five seconds, reads each Player log it opened since the launch, and closes it.
+- The Player host works on a Mac where Roblox keeps its idle tray Player running. That process takes the deep link itself, so no new process appeared and every launch was refused. The launcher now adopts the one idle Player when no new process appears within five seconds, reads each Player log it opened since the launch, and closes it.
 
 ## 0.2.1
 
-- The command-line Player host no longer copies the Player's raw log into the run directory. A Player log can hold
-  account session details, and the report it needs is already extracted in memory. `Lute.player.run` still takes
-  `logPath` for a caller that asks for it.
+- The command-line Player host no longer copies the Player's raw log into the run directory. A Player log can hold account session details, and the report it needs is already extracted in memory. `Lute.player.run` still takes `logPath` for a caller that asks for it.
 
 ## 0.2.0
 
-- `Roblox.playerEntry` lets a published test place answer the Player host: `launch` reads the launch data the host
-  sent, and `run` runs the selected cases and emits the run-bound report. Each consumer wrote this parsing and
-  framing itself, so a place that missed one rule produced a report the host refused.
+- `Roblox.playerEntry` lets a published test place answer the Player host: `launch` reads the launch data the host sent, and `run` runs the selected cases and emits the run-bound report. Each consumer wrote this parsing and framing itself, so a place that missed one rule produced a report the host refused.
 
 ## 0.1.1
 
 - The package publishes the consumer skill (`.agents/skills/verify`).
-- `gate --rerun` reads an earlier outcome that contains `build` or `benchmark` producers. The
-  outcome parser accepted only `command`, `tests` and `native`, so such a gate could not rerun.
+- `gate --rerun` reads an earlier outcome that contains `build` or `benchmark` producers. The outcome parser accepted only `command`, `tests` and `native`, so such a gate could not rerun.
 
 ## 0.1.0
 
-- First versioned release. Verify is a `lute pkg` package: `pkg.luau` declares the package, and
-  consumers install it with `lute pkg install --vendor`.
+- First versioned release. Verify is a `lute pkg` package: `pkg.luau` declares the package, and consumers install it with `lute pkg install --vendor`.
 - Requires Lute `1.0.1-nightly.20261120` or newer.

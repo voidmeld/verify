@@ -150,40 +150,11 @@ local function create(catalog: Catalog?): Library
 	}
 end
 
-local library = create()
+local library: unknown = create()
+assert(type(library) == "table")
+local exports: { [string]: unknown } = { create = create }
+for name, member in library do
+	exports[tostring(name)] = member
+end
 
-return {
-	create = create,
-	Vector2 = library.Vector2,
-	Vector3 = library.Vector3,
-	Vector2int16 = library.Vector2int16,
-	Vector3int16 = library.Vector3int16,
-	CFrame = library.CFrame,
-	Ray = library.Ray,
-	Region3 = library.Region3,
-	RaycastParams = library.RaycastParams,
-	Random = library.Random,
-	DateTime = library.DateTime,
-	OverlapParams = library.OverlapParams,
-	Color3 = library.Color3,
-	BrickColor = library.BrickColor,
-	UDim = library.UDim,
-	UDim2 = library.UDim2,
-	Rect = library.Rect,
-	NumberRange = library.NumberRange,
-	NumberSequence = library.NumberSequence,
-	NumberSequenceKeypoint = library.NumberSequenceKeypoint,
-	ColorSequence = library.ColorSequence,
-	ColorSequenceKeypoint = library.ColorSequenceKeypoint,
-	Enum = library.Enum,
-	Font = library.Font,
-	TweenInfo = library.TweenInfo,
-	Content = library.Content,
-	FloatCurveKey = library.FloatCurveKey,
-	Path2DControlPoint = library.Path2DControlPoint,
-	typeName = library.typeName,
-	typeof = library.typeof,
-	enumType = library.enumType,
-	isAttributeType = library.isAttributeType,
-	readCFrame = library.readCFrame,
-}
+return Names.lens<<Library & { create: typeof(create) }>>()(exports)

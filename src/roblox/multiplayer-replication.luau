@@ -3,6 +3,7 @@ local Assembly = require "./multiplayer-assembly"
 local Environment = require "./environment"
 local Every = require "./every"
 local Tracking = require "./multiplayer-tracker"
+local Types = require "./place-types"
 
 type Instance = Environment.Instance
 export type Side = Tracking.Side
@@ -19,13 +20,8 @@ export type Hooks = {
 	push: (serverObject: Instance, member: string, value: unknown, stamp: number) -> (),
 	destroyedAt: (serverObject: Instance) -> number?,
 }
-export type Mirror = {
+export type Mirror = Types.Mapping & {
 	apply: (batch: { Operation }) -> (),
-	toServer: (Instance) -> Instance?,
-	toClient: (Instance) -> Instance?,
-	receivedByServer: (Instance) -> Instance?,
-	receivedByClient: (Instance) -> Instance?,
-	retired: (Instance) -> boolean,
 	pair: (server: Instance, client: Instance) -> (),
 	close: () -> (),
 }

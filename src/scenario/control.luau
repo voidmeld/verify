@@ -24,15 +24,14 @@ export type TouchDevice = {
 	read finger: ((number, number, number, Player.Phase) -> ())?,
 }
 export type Prompt = { read shown: boolean, read holdSeconds: number }
-export type Timing = {
+export type Pace = {
 	read clock: Wait.Ops,
-	read confirm: () -> boolean,
 	read timeoutSeconds: number?,
 	read confirmSeconds: number?,
-	read stillSeconds: number?,
 	read pollSeconds: number?,
 	read attempts: number?,
 }
+export type Timing = Pace & { read confirm: () -> boolean, read stillSeconds: number? }
 export type PressOptions =
 	{ read target: Target, read pointer: Pointer, read timing: Timing, read holdSeconds: number? }
 export type HoldOptions = {

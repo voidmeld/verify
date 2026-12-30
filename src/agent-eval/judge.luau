@@ -10,17 +10,8 @@ local Services = require "./services"
 
 export type Image = { label: string, path: string }
 export type Side = { arm: string, run: string, images: { Image } }
-export type Comparison = {
-	id: string,
-	task: string,
-	agent: string,
-	seed: number,
-	device: string,
-	deviceText: string,
-	brief: string,
-	a: Side,
-	b: Side,
-}
+type Subject = { id: string, task: string, agent: string, seed: number, device: string }
+export type Comparison = Subject & { deviceText: string, brief: string, a: Side, b: Side }
 export type Criterion = { id: string, description: string }
 export type Rubric = { criteria: { Criterion }, instructions: string? }
 export type Choice = "first" | "second" | "tie"
@@ -37,12 +28,7 @@ export type Presentation = {
 	verdict: Verdict?,
 	error: string?,
 }
-export type Judgment = {
-	id: string,
-	task: string,
-	agent: string,
-	seed: number,
-	device: string,
+export type Judgment = Subject & {
 	a: string,
 	b: string,
 	status: "judged" | "forfeit" | "skipped" | "failed",

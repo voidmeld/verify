@@ -5,6 +5,13 @@ local DeviceCatalog = require "./device-catalog"
 local Vm = require "./value"
 local Generator = require "../core/random"
 
+export type Mapping = {
+	toServer: (Instance) -> Instance?,
+	toClient: (Instance) -> Instance?,
+	receivedByServer: (Instance) -> Instance?,
+	receivedByClient: (Instance) -> Instance?,
+	retired: (Instance) -> boolean,
+}
 export type Chunk = () -> Vm.Value
 export type Instance = Environment.Instance
 export type Diagnostic = { kind: string, text: string, source: string }

@@ -3,6 +3,7 @@
 local Core = require "../core"
 local Cloud = require "./open-cloud"
 local Bundle = require "./cloud-bundle"
+local Direct = require "./cloud-direct"
 local Planner = require "./cloud-plan"
 local Wire = require "./wire"
 
@@ -13,6 +14,9 @@ export type Journey = Planner.Journey
 export type Registry = Planner.Registry
 export type Candidate = Planner.Candidate
 export type Audit = Planner.Audit
+export type Timing = Planner.Timing
+export type Timings = Planner.Timings
+export type Portability = Planner.Portability
 export type Build = Bundle.Options
 export type Project = Bundle.Project
 export type Plan = { batches: { Batch }, covered: { [string]: { Group } }, paths: { string } }
@@ -20,6 +24,7 @@ export type Partition = { valid: { [string]: Core.Report }, invalid: { [string]:
 export type Observation = { source: string, spec: string, journey: string?, report: Core.Report, seconds: number }
 type Results = { [string]: Observation }
 type Host = (Cloud.BundleInput) -> { Cloud.BatchResult }
+type Register = (Registry, string, string?, Core.Report, Observation, Observation, string) -> ()
 type Receive = (number, Cloud.BatchResult) -> ()
 
 local function trial(
@@ -85,15 +90,7 @@ local function observe(batch: Batch, report: Core.Report): Results
 	return results
 end
 
-local function upsert(
-	registry: Registry,
-	spec: string,
-	journey: string?,
-	localRun: Core.Report,
-	first: Observation,
-	second: Observation,
-	commit: string
-)
+local upsert: Register = function(registry, spec, journey, localRun, first, second, commit)
 	local name = journey or spec
 	assert(not name:find "%s" and name ~= "", "invalid cloud registration")
 	local baseline = Core.decode(localRun)
@@ -128,15 +125,7 @@ local function upsert(
 	registry[name] = { source = source, ids = Planner.signature(baseline, false), seconds = seconds, bytes = bytes }
 end
 
-local function register(
-	registry: Registry,
-	spec: string,
-	journey: string?,
-	localRun: Core.Report,
-	first: Observation,
-	second: Observation,
-	commit: string
-)
+local register: Register = function(registry, spec, journey, localRun, first, second, commit)
 	assert(not registry[journey or spec], "invalid or duplicate cloud registration")
 	upsert(registry, spec, journey, localRun, first, second, commit)
 end
@@ -164,13 +153,13 @@ local function partitionReports(batch: Batch, report: Core.Report, covered: { [s
 		assert(not seen[group.id], "missing or duplicate cloud group " .. group.id)
 		seen[group.id] = true
 		local part = parts[index]
-		local seconds = tonumber(env[group.id])
+		local seconds, mismatch = tonumber(env[group.id]), Direct.mismatch(group, part)
 		if not (seconds and seconds >= 0 and seconds < math.huge) then
 			invalid[group.id] = "invalid cloud duration for " .. group.id
 		elseif part.total == 0 then
 			invalid[group.id] = "missing or duplicate cloud group " .. group.id
-		elseif Planner.signature(part, false) ~= group.proof.ids then
-			invalid[group.id] = "unexpected cloud cases for " .. group.id
+		elseif mismatch then
+			invalid[group.id] = mismatch
 		else
 			part.environment = { commit = batch.commit, runtime = "roblox", runner = env.runner, runId = env.runId }
 			valid[group.id] = part
@@ -185,6 +174,19 @@ local function partitionReports(batch: Batch, report: Core.Report, covered: { [s
 		end
 	end
 	return { valid = valid, invalid = invalid }
+end
+
+local function recordTimings(timings: Planner.Timings, batch: Batch, report: Core.Report): number
+	local valid, count = partitionReports(batch, report).valid, 0
+	for _, group in batch.groups do
+		local part = valid[group.id]
+		if part and not group.journey then
+			local seconds = assert(tonumber(report.environment[group.id]))
+			timings[group.paths[1]] = { seconds = seconds, bytes = #Wire.encode(part) }
+			count += 1
+		end
+	end
+	return count
 end
 
 local function reports(batch: Batch, report: Core.Report, covered: { [string]: { Group } }?): { [string]: Core.Report }
@@ -212,7 +214,7 @@ local function deliver(batch: Core.PlanBatch, group: Group, report: Core.Report,
 		checked.executor == "cloud"
 			and checked.environment.commit == commit
 			and checked.total > 0
-			and Planner.signature(checked, false) == group.proof.ids,
+			and not Direct.mismatch(group, checked),
 		"wrong cloud worker report"
 	)
 	if group.cases then
@@ -301,4 +303,10 @@ return {
 	reports = reports,
 	partitionReports = partitionReports,
 	deliver = deliver,
+	portable = Direct.portable,
+	readTimings = Direct.readTimings,
+	serializeTimings = Direct.serializeTimings,
+	recordTimings = recordTimings,
+	direct = Direct.group,
+	selectDirect = Direct.select,
 }

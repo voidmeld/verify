@@ -6,25 +6,19 @@ local Services = require "./services"
 
 export type Usage = { input: number, cacheCreation: number, cacheRead: number, output: number }
 export type Status = "success" | "error" | "incomplete"
-export type Transcript = Result.Activity & {
+export type Transcript = Result.Activity & Result.SessionFacts & {
 	status: Status,
 	subtype: string?,
-	model: string?,
-	session: string?,
-	version: string?,
-	tools: { string },
-	mcpServers: { { name: string, status: string } },
 	reportedTurns: number?,
 	usage: Usage,
 	usageSource: "models" | "result" | "messages" | "none",
 	modelUsage: { [string]: Usage },
 	durationSeconds: number?,
 	toolNames: { [string]: number },
-	result: string?,
-	malformed: number,
 	events: number,
 	lastAt: number?,
 }
+export type Parse = (lines: { Services.Line }, decode: (string) -> unknown, onEvent: ((unknown) -> ())?) -> Transcript
 
 local RESULT_LIMIT = 4000
 local field, textOf, nonneg, finiteOf, items = Schema.field, Schema.textOf, Schema.nonneg, Schema.finiteOf, Schema.items

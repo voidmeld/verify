@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local throws = Brief.throws
+local throws = require("./brief").throws
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local json = require "@std/json"

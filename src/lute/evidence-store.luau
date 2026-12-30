@@ -15,21 +15,7 @@ export type SealOptions = {
 	directory: string?,
 	now: (() -> number)?,
 }
-export type ValidateOptions = {
-	from: Core.EvidenceSubject?,
-	runId: string?,
-	build: Evidence.ExpectedBuild?,
-	requireClean: boolean?,
-	required: { Evidence.Requirement },
-	store: Core.EvidenceSink?,
-	directory: string?,
-	now: (() -> number)?,
-	maxAgeSeconds: number?,
-	maxSkewSeconds: number?,
-	hosts: { string }?,
-	capabilities: { string }?,
-	attest: { [string]: Evidence.Attestation }?,
-}
+export type ValidateOptions = Evidence.Terms & { store: Core.EvidenceSink?, directory: string?, now: (() -> number)? }
 
 local DEFAULT_DIRECTORY = ".verify/evidence"
 

@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
+local constant = require("./brief").constant
 local manualClock = require "./lib/manual-clock"
 local Scenario = require "../src/lute/studio-scenario"
 local Sources = require "../src/lute/scenario-readback"

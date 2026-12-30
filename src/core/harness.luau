@@ -19,6 +19,7 @@ export type Context = Model.Context
 export type CaseRun = Model.CaseRun
 export type CaseOptions = Model.CaseOptions
 export type Selection = Model.Selection
+export type CaseSettings = Model.CaseSettings
 export type RunOptions = Model.RunOptions
 export type Harness = Model.Harness
 export type SyntheticOptions = Model.SyntheticOptions

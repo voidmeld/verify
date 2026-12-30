@@ -15,14 +15,8 @@ export type Fs = {
 	createDirectory: (path: string) -> (),
 	remove: (path: string) -> (),
 }
-export type ProcessResult = {
-	ok: boolean,
-	exitcode: number,
-	stdout: string,
-	stderr: string,
-	read signal: string?,
-	read timedOut: boolean?,
-}
+export type Exit = { ok: boolean, exitcode: number, stdout: string, stderr: string }
+export type ProcessResult = Exit & { read signal: string?, read timedOut: boolean? }
 export type RunOptions = { env: { [string]: string }?, cwd: string? }
 export type Process = {
 	arguments: { string },

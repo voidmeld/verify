@@ -17,17 +17,19 @@ local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
 export type StudioInfo = Dispatch.StudioInfo
-export type Options = {
-	authorize: (Request) -> Authorization,
-	studioId: string?,
-	match: ((StudioInfo) -> boolean)?,
+export type Link = {
 	transport: Transport?,
 	mcpExecutable: string?,
 	directory: string?,
-	mode: ("edit" | "play")?,
 	callSeconds: number?,
 	runSeconds: number?,
 	cleanupSeconds: number?,
+}
+export type Options = Link & {
+	authorize: (Request) -> Authorization,
+	studioId: string?,
+	match: ((StudioInfo) -> boolean)?,
+	mode: ("edit" | "play")?,
 	now: (() -> number)?,
 }
 export type RefusalKind =
@@ -62,16 +64,14 @@ export type Session = {
 	bridge: (context: string, text: string, deadlineSeconds: number?) -> Bridge.Outcome,
 	close: () -> Cleanup,
 }
-export type RunOptions = {
-	attach: Options,
-	code: string,
+export type RunSettings = {
 	context: ("Server" | "Client")?,
 	players: number?,
 	finalCapture: boolean?,
 	deadlineSeconds: number?,
 	directory: string?,
-	progressFile: string?,
 }
+export type RunOptions = RunSettings & { attach: Options, code: string, progressFile: string? }
 export type SessionRun = {
 	code: string,
 	context: string?,

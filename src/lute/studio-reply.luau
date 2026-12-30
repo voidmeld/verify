@@ -8,6 +8,7 @@ local Channel = require "../roblox/report-channel"
 local Common = require "./studio-common"
 local Wire = require "./wire"
 
+export type Clip = { name: string, from: string, to: string, path: string?, seconds: number?, detail: string? }
 export type Image = { reference: string, mediaType: string }
 export type Video = {
 	reference: string,

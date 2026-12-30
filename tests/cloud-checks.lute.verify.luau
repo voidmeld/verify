@@ -9,17 +9,22 @@ local expect, it, throws = Test.expect, Test.it, require("./brief").throws
 local group, sample, journeyReport = CF.group, CF.sample, CF.journeyReport
 
 local limits: Lute.CloudLimits = { seconds = 10, bytes = 600, fixtures = 2 }
+local function idsOf(groups: { Lute.CloudGroup }): { string }
+	local ids: { string } = {}
+	for index, item in groups do
+		ids[index] = item.id
+	end
+	return ids
+end
+
 it("packs each unchanged fixture once under explicit host limits", function()
 	local a, b, c, d = group("a", 7, 500), group("b", 4, 150), group("c", 3, 100), group("d", 2, 200)
 	local batches = Checks.pack({ d, c, b, a }, "rev", limits)
-	expect(#batches):toBe(2)
-	expect(batches[1].groups[1].id):toBe "a"
-	expect(batches[1].groups[2].id):toBe "c"
-	expect(batches[2].groups[1].id):toBe "b"
-	expect(batches[2].groups[2].id):toBe "d"
-	expect(pcall(Checks.pack, { a, a }, "rev", limits)):toBe(false)
-	expect(pcall(Checks.pack, { group("big", 1, 601) }, "rev", limits)):toBe(false)
-	expect(pcall(Checks.pack, { group("slow", 11, 10) }, "rev", limits)):toBe(false)
+	expect({ #batches, #batches[1].groups, #batches[2].groups }):toEqual { 2, 2, 2 }
+	expect({ idsOf(batches[1].groups), idsOf(batches[2].groups) }):toEqual { { "a", "c" }, { "b", "d" } }
+	throws("duplicate cloud group", Checks.pack, { a, a }, "rev", limits)
+	throws("oversize cloud group", Checks.pack, { group("big", 1, 601) }, "rev", limits)
+	throws("oversize cloud group", Checks.pack, { group("slow", 11, 10) }, "rev", limits)
 end)
 
 local fs = require "@std/fs"
@@ -42,12 +47,12 @@ it("registers two matching independent cloud runs and rejects drift or narrower 
 	local registry: Lute.CloudRegistry = {}
 	local a, b = observed("one", "a", 1), observed("one", "b", 2)
 	local baseline = sample("one", nil)
-	expect(pcall(Checks.register, registry, spec, journey, baseline, a, a, "rev")):toBe(false)
-	expect(pcall(Checks.register, registry, spec, journey, baseline, a, observed("other", "c", 1), "rev")):toBe(false)
-	expect(pcall(Checks.register, registry, spec, journey, baseline, a, b, "old")):toBe(false)
 	local stale = table.clone(b)
 	stale.source = "old"
-	expect(pcall(Checks.register, registry, spec, journey, baseline, a, stale, "rev")):toBe(false)
+	for _, second in { a, observed("other", "c", 1), stale } do
+		expect(pcall(Checks.register, registry, spec, journey, baseline, a, second, "rev")):toBe(false)
+	end
+	expect(pcall(Checks.register, registry, spec, journey, baseline, a, b, "old")):toBe(false)
 	expect(next(registry)):toBeNil()
 	Checks.register(registry, spec, journey, baseline, a, b, "rev")
 	local proof = Checks.read(Checks.serialize(registry))
@@ -190,18 +195,12 @@ it("refuses journey deliveries that differ from the admitted worker, cases, sign
 	refuses("wrong cloud worker report", worker(), journeyReport { "one", "two" })
 	refuses("wrong cloud worker report", worker(), report, "old")
 
-	local wrong = worker()
-	wrong.units[1].id = "other:" .. spec
-	refuses("wrong cloud worker batch", wrong, report)
-	wrong = worker()
-	wrong.units[1].locator = journey
-	refuses("wrong cloud worker batch", wrong, report)
-	wrong = worker()
-	wrong.units[1].requires = { "native-input" }
-	refuses("wrong cloud worker batch", wrong, report)
-	wrong = worker()
-	wrong.units[2] = wrong.units[1]
-	refuses("wrong cloud worker batch", wrong, report)
+	refuses("wrong cloud worker batch", CF.worker("other:" .. spec, spec), report)
+	refuses("wrong cloud worker batch", CF.worker("selector:" .. spec, journey), report)
+	local native, doubled = worker(), worker()
+	native.units[1].requires, doubled.units[2] = { "native-input" }, doubled.units[1]
+	refuses("wrong cloud worker batch", native, report)
+	refuses("wrong cloud worker batch", doubled, report)
 	item.journey = nil
 	refuses("wrong cloud worker batch", worker(), report)
 end)
@@ -215,10 +214,7 @@ it("keeps selected owners together when moving work to save a start window", fun
 	local groups = { a, b, c, j }
 	expect(#Checks.balance(groups, { ["a.luau"] = 1 }, 1, quota, 1)):toBe(4)
 	local rest = Checks.balance(groups, { ["a.luau"] = 1, ["b.luau"] = 1 }, 1, quota, 1)
-	expect(#rest):toBe(3)
-	expect(rest[1].id):toBe "a"
-	expect(rest[2].id):toBe "c"
-	expect(rest[3].id):toBe "j"
+	expect(idsOf(rest)):toEqual { "a", "c", "j" }
 end)
 
 local function build(directory: string): Lute.CloudBuild
@@ -417,14 +413,12 @@ it("partitions multi-group cloud reports per group without discarding valid grou
 	expect(part.valid.okA.passed):toBe(1)
 	expect(part.valid.jA.results[1].id):toBe "one"
 	expect(part.valid.okB.results[1].id):toBe "z"
-	expect(part.valid.drifted):toBeNil()
-	expect(part.valid.noDur):toBeNil()
-	expect(part.valid.empty):toBeNil()
-	expect(part.invalid.okA):toBeNil()
-	expect(part.invalid.okB):toBeNil()
-	expect(part.invalid.drifted):toContain "unexpected cloud cases for drifted"
-	expect(part.invalid.noDur):toContain "invalid cloud duration for noDur"
-	expect(part.invalid.empty):toContain "missing or duplicate cloud group empty"
+	expect({ part.valid.drifted, part.valid.noDur, part.valid.empty }):toEqual {}
+	expect(part.invalid):toEqual {
+		drifted = "unexpected cloud cases for drifted",
+		noDur = "invalid cloud duration for noDur",
+		empty = "missing or duplicate cloud group empty",
+	}
 	expect(pcall(Checks.reports, batch, joined, { okA = { coveredJourney } })):toBe(false)
 	joined.environment.commit = "wrong"
 	expect(pcall(Checks.partitionReports, batch, joined, nil)):toBe(false)

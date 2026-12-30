@@ -10,15 +10,7 @@ export type Spy = Verify.Spy
 
 export type Own = (cleanup: () -> ...unknown) -> ()
 export type Body = (own: Own, context: Context) -> ()
-export type CaseDefinition = {
-	timeoutSeconds: number?,
-	cleanupTimeoutSeconds: number?,
-	run: Body,
-	id: string?,
-	requires: { string }?,
-	tags: { string }?,
-	limitations: { string }?,
-}
+export type CaseDefinition = Verify.CaseSettings & { run: Body }
 
 export type Bdd = {
 	describe: (name: string, register: () -> ()) -> (),

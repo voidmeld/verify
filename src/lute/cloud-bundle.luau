@@ -46,6 +46,7 @@ local function safe(path: string)
 		"unsafe cloud path " .. path
 	)
 end
+Bundle.safe = safe
 
 local function stringValue(value: string): Record
 	return { ["$className"] = "StringValue", ["$properties"] = { Value = value } }
@@ -165,6 +166,18 @@ local function mountProject(project: Project, tree: Record, files: Map, data: Ma
 	end
 end
 
+function Bundle.imports(options: Options, path: string, source: string): { string }
+	if options.imports then
+		return options.imports(path, source)
+	end
+	local targets: { string } = {}
+	rewrite(source, function(target: string)
+		targets[#targets + 1] = target
+		return ""
+	end)
+	return targets
+end
+
 function Bundle.resolve(options: Options, file: string, target: string): string
 	local override = if options.resolve then options.resolve(file, target) else nil
 	if override or BUILTINS[target] then
@@ -226,16 +239,7 @@ function Bundle.build(paths: { string }, directory: string, options: Options): s
 		ids[path] = id
 		registry[#registry + 1] = ("[%q]=%q,"):format(path, id)
 		local source = fs.readFileToString(path)
-		local targets: { string }
-		if options.imports then
-			targets = options.imports(path, source)
-		else
-			targets = {}
-			rewrite(source, function(target: string)
-				targets[#targets + 1] = target
-				return ""
-			end)
-		end
+		local targets = Bundle.imports(options, path, source)
 		if #targets == 0 then
 			data[path] = id
 		end
