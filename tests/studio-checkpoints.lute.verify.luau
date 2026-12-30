@@ -271,26 +271,7 @@ describe("studio checkpoint drive", function()
 		expect(if image ~= nil then image.reference else nil):toBe "frames/01-gate.png"
 		expect(outcome.checkpoints[2].name):toBe "camp"
 		expect(outcome.missing):toEqual { "boss" }
-		expect(self.kinds()):toEqual {
-			"arm",
-			"play",
-			"poll",
-			"poll",
-			"capture",
-			"release:gate",
-			"poll",
-			"poll",
-			"poll",
-			"capture",
-			"release:camp",
-			"poll",
-			"page:1",
-			"page:11",
-			"page:21",
-			"console",
-			"stop",
-			"reset",
-		}
+		expect(table.concat(self.kinds(), " > ")):toBe "arm > play > poll > poll > capture > release:gate > poll > poll > poll > capture > release:camp > poll > page:1 > page:11 > page:21 > console > stop > reset"
 		expect(self.calls[1].datamodel):toBe "Edit"
 		expect(self.calls[3].datamodel):toBe "Client"
 	end)

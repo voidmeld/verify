@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.34.0
+
+- Added `Lute.cloudChecks.audit`, which sorts a cloud registry into `matched`, `stale`, `unenrolled` and `orphaned`, so an edited spec no longer falls back to local runs unnoticed.
+- Added `Lute.cloudChecks.upsert`, which replaces a stale entry after the same two-run parity validation as `register`, and `Lute.cloudChecks.prune`, which removes entries that are no longer live. `register` still refuses duplicates. New types: `Lute.CloudAudit` and `Lute.CloudCandidate`.
+
 ## 0.33.0
 
 - Faster and lighter simulated UI layout, font loading, text measurement, spatial queries, `Checks.noAny` and `Checks.comments`, with unchanged results. Added `manualFrames` frame-by-frame layout snapshots, `Lute.typePolicy.inspect` and environment `storedOf`, `authoredOf` and `listenersOf`.
@@ -523,21 +528,15 @@ Migration:
 
 ## 0.3.2
 
-- A Studio checkpoint drive ends at once with status `refused` when its poll reports `refused`, instead of polling a
-  scenario that can never start until the deadline.
+- A Studio checkpoint drive ends at once with status `refused` when its poll reports `refused`, instead of polling a scenario that can never start until the deadline.
 
 ## 0.3.1
 
-- The base simulated environment answers `Players:GetPlayers`, `GetPlayerByUserId` and `GetPlayerFromCharacter` from the
-  service's Player children. Before, only a place runtime did, and a bare environment raised `unsupported_method`.
-  A configured fake or method double still wins. The place runtime now relies on the shared default.
+- The base simulated environment answers `Players:GetPlayers`, `GetPlayerByUserId` and `GetPlayerFromCharacter` from the service's Player children. Before, only a place runtime did, and a bare environment raised `unsupported_method`. A configured fake or method double still wins. The place runtime now relies on the shared default.
 
 ## 0.3.0
 
-- `Core.steps` runs dependent steps on one subject. With collection on, a failed step is recorded,
-  later steps that need it are skipped with the blocker named, and a recovery callback chooses to
-  continue, continue on a replaced subject (each later row is marked unsafe), or stop. A consumer that
-  ran a long scripted session kept its own copy of this bookkeeping.
+- `Core.steps` runs dependent steps on one subject. With collection on, a failed step is recorded, later steps that need it are skipped with the blocker named, and a recovery callback chooses to continue, continue on a replaced subject (each later row is marked unsafe), or stop. A consumer that ran a long scripted session kept its own copy of this bookkeeping.
 
 ## 0.2.2
 

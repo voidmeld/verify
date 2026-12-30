@@ -1,6 +1,7 @@
 --!strict
 
 local Core = require "../core"
+local Report = require "../core/report"
 local Gate = require "../gate"
 local hash = require "./hash"
 local Wire = require "./wire"
@@ -24,7 +25,15 @@ export type Limits = {
 	windowSeconds: number?,
 	windows: number?,
 }
-type Candidate = { id: string, cost: number, ratio: number }
+type Selector = { id: string, paths: { string }, journey: string?, cases: { string }? }
+export type Candidate = Selector & { source: string, previous: Proof? }
+export type Audit = {
+	matched: { Group },
+	stale: { Candidate },
+	unenrolled: { Candidate },
+	orphaned: { string },
+}
+type Move = { id: string, cost: number, ratio: number }
 
 local function natural(v: number): boolean
 	return v > 0 and v < math.huge and v % 1 == 0
@@ -101,37 +110,74 @@ function Plan.read(text: string): Registry
 	return proofs
 end
 
-function Plan.select(proofs: Registry, producers: { Gate.ProducerDraft }, journeys: { Journey }): { Group }
-	local groups: { Group } = {}
+local function eligible(producers: { Gate.ProducerDraft }, journeys: { Journey }): { Selector }
+	local items: { Selector } = {}
 	for _, p in producers do
 		local paths = p.locators
-		if
-			p.kind == "tests"
-			and paths
-			and #paths == 1
-			and not p.cases
-			and #(p.requires or {}) == 0
-			and #(p.silent or {}) == 0
-		then
-			local proof = proofs[paths[1]]
-			if proof and proof.source == Plan.source(paths[1], nil) then
-				groups[#groups + 1] = { id = p.id, paths = paths, proof = proof }
-			end
+		local whole = p.kind == "tests" and not p.cases and #(p.requires or {}) == 0 and #(p.silent or {}) == 0
+		if whole and paths and #paths == 1 then
+			items[#items + 1] = { id = p.id, paths = paths }
 		end
 	end
 	for _, row in journeys do
-		local proof = proofs[row.path]
-		if
-			proof
-			and not row.fixture
-			and (not row.cases or #row.cases > 0)
-			and proof.source == Plan.source(row.spec, row.path)
-		then
-			groups[#groups + 1] =
-				{ id = hash(row.path), paths = { row.spec }, journey = row.path, cases = row.cases, proof = proof }
+		if not row.fixture and (not row.cases or #row.cases > 0) then
+			items[#items + 1] = { id = hash(row.path), paths = { row.spec }, journey = row.path, cases = row.cases }
+		end
+	end
+	return items
+end
+
+local function admit(item: Selector, proof: Proof): Group
+	return { id = item.id, paths = item.paths, journey = item.journey, cases = item.cases, proof = proof }
+end
+
+function Plan.select(proofs: Registry, producers: { Gate.ProducerDraft }, journeys: { Journey }): { Group }
+	local groups: { Group } = {}
+	for _, item in eligible(producers, journeys) do
+		local proof = proofs[item.journey or item.paths[1]]
+		if proof and proof.source == Plan.source(item.paths[1], item.journey) then
+			groups[#groups + 1] = admit(item, proof)
 		end
 	end
 	return groups
+end
+
+function Plan.audit(proofs: Registry, producers: { Gate.ProducerDraft }, journeys: { Journey }): Audit
+	local result: Audit = { matched = {}, stale = {}, unenrolled = {}, orphaned = {} }
+	local live: { [string]: boolean } = {}
+	for _, item in eligible(producers, journeys) do
+		local name = item.journey or item.paths[1]
+		local source, proof = Plan.source(item.paths[1], item.journey), proofs[name]
+		live[name] = true
+		if proof and proof.source == source then
+			table.insert(result.matched, admit(item, proof))
+		else
+			table.insert(if proof then result.stale else result.unenrolled, {
+				id = item.id,
+				paths = item.paths,
+				journey = item.journey,
+				cases = item.cases,
+				source = source,
+				previous = proof,
+			})
+		end
+	end
+	result.orphaned = Plan.prune(table.clone(proofs), live)
+	return result
+end
+
+function Plan.prune(registry: Registry, live: { [string]: boolean }): { string }
+	local removed: { string } = {}
+	for name in registry do
+		if not live[name] then
+			removed[#removed + 1] = name
+		end
+	end
+	for _, name in removed do
+		registry[name] = nil
+	end
+	table.sort(removed)
+	return removed
 end
 
 function Plan.coalesce(groups: { Group }): ({ Group }, { [string]: { Group } })
@@ -163,17 +209,23 @@ function Plan.coalesce(groups: { Group }): ({ Group }, { [string]: { Group } })
 	return pending, covered
 end
 
+local function rebuild(report: Core.Report, rows: { Core.CaseResult }): Core.Report
+	local micros = 0
+	for _, row in rows do
+		micros += row.durationMicros
+	end
+	local environment = table.clone(report.environment)
+	return Report.build(report.executor, environment, report.capabilities, report.sources, rows, micros)
+end
+
 function Plan.selector(report: Core.Report, group: Group): Core.Report?
 	if not group.journey or report.total ~= report.passed then
 		return nil
 	end
 	local spec = group.paths[1]
 	local prefix = spec .. "::"
-	local selected = Core.merge({}, report.executor, report.environment)
-	selected.capabilities = report.capabilities
-	selected.sources = report.sources
 	local byId: { [string]: Core.CaseResult } = {}
-	local results = selected.results
+	local results: { Core.CaseResult } = {}
 	for _, row in report.results do
 		if row.source ~= spec or row.id:sub(1, #prefix) ~= prefix or row.status ~= "passed" then
 			return nil
@@ -198,11 +250,7 @@ function Plan.selector(report: Core.Report, group: Group): Core.Report?
 			results[#results + 1] = row
 		end
 	end
-	for _, row in results do
-		selected.durationMicros += row.durationMicros
-	end
-	selected.total = #results
-	selected.passed = selected.total
+	local selected = rebuild(report, results)
 	return if selected.total > 0 and Plan.signature(selected, false) == group.proof.ids then selected else nil
 end
 
@@ -293,7 +341,7 @@ function Plan.balance(
 	if tasks < cap or (tasks == cap and estimate(pending, overhead) <= tgt) then
 		return groups
 	end
-	local candidates: { Candidate } = {}
+	local candidates: { Move } = {}
 	for _, group in pending do
 		local cost = seconds[group.paths[1]]
 		if
@@ -307,7 +355,7 @@ function Plan.balance(
 			candidates[#candidates + 1] = { id = group.id, cost = cost, ratio = group.proof.seconds / cost }
 		end
 	end
-	table.sort(candidates, function(a: Candidate, b: Candidate)
+	table.sort(candidates, function(a: Move, b: Move)
 		return if a.ratio == b.ratio then a.id < b.id else a.ratio > b.ratio
 	end)
 	local budget = slots * budgetSeconds
@@ -335,36 +383,22 @@ function Plan.balance(
 end
 
 function Plan.split(report: Core.Report, count: number): { Core.Report }
-	local parts: { Core.Report } = {}
+	local rows: { { Core.CaseResult } } = {}
 	for i = 1, count do
-		local part = Core.merge({}, report.executor, report.environment)
-		part.sources = report.sources
-		part.capabilities = report.capabilities
-		parts[i] = part
+		rows[i] = {}
 	end
 	for _, result in report.results do
 		local prefix, id = result.id:match "^(%d+)/(.+)$"
 		local index = assert(tonumber(prefix), "unbound cloud case")
 		assert(tostring(index) == prefix, "invalid cloud group index")
-		local part = assert(parts[index], "foreign cloud group")
+		local part = assert(rows[index], "foreign cloud group")
 		local row = table.clone(result)
 		row.id = assert(id)
-		part.results[#part.results + 1] = row
-		part.total += 1
-		part.durationMicros += row.durationMicros
-		if row.status == "passed" then
-			part.passed += 1
-		elseif row.status == "failed" then
-			part.failed += 1
-		elseif row.status == "skipped" then
-			part.skipped += 1
-		elseif row.status == "unsupported" then
-			part.unsupported += 1
-		elseif row.status == "cancelled" then
-			part.cancelled += 1
-		else
-			part.timedOut += 1
-		end
+		part[#part + 1] = row
+	end
+	local parts: { Core.Report } = {}
+	for i, part in rows do
+		parts[i] = rebuild(report, part)
 	end
 	return parts
 end

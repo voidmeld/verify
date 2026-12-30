@@ -1,17 +1,18 @@
 --!strict
 
 export type Shape = { viewport: { number }, trim: { number }?, notch: { number }, topbar: { number } }
-export type Profile = {
-	orientation: string?,
-	displaySize: "Small" | "Medium" | "Large",
+export type DisplaySize = "Small" | "Medium" | "Large"
+export type Traits = {
+	displaySize: DisplaySize,
 	preferredInput: string,
 	touch: boolean,
 	keyboard: boolean,
 	mouse: boolean,
 	gamepad: boolean,
 	tenFoot: boolean,
-	shapes: { [string]: Shape },
+	orientation: string?,
 }
+export type Profile = Traits & { shapes: { [string]: Shape } }
 
 local function shape(viewport: { number }, trim: { number }?, notch: { number }, topbar: { number }): Shape
 	return { viewport = viewport, trim = trim, notch = notch, topbar = topbar }
@@ -23,7 +24,7 @@ end
 
 local function profile(
 	orientation: string?,
-	displaySize: "Small" | "Medium" | "Large",
+	displaySize: DisplaySize,
 	preferredInput: string,
 	flags: string,
 	shapes: { [string]: Shape }
@@ -45,12 +46,12 @@ local function profile(
 	}
 end
 
-local function handset(displaySize: "Small" | "Medium" | "Large", landscape: Shape, portrait: Shape): Profile
+local function handset(displaySize: DisplaySize, landscape: Shape, portrait: Shape): Profile
 	local shapes = { LandscapeLeft = landscape, LandscapeRight = landscape, Portrait = portrait }
 	return profile("Portrait", displaySize, "Touch", "touch", shapes)
 end
 
-local function still(displaySize: "Small" | "Medium" | "Large", input: string, flags: string, fixed: Shape): Profile
+local function still(displaySize: DisplaySize, input: string, flags: string, fixed: Shape): Profile
 	return profile(nil, displaySize, input, flags, { fixed = fixed })
 end
 

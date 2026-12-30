@@ -11,6 +11,8 @@ export type Batch = Planner.Batch
 export type Limits = Planner.Limits
 export type Journey = Planner.Journey
 export type Registry = Planner.Registry
+export type Candidate = Planner.Candidate
+export type Audit = Planner.Audit
 export type Build = Bundle.Options
 export type Project = Bundle.Project
 export type Plan = { batches: { Batch }, covered: { [string]: { Group } }, paths: { string } }
@@ -83,7 +85,7 @@ local function observe(batch: Batch, report: Core.Report): Results
 	return results
 end
 
-local function register(
+local function upsert(
 	registry: Registry,
 	spec: string,
 	journey: string?,
@@ -93,7 +95,7 @@ local function register(
 	commit: string
 )
 	local name = journey or spec
-	assert(not registry[name] and not name:find "%s" and name ~= "", "invalid or duplicate cloud registration")
+	assert(not name:find "%s" and name ~= "", "invalid cloud registration")
 	local baseline = Core.decode(localRun)
 	assert(
 		baseline.executor == "lute" and baseline.total > 0 and baseline.passed == baseline.total,
@@ -124,6 +126,19 @@ local function register(
 		bytes = math.max(bytes, #Wire.encode(sample.report))
 	end
 	registry[name] = { source = source, ids = Planner.signature(baseline, false), seconds = seconds, bytes = bytes }
+end
+
+local function register(
+	registry: Registry,
+	spec: string,
+	journey: string?,
+	localRun: Core.Report,
+	first: Observation,
+	second: Observation,
+	commit: string
+)
+	assert(not registry[journey or spec], "invalid or duplicate cloud registration")
+	upsert(registry, spec, journey, localRun, first, second, commit)
 end
 
 local function serialize(registry: Registry): string
@@ -271,6 +286,9 @@ return {
 	read = Planner.read,
 	serialize = serialize,
 	register = register,
+	upsert = upsert,
+	audit = Planner.audit,
+	prune = Planner.prune,
 	observe = observe,
 	signature = Planner.signature,
 	source = Planner.source,

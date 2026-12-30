@@ -199,16 +199,7 @@ it("CollectionService shares Instance tags and matches native DataModel entry an
 	object:RemoveTag "Hot"
 	object:AddTag "Hot"
 	object:Destroy()
-	expect(events):toEqual {
-		"added:true:true:1",
-		"removed:false:true:0",
-		"added:true:true:1",
-		"removed:true:true:0",
-		"added:true:true:1",
-		"removed:false:true:0",
-		"added:true:true:1",
-		"removed:true:true:0",
-	}
+	expect(table.concat(events, " > ")):toBe "added:true:true:1 > removed:false:true:0 > added:true:true:1 > removed:true:true:0 > added:true:true:1 > removed:false:true:0 > added:true:true:1 > removed:true:true:0"
 	assert(object:HasTag "Hot")
 	expect(get(service, "Hot")):toEqual {}
 	table.clear(events)

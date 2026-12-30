@@ -24,12 +24,23 @@ export type Status =
 	| "not_run"
 	| "not_selected"
 
-export type ProducerDraft = {
+type ProducerIdentity = {
 	id: string,
 	kind: Kind,
-	after: { string }?,
 	tier: string?,
 	why: string?,
+	cwd: string?,
+	report: ReportExpectation?,
+	worker: string?,
+	command: { string }?,
+	sourceDeadlineSeconds: number?,
+	cases: { string }?,
+	benchmark: Benchmark.Spec?,
+	collection: Benchmark.Collection?,
+}
+
+export type ProducerDraft = ProducerIdentity & {
+	after: { string }?,
 	tags: { string }?,
 	requires: { string }?,
 	deadlineSeconds: number?,
@@ -37,27 +48,15 @@ export type ProducerDraft = {
 	argv: { string }?,
 	exit: { [number]: ExitClass }?,
 	env: { [string]: string }?,
-	cwd: string?,
-	report: ReportExpectation?,
-	worker: string?,
-	command: { string }?,
 	locators: { string }?,
 	silent: { string }?,
 	isolate: boolean?,
 	workers: number?,
-	sourceDeadlineSeconds: number?,
 	args: { string }?,
-	cases: { string }?,
-	benchmark: Benchmark.Spec?,
-	collection: Benchmark.Collection?,
 }
 
-export type Producer = {
-	id: string,
-	kind: Kind,
+export type Producer = ProducerIdentity & {
 	after: { string },
-	tier: string?,
-	why: string?,
 	tags: { string },
 	requires: { string },
 	deadlineSeconds: number,
@@ -65,19 +64,11 @@ export type Producer = {
 	argv: { string },
 	exit: { [number]: ExitClass },
 	env: { [string]: string },
-	cwd: string?,
-	report: ReportExpectation?,
-	worker: string?,
-	command: { string }?,
 	locators: { string },
 	silent: { string },
 	isolate: boolean,
 	workers: number,
-	sourceDeadlineSeconds: number?,
 	args: { string },
-	cases: { string }?,
-	benchmark: Benchmark.Spec?,
-	collection: Benchmark.Collection?,
 }
 
 export type PolicyDraft = {

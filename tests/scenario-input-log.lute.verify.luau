@@ -149,21 +149,7 @@ describe("scenario input logs", function()
 		}
 		local time = clock()
 		local replay = Log.replay(ANALOG, full, time)
-		expect(calls):toEqual {
-			"mouse left 1,2 true",
-			"move 5,6",
-			"wheel 5,6 -1",
-			"stick Thumbstick1 0.5,0",
-			"trigger ButtonR2 0.25",
-			"finger 3 7,8 begin",
-			"finger 3 9,8 move",
-			"finger 4 1,1 begin",
-			"finger 4 1,1 end",
-			"finger 3 9,8 end",
-			"trigger ButtonR2 0",
-			"stick Thumbstick1 0,0",
-			"mouse left 5,6 false",
-		}
+		expect(table.concat(calls, " > ")):toBe "mouse left 1,2 true > move 5,6 > wheel 5,6 -1 > stick Thumbstick1 0.5,0 > trigger ButtonR2 0.25 > finger 3 7,8 begin > finger 3 9,8 move > finger 4 1,1 begin > finger 4 1,1 end > finger 3 9,8 end > trigger ButtonR2 0 > stick Thumbstick1 0,0 > mouse left 5,6 false"
 		expect(replay.released):toEqual { "finger:3", "trigger:ButtonR2", "stick:Thumbstick1", "mouse:left" }
 
 		table.clear(calls)

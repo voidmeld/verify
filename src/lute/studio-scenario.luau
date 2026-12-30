@@ -30,33 +30,27 @@ export type ReadySize = ScenarioReady.Size
 export type ReadyContract = ScenarioReady.Contract
 export type ReadyFinding = ScenarioReady.Finding
 export type ReadyResult = ScenarioReady.Result
-export type RecordOptions = {
+type Recording = {
 	attach: Attach.Options,
 	place: Place,
 	lock: Lock?,
 	root: string,
-	runId: string,
 	scenarioId: string,
 	actor: string?,
-	device: string?,
-	case: Receipt.Values?,
 	requiredImages: { read [number]: string }?,
 	requireClips: boolean?,
+}
+export type RecordOptions = Recording & {
+	runId: string,
+	device: string?,
+	case: Receipt.Values?,
 	checks: Checks.Declared?,
 	prepare: (Attach.Session, string) -> (Checkpoints.Options, Core.EvidenceBuild),
 	judge: (Checkpoints.Outcome, string) -> Receipt.Judgment,
 }
 export type Axis = { read name: string, read values: { read [number]: string | number } }
 export type Case = { name: string, viewport: Viewport, values: Receipt.Values }
-export type SweepOptions = {
-	attach: Attach.Options,
-	place: Place,
-	lock: Lock?,
-	root: string,
-	scenarioId: string,
-	actor: string?,
-	requiredImages: { read [number]: string }?,
-	requireClips: boolean?,
+export type SweepOptions = Recording & {
 	stopAfterFailure: boolean?,
 	viewports: { read [number]: Viewport },
 	axes: { read [number]: Axis }?,

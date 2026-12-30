@@ -256,17 +256,7 @@ describe("pointer and touch limits", function()
 			table.insert(names, name)
 		end
 		table.sort(names)
-		expect(names):toEqual {
-			"input.gamepad",
-			"input.key",
-			"input.move",
-			"input.pointer",
-			"input.stick",
-			"input.text",
-			"input.touch",
-			"input.trigger",
-			"input.wheel",
-		}
+		expect(table.concat(names, " > ")):toBe "input.gamepad > input.key > input.move > input.pointer > input.stick > input.text > input.touch > input.trigger > input.wheel"
 		local basic = Roblox.inputHost.registry {
 			key = ada.input.key,
 			pointer = ada.input.pointer,

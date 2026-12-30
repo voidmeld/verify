@@ -1,11 +1,12 @@
 --!strict
 
+local Result = require "./result"
 local Schema = require "./schema"
 local Services = require "./services"
 
 export type Usage = { input: number, cacheCreation: number, cacheRead: number, output: number }
 export type Status = "success" | "error" | "incomplete"
-export type Transcript = {
+export type Transcript = Result.Activity & {
 	status: Status,
 	subtype: string?,
 	model: string?,
@@ -13,24 +14,12 @@ export type Transcript = {
 	version: string?,
 	tools: { string },
 	mcpServers: { { name: string, status: string } },
-	turns: number,
 	reportedTurns: number?,
-	messages: number,
-	subagentMessages: number,
 	usage: Usage,
 	usageSource: "models" | "result" | "messages" | "none",
 	modelUsage: { [string]: Usage },
-	costUsd: number?,
 	durationSeconds: number?,
-	apiSeconds: number?,
-	startupSeconds: number?,
-	toolSeconds: number?,
-	turnLatencies: { number },
-	turnIntervals: { number },
-	toolCalls: number,
-	toolErrors: number,
 	toolNames: { [string]: number },
-	permissionDenials: number,
 	result: string?,
 	malformed: number,
 	events: number,

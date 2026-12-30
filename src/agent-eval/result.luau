@@ -19,26 +19,28 @@ export type CheckResult = {
 }
 export type Capture = { device: string, label: string, path: string, sha256: string, size: number }
 export type Audit = { device: string?, score: number, path: string, rules: { [string]: number } }
-export type Metrics = {
+export type Activity = {
 	turns: number,
 	messages: number,
 	subagentMessages: number,
-	inputTokens: number,
-	cacheCreationTokens: number,
-	cacheReadTokens: number,
-	outputTokens: number,
-	totalTokens: number,
 	costUsd: number?,
-	wallSeconds: number,
-	agentSeconds: number?,
 	apiSeconds: number?,
-	toolSeconds: number?,
 	startupSeconds: number?,
+	toolSeconds: number?,
 	turnLatencies: { number },
 	turnIntervals: { number },
 	toolCalls: number,
 	toolErrors: number,
 	permissionDenials: number,
+}
+export type Metrics = Activity & {
+	inputTokens: number,
+	cacheCreationTokens: number,
+	cacheReadTokens: number,
+	outputTokens: number,
+	totalTokens: number,
+	wallSeconds: number,
+	agentSeconds: number?,
 }
 export type Session = {
 	model: string?,

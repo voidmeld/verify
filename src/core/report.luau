@@ -294,16 +294,13 @@ local function compose(payloads: { Types.ShardPayload }, exec: string, env: { [s
 		local sid = req(p.id, ("shard payload %d id"):format(i))
 		ensure(not shardIds[sid], "duplicate shard id: " .. sid)
 		shardIds[sid] = true
-		if p.error ~= nil then
-			fail(sid, "shard:" .. sid, sid, tostring(p.error))
-			continue
-		elseif p.report == nil then
-			fail(sid, "shard:" .. sid, sid, "shard produced no report")
-			continue
-		end
 		local ok, rep = pcall(decode, p.report)
-		if not ok then
-			fail(sid, "shard:" .. sid, sid, "undecodable shard payload: " .. tostring(rep))
+		local problem = if p.error ~= nil
+			then tostring(p.error)
+			elseif p.report == nil then "shard produced no report"
+			else "undecodable shard payload: " .. tostring(rep)
+		if p.error ~= nil or not ok then
+			fail(sid, "shard:" .. sid, sid, problem)
 			continue
 		end
 		absorb(into, rep)
