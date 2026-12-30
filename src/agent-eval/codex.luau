@@ -2,7 +2,6 @@
 
 local Adapters = require "./adapters"
 local Schema = require "./schema"
-local Services = require "./services"
 local Transcript = require "./transcript"
 
 export type Request = Adapters.Request
@@ -70,11 +69,7 @@ local function arguments(request: Request, mcp: string?, decode: (text: string) 
 	table.insert(argv, "-")
 	return argv
 end
-local function parse(
-	lines: { Services.Line },
-	decode: (text: string) -> unknown,
-	onEvent: ((event: unknown) -> ())?
-): Transcript.Transcript
+local parse: Transcript.Parse = function(lines, decode, onEvent)
 	local started: { [string]: number? }, counted: { [string]: boolean }, intervals: { { number } } = {}, {}, {}
 	local turnAt: number?, prevTurnAt: number?, streamError: string? = nil, nil, nil
 	local turnOpen, turnValid, failedTurn, usageSeen, completedTurns = false, true, false, false, 0

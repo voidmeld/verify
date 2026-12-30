@@ -4,14 +4,7 @@ local process = require "@std/process"
 local ExitStatus = require "./exit-status"
 local Runtime = require "./runtime"
 
-export type Result = {
-	ok: boolean,
-	exitcode: number,
-	stdout: string,
-	stderr: string,
-	timedOut: boolean,
-	unsupported: boolean,
-}
+export type Result = Runtime.Exit & { timedOut: boolean, unsupported: boolean }
 export type Runner = (argv: { string }, options: Runtime.RunOptions?) -> Runtime.ProcessResult
 export type Mechanism = Runtime.BoundedMechanism
 export type Settings = Runtime.BoundedSettings

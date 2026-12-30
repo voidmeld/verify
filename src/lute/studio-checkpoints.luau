@@ -44,20 +44,14 @@ export type Options = {
 	wait: ((seconds: number) -> ())?,
 }
 export type Checkpoint = { name: string, at: number, image: Reply.Image?, detail: string?, late: boolean? }
-export type ClipRecord = {
-	name: string,
-	from: string,
-	to: string,
+export type ClipRecord = Reply.Clip & {
 	leadSeconds: number,
 	tailSeconds: number,
 	status: "completed" | "partial" | "failed" | "skipped",
-	path: string?,
 	recordingId: string?,
 	startedAt: number?,
 	stoppedAt: number?,
-	seconds: number?,
 	warnings: { string },
-	detail: string?,
 }
 export type Outcome = {
 	status: "done" | "faulted" | "timed_out" | "refused",

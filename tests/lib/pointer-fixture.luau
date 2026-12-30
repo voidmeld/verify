@@ -1,7 +1,5 @@
 --!strict
 
-local Brief = require "../brief"
-
 local W = require "../lib/input-world"
 
 local Input = require "../../src/roblox/input-host"
@@ -12,7 +10,7 @@ local Layout = require "../../src/roblox/ui-layout"
 
 local Datatypes = require "../../src/roblox/datatypes"
 
-local constant = Brief.constant
+local constant = require("../brief").constant
 
 local function enumSpec(raw: { [string]: { unknown } }): { [string]: { { name: string, value: number } } }
 	local enums: { [string]: { { name: string, value: number } } } = {}

@@ -15,6 +15,7 @@ export type Job = GateTypes.Job
 export type JobOutcome = GateTypes.JobOutcome
 export type Task = GateTypes.Task
 export type Executor = GateTypes.Executor
+export type RunSettings = GateTypes.RunSettings
 export type RunOptions = GateTypes.RunOptions
 export type ExitClass = GateTypes.ExitClass
 export type ReportExpectation = GateTypes.ReportExpectation

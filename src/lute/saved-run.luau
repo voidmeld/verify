@@ -9,15 +9,7 @@ local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
 export type Checkpoint = { name: string, at: number?, image: Reply.Image?, detail: string?, late: boolean? }
-export type Recording = {
-	name: string,
-	from: string,
-	to: string,
-	status: string,
-	path: string?,
-	seconds: number?,
-	detail: string?,
-}
+export type Recording = Reply.Clip & { status: string }
 export type Saved = {
 	path: string,
 	runId: string?,

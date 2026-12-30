@@ -5,14 +5,9 @@ local ControlTarget = require "../core/control-target"
 local Shape = require "../core/shape"
 local Wait = require "../core/wait"
 
-export type Options = {
+export type Options = Control.Pace & {
 	read target: (name: string) -> ControlTarget.Target,
 	read pointer: Control.Pointer,
-	read clock: Wait.Ops,
-	read timeoutSeconds: number?,
-	read confirmSeconds: number?,
-	read pollSeconds: number?,
-	read attempts: number?,
 }
 export type Page = { read done: boolean, read advance: string?, read signature: string }
 export type PagesReason = "done" | "limit" | "timeout" | "stuck"

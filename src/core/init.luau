@@ -43,6 +43,7 @@ export type Spy<A... = ...unknown> = Spy.Spy<A...>
 export type Resource<T = unknown> = HarnessModule.Resource<T>
 export type Context = HarnessModule.Context
 export type Selection = HarnessModule.Selection
+export type CaseSettings = HarnessModule.CaseSettings
 export type RunOptions = HarnessModule.RunOptions
 export type Harness = HarnessModule.Harness
 export type SyntheticOptions = HarnessModule.SyntheticOptions

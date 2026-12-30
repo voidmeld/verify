@@ -42,34 +42,35 @@ export type Metrics = Activity & {
 	wallSeconds: number,
 	agentSeconds: number?,
 }
-export type Session = {
+export type SessionFacts = {
 	model: string?,
 	session: string?,
 	version: string?,
-	finish: string?,
-	usageSource: string,
 	tools: { string },
 	mcpServers: { { name: string, status: string } },
 	result: string?,
 	malformed: number,
 }
-export type RunResult = {
-	schemaVersion: number,
+export type Session = SessionFacts & { finish: string?, usageSource: string }
+type RunIdentity = {
 	id: string,
-	digest: string,
-	suite: string,
 	task: string,
-	tier: string,
 	arm: string,
 	agent: string,
+	seed: number,
+	status: RunStatus,
+	passed: boolean,
+}
+export type RunResult = RunIdentity & {
+	schemaVersion: number,
+	digest: string,
+	suite: string,
+	tier: string,
 	adapter: string,
 	model: string?,
-	seed: number,
 	order: number,
 	parent: string?,
-	status: RunStatus,
 	detail: string?,
-	passed: boolean,
 	checksPassed: boolean,
 	exceeded: { string },
 	metrics: Metrics,
@@ -83,17 +84,7 @@ export type RunResult = {
 	finishedAt: number,
 	directory: string,
 }
-export type IndexEntry = {
-	id: string,
-	path: string,
-	task: string,
-	arm: string,
-	agent: string,
-	seed: number,
-	status: RunStatus,
-	passed: boolean,
-	reused: boolean,
-}
+export type IndexEntry = RunIdentity & { path: string, reused: boolean }
 export type Index = { schemaVersion: number, suite: string, runs: { IndexEntry } }
 
 local SCHEMA_VERSION = 1

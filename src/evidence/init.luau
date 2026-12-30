@@ -13,6 +13,7 @@ export type ExpectedBuild = Validation.Expected
 export type Requirement = Validation.Requirement
 export type Cell = Validation.Cell
 export type Attestation = Validation.Attestation
+export type Terms = Validation.Terms
 export type Policy = Validation.Policy
 export type Result = Validation.Result
 export type SealOptions = Seal.SealOptions

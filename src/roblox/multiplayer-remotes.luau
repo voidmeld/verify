@@ -10,15 +10,10 @@ type Instance = Environment.Instance
 type Methods = { [string]: { [string]: unknown } }
 type Sender = { read send: (run: () -> ()) -> () }
 export type Side = { actor: string, engine: Types.Engine, tag: { source: string }, refuse: (message: string) -> never }
-export type Link = Side & {
+export type Link = Side & Types.Mapping & {
 	player: Instance,
 	up: { reliable: Sender, unreliable: Sender },
 	down: { reliable: Sender, unreliable: Sender },
-	toServer: (Instance) -> Instance?,
-	toClient: (Instance) -> Instance?,
-	receivedByServer: (Instance) -> Instance?,
-	receivedByClient: (Instance) -> Instance?,
-	retired: (Instance) -> boolean,
 }
 export type Options = { server: Side, links: () -> { Link }, visible: (remote: Instance, player: Instance) -> boolean }
 export type Remotes = {

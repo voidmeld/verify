@@ -32,6 +32,7 @@ return table.freeze {
 	"tests/checks.lute.verify.luau",
 	"tests/clip-stitcher.lute.verify.luau",
 	"tests/cloud-checks.lute.verify.luau",
+	"tests/cloud-direct.lute.verify.luau",
 	"tests/cloud-registry.lute.verify.luau",
 	"tests/codec-metrics.verify.luau",
 	"tests/codec.verify.luau",

@@ -33,18 +33,21 @@ export type Cell = {
 
 export type Attestation = (artifact: Artifact, provenance: Provenance.Provenance) -> boolean
 
-export type Policy = {
+export type Terms = {
 	from: Provenance.Subject?,
 	runId: string?,
 	build: Expected?,
 	requireClean: boolean?,
-	now: () -> number,
 	maxAgeSeconds: number?,
 	maxSkewSeconds: number?,
 	hosts: { string }?,
 	capabilities: { string }?,
 	required: { Requirement },
 	attest: { [string]: Attestation }?,
+}
+
+export type Policy = Terms & {
+	now: () -> number,
 	store: { get: (reference: string) -> (string?, string?), stat: (reference: string) -> (Provenance.Stat?, string?) },
 	hash: Provenance.Hasher,
 }

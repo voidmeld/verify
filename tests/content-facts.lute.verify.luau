@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local array = Brief.array
+local array = require("./brief").array
 local it, expect = Test.it, Test.expect
 local Lute = require "../src/lute"
 local Facts = require "../src/roblox/content-facts"

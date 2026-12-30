@@ -21,17 +21,12 @@ local Reply = require "./studio-reply"
 local Wire = require "./wire"
 
 export type Identity = Identity.Identity
-type Launch = {
-	finalCapture: boolean?,
-	players: number?,
+type Launch = Attach.RunSettings & {
 	place: string?,
 	worker: string?,
 	attach: Attach.Options?,
-	context: ("Server" | "Client")?,
 	studioExecutable: string?,
 	mcpExecutable: string?,
-	deadlineSeconds: number?,
-	directory: string?,
 }
 export type Options = Launch & {
 	code: string,

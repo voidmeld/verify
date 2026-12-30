@@ -55,20 +55,23 @@ export type ProducerDraft = ProducerIdentity & {
 	args: { string }?,
 }
 
-export type Producer = ProducerIdentity & {
+type Work = {
+	argv: { string },
+	env: { [string]: string },
+	locators: { string },
+	args: { string },
+	isolate: boolean,
+	workers: number,
+	deadlineSeconds: number,
+}
+
+export type Producer = ProducerIdentity & Work & {
 	after: { string },
 	tags: { string },
 	requires: { string },
-	deadlineSeconds: number,
 	exclusive: boolean,
-	argv: { string },
 	exit: { [number]: ExitClass },
-	env: { [string]: string },
-	locators: { string },
 	silent: { string },
-	isolate: boolean,
-	workers: number,
-	args: { string },
 }
 
 export type PolicyDraft = {
@@ -109,24 +112,17 @@ export type Selection = {
 	sources: { string }?,
 }
 
-export type Job = {
+export type Job = Work & {
 	id: string,
 	kind: "tests" | "command" | "build" | "native",
-	argv: { string },
-	env: { [string]: string },
 	cwd: string?,
 	worker: string?,
 	command: { string }?,
-	locators: { string },
-	args: { string },
-	isolate: boolean,
-	workers: number,
 	sourceDeadlineSeconds: number?,
 	tiers: { string },
 	cases: { string },
 	runId: string,
 	expectsReport: boolean,
-	deadlineSeconds: number,
 }
 
 export type JobOutcome = {
@@ -140,8 +136,7 @@ export type JobOutcome = {
 	logReference: string?,
 }
 
-export type RunOptions = {
-	runId: string,
+export type RunSettings = {
 	build: Provenance.Build?,
 	selection: Selection?,
 	reuse: { [string]: Reuse }?,
@@ -153,6 +148,7 @@ export type RunOptions = {
 	observe: ((record: ProducerRecord) -> ())?,
 	fixtures: { { name: string, acquire: () -> (), release: (() -> ())? } }?,
 }
+export type RunOptions = RunSettings & { runId: string }
 
 export type ProducerRecord = {
 	id: string,
@@ -176,22 +172,19 @@ export type ProducerRecord = {
 	blockedBy: string?,
 }
 
-export type Acceptance = {
+type Coverage = { complete: boolean, notSelected: { string }, skippedByTier: { string }, deselected: { string } }
+
+export type Acceptance = Coverage & {
 	verdict: Verdict,
 	releasable: boolean,
-	complete: boolean,
 	reasons: { string },
 	passed: { string },
 	failed: { string },
 	deferred: { string },
 	reused: { string },
-	notSelected: { string },
-	skippedByTier: { string },
-	deselected: { string },
 }
 
-export type Scope = {
-	complete: boolean,
+export type Scope = Coverage & {
 	label: string,
 	ids: { string },
 	tiers: { string },
@@ -200,9 +193,6 @@ export type Scope = {
 	nameContains: string?,
 	sources: { string },
 	selected: { string },
-	notSelected: { string },
-	skippedByTier: { string },
-	deselected: { string },
 }
 
 export type Outcome = {

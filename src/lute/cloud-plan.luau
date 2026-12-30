@@ -33,11 +33,15 @@ export type Audit = {
 	unenrolled: { Candidate },
 	orphaned: { string },
 }
+export type Timing = { seconds: number, bytes: number }
+export type Timings = { [string]: Timing }
+export type Portability = { portable: { string }, hostOnly: { [string]: string } }
 type Move = { id: string, cost: number, ratio: number }
 
 local function natural(v: number): boolean
 	return v > 0 and v < math.huge and v % 1 == 0
 end
+Plan.natural = natural
 
 local function windowMetrics(l: Limits): (number, number, number, number)
 	local s, w = l.starts or 1, l.windowSeconds or 0
@@ -126,6 +130,7 @@ local function eligible(producers: { Gate.ProducerDraft }, journeys: { Journey }
 	end
 	return items
 end
+Plan.eligible = eligible
 
 local function admit(item: Selector, proof: Proof): Group
 	return { id = item.id, paths = item.paths, journey = item.journey, cases = item.cases, proof = proof }

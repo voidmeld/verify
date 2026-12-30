@@ -59,6 +59,10 @@ local function recorder(mem: F.Memory, answer: (directory: string) -> string)
 		end
 end
 
+local function cli(mem: F.Memory, directory: string, execute: (E.Command) -> E.Execution): JudgeTypes.CodexCliOptions
+	return { files = mem.files, directory = directory, encode = enc, decode = P, execute = execute }
+end
+
 describe("agent evaluation judge", function()
 	it("hashes and generates bounded integers deterministically", function()
 		expect({ E.random.hash "a", E.random.hash "foobar" }):toEqual { 0xe40c292c, 0xbf9cf968 }
@@ -229,18 +233,11 @@ describe("agent evaluation judge", function()
 			return '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
 		end)
 		expect({ J.DEFAULT_CODEX_MODEL, J.DEFAULT_AGY_MODEL }):toEqual { "gpt-6.3-astra", "gemini-4-neon-medium" }
-		local tr = J.codexCli {
-			files = mem.files,
-			directory = "/neutral",
-			encode = enc,
-			decode = P,
-			model = "gpt-6.3-astra",
-			effort = "medium",
-			command = { "codex-fixture" },
-			deadlineSeconds = 23,
-			execute = execute,
-		}
-		local res = J.compare(AUTH, { transport = tr, decode = P, seed = 2, attempts = 1, rubric = FIT })
+		local options = cli(mem, "/neutral", execute)
+		options.model, options.effort = "gpt-6.3-astra", "medium"
+		options.command, options.deadlineSeconds = { "codex-fixture" }, 23
+		local res =
+			J.compare(AUTH, { transport = J.codexCli(options), decode = P, seed = 2, attempts = 1, rubric = FIT })
 		expect({ res.status, res.consistent, #seen, firsts[1] ~= firsts[2] }):toEqual { "judged", true, 2, true }
 		for _, cmd in seen do
 			local argv, joined, imgs: { string } = cmd.argv, table.concat(cmd.argv, " "), {}
@@ -269,22 +266,14 @@ describe("agent evaluation judge", function()
 	for _, mode in modes do
 		it("rejects Codex judge " .. mode, function()
 			local mem = F.memory()
-			local reply = J.codexCli {
-				files = mem.files,
-				directory = "/neutral",
-				encode = enc,
-				decode = P,
-				execute = function(cmd: E.Command): E.Execution
-					if mode ~= "missing" then
-						mem.files.write(
-							assert(cmd.cwd) .. "/answer.json",
-							if mode == "invalid" then "{}" else verdict "tie"
-						)
-					end
-					local out = codexOut[mode] or '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
-					return ending(mode, out, 9, "quota error")
-				end,
-			} { system = "judge", parts = {} }
+			local reply = J.codexCli(cli(mem, "/neutral", function(cmd: E.Command): E.Execution
+				if mode ~= "missing" then
+					local text = if mode == "invalid" then "{}" else verdict "tie"
+					mem.files.write(assert(cmd.cwd) .. "/answer.json", text)
+				end
+				local out = codexOut[mode] or '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
+				return ending(mode, out, 9, "quota error")
+			end)) { system = "judge", parts = {} }
 			if mode == "invalid" then
 				expect(J.parseVerdict(assert(reply.text), J.DEFAULT_RUBRIC, P)):toBe(nil)
 			else
@@ -307,19 +296,11 @@ describe("agent evaluation judge", function()
 				enc { event = "result", result = result },
 			}, "\n") .. "\n"
 		end)
-		local tr = J.agyCli {
-			files = mem.files,
-			directory = "/neutral-agy",
-			encode = enc,
-			decode = P,
-			model = "gemini-4-neon-medium",
-			effort = "medium",
-			command = { "agy-fixture" },
-			deadlineSeconds = 45,
-			execute = execute,
-		}
+		local options = cli(mem, "/neutral-agy", execute)
+		options.model, options.effort = "gemini-4-neon-medium", "medium"
+		options.command, options.deadlineSeconds = { "agy-fixture" }, 45
 		local res = J.compare(AUTH, {
-			transport = tr,
+			transport = J.agyCli(options),
 			decode = P,
 			seed = 2,
 			attempts = 1,
@@ -356,27 +337,19 @@ describe("agent evaluation judge", function()
 	for _, row in agyModes do
 		local mode, want = row[1], row[2]
 		it("rejects Agy judge " .. mode, function()
-			local mem = F.memory()
-			local reply = J.agyCli {
-				files = mem.files,
-				directory = "/neutral-agy-bad",
-				encode = enc,
-				decode = P,
-				execute = function(cmd: E.Command): E.Execution
-					local okRes = enc { event = "result", result = { status = "SUCCESS", response = verdict "tie" } }
-						.. "\n"
-					local out = if mode == "disallowed-tool"
-						then agyTool("run_command", { CommandLine = "ls" }) .. "\n" .. okRes
-						elseif mode == "outside-read" then agyTool(
-							"read_file",
-							{ Path = assert(cmd.cwd) .. "/../secret.png" }
-						) .. "\n" .. okRes
-						elseif mode == "incomplete" then '{"event":"init","conversation_id":"c1","init":{}}\n'
-						elseif mode == "missing" then '{"event":"result","result":{"status":"SUCCESS","response":""}}\n'
-						else okRes
-					return ending(mode, out, 7, "auth error")
-				end,
-			} { system = "judge", parts = {} }
+			local reply = J.agyCli(cli(F.memory(), "/neutral-agy-bad", function(cmd: E.Command): E.Execution
+				local out = enc { event = "result", result = { status = "SUCCESS", response = verdict "tie" } } .. "\n"
+				if mode == "disallowed-tool" then
+					out = agyTool("run_command", { CommandLine = "ls" }) .. "\n" .. out
+				elseif mode == "outside-read" then
+					out = agyTool("read_file", { Path = assert(cmd.cwd) .. "/../secret.png" }) .. "\n" .. out
+				elseif mode == "incomplete" then
+					out = '{"event":"init","conversation_id":"c1","init":{}}\n'
+				elseif mode == "missing" then
+					out = '{"event":"result","result":{"status":"SUCCESS","response":""}}\n'
+				end
+				return ending(mode, out, 7, "auth error")
+			end)) { system = "judge", parts = {} }
 			expect({ reply.text == nil, reply.error ~= nil }):toEqual { true, true }
 			if want ~= nil then
 				expect(assert(reply.error)):toContain(want)

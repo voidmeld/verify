@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local throws = Brief.throws
+local throws = require("./brief").throws
 local UF = require "./lib/ui-fixture"
 local it, expect = Test.it, Test.expect
 

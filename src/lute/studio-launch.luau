@@ -10,18 +10,12 @@ local Install = require "./studio-install"
 local Processes = require "./studio-processes"
 local Reply = require "./studio-reply"
 
-export type Options = {
+export type Options = Attach.Link & {
 	place: string,
 	device: string?,
-	directory: string?,
 	studioExecutable: string?,
-	mcpExecutable: string?,
 	launchSeconds: number?,
-	callSeconds: number?,
-	runSeconds: number?,
-	cleanupSeconds: number?,
 	authorize: ((Attach.Request) -> Attach.Authorization)?,
-	transport: Attach.Transport?,
 	start: ((place: string, name: string, deadline: number) -> number)?,
 	processes: Processes.Deps?,
 }

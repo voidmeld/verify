@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
+local constant = require("./brief").constant
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Benchmark = require "../src/benchmark"
 local Lute = require "../src/lute"

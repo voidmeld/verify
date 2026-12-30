@@ -13,23 +13,13 @@ local Outcome = require "./gate-outcome"
 
 type Runtime = LuteRuntime.Runtime
 
-export type Options = {
+export type Options = Gate.RunSettings & {
 	runId: string?,
 	directory: string?,
-	build: Verify.EvidenceBuild?,
-	selection: Gate.Selection?,
-	reuse: { [string]: Gate.Reuse }?,
-	capabilities: { string }?,
-	environment: { [string]: string }?,
-	name: string?,
-	logBytes: number?,
-	pollSeconds: number?,
 	processLimit: number?,
-	observe: ((record: Gate.Record) -> ())?,
 	command: { string }?,
 	now: (() -> number)?,
 	wait: ((seconds: number) -> ())?,
-	fixtures: { { name: string, acquire: () -> (), release: (() -> ())? } }?,
 }
 export type CliOptions = { options: Options?, usage: string? }
 export type Gate = {

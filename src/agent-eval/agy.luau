@@ -141,11 +141,7 @@ local function agyUsage(v: unknown): Transcript.Usage?
 		}
 		else nil
 end
-local function parse(
-	lines: { Services.Line },
-	decode: (text: string) -> unknown,
-	onEvent: ((event: unknown) -> ())?
-): Transcript.Transcript
+local parse: Transcript.Parse = function(lines, decode, onEvent)
 	local stepUsage: { [number]: Transcript.Usage }, stepOrder: { number } = {}, {}
 	local toolCounted: { [number]: boolean }, toolErrored: { [number]: boolean }, responseDone: { [number]: boolean } =
 		{}, {}, {}

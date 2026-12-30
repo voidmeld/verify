@@ -51,15 +51,15 @@ export type Context = {
 	attach: (self: Context, name: string, mediaType: string, text: string) -> (),
 }
 export type CaseRun = (context: Context) -> ()
-export type CaseOptions = {
+export type CaseSettings = {
 	timeoutSeconds: number?,
 	cleanupTimeoutSeconds: number?,
 	id: string?,
-	run: CaseRun,
 	requires: { string }?,
 	tags: { string }?,
 	limitations: { string }?,
 }
+export type CaseOptions = CaseSettings & { run: CaseRun }
 export type SelectionPredicate = Types.SelectionPredicate
 export type Selection = {
 	ids: { string }?,

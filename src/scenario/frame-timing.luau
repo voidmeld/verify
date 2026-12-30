@@ -1,16 +1,7 @@
 --!strict
 
-export type Summary = {
-	sampleCount: number,
-	invalidSampleCount: number,
-	elapsedSec: number,
-	p50Ms: number,
-	p95Ms: number,
-	p99Ms: number,
-	maxMs: number,
-	over50MsCount: number,
-	over50MsRatio: number,
-}
+type Pace = { sampleCount: number, p50Ms: number, p95Ms: number, p99Ms: number, maxMs: number, over50MsRatio: number }
+export type Summary = Pace & { invalidSampleCount: number, elapsedSec: number, over50MsCount: number }
 export type LongFrame = { phase: string, phaseElapsedSec: number, routeElapsedSec: number, dtMs: number }
 export type Report = Summary & {
 	signal: string,
@@ -23,18 +14,7 @@ export type Report = Summary & {
 	render: Report?,
 	work: Report?,
 }
-export type FrameHealth = {
-	ok: boolean,
-	reason: string,
-	detail: string,
-	signal: string,
-	sampleCount: number,
-	p50Ms: number,
-	p95Ms: number,
-	p99Ms: number,
-	maxMs: number,
-	over50MsRatio: number,
-}
+export type FrameHealth = Pace & { ok: boolean, reason: string, detail: string, signal: string }
 export type Evaluation = {
 	ok: boolean,
 	detail: string,

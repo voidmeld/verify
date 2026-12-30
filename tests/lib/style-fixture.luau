@@ -1,9 +1,8 @@
 --!strict
 
-local Brief = require "../brief"
 local expect = require("../harness").expect
 
-local constant = Brief.constant
+local constant = require("../brief").constant
 
 local Roblox = require "../../src/roblox"
 

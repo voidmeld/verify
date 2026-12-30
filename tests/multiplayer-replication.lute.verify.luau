@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local find = Brief.find
+local find = require("./brief").find
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Lute = require "../src/lute"
 local Replication = require "../src/roblox/multiplayer-replication"

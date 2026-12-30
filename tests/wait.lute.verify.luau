@@ -1,8 +1,7 @@
 --!strict
 
 local Test = require "./harness"
-local Brief = require "./brief"
-local constant = Brief.constant
+local constant = require("./brief").constant
 local manualClock = require "./lib/manual-clock"
 local it, expect = Test.it, Test.expect
 
