@@ -8,7 +8,7 @@ local Types = require "./environment-types"
 type Instance = Types.Instance
 type State = Types.State
 
-local describe, isObject = Nodes.describe, Nodes.isObject
+local describe, isObject, forgetNames = Nodes.describe, Nodes.isObject, Types.forgetNames
 
 local function disconnectAll(state: State)
 	if state.signals ~= nil then
@@ -27,7 +27,6 @@ local function create(
 	local stateOf, fireSignal = nodes.stateOf, nodes.fireSignal
 	local armed, inject = hooks.armed, hooks.inject
 	local touch, stampUp, stampDown, changed = changes.touch, changes.stampUp, changes.stampDown, changes.changed
-	local nameEpoch = Types.epoch
 	local alive, ancestryOrder = 0, 0
 
 	local function collect(object: Instance, childrenFirst: boolean): { Instance }
@@ -65,7 +64,6 @@ local function create(
 		if previous == parent then
 			return
 		end
-		nameEpoch.names += 1
 		local hasKids = state.children ~= nil and #state.children > 0
 		local objects: { Instance } = if hasKids then collect(object, false) else { object }
 		local leaving: { Instance } = if previous ~= nil then ancestors(previous) else {}
@@ -85,11 +83,13 @@ local function create(
 			end
 		end
 		if previous ~= nil then
-			local siblings = stateOf(previous).children
+			local previousState = stateOf(previous)
+			local siblings = previousState.children
 			if siblings ~= nil then
 				local index = table.find(siblings, object)
 				if index ~= nil then
 					table.remove(siblings, index)
+					forgetNames(previousState)
 				end
 			end
 		end
@@ -99,6 +99,7 @@ local function create(
 			local kids: { Instance } = parentState.children or {}
 			parentState.children = kids
 			table.insert(kids, object)
+			forgetNames(parentState)
 		end
 		for _, descendant in objects do
 			local descendantState = stateOf(descendant)

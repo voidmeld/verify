@@ -1,6 +1,5 @@
 --!strict
 
-local Names = require "./datatypes/names"
 local Types = require "./environment-types"
 local Shape = require "../core/shape"
 
@@ -9,8 +8,7 @@ type Object = Types.Object
 type Signal = Types.Signal
 type State = Types.State
 
-local readProp = Types.readProp
-local objectStates = Names.weak<<unknown, State>>()
+local readProp, objectStates = Types.readProp, Types.states
 
 local function instanceOf(value: unknown): Instance?
 	local state = objectStates[value]
@@ -89,7 +87,6 @@ local function create(newSignal: (initial: number?) -> Signal)
 		return state
 	end
 
-	local nameEpoch = Types.epoch
 	local function childNamed(state: State, name: unknown): Instance?
 		local kids = state.children
 		if kids == nil then
@@ -97,12 +94,10 @@ local function create(newSignal: (initial: number?) -> Signal)
 		end
 		local count = #kids
 		if count >= 16 and type(name) == "string" then
-			local epoch = nameEpoch.names
-			if state.nameEpoch == epoch then
-				local index = state.nameIndex
-				if index ~= nil then
-					return index[name]
-				end
+			local index = state.nameIndex
+			if index then
+				return index[name]
+			elseif index == false then
 				local built: { [string]: Instance } = {}
 				for position = count, 1, -1 do
 					local child = kids[position]
@@ -114,7 +109,7 @@ local function create(newSignal: (initial: number?) -> Signal)
 				state.nameIndex = built
 				return built[name]
 			end
-			state.nameEpoch, state.nameIndex = epoch, nil
+			state.nameIndex = false
 		end
 		for position = 1, count do
 			local child = kids[position]

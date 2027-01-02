@@ -24,7 +24,7 @@ local function setOf(names: string): { [string]: boolean }
 end
 
 local registered = weak<<unknown, string>>()
-local registeredMeta: { [unknown]: string } = {}
+local registeredMeta = weak<<unknown, string>>()
 local kindByMeta: { [unknown]: Behavior } = {}
 local fieldStore: { [unknown]: Fields } = setmetatable({}, { __mode = "ks" })
 
