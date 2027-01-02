@@ -1,5 +1,6 @@
 --!strict
 
+local Names = require "./datatypes/names"
 local Scheduler = require "./scheduler"
 local Vm = require "./value"
 
@@ -263,15 +264,20 @@ export type State = {
 	doubles: { [string]: Override }?,
 	defaults: { [string]: InstanceMethod }?,
 	bound: { [string]: unknown }?,
-	nameIndex: { [string]: Instance }?,
-	nameEpoch: number?,
+	nameIndex: ({ [string]: Instance } | false)?,
 	destroyed: boolean,
 	destroying: boolean,
 	removing: boolean,
 }
 
 local NIL_OVERRIDE = {}
-local epoch = { names = 0 }
+local states = Names.weak<<unknown, State>>()
+
+local function forgetNames(state: State)
+	if state.nameIndex ~= nil then
+		state.nameIndex = nil
+	end
+end
 
 local function readProp(state: State, key: string): unknown
 	local overrides = state.values
@@ -286,7 +292,7 @@ end
 
 local function writeProp(state: State, key: string, value: unknown)
 	if key == "Name" and state.parent ~= nil then
-		epoch.names += 1
+		forgetNames(states[state.parent])
 	end
 	local overrides = state.values
 	if overrides == nil then
@@ -305,7 +311,8 @@ end
 return {
 	CALLBACK_GONE = "Script that implemented this callback has been destroyed while calling async callback",
 	NIL_OVERRIDE = NIL_OVERRIDE,
-	epoch = epoch,
+	states = states,
+	forgetNames = forgetNames,
 	readProp = readProp,
 	writeProp = writeProp,
 }

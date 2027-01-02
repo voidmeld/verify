@@ -5,6 +5,7 @@ local F = require "./lib/place-fixture"
 local R = require "../src/roblox"
 local D = require "../src/roblox/datatypes"
 local E = require "../src/roblox/environment"
+local States = require("../src/roblox/environment-nodes").states
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local noop, const, inv, rec, sig, push = F.noop, F.const, F.invoke, F.record, F.sig, F.push
 local wr, throws, we = F.write, F.throws, F.widgetEnv
@@ -326,6 +327,98 @@ describe("roblox test environment", function()
 		assert(e.liveObjects() == bef + 1 and e.liveConnections() == 2)
 		w:Destroy()
 		assert(e.liveObjects() == bef and e.liveConnections() == 0)
+	end)
+end)
+
+describe("child names in large parents", function()
+	local NAMES = { "a", "b", "c", "d", "Folder" }
+	local changes: { (child: Inst, away: Inst) -> () } = {
+		function(child)
+			child.Name = "d"
+		end,
+		function(child)
+			child:ResetPropertyToDefault "Name"
+		end,
+		function(child, away)
+			child.Parent = away
+		end,
+		function(child)
+			child.Parent = nil
+		end,
+		function(child)
+			child:Destroy()
+		end,
+	}
+	local function agree(parent: Inst)
+		for _, name in NAMES do
+			local first: Inst? = nil
+			for _, child in parent:GetChildren() do
+				first = first or (if child.Name == name then child else nil)
+			end
+			for _ = 1, 3 do
+				assert(parent:FindFirstChild(name) == first and (first == nil or parent:WaitForChild(name) == first))
+			end
+		end
+	end
+	local function filled(fl: (Inst?, string?) -> Inst, parent: Inst, count: number): Inst
+		local box = fl(parent)
+		for i = 1, count do
+			fl(box, NAMES[i % 3 + 1])
+			agree(box)
+		end
+		return box
+	end
+
+	it("finds the first child in order after every change on both sides of the index threshold", function()
+		local e, _, fl = we()
+		local box, away = filled(fl, e.root, 20), filled(fl, e.root, 14)
+		for round = 1, 3 do
+			for _, change in changes do
+				change(box:GetChildren()[round], away)
+				agree(box)
+				agree(away)
+			end
+		end
+		assert(#box:GetChildren() == 11 and #away:GetChildren() == 17)
+	end)
+
+	it("keeps lookups correct during and after callbacks that look up names mid-move", function()
+		local e, _, fl = we()
+		local box, away, order: { string } = filled(fl, e.root, 20), filled(fl, e.root, 16), {}
+		for _, parent in { box, away } do
+			for _, event in { "DescendantRemoving", "ChildRemoved", "DescendantAdded", "ChildAdded" } do
+				sig(parent[event]):Connect(function()
+					table.insert(order, event)
+					agree(box)
+					agree(away)
+				end)
+			end
+		end
+		for _, change in changes do
+			change(box:GetChildren()[1], away)
+			agree(box)
+			agree(away)
+		end
+		expect(e.errors):toEqual {}
+		local left = { "DescendantRemoving", "ChildRemoved" }
+		expect(order):toEqual { left[1], left[2], "DescendantAdded", "ChildAdded", left[1], left[2], left[1], left[2] }
+	end)
+
+	it("drops a name index only when its own parent changes", function()
+		local e, _, fl = we()
+		local _, _, foreign = we()
+		local box, away = filled(fl, e.root, 18), fl(e.root)
+		local kept, leaf = States[box].nameIndex, fl(fl(e.root))
+		leaf.Name, leaf.Parent = "a", away
+		leaf:Destroy()
+		foreign(foreign(), "a").Name = "b"
+		agree(box)
+		assert(type(kept) == "table" and States[box].nameIndex == kept)
+		for _, change in changes do
+			change(box:GetChildren()[1], away)
+			assert(States[box].nameIndex == nil)
+			agree(box)
+		end
 	end)
 end)
 

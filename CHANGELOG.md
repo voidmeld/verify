@@ -3,6 +3,11 @@
 Verify follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.35.1
+
+- Made the environment metatable registry (`registeredMeta`) weak-keyed so discarded Roblox test environments are garbage-collected instead of retained for the life of the process (508 KiB → 1 KiB retained per `bootPlace`).
+- Replaced the global child-name index epoch with per-parent invalidation at child-list mutation and rename points, preventing cross-tree rescans (28×–75× faster on 1,024-child parents), stale lookups during `DescendantRemoving` callbacks, and removed-child retention below the 16-child threshold. Public APIs are unchanged.
+
 ## 0.35.0
 
 - Added cloud-direct routing to `Lute.cloudChecks`: `portable` sorts specs by their static imports, `direct` and `selectDirect` build whole-spec groups without a parity registry, and `readTimings`, `serializeTimings` and `recordTimings` keep a timing cache that edits never make stale. New types: `Lute.CloudTiming`, `Lute.CloudTimings` and `Lute.CloudPortability`.

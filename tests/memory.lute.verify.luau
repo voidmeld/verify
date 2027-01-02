@@ -313,6 +313,40 @@ describe("engine registry capacity", function()
 		end, 8)
 		expect(r.teardownRetainedKb < 128):toBeTrueWith(`teardown {r.teardownRetainedKb}`)
 	end)
+	it("collects discarded environments and keeps the type names of a live one", function()
+		local live, probe: { unknown } = Environment.create(), {}
+		(function()
+			for _ = 1, 8 do
+				local env = Environment.create()
+				table.insert(probe, env)
+				table.insert(probe, getmetatable(env.root))
+			end
+		end)()
+		eq(#probe, 16)
+		setmetatable(probe, { __mode = "v" })
+		M.settle { cycles = 4 }
+		eq(next(probe), nil)
+		local folder, object = live.root, live.createEngineObject "Object"
+		eq({ Environment.typeName(folder), Environment.typeName(object) }, { "Instance", "Object" })
+		eq({ Environment.isInstance(folder), Environment.isInstance(object) }, { true, false })
+		eq({ folder:IsA "Instance", object:IsA "Object", object:IsA "Instance" }, { true, true, false })
+	end)
+	it("releases a child that takes an indexed parent below the index threshold", function()
+		local env, probe: { child: Environment.Instance? } = Environment.create(), {}
+		local parent = env.createInstance("Folder", { Parent = env.root })
+		for i = 1, 16 do
+			env.createInstance("Folder", { Name = `c{i}`, Parent = parent })
+		end
+		setmetatable(probe, { __mode = "v" });
+		(function()
+			for _ = 1, 3 do
+				probe.child = parent:FindFirstChild "c16"
+			end
+			assert(probe.child):Destroy()
+		end)()
+		M.settle { cycles = 4 }
+		eq({ probe.child, #parent:GetChildren(), parent:FindFirstChild "c16" }, { nil, 15, nil })
+	end)
 	it("releases the signals of destroyed instances while their environment stays alive", function()
 		local env = Environment.create()
 		local function cycle()
